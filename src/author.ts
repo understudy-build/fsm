@@ -121,6 +121,10 @@ export type Definition = Record<string, object>
 type Fields<R> = R extends StateRow<infer S> ? S : void
 type Result<R> = R extends { [task]: Request<infer _S, infer V> } ? V : void
 type States<T> = Cases<{ [K in keyof T]: Fields<T[K]> }>
+export type Fallbacks<T, S = States<T>> = {
+  readonly [event: string]: Handler<S> | readonly Handler<S>[]
+  readonly [activity: symbol]: never
+}
 type Tasks<T> = { [K in keyof T as T[K] extends { [task]: unknown } ? K : never]: Result<T[K]> }
 type Keys<T> = T extends unknown ? keyof T & string : never
 type EventData<T, C> = C extends readonly (infer B)[]
@@ -256,7 +260,7 @@ type Diagnose<T, N = Normal<T>, E = Expected<T>> = {
       : Problem<`Unknown field at ${F}`>
   }
 }
-type InvalidRows<T> = {
+export type InvalidRows<T> = {
   [
     F in keyof T as T[F] extends ((...args: never[]) => unknown) | readonly unknown[] ? F : never
   ]: Problem<"Expected an event table. Call the state builder with its events">

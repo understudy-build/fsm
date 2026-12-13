@@ -7,6 +7,7 @@ import { useActor, useMachine } from "../src/vue.js"
 import { makeLamp } from "./lamp.js"
 import { checkEditor, documentWork } from "./editor.js"
 import { drafts } from "../examples/auto-save.js"
+import { editor as screen } from "../examples/editor.js"
 
 it("connects a store and an owned machine for the lifetime of a standalone effect scope", () => {
   const { lamp, active } = makeLamp()
@@ -55,18 +56,27 @@ checkEditor((props) => {
   const root = document.createElement("div")
   const app = createApp({
     setup() {
-      const editor = "session" in props ? useActor(props.session) : useMachine(drafts, props.options)
-      return () =>
-        h(
+      const editor =
+        "session" in props
+          ? useActor(props.session)
+          : "nested" in props
+            ? useMachine(screen, props.nested)
+            : useMachine(drafts, props.options)
+      return () => {
+        const view = editor.value
+        const draft = "children" in view ? view.children.draft : view
+        if (!draft) return null
+        return h(
           "button",
           {
             onClick: () => {
-              const { state, actions } = editor.value
+              const { state, actions } = draft
               actions.edit({ draft: state._tag === "idle" ? "A" : "B" })
             },
           },
-          editor.value.state._tag,
+          draft.state._tag,
         )
+      }
     },
   })
   app.mount(root)

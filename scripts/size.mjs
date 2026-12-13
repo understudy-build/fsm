@@ -73,7 +73,8 @@ async function exercise(code, names) {
 console.log("esbuild", version, "browser ESM, ES2022, gzip -9, framework peers external")
 for (const names of ["machine", "machine,after", "machine,task", "machine,task,after"]) {
   const contents = "export {" + names + '} from "@local/fsm"'
-  const { code } = await measure(names, contents)
+  const { code, modules } = await measure(names, contents)
+  assert(!modules.includes("group.js") && !modules.includes("child.js"), names)
   for (const source of [code, await roll(contents)]) {
     // These validations live inside the respective activity compilers.
     assert.equal(source.includes("needs fail and exactly"), names.includes("task"), names)
@@ -84,7 +85,14 @@ for (const names of ["machine", "machine,after", "machine,task", "machine,task,a
 console.log("Activity bundles passed in esbuild and Vite (Rolldown", rolldownVersion + ")")
 
 for (const names of ["actor", "machine,actor", "machine,after,task,actor"]) {
-  await measure(names, "export {" + names + '} from "@local/fsm"')
+  const { modules } = await measure(names, "export {" + names + '} from "@local/fsm"')
+  assert(!modules.includes("group.js") && !modules.includes("child.js"), names)
+}
+for (const names of ["machine,group", "machine,actor,child", "machine,actor,group,child"]) {
+  const { modules } = await measure(names, "export {" + names + '} from "@local/fsm"')
+  assert.equal(modules.includes("group.js"), names.includes("group"), names)
+  assert.equal(modules.includes("child.js"), names.includes("child"), names)
+  assert.equal(modules.includes("actor.js"), names.includes("actor"), names)
 }
 for (const name of ["root", "verify", "persist"]) {
   const path = name === "root" ? "" : "/" + name
@@ -92,17 +100,24 @@ for (const name of ["root", "verify", "persist"]) {
 }
 for (const framework of ["react", "vue", "svelte", "solid"]) {
   const adapter = "@local/fsm/" + framework
-  const { code } = await measure(
+  const { code, modules: included } = await measure(
     framework + " machine + useMachine",
     'export {machine} from "@local/fsm"; export {useMachine} from "' + adapter + '"',
   )
-  assert.doesNotMatch(code, /\bwaitFor\b/)
+  assert.doesNotMatch(code, /\bwaitFor\b|requires a live scope/)
+  assert(!included.includes("group.js") && !included.includes("child.js"), adapter)
   const { modules } = await measure(framework + " useActor", 'export {useActor} from "' + adapter + '"')
   assert(
     !modules.includes("actor.js") && !modules.includes("work.js"),
     adapter + " pulled in actor creation",
   )
 }
-for (const name of ["payment", "auto-save", "search", "scoreboards"])
+for (const name of ["payment", "auto-save", "search", "scoreboards", "editor"])
   await measure(name, 'export * from "./examples/' + name + '.ts"')
 await measure("React autosave editor", 'export { DraftEditor } from "./examples/auto-save-react.tsx"')
+const editor = await measure(
+  "React editor with child",
+  'export { Editor } from "./examples/editor-react.tsx"',
+)
+assert(editor.modules.includes("child.js"))
+assert.doesNotMatch(editor.code, /\bwaitFor\b/)

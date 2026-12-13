@@ -296,7 +296,7 @@ The first subscriber starts work. The last unsubscribe cancels it by default. `s
 
 ### React, Vue, Svelte and Solid
 
-Install only the framework you use. Each adapter exports `useMachine` and `useActor`. Both expose a view with `state` and `actions`. Pass a selector to `useActor` to read a single value instead.
+Install only the framework you use. Each adapter exports `useMachine` and `useActor`. Both expose a view with `state` and `actions`. With [named children](#read-a-child-from-usemachine), `useMachine` also exposes `children`. Pass a selector to `useActor` to read a single value instead.
 
 | Import from                  | Read the view                                  | Edit the draft                           |
 | ---------------------------- | ---------------------------------------------- | ---------------------------------------- |
@@ -306,6 +306,117 @@ Install only the framework you use. Each adapter exports `useMachine` and `useAc
 | `@local/fsm/solid` (Solid 2) | `editor()`                                     | `editor().actions.edit({ draft })`       |
 
 React selectors can capture props. An inline selector runs again on render. Use `useCallback` for expensive projections. Svelte caches by state reference. Components start work on mount. Vue also connects immediately inside a standalone `effectScope()`.
+
+## Share handlers across states
+
+Both editor screens can close. Define `close` once on a group and spread its rows into the machine. Save this as `editor.ts` alongside the auto-save files.
+
+```ts
+import { group, machine } from "@local/fsm"
+
+export const open = group(
+  { writing: { preview: "preview" }, preview: { resume: "writing" } },
+  { close: "closed" },
+)
+export const editor = machine("writing", {
+  ...open.states,
+  closed: { reopen: "writing" },
+})
+```
+
+Spread a group's `states` into another group to nest it. A leaf handler wins over its nearest group, even when it refuses an event. The machine still has one flat set of state names. Target a leaf such as `writing`. Use `open.matches(state)` to narrow the state to the group's members.
+
+A row's `[after]` starts on each visit. For one deadline across the whole group, add `{ from: open.tags, run: (_, { after }) => after(60_000, "close") }` to `watch`. The timer starts on entry and stops on exit.
+
+## Read a child from `useMachine`
+
+Give a child a name with `as`. One `useMachine` call gives the editor its own actions and the draft's live `state` and `actions`. Switching to preview keeps the pending save. Closing either screen aborts it.
+
+```tsx
+import { child } from "@local/fsm"
+import { useMachine } from "@local/fsm/react"
+import { drafts } from "./auto-save.js"
+import { draftWork } from "./auto-save-http.js"
+import { editor, open } from "./editor.js"
+
+export function Editor({ id }: { id: string }) {
+  const save = child(drafts, { as: "draft", work: draftWork(id) })
+  const { state, actions, children } = useMachine(editor, {
+    key: id,
+    watch: [{ from: open.tags, run: save }],
+  })
+  const { preview, resume, close, reopen } = actions
+  const draft = children.draft
+  if (reopen) return <button onClick={() => reopen()}>Reopen</button>
+  if (!draft) return null
+
+  const { edit, retry } = draft.actions
+  return (
+    <>
+      <textarea
+        key={id}
+        aria-label="Draft"
+        readOnly={state._tag === "preview"}
+        onChange={(event) => edit({ draft: event.currentTarget.value })}
+      />
+      <output>{draft.state._tag}</output>
+      {retry && <button onClick={() => retry()}>Retry</button>}
+      {preview && <button onClick={() => preview()}>Preview</button>}
+      {resume && <button onClick={() => resume()}>Write</button>}
+      {close && <button onClick={() => close()}>Close</button>}
+    </>
+  )
+}
+```
+
+`children.draft` is `undefined` before mount, including server rendering, and after the child exits or finishes. Reopening creates a fresh draft. Old actions return `stale`. The [complete React editor](examples/editor-react.tsx) keeps the text visible when switching between a textarea and a preview.
+
+Read the same child as `screen.value.children.draft` in Vue, `screen.current.children.draft` in Svelte or `screen().children.draft` in Solid. A child update refreshes the view even when the parent stays in the same state.
+
+| Where you install the child                                  | How long it runs                           | How to read it            |
+| ------------------------------------------------------------ | ------------------------------------------ | ------------------------- |
+| `work: { writing: save }`                                    | One visit to `writing`                     | `children.draft`          |
+| `watch: [{ from: open.tags, run: save }]`                    | Across writing and preview                 | `children.draft`          |
+| `each: { keys: s => s.games, run: game }` with `as: "games"` | One child per continuously present game ID | `children.games?.get(id)` |
+
+Give simultaneous children distinct names. Omit `as` for background work that only sends a result to the parent. In React, keep the child names and job structure fixed for a given machine key. New work uses callbacks from the latest committed render.
+
+## Return a child result to its parent
+
+Attach a child to `work` to run it for one visit. The keys in `done` say which child states finish the job. A handler can forward a bare event or map the child's fields into a parent event.
+
+```ts
+import { actor, child, machine, state } from "@local/fsm"
+
+const price = state({ amount: "number" })
+const approval = machine("asking", {
+  asking: { approve: "approved", reject: "denied" },
+  approved: price({}),
+  denied: {},
+})
+const checkout = machine("review", {
+  review: { apply: "paid", cancel: "closed" },
+  paid: price({}),
+  closed: {},
+})
+
+const dialog = child(approval, {
+  done: {
+    approved: ({ amount }) => ({ _tag: "apply", amount }),
+    denied: "cancel",
+  },
+})
+const order = actor(checkout, { work: { review: dialog } }).start()
+dialog.get(order)?.at("asking")?.approve({ amount: 42 })
+console.log(order.get()) // { _tag: "paid", amount: 42 }
+order.stop()
+```
+
+The child delivers its final outputs, stops and sends the result through its parent's queue. Leaving the parent visit cancels pending replies and stops all descendants. A captured action or `send` on an expired child returns `stale`. Mark a parent event `internal` in an explicit contract if only a worker should send it.
+
+`child` takes the same work and output handlers as `actor`. It inherits the parent's clock and error handler. Its `initial` option also accepts a function of the entry state, or of the key when used as `each.run`. With a standalone actor, look up a keyed child with `games.get(board, id)`. Removing a key stops just that child.
+
+`get` returns `undefined` before the child starts and after it stops. Pass a live child to `useActor` in any adapter. The parent owns its lifetime, so a reader can unmount without interrupting the work. See the [editor](examples/editor.ts) and [keyed scoreboard test](tests/child.test.ts).
 
 ## Manage streams and subscriptions
 

@@ -134,9 +134,24 @@ try {
     `
     import { paymentMachine } from "../lib/payment.js"
     import { drafts } from "../lib/auto-save.js"
-    import { machine,state,type TasksOf } from "@local/fsm"
-    import { useEditors } from "../lib/adapter-contracts.js"
-    const editor = useEditors()[0]!
+    import { actor,machine,state,type TasksOf } from "@local/fsm"
+    import { draftSlot, useEditors, useDocument } from "../lib/adapter-contracts.js"
+    import { editor as editorModel, openEditor, open } from "../lib/editor.js"
+    const { children } = useDocument()
+    children.draft?.actions.edit({draft:"downstream"})
+    // @ts-expect-error a child view cannot finish a task
+    children.draft?.actions["saving.done"]()
+    // @ts-expect-error consumers only see the declared names
+    children.missing
+    const { screen, draft } = openEditor({ saving: async () => {} })
+    const editor = useEditors(draft()!)[0]!
+    const parent = actor(editorModel, {watch:[{from:open.tags,run:draftSlot}]}).start()
+    const shared = draftSlot.get(parent)
+    shared?.at("idle")?.edit({draft:"hi"})
+    // @ts-expect-error a child imported from another package still hides task outcomes
+    shared?.send("saving.done")
+    parent.stop()
+    if (open.matches(screen.get())) screen.at("writing")?.close()
     editor.actions.edit({ draft: "hi" })
     // @ts-expect-error a second consumer still cannot forge the completion of a save
     editor.actions["saving.done"]()

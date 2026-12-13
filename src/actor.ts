@@ -13,6 +13,7 @@ import {
 import type { Manual, TaskStates } from "./activity.js"
 import type { Machine, RequiredEvents, Strict } from "./machine.js"
 import {
+  host,
   schedule,
   type Clock,
   type Reply,
@@ -22,6 +23,7 @@ import {
   bindWork,
   type Runner as WorkRunner,
   type Scope,
+  type Publish,
 } from "./work.js"
 
 type Handler<O> = (output: O) => void
@@ -31,7 +33,7 @@ type Delivery<O extends Tagged> =
 export type Key = string | number | bigint
 type Family<S, E extends Tagged, K extends Key> = {
   readonly keys: (state: S) => Iterable<K>
-  readonly run: (key: NoInfer<K>, scope: Scope<S, E>) => Reply<E> | PromiseLike<Reply<E>>
+  readonly run: (key: K, scope: Scope<S, E>) => Reply<E> | PromiseLike<Reply<E>>
 }
 export type Options<
   S extends Tagged,
@@ -41,8 +43,9 @@ export type Options<
   T,
   G extends Groups<S>,
   K extends Key,
+  Initial = NoInfer<S>,
 > = {
-  readonly initial?: NoInfer<S>
+  readonly initial?: Initial
   readonly clock?: Clock
   /** Maximum synchronous steps in one send, including feedback from observers and work. */
   readonly maxSteps?: number
@@ -73,7 +76,7 @@ export class Stopped extends Error {
 }
 
 const queued = Object.freeze({ _tag: "queued" } as const)
-const stale = Object.freeze({ _tag: "stale" } as const)
+export const stale = Object.freeze({ _tag: "stale" } as const)
 
 export type Actions<S extends Tagged, E extends Tagged, K extends string, Row> = {
   readonly [J in RequiredEvents<Row> & E["_tag"]]: (
@@ -81,11 +84,28 @@ export type Actions<S extends Tagged, E extends Tagged, K extends string, Row> =
   ) => Strict<S, K, Row[J]> | typeof queued | typeof stale
 }
 
-export interface Actor<S extends Tagged, E extends Tagged, T, O extends Tagged, R> extends Readable<S> {
+/** A borrowed actor can receive events but only its owner controls its lifetime. */
+export interface ActorRef<
+  S extends Tagged,
+  E extends Tagged,
+  T,
+  O extends Tagged,
+  R,
+> extends Readable<S> {
   /** Bind public event methods to the current visit. A late call cannot target another visit. */
   readonly at: <K extends S["_tag"]>(tag: K) => Actions<S, E, K, T[K & keyof T]> | undefined
-  readonly send: (event: Input<E>) => Step<S, O, R> | typeof queued
+  readonly send: (event: Input<E>) => Step<S, O, R> | typeof queued | typeof stale
   readonly can: (event: Input<E>) => boolean
+}
+
+export interface Actor<S extends Tagged, E extends Tagged, T, O extends Tagged, R> extends ActorRef<
+  S,
+  E,
+  T,
+  O,
+  R
+> {
+  readonly send: (event: Input<E>) => Step<S, O, R> | typeof queued
   /** Keep work alive independently of subscribers. Idempotent. */
   readonly start: () => Actor<S, E, T, O, R>
   /** Cancel work, drop subscriptions and pending events. The last state survives. */
@@ -139,19 +159,9 @@ export function actor<
 ): Actor<S, Exclude<E, { _tag: P }>, T, O, R> {
   type Public = Exclude<E, { _tag: P }>
   const waiters = new Set<Waiter<S>>()
-  const { internal, enqueue, start, ...view } = session(model, { opts, waiters })
+  const { start, ...view } = open(model, { opts, waiters })
   const self: Actor<S, Public, T, O, R> = {
     ...view,
-    can(input) {
-      const event = tagged<Public>(input)
-      return !internal.has(event._tag) && model.can(view.get(), event)
-    },
-    send(input) {
-      const event = tagged<Public>(input)
-      if (internal.has(event._tag))
-        throw new TypeError(`Internal event "${event._tag}" requires a live scope`)
-      return enqueue({ event })
-    },
     start() {
       start()
       return self
@@ -182,7 +192,39 @@ export function actor<
   return self
 }
 
-/** Components need a visit and its work. Only a public actor exposes general dispatch and waiters. */
+/** Component-owned sessions only need bound actions. Keep general dispatch optional. */
+export function open<
+  S extends Tagged,
+  E extends Tagged,
+  O extends Tagged,
+  R,
+  T,
+  I,
+  P extends E["_tag"],
+  const G extends Groups<S>,
+  const K extends Key,
+>(
+  model: Machine<S, E, O, R, T, I, P>,
+  settings: Parameters<typeof session<S, E, O, R, T, I, P, G, K>>[1],
+) {
+  type Public = Exclude<E, { _tag: P }>
+  const { internal, enqueue, ...view } = session(model, settings)
+  return {
+    ...view,
+    can(input: Input<Public>) {
+      const event = tagged<Public>(input)
+      return !internal.has(event._tag) && model.can(view.get(), event)
+    },
+    send(input: Input<Public>) {
+      const event = tagged<Public>(input)
+      if (internal.has(event._tag))
+        throw new TypeError(`Internal event "${event._tag}" requires a live scope`)
+      return enqueue({ event })
+    },
+  }
+}
+
+/** Actors, component bindings and children all own one session. */
 export function session<
   S extends Tagged,
   E extends Tagged,
@@ -198,15 +240,20 @@ export function session<
   {
     opts,
     waiters = [],
+    publish,
+    child,
   }: {
     opts: Options<S, E, O, R, T, G, K> | undefined
     waiters?: Iterable<Waiter<S>>
+    publish?: Publish
+    child?: { current: () => boolean; complete: (state: S) => void }
   },
 ) {
   type Public = Exclude<E, { _tag: P }>
   type Runner = WorkRunner<S, E>
   type Job = Runner | K
   let state = opts?.initial ?? model.initial
+  const get = () => state
   if (!model.states.includes(state._tag)) throw new TypeError(`Unknown source state "${state._tag}"`)
   const internal = new Set<string>(model.internal)
   const listeners = new Set<(state: S) => void>()
@@ -304,6 +351,8 @@ export function session<
     }
   }
 
+  const parent = { get, clock: opts?.clock, report, publish }
+
   function begin(job: Job) {
     if (live.has(job) || !active() || queue.length) return
     const controller = new AbortController()
@@ -332,6 +381,7 @@ export function session<
     }
     try {
       const scope: Scope<S, E> = {
+        [host]: parent,
         signal,
         send,
         get: () => {
@@ -381,6 +431,7 @@ export function session<
       const current = [...listeners]
       for (const listener of current) if (listeners.has(listener)) notify(listener, state)
       if (batch === lifetime) deliver(step.outputs, batch)
+      if (child && batch === lifetime) notify(child.complete, state)
     }
     return step
   }
@@ -430,7 +481,8 @@ export function session<
       if (edge.from === state._tag && !internal.has(edge.event)) events.add(edge.event)
     }
     return bind(events, (event) => {
-      if (owner !== generation) return stale
+      // A view can still read a child's last snapshot after its owner has closed.
+      if (owner !== generation || (child && !child.current())) return stale
       return enqueue({ event: event as Public, owner })
     })
   }
@@ -449,7 +501,7 @@ export function session<
         throw error
       }
     },
-    get: () => state,
+    get,
     at<K extends S["_tag"]>(tag: K) {
       if (state._tag !== tag) return undefined
       // The compiled row determines both the method keys and their event tags.

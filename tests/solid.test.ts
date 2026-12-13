@@ -7,6 +7,7 @@ import { useActor, useMachine } from "../src/solid.js"
 import { makeLamp } from "./lamp.js"
 import { checkEditor } from "./editor.js"
 import { drafts } from "../examples/auto-save.js"
+import { editor as screen } from "../examples/editor.js"
 
 it("updates a mounted signal and releases work when disposed", () => {
   const { lamp, active } = makeLamp()
@@ -30,13 +31,22 @@ it("updates a mounted signal and releases work when disposed", () => {
 checkEditor((props) => {
   const root = document.createElement("div")
   const close = render(() => {
-    const editor = "session" in props ? useActor(props.session) : useMachine(drafts, props.options)
+    const editor =
+      "session" in props
+        ? useActor(props.session)
+        : "nested" in props
+          ? useMachine(screen, props.nested)
+          : useMachine(drafts, props.options)
+    function draft() {
+      const view = editor()
+      return "children" in view ? view.children.draft : view
+    }
     const button = document.createElement("button")
     button.onclick = () => {
-      const { state, actions } = editor()
+      const { state, actions } = draft()!
       actions.edit({ draft: state._tag === "idle" ? "A" : "B" })
     }
-    insert(button, () => editor().state._tag)
+    insert(button, () => draft()?.state._tag)
     return button
   }, root)
   return { root, flush, close }

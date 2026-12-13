@@ -1,22 +1,25 @@
 "use client"
 
 import { useInsertionEffect, useMemo, useSyncExternalStore } from "react"
-import type { Actor, Key, Options } from "./actor.js"
+import type { Key, Options } from "./actor.js"
 import {
   observe,
   own,
   projection,
   type ActorArgs,
+  type ActorSource,
   type MachineArgs,
+  type Installed,
+  type MachineView,
   type PublicView,
 } from "./binding.js"
 import type { Machine } from "./machine.js"
 import type { Readable, Tagged } from "./model.js"
-import type { Groups } from "./work.js"
+import { configure, type Groups } from "./work.js"
 
 /** Follow an existing actor. The caller retains ownership. */
 export function useActor<S extends Tagged, E extends Tagged, T, O extends Tagged, R>(
-  app: Actor<S, E, T, O, R>,
+  app: ActorSource<S, E, T, O, R>,
 ): PublicView<S, E, T>
 export function useActor<S extends Tagged, A>(app: Readable<S>, select: (state: S) => A): A
 export function useActor<S extends Tagged, E extends Tagged, T, O extends Tagged, R, A>(
@@ -34,15 +37,34 @@ export function useActor<S extends Tagged, E extends Tagged, T, O extends Tagged
 }
 
 type Callback = (...args: never[]) => unknown
-type Job = Callback | { readonly run: Callback; readonly key?: Callback }
+type Run = Callback & {
+  readonly as?: string
+  readonly [configure]?: { settings?: Settings; bind: (settings: Settings) => Callback }
+}
+type Job = Run | { readonly run: Run; readonly key?: Callback }
+type Settings = {
+  readonly initial?: unknown
+  readonly work?: Record<string, Job>
+  readonly watch?: readonly Job[]
+  readonly each?: { readonly keys: Callback; readonly run: Run }
+  readonly onStep?: unknown
+  readonly onOutput?: unknown
+  readonly onError?: unknown
+  readonly done?: unknown
+}
 
-// The set of jobs belongs to this key. Resolve their callbacks at invocation time.
-function forward(job: Job, read: () => Job | undefined) {
-  const run = (...args: never[]) => {
-    const next = read()
-    if (!next) throw new TypeError("Changing work requires a new machine key")
-    return typeof next === "function" ? next(...args) : next.run(...args)
-  }
+function runner(job?: Job) {
+  if (!job) throw new TypeError("Changing work requires a new machine key")
+  return typeof job === "function" ? job : job.run
+}
+
+// Install each job once per key. A child has its own jobs, which follow the same rule.
+function forward(job: Job, read: () => Job | undefined): Job {
+  const first = runner(job)
+  const slot = first[configure]
+  const run = slot
+    ? Object.assign(slot.bind(callbacks(() => runner(read())[configure]?.settings)), { as: first.as })
+    : (...args: never[]) => runner(read())(...args)
   if (typeof job === "function") return run
   return {
     ...job,
@@ -50,6 +72,43 @@ function forward(job: Job, read: () => Job | undefined) {
     key: (...args: never[]) => {
       const next = read()
       return typeof next === "object" ? next.key?.(...args) : undefined
+    },
+  }
+}
+
+function callbacks(read: () => Settings | undefined): Settings {
+  const options = read()
+  const work = Object.fromEntries(
+    Object.entries<Job>(options?.work ?? {}).map(([name, job]) => [
+      name,
+      forward(job, () => read()?.work?.[name]),
+    ]),
+  )
+  const watch = options?.watch?.map((job, i) => forward(job, () => read()?.watch?.[i]))
+  const family = options?.each
+  const each = family && {
+    keys: (...args: never[]) => read()?.each?.keys(...args) ?? [],
+    run: runner(forward(family.run, () => read()?.each?.run)),
+  }
+  return {
+    ...options,
+    work,
+    ...(watch && { watch }),
+    ...(each && { each }),
+    get initial() {
+      return read()?.initial
+    },
+    get onStep() {
+      return read()?.onStep
+    },
+    get onOutput() {
+      return read()?.onOutput
+    },
+    get onError() {
+      return read()?.onError
+    },
+    get done() {
+      return read()?.done
     },
   }
 }
@@ -65,40 +124,14 @@ export function useMachine<
   P extends E["_tag"],
   const G extends Groups<S> = [],
   const K extends Key = Key,
+  const C extends object = {},
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  ...[options]: MachineArgs<O, T, Options<S, E, O, R, T, G, K> & { readonly key?: Key }>
-): PublicView<S, Exclude<E, { _tag: P }>, T> {
+  ...[options]: MachineArgs<O, T, Installed<Options<S, E, O, R, T, G, K> & { readonly key?: Key }, C>>
+): MachineView<S, Exclude<E, { _tag: P }>, T, C> {
   const owner = useMemo(() => {
     let current = options
-    const work = Object.fromEntries(
-      Object.entries<Job>(options?.work ?? {}).map(([name, job]) => [
-        name,
-        forward(job, () => (current?.work as Record<string, Job> | undefined)?.[name]),
-      ]),
-    )
-    const watch = options?.watch?.map((job, i) => forward(job, () => current?.watch?.[i]))
-    // Keep the family installed until disposal, even if a later render omits it.
-    const family = options?.each
-    const each: typeof family = family && {
-      keys: (state) => current?.each?.keys(state) ?? [],
-      run: (id, scope) => current?.each?.run(id, scope),
-    }
-    const source = own(model, {
-      ...options,
-      work,
-      watch,
-      each,
-      get onStep() {
-        return current?.onStep
-      },
-      get onOutput() {
-        return current?.onOutput
-      },
-      get onError() {
-        return current?.onError
-      },
-    } as unknown as Options<S, E, O, R, T, G, K>)
+    const source = own(model, callbacks(() => current) as Options<S, E, O, R, T, G, K>)
     return {
       source,
       publish(next: typeof options) {

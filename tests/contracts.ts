@@ -1,6 +1,9 @@
+import { paymentMachine } from "../examples/payment.js"
 import { search, searchBox } from "../examples/search.js"
 import {
   match,
+  group,
+  child,
   task,
   after,
   actor,
@@ -386,3 +389,79 @@ machine("idle", { idle: {}, editing: draft({ save: emptySave }), saving: writing
 const wrongEdit = draft({ edit: stay(id, ({ draft }) => ({ draft })) })
 // @ts-expect-error a queued edit cannot redefine the public edit payload
 machine("idle", { idle: { edit: "editing" }, editing: wrongEdit })
+
+const choosing = group({ first: { next: "second" }, second: {} }, { cancel: "closed" })
+const wizard = machine("first", { ...choosing.states, closed: {} })
+wizard.next.next().next.cancel()
+// @ts-expect-error a group's defaults do not leak to unrelated states
+wizard.next.cancel().next.cancel()
+// @ts-expect-error the machine validates inherited destinations
+machine("first", { ...choosing.states })
+// @ts-expect-error group work must have a shared lifetime
+group({ first: {} }, { [after]: [5, "first"] })
+// @ts-expect-error empty groups have no lifetime
+group({})
+
+const answer = state({ amount: "number" })
+const dialog = machine("asking", {
+  asking: { yes: "accepted", no: "declined" },
+  accepted: answer({}),
+  declined: {},
+})
+const order = machine("open", {
+  open: { accept: "paid", cancel: "closed" },
+  paid: answer({}),
+  closed: {},
+})
+const prompt = child(dialog, {
+  done: { accepted: ({ amount }) => ({ _tag: "accept", amount }), declined: "cancel" },
+})
+const owner = actor(order, { work: { open: prompt } })
+prompt.get(owner)?.at("asking")?.yes({ amount: 1 })
+// @ts-expect-error child action payloads stay typed
+prompt.get(owner)?.at("asking")?.yes({ amount: "one" })
+// @ts-expect-error a borrowed child cannot outlive or stop its owner
+prompt.get(owner)?.stop()
+// @ts-expect-error unknown child state
+child(dialog, { done: { absent: "cancel" } })
+// @ts-expect-error a result only sees the fields on its own state
+child(dialog, { done: { declined: ({ amount }) => ({ _tag: "accept", amount }) } })
+// @ts-expect-error this row cannot handle the child's results
+actor(order, { work: { closed: prompt } })
+// @ts-expect-error the parent requires an amount
+actor(order, { work: { open: child(dialog, { done: { accepted: "accept" } }) } })
+// @ts-expect-error payment still requires its services and output handlers
+child(paymentMachine)
+
+const siblings = child(dialog, { initial: (id: number) => ({ _tag: "accepted", amount: id }) })
+actor(order, { each: { keys: () => [1, 2], run: siblings } })
+siblings.get(owner, 1)?.send("no")
+// @ts-expect-error a numeric child needs a numeric key
+siblings.get(owner, "1")
+// @ts-expect-error keyed children cannot be installed on a single state
+actor(order, { work: { open: siblings } })
+// @ts-expect-error the selected keys do not match the child's input
+actor(order, { each: { keys: () => ["a"], run: siblings } })
+// @ts-expect-error the initial state is missing the amount
+child(dialog, { initial: () => ({ _tag: "accepted" }) })
+// @ts-expect-error a mapper must return a valid event including all fields
+actor(order, { work: { open: child(dialog, { done: { accepted: () => ({ _tag: "accept" }) } }) } })
+// @ts-expect-error a group also requires a state builder to receive its row
+group({ accepted: answer })
+// @ts-expect-error an array is not an event table
+group({ accepted: [] })
+
+actor(order, { work: { open: child(dialog, { done: { declined: () => "cancel" } }) } })
+const invoice = machine("idle", {
+  idle: { buy: "review" },
+  review: answer({ accept: "paid" }),
+  paid: answer({}),
+})
+actor(invoice, {
+  work: {
+    review: child(dialog, {
+      initial: ({ amount }) => ({ _tag: "accepted", amount }),
+      done: { accepted: ({ amount }) => ({ _tag: "accept", amount }) },
+    }),
+  },
+})

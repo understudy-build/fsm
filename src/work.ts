@@ -2,7 +2,17 @@ import type { Machine } from "./machine.js"
 import type { Plan, TaskStates, TaskInput } from "./activity.js"
 import type { Input, Tagged, Variant } from "./model.js"
 
+// Keep ownership and inherited services private to the session and its children.
+export const host = Symbol("host")
+export const configure = Symbol("configure")
+export type Publish = (name: string, change: (previous: unknown) => unknown) => void
 export interface Scope<S, E extends Tagged> {
+  readonly [host]: {
+    readonly get: () => Tagged
+    readonly clock: Clock | undefined
+    readonly report: (cause: unknown) => void
+    readonly publish: Publish | undefined
+  }
   readonly signal: AbortSignal
   /** Read the latest state of this visit, even after progress updates. */
   readonly get: () => S

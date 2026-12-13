@@ -2,7 +2,7 @@ import { fireEvent, within } from "@testing-library/dom"
 import { expect, it } from "vitest"
 import { drafts } from "../examples/auto-save.js"
 import { virtualClock } from "../src/clock.js"
-import { actor, type ActorOf, type TasksOf } from "../src/index.js"
+import { actor, child, type ActorOf, type TasksOf } from "../src/index.js"
 
 export function documentWork() {
   const clock = virtualClock()
@@ -15,7 +15,12 @@ export function documentWork() {
   return { writes, options: { work, clock } }
 }
 
+function nested({ clock, work }: ReturnType<typeof documentWork>["options"]) {
+  return { clock, work: { writing: child(drafts, { as: "draft", work }) } }
+}
+
 export type EditorProps =
+  | { nested: ReturnType<typeof nested> }
   | { session: ActorOf<typeof drafts> }
   | { options: ReturnType<typeof documentWork>["options"] }
 
@@ -27,21 +32,24 @@ type Editor = {
 
 /** The same document and user actions run through each framework's real component lifecycle. */
 export function checkEditor(mount: (props: EditorProps) => Editor) {
-  it("aborts an owned write even when a shared copy could finish it", async () => {
-    const { writes, options } = documentWork()
-    const editor = mount({ options })
-    await editor.flush()
-    const ui = within(editor.root)
-    fireEvent.click(ui.getByRole("button", { name: "idle" }))
-    await editor.flush()
-    expect(ui.getByRole("button", { name: "editing" })).toBeDefined()
-    options.clock.advance(1500)
-    await editor.flush()
-    expect(ui.getByRole("button", { name: "saving" })).toBeDefined()
-    expect(writes.map((w) => w.text)).toEqual(["A"])
-    await editor.close()
-    expect(writes[0]!.signal.aborted).toBe(true)
-  })
+  it.each(["owned", "nested"])(
+    "observes the %s draft and aborts its write on unmount",
+    async (owner) => {
+      const { writes, options } = documentWork()
+      const editor = mount(owner === "nested" ? { nested: nested(options) } : { options })
+      await editor.flush()
+      const ui = within(editor.root)
+      fireEvent.click(ui.getByRole("button", { name: "idle" }))
+      await editor.flush()
+      expect(ui.getByRole("button", { name: "editing" })).toBeDefined()
+      options.clock.advance(1500)
+      await editor.flush()
+      expect(ui.getByRole("button", { name: "saving" })).toBeDefined()
+      expect(writes.map((w) => w.text)).toEqual(["A"])
+      await editor.close()
+      expect(writes[0]!.signal.aborted).toBe(true)
+    },
+  )
 
   it.each(["pause", "continue"] as const)(
     "lets the document owner %s the queue without a view",

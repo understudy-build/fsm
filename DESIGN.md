@@ -17,7 +17,7 @@ The file names below are relative to the original `understudy-build` directory. 
 | `waystate/src/machine.ts`, `run.ts`                                         | Use `at(tag)` to capture a live action. Let reusable pure inputs branch.                                                                                 | An ordered fallback needs a separate `skip`. A refusal such as “locked” must end the decision even when a fallback exists.                                                                                              |
 | `mini-fsm/src/actor.ts`, `tests/core/invoke.test.ts`                        | Finish an active mutation on unmount and pause the next one. Keep typed outputs, schema boundaries and optional adapters.                                | A separate row-level list of targets duplicates what the event already says. Reference equality cannot distinguish an accepted no-op from a refusal.                                                                    |
 | `detent/src/tasks.ts`, `actor.ts`                                           | A task can report an event or release a resource. Timeouts and replies use the same event path.                                                          | Restarting on data changes reconnects a stream when its own messages update the state.                                                                                                                                  |
-| `detent-v2/src/actor.ts`, `explore.ts`, `simulate.ts`                       | Track work independently. Keep settled work spent, test time deterministically and look for states that lose every path to a goal.                       | Deriving the entire graph from samples hides unvisited branches. Dynamically named effects and child actors are outside this prototype.                                                                                 |
+| `detent-v2/src/actor.ts`, `explore.ts`, `simulate.ts`                       | Track work independently. Keep settled work spent, test time deterministically and look for states that lose every path to a goal.                       | Deriving the entire graph from samples hides unvisited branches. A child runs within an existing worker lifetime.                                                                                                       |
 | `stator/src/actor.ts`, `examples/session.ts`                                | A shared scope can own a socket across several states. Read its latest narrowed state and wait for typed destinations.                                   | Use explicit membership instead of interpreting dots in application names. Private replies stay off the public actor.                                                                                                   |
 | `latch/src/transitions.ts`, `graph.ts`, `actor.ts`                          | Inspect graph structure without executing mappers. Share a clock with tests. Release resources acquired after exit.                                      | Layered parent data and least-common-ancestor exit order solve real hierarchical problems. They add cost to every definition if included in a flat model.                                                               |
 | `latch-v2/src/actor.ts`, `clock.ts`, `tests/hostile.test.ts`                | Separate `stay` and re-entry. Serialize sends through one queue. Test exceptions and cancellation explicitly.                                            | A broad statechart API also needs history, region completion, synchronization and supervision semantics. Keep those together in a separate design.                                                                      |
@@ -43,7 +43,7 @@ Two ideas came from schema libraries. [Valibot pipelines](https://valibot.dev/gu
 
 We exercised a parsed signature language and generic row builders against the same payment and autosave tests. The parser repeated the grammar in TypeScript and JavaScript. Generic rows kept the runtime small but still needed explicit identity mappers to copy fields. Inferring every field from incoming callbacks also lost context on cycles. Declaring fields at the destination breaks the cycle and leaves ordinary TypeScript expressions in each row.
 
-Run `pnpm size` to compare the complete [explicit payment](benchmarks/table-payment.ts) and [autosave](benchmarks/table-auto-save.ts) callers with their [inferred payment](examples/payment.ts) and [autosave](examples/auto-save.ts) equivalents. Both pairs use the same library. The inferred versions cut non-whitespace source characters from 2,541 to 2,192 and add 258 bytes to the combined gzip bundle for field projection and checks (5,046 to 5,304 bytes).
+Run `pnpm size` to compare the complete [explicit payment](benchmarks/table-payment.ts) and [autosave](benchmarks/table-auto-save.ts) callers with their [inferred payment](examples/payment.ts) and [autosave](examples/auto-save.ts) equivalents. Both pairs use the same library. The inferred versions cut non-whitespace source characters from 2,541 to 2,192 and add 264 bytes to the combined gzip bundle for field projection and checks (5,140 to 5,404 bytes).
 
 TypeScript checks a nested `stay` call before it has inferred its sibling rows. A row callback gives the compiler a second pass. In `saving: on => on(writing, …)`, the compiler infers `edit` from the direct rows and uses `writing` for the source. It can reuse those inputs for several handlers regardless of row order. For one event, `stay(draft, map)` is shorter. When a named destination supplies the input, both forms copy and check the same fields. A mapper annotation supplies only a static type.
 
@@ -53,20 +53,24 @@ The type checker then checks each row against its source and named destinations.
 
 `pnpm size` bundles the compiled ESM with esbuild 0.28.2 for ES2022 browsers, minifies it and measures gzip level 9. Framework peers stay external. Each row is a separate bundle. The editor includes the component and its model.
 
-| Imports or example                                    | Before (gzip bytes) | Now (gzip bytes) |
-| ----------------------------------------------------- | ------------------: | ---------------: |
-| `machine`                                             |               2,048 |            1,457 |
-| `machine, after`                                      |               2,054 |            1,808 |
-| `machine, task`                                       |               2,054 |            1,911 |
-| `machine, actor`                                      |               4,469 |            3,965 |
-| `machine, after, task, actor`                         |               4,480 |            4,505 |
-| `machine` with React `useMachine`                     |               4,924 |            4,158 |
-| [React autosave editor](examples/auto-save-react.tsx) |               5,844 |            5,617 |
-| All root exports                                      |               5,294 |            4,929 |
+| Imports or example                                     | Before (gzip bytes) | Now (gzip bytes) |
+| ------------------------------------------------------ | ------------------: | ---------------: |
+| `machine`                                              |               2,048 |            1,457 |
+| `machine, after`                                       |               2,054 |            1,808 |
+| `machine, task`                                        |               2,054 |            1,911 |
+| `machine, actor`                                       |               4,469 |            4,068 |
+| `machine, after, task, actor`                          |               4,480 |            4,614 |
+| `machine` with React `useMachine`                      |               4,924 |            4,521 |
+| [React autosave editor](examples/auto-save-react.tsx)  |               5,844 |            5,964 |
+| `machine, group`                                       |                     |            1,638 |
+| `machine, actor, child`                                |                     |            4,653 |
+| `machine, actor, group, child`                         |                     |            4,831 |
+| [React editor with a child](examples/editor-react.tsx) |                     |            6,833 |
+| All root exports                                       |               5,294 |            5,776 |
 
 A machine reads the symbols on each row. Only the matching symbol can reach its private compiler. The registry must stay private and code must never enumerate it. This lets a bundler discard an unused symbol and its registration together. The [door example](README.md#typed-state-machines) costs 1,502 bytes gzipped and includes neither compiler.
 
-Component-owned machines share the actor's work and cancellation logic while omitting `send`, `can` and `waitFor`. An existing actor needs only the subscription adapter from `useActor`. The public `actor` still supports work selected at runtime through options such as `each` and `watch`.
+A plain `useMachine` shares the actor's work and cancellation logic while omitting `send`, `can` and `waitFor`. Adding a child includes its dispatch methods. The parent still needs no waiters. An existing actor needs only the subscription adapter from `useActor`. The public `actor` still supports work selected at runtime through options such as `each` and `watch`.
 
 `pnpm check` executes the minified esbuild and Vite bundles with neither activity, each activity alone and both declaration orders. It also checks that observing an actor omits actor creation.
 
@@ -93,6 +97,18 @@ The symbol keys `[task]` and `[after]` leave ordinary names such as `task`, `aft
 A bound action returns its own step, `stale` if its visit has ended, or `queued` if another step is in progress. Returning a step for a nested send would require executing it before earlier listeners and outputs finish. If an earlier event ends the visit, the actor discards the queued action. A direct mapper exception leaves the state untouched. A queued exception goes to the error handler and the actor can process the next message.
 
 The distinction between pause and exit matters in React Strict Mode. A temporary unsubscribe can happen between render and a button click without a new render. A regression test captures the method during render and clicks it after that cycle. Worker replies still have their own cancellation check, independent of the public handle.
+
+### Groups and children
+
+A group expands shared events into each member row before the machine compiles. The nearest handler wins. That keeps the same edges visible to `step`, `next`, `analyze` and `verify`. A group introduces no new state tag. Its `tags` also define a watch that spans several visits, as in the [editor](examples/editor.ts).
+
+A child has its own queue, state and work. Its parent chooses when to start and abort it through `work`, `watch` or `each`. One child definition can serve many parents. Each active parent and key gets a distinct child. Readers can observe and send events, while the parent alone can start or stop it.
+
+An `as` name exposes a direct child in the `useMachine` view. Child commits replace that entry and notify the component without sending a parent event. Each render keeps its own snapshot. An `each` worker publishes a map keyed by the active IDs. The view omits inactive children, including during server rendering. React resolves child callbacks from the latest committed options, so rendering new props cannot restart a pending save.
+
+A state named in `done` completes the child after the last output and before any work for that state starts. The parent queue checks the original worker's signal again at delivery. An earlier exit can therefore discard a queued result even if the parent has already returned to the same state. A completed child stays closed until a new worker starts.
+
+Verify the two models separately and include the mapped results among the parent event samples. A parent snapshot records its own state only. Use [actor tests](tests/child.test.ts) for cancellation, output order and delivery across machines.
 
 ### Two different graphs
 
