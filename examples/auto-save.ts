@@ -1,14 +1,13 @@
 import * as p from "../src/index.js"
 
 const draft = p.state({ draft: "string" })
-const writing = p.state({ current: "string", "queued?": "string" })
 const save = draft.to("saving", ({ draft }) => ({ current: draft }))
 
 export const drafts = p.machine("idle", {
   idle: { edit: "editing" },
   editing: draft({ edit: "editing", [p.after]: [1_500, save] }),
   saving: (on) =>
-    on(writing, {
+    on(p.state({ current: "string", "queued?": "string" }), {
       edit: p.stay(({ current }, { draft }) => ({ current, queued: draft })),
       [p.task]: {
         onUnsubscribe: "finish",

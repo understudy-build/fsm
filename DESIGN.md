@@ -43,9 +43,9 @@ Two ideas came from schema libraries. [Valibot pipelines](https://valibot.dev/gu
 
 We exercised a parsed signature language and generic row builders against the same payment and autosave tests. The parser repeated the grammar in TypeScript and JavaScript. Generic rows kept the runtime small but still needed explicit identity mappers to copy fields. Inferring every field from incoming callbacks also lost context on cycles. Declaring fields at the destination breaks the cycle and leaves ordinary TypeScript expressions in each row.
 
-Run `pnpm size` to compare the complete [explicit payment](benchmarks/table-payment.ts) and [autosave](benchmarks/table-auto-save.ts) callers with their [inferred payment](examples/payment.ts) and [autosave](examples/auto-save.ts) equivalents. Both pairs import the library as `p`. The inferred versions cut non-whitespace source characters from 2,492 to 2,106 and add 260 bytes to the combined gzip bundle for field projection and checks (5,141 to 5,401 bytes).
+Run `pnpm size` to compare the complete [explicit payment](benchmarks/table-payment.ts) and [autosave](benchmarks/table-auto-save.ts) callers with their [inferred payment](examples/payment.ts) and [autosave](examples/auto-save.ts) equivalents. Both pairs import the library as `p`. The inferred versions cut non-whitespace source characters from 2,492 to 2,086 and add 255 bytes to the combined gzip bundle for field projection and checks (5,141 to 5,396 bytes).
 
-TypeScript checks a nested `stay` call before it has inferred its sibling rows. A row callback gives the compiler a second pass. In `saving: on => on(writing, …)`, the compiler infers `edit` from the direct rows and uses `writing` for the source. It can reuse those inputs for several handlers regardless of row order. For one event, `stay(draft, map)` is shorter. When a named destination supplies the input, both forms copy and check the same fields. A mapper annotation supplies only a static type.
+TypeScript checks a nested `p.stay` call before it has inferred its sibling rows. A row callback gives the compiler a second pass. In `saving: on => on(p.state(…), …)`, the compiler infers the `edit` payload from the direct rows and the source fields from the inline `p.state` call. It can reuse those inputs for several handlers regardless of row order. For one event, `p.stay(draft, map)` is shorter. When a named destination supplies the input, both forms copy and check the same fields. A mapper annotation supplies only a static type.
 
 The type checker then checks each row against its source and named destinations. Checking every state as a possible destination hit the compiler's instantiation limit on a 320-row cycle. `pnpm check` installs the tarball and checks that cycle, a misspelled target and the emitted declarations in a second project on three TypeScript versions.
 
@@ -61,11 +61,11 @@ The type checker then checks each row against its source and named destinations.
 | `machine, actor`                                       |               4,469 |            4,068 |
 | `machine, after, task, actor`                          |               4,480 |            4,614 |
 | `machine` with React `useMachine`                      |               4,924 |            4,521 |
-| [React autosave editor](examples/auto-save-react.tsx)  |               5,844 |            5,963 |
+| [React autosave editor](examples/auto-save-react.tsx)  |               5,844 |            5,961 |
 | `machine, group`                                       |                     |            1,638 |
 | `machine, actor, child`                                |                     |            4,653 |
 | `machine, actor, group, child`                         |                     |            4,831 |
-| [React editor with a child](examples/editor-react.tsx) |                     |            6,833 |
+| [React editor with a child](examples/editor-react.tsx) |                     |            6,828 |
 | All root exports                                       |               5,294 |            5,776 |
 
 A machine reads the symbols on each row. Only the matching symbol can reach its private compiler. The registry must stay private and code must never enumerate it. This lets a bundler discard an unused symbol and its registration together. The [door example](README.md#typed-state-machines) costs 1,502 bytes gzipped and includes neither compiler.

@@ -23,10 +23,9 @@ Save this as `gallery.mts` and run `node gallery.mts`.
 ```ts
 import * as p from "@local/fsm"
 
-const photo = p.state({ file: "string" })
 const gallery = p.machine("grid", {
   grid: { open: "preview" },
-  preview: photo({ open: "preview", close: "grid" }),
+  preview: p.state({ file: "string" })({ open: "preview", close: "grid" }),
 })
 
 const viewer = p.actor(gallery)
@@ -67,7 +66,9 @@ Use `next` for a known sequence. TypeScript allows `step(state, event)` only if 
 
 ## Carry data and refuse an action
 
-A named destination determines the event fields. In the gallery, both `open` methods require `{ file: string }` because `preview` stores a file. Use `p.to` when the destination needs data from the current state or a decision can fail.
+A named destination determines the event fields. In the gallery, both `open` methods require `{ file: string }` because `preview` stores a file.
+
+Declare fields inline with `p.state(fields)(handlers)` when only one state uses them. Here, `draft` and `pending` share a title, so both use the same `article` definition. Use `p.to` when the destination needs data from the current state or a decision can fail.
 
 ```ts
 import * as p from "@local/fsm"
@@ -183,14 +184,13 @@ Save the model as `auto-save.ts`. The worker and React components below use Type
 import * as p from "@local/fsm"
 
 const draft = p.state({ draft: "string" })
-const writing = p.state({ current: "string", "queued?": "string" })
 const save = draft.to("saving", ({ draft }) => ({ current: draft }))
 
 export const drafts = p.machine("idle", {
   idle: { edit: "editing" },
   editing: draft({ edit: "editing", [p.after]: [1_500, save] }),
   saving: (on) =>
-    on(writing, {
+    on(p.state({ current: "string", "queued?": "string" }), {
       edit: p.stay(({ current }, { draft }) => ({ current, queued: draft })),
       [p.task]: {
         onUnsubscribe: "finish",
@@ -206,7 +206,7 @@ export const drafts = p.machine("idle", {
 ```
 
 - `edit: "editing"` starts a new visit and resets the timer. `p.stay` updates the current visit, so typing during a save leaves the request running.
-- `on(writing, …)` lets TypeScript infer `edit` from the other rows. At least one direct row must establish the input. The callback runs once when the machine is defined.
+- `on(p.state(…), …)` declares the fields of `saving` and lets TypeScript infer the `edit` payload from `idle` and `editing`. At least one direct row must establish the input. The callback runs once when the machine is defined.
 - Only `p.skip` tries the next choice. The last choice must decide. Test for `undefined` because clearing the editor queues a valid empty string.
 
 Save the worker as `auto-save-http.ts`. The endpoint accepts a plain-text PUT. Throw on a non-2xx response because `fetch` resolves even on HTTP errors.
