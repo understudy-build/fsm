@@ -1,0 +1,207 @@
+import { execFileSync, spawnSync } from "node:child_process"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+
+const dir = mkdtempSync(join(tmpdir(), "fsm-consumer-"))
+const read = (file) => readFileSync(file, "utf8")
+const write = (name, body) => writeFileSync(join(dir, name), body)
+const run = (binary, args) => execFileSync(binary, args, { cwd: dir, stdio: "inherit" })
+
+try {
+  execFileSync("pnpm", ["pack", "--pack-destination", dir])
+  const file = readdirSync(dir).find((name) => name.endsWith(".tgz"))
+  write("package.json", JSON.stringify({ name: "consumer", private: true, type: "module" }))
+  run("npm", ["install", "--offline", "--no-audit", "--no-fund", "--ignore-scripts", "./" + file])
+  // The packed module resolves only its optional framework peers from this installation.
+  mkdirSync(join(dir, "node_modules/@types"), { recursive: true })
+  for (const peer of ["react", "@types/react", "vue", "solid-js", "svelte"]) {
+    symlinkSync(resolve("node_modules", peer), join(dir, "node_modules", peer), "dir")
+  }
+  const consumerSource = (file) =>
+    read(file)
+      .replaceAll("../src/index.js", "@local/fsm")
+      .replace(/\.\.\/src\/(react|solid|vue|svelte)\.js/g, "@local/fsm/$1")
+      .replaceAll("../examples/", "./")
+  write(
+    "tsconfig.json",
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        exactOptionalPropertyTypes: true,
+        noUncheckedIndexedAccess: true,
+        target: "ES2022",
+        module: "NodeNext",
+        jsx: "react-jsx",
+        declaration: true,
+        outDir: "lib",
+        types: [],
+      },
+      include: ["*.ts", "*.tsx"],
+    }),
+  )
+  for (const name of readdirSync("examples").filter((name) => /\.tsx?$/.test(name))) {
+    write(name, consumerSource("examples/" + name))
+  }
+  // Compile every model against the installed declarations, then execute only the tarball runtime.
+  mkdirSync(join(dir, "corpus"))
+  for (const name of readdirSync("corpus").filter((name) => name.endsWith(".ts"))) {
+    write(
+      "corpus/" + name,
+      read("corpus/" + name)
+        .replaceAll("../src/index.js", "@local/fsm")
+        .replaceAll("../examples/", "../"),
+    )
+  }
+  write(
+    "check-corpus.mjs",
+    `
+    import assert from "node:assert/strict"
+    import {corpus} from "./lib/corpus/index.js"
+    let runs=0,rows=0
+    for(const example of corpus) for(const run of example.runs){
+      runs++
+      rows+=run.rows
+      for(const frame of run.play())for(const {actual,expected,field} of frame.checks){
+        assert.deepStrictEqual(actual,expected,example.path+" / "+run.name+" / "+field)
+      }
+    }
+    const index=${read("corpus/source.json")}
+    const counts=Object.values(index).flatMap(entry=>Object.values(entry.runs))
+    assert.deepStrictEqual([corpus.length,runs,rows],[Object.keys(index).length,counts.length,counts.reduce((sum,n)=>sum+n,0)])
+    console.log("Packed corpus",corpus.length,"cases,",runs,"runs,",rows,"observations")
+  `,
+  )
+  write("contracts.ts", consumerSource("tests/contracts.ts"))
+  write("adapter-contracts.ts", consumerSource("tests/adapter-contracts.ts"))
+  write(
+    "consumer.ts",
+    `
+    import "./corpus/index.js"
+    import {searchBox} from "./search.js"
+    import {drafts} from "./auto-save.js"
+    import {verify, replay} from "@local/fsm/verify"
+    import {snapshot} from "@local/fsm/persist"
+
+    const box=searchBox(async query=>[query],()=>{}).start()
+    box.at("idle")?.search({query:"lake"})
+    const {hits}=await box.waitFor("ready",{signal:AbortSignal.timeout(1000)})
+    if(hits[0]!=="lake") throw Error("wrong response")
+    box.stop()
+    if(typeof snapshot !== "function") throw Error("missing subpath")
+    const report=verify(drafts,{
+      events:[{_tag:"edit",draft:"A"},{_tag:"edit",draft:""},"editing.after","saving.done",{_tag:"saving.fail",error:"offline"},"retry"],
+      goal: s=>s._tag==="idle"
+    })
+    if(report._tag!=="checked" || report.uncovered.length) throw Error("coverage")
+    for (const edge of report.covered) {
+      const step=replay(drafts,edge.trace).at(-1)?.step
+      if(step?._tag!=="accepted"||step.state._tag!==edge.to||step.kind!==edge.kind) throw Error("replay")
+    }
+    console.log("Autosave",report.states,"states,",report.steps,"attempts,",report.covered.length,"edges")
+  `,
+  )
+  // Check a second project consuming the declarations emitted by the first one.
+  mkdirSync(join(dir, "downstream"))
+  write(
+    "downstream/tsconfig.json",
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        exactOptionalPropertyTypes: true,
+        noUncheckedIndexedAccess: true,
+        target: "ES2022",
+        module: "NodeNext",
+        types: [],
+        noEmit: true,
+      },
+    }),
+  )
+  const rows = Array.from(
+    { length: 320 },
+    (_, n) => `s${n}:row({run:"s${(n + 1) % 320}",reset:"idle"})`,
+  )
+  write(
+    "downstream/check.ts",
+    `
+    import { paymentMachine } from "../lib/payment.js"
+    import { drafts } from "../lib/auto-save.js"
+    import { machine,state,type TasksOf } from "@local/fsm"
+    import { useEditors } from "../lib/adapter-contracts.js"
+    const editor = useEditors()[0]!
+    editor.actions.edit({ draft: "hi" })
+    // @ts-expect-error a second consumer still cannot forge the completion of a save
+    editor.actions["saving.done"]()
+    // @ts-expect-error retry is available only after failure
+    editor.actions.retry()
+    const bank = paymentMachine.next.pay({ invoice: "I" })
+    const exact: "confirming" = bank.next["paying.done"]({value:"challenged"}).state._tag
+    const service:TasksOf<typeof paymentMachine>["paying"] = async invoice => invoice.trim() ? "paid":"challenged"
+    // @ts-expect-error a second consumer still needs an invoice
+    paymentMachine.next.pay()
+    const editing=drafts.next.edit({draft:"A"})
+    const edited:string=editing.state.draft
+    const saving=editing.next["editing.after"]()
+    const queued:string | undefined=saving.next.edit({draft:"B"}).state.queued
+    // @ts-expect-error a queued edit needs the same text as the initial edit
+    saving.next.edit({draft:42})
+    // @ts-expect-error retry reads the draft from the failed state
+    saving.next["saving.fail"]({error:"offline"}).next.retry({draft:"late"})
+    const row=state({id:"string"})
+    const m=machine("idle",{idle:{start:"s0"},${rows.join(",")}})
+    const next:"s1"=m.next.start({id:"a"}).next.run({id:"b"}).state._tag
+  `,
+  )
+  mkdirSync(join(dir, "diagnostics"))
+  write("diagnostics/tsconfig.json", read(join(dir, "downstream/tsconfig.json")))
+  write(
+    "diagnostics/wrong.ts",
+    `
+    import { machine } from "@local/fsm"
+    machine("idle",{idle:{pay:"pyaing"},paying:{}})
+  `,
+  )
+  const snippets = []
+  for (const [, source] of read("README.md").matchAll(/```ts\n([\s\S]*?)```/g)) {
+    const name = "snippet" + snippets.length
+    write(name + ".ts", source)
+    snippets.push(name)
+  }
+  let components = 0
+  for (const [, source] of read("README.md").matchAll(/```tsx\n([\s\S]*?)```/g)) {
+    write("component" + components++ + ".tsx", source)
+  }
+  if (!snippets.length) throw Error("No TypeScript examples found in README")
+  for (const compiler of ["ts5", "ts6", "typescript"]) {
+    const tsc = resolve("node_modules", compiler, "bin/tsc")
+    run(process.execPath, [tsc, "--version"])
+    run(process.execPath, [tsc, "--project", "."])
+    run(process.execPath, [tsc, "--project", "downstream"])
+    const bad = spawnSync(process.execPath, [tsc, "--project", "diagnostics", "--pretty", "false"], {
+      cwd: dir,
+      encoding: "utf8",
+    })
+    if (bad.status === 0 || !/Unknown destination.*pyaing.*at idle.pay/.test(bad.stdout)) {
+      throw Error("Missing edge diagnostic: " + bad.stdout + bad.stderr)
+    }
+    console.log("Downstream declarations, 320-state workflow and targeted diagnostic passed")
+    run(process.execPath, ["lib/consumer.js"])
+    run(process.execPath, ["check-corpus.mjs"])
+    for (const name of snippets) run(process.execPath, ["lib/" + name + ".js"])
+    console.log(
+      "Declarations, negative cases and",
+      snippets.length + components,
+      "README examples passed",
+    )
+  }
+} finally {
+  rmSync(dir, { recursive: true, force: true })
+}

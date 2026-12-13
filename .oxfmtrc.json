@@ -1,0 +1,5 @@
+{
+  "semi": false,
+  "printWidth": 104,
+  "ignorePatterns": ["pnpm-lock.yaml", "dist/**", "artifacts/**", ".tmp/**"]
+}

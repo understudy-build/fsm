@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>State machine replay lab</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --ink: var(--foreground, light-dark(#192e33, #eff5ef));
+        --line: var(--border, light-dark(#d5deda, #374442));
+        --soft: var(--secondary, light-dark(#f2f6f4, #1e2b2b));
+        --brand: color-mix(in srgb, var(--chart-2, light-dark(#006a60, #78daca)) 72%, var(--ink));
+        --paper: var(--background, light-dark(#fff, #151c1e));
+        --note: light-dark(#516563, #a4bab8);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        font: 14px/1.5 var(--font-sans, system-ui, sans-serif);
+      }
+      main {
+        max-width: 980px;
+        margin: auto;
+        display: grid;
+        gap: 14px;
+        min-width: 0;
+      }
+      header,
+      .controls,
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      header {
+        justify-content: space-between;
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 10px;
+      }
+      header strong {
+        letter-spacing: 0.04em;
+      }
+      small,
+      label,
+      summary,
+      .tag {
+        font-size: 12px;
+        color: var(--note);
+        font-weight: 550;
+      }
+      .controls {
+        display: grid;
+        grid-template-columns: 1fr 2fr 1fr;
+      }
+      input,
+      select,
+      button {
+        font: inherit;
+        background: var(--paper);
+        color: var(--ink);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 7px 10px;
+        min-width: 0;
+      }
+      label {
+        min-width: 0;
+      }
+      select,
+      input {
+        font-size: 13px;
+        width: 100%;
+        margin-top: 4px;
+      }
+      button,
+      select,
+      summary {
+        cursor: pointer;
+      }
+      button {
+        font-weight: 550;
+      }
+      button:disabled {
+        opacity: 0.42;
+        cursor: default;
+      }
+      button:enabled:hover {
+        border-color: var(--brand);
+      }
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible,
+      summary:focus-visible {
+        outline: 2px solid var(--brand);
+        outline-offset: 2px;
+      }
+      .primary {
+        color: var(--paper);
+        background: var(--brand);
+        border-color: var(--brand);
+      }
+      h1,
+      p,
+      pre {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(18px, 3vw, 24px);
+        line-height: 1.28;
+        letter-spacing: -0.02em;
+      }
+      #panel {
+        min-width: 0;
+      }
+      .bar {
+        margin: 14px 0;
+      }
+      #position {
+        margin-left: auto;
+        color: var(--note);
+        font-variant-numeric: tabular-nums;
+      }
+      #steps {
+        display: flex;
+        gap: 6px;
+        overflow-x: auto;
+        padding: 3px 1px 7px;
+        scrollbar-width: thin;
+      }
+      #steps button {
+        white-space: nowrap;
+        display: flex;
+        gap: 7px;
+        align-items: center;
+        font: 12px var(--font-mono, ui-monospace, monospace);
+        padding: 8px 10px;
+        flex: none;
+      }
+      #steps button span {
+        font-size: 11px;
+        color: var(--note);
+        font-variant-numeric: tabular-nums;
+      }
+      #steps [aria-current="step"] {
+        background: var(--soft);
+        border-color: var(--brand);
+        color: var(--brand);
+        font-weight: 650;
+      }
+      #context {
+        padding: 13px 15px;
+        border-radius: var(--radius, 10px);
+        background: var(--soft);
+        margin: 7px 0 12px;
+      }
+      #context p + p {
+        margin-top: 6px;
+      }
+      #observed {
+        color: var(--brand);
+        font-weight: 550;
+      }
+      pre,
+      code {
+        font: 12px/1.6 var(--font-mono, ui-monospace, monospace);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      pre {
+        max-height: 240px;
+        overflow: auto;
+      }
+      #call {
+        font-size: 14px;
+        font-weight: 600;
+        display: block;
+        margin: 10px 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+        text-align: left;
+      }
+      th {
+        font-weight: 600;
+        font-size: 12px;
+        color: var(--note);
+      }
+      th:first-child {
+        width: 26%;
+      }
+      td,
+      th {
+        border-bottom: 1px solid var(--line);
+        padding: 7px 8px;
+        vertical-align: top;
+        overflow-wrap: anywhere;
+      }
+      td:first-child {
+        font-weight: 550;
+      }
+      td:nth-child(2) {
+        color: var(--note);
+      }
+      td:last-child {
+        color: var(--brand);
+      }
+      details,
+      #effects {
+        margin-top: 12px;
+      }
+      #source pre {
+        max-height: 420px;
+        padding: 12px;
+        background: var(--soft);
+        border-radius: 8px;
+      }
+      summary {
+        padding: 5px 0;
+      }
+      #effects {
+        border-left: 3px solid var(--brand);
+        padding-left: 10px;
+      }
+      @media (min-width: 1000px) {
+        main {
+          margin: 30px auto;
+        }
+      }
+      @media (max-width: 540px) {
+        .controls {
+          grid-template-columns: 1fr 1fr;
+        }
+        .controls label:nth-child(2) {
+          grid-column: span 2;
+          grid-row: 2;
+        }
+        .bar {
+          gap: 5px;
+        }
+        .bar button {
+          font-size: 12px;
+          padding: 6px 8px;
+        }
+        #position {
+          font-size: 12px;
+        }
+        td {
+          padding: 6px 4px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header><strong>Replay lab</strong><small id="totals"></small></header>
+      <div class="controls">
+        <label>Find case<input id="filter" type="search" placeholder="Search title or path" /></label>
+        <label>Case<select id="case"></select></label>
+        <label>Run<select id="run"></select></label>
+      </div>
+      <p id="empty" hidden>No matching cases. Clear the search to see them all.</p>
+      <section id="panel">
+        <h1 id="title"></h1>
+        <div class="bar">
+          <button id="restart">First</button><button id="prev">Previous</button
+          ><button class="primary" id="next">Next event</button><button id="last">Last</button
+          ><span id="position" aria-live="polite"></span>
+        </div>
+        <nav id="steps" aria-label="Events"></nav>
+        <div id="context">
+          <p id="input"></p>
+          <p id="observed"></p>
+        </div>
+        <code id="call"></code>
+        <table aria-label="State changes">
+          <thead>
+            <tr>
+              <th>Field</th>
+              <th>Before</th>
+              <th>After</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <div id="effects">
+          <small>Outputs</small>
+          <pre></pre>
+        </div>
+        <details id="snapshot">
+          <summary>Full state after this event</summary>
+          <pre></pre>
+        </details>
+        <details id="source">
+          <summary>TypeScript model</summary>
+          <pre></pre>
+        </details>
+      </section>
+    </main>
+    <!-- bundle -->
+  </body>
+</html>

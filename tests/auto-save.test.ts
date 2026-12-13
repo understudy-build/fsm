@@ -1,0 +1,106 @@
+import { expect, it, vi } from "vitest"
+import { autoSave } from "../examples/auto-save.js"
+import { virtualClock } from "../src/clock.js"
+
+const edit = (draft: string) => ({ _tag: "edit", draft }) as const
+
+function editor() {
+  const clock = virtualClock()
+  const writes: { draft: string; signal: AbortSignal; result: PromiseWithResolvers<void> }[] = []
+  const app = autoSave(
+    (draft, signal) => {
+      const result = Promise.withResolvers<void>()
+      writes.push({ draft, signal, result })
+      return result.promise
+    },
+    { clock },
+  )
+  const leave = app.subscribe(() => {})
+  app.send(edit("A"))
+  return { app, clock, writes, leave }
+}
+
+it("resets the debounce for equal text, coalesces edits and saves identical drafts twice", async () => {
+  const { app, clock, writes } = editor()
+  clock.advance(1499)
+  app.send(edit("A"))
+  clock.advance(1499)
+  expect(writes).toHaveLength(0)
+  expect(clock.pending).toBe(1)
+  clock.advance(1)
+  app.send(edit("B"))
+  app.send(edit("A"))
+  expect(writes.map((w) => w.draft)).toEqual(["A"])
+  const next = new Promise<void>((resolve) => {
+    app.subscribe((s) => {
+      if (s._tag === "saving" && s.queued === undefined) resolve()
+    })
+  })
+  writes[0]!.result.resolve()
+  await next
+  expect(writes.map((w) => w.draft)).toEqual(["A", "A"])
+  writes[1]!.result.resolve()
+  expect(await app.waitFor("idle")).toEqual({ _tag: "idle" })
+  app.stop()
+})
+
+it("finishes A after unmount, waits to start B and never repeats A", async () => {
+  const { app, clock, writes, leave } = editor()
+  clock.advance(1500)
+  app.send(edit("B"))
+  leave()
+  expect(writes[0]!.signal.aborted).toBe(false)
+  const resume = app.subscribe(() => {})
+  expect(writes).toHaveLength(1)
+  resume()
+  writes[0]!.result.resolve()
+  await vi.waitFor(() => expect(app.get()).toEqual({ _tag: "saving", current: "B" }))
+  expect(writes).toHaveLength(1)
+  app.subscribe(() => {})
+  expect(writes.map((w) => w.draft)).toEqual(["A", "B"])
+  writes[1]!.result.resolve()
+  await app.waitFor("idle")
+  app.stop()
+})
+
+it("keeps the most recent draft, including empty text, after a detached write fails", async () => {
+  const { app, clock, writes, leave } = editor()
+  clock.advance(1500)
+  app.send(edit(""))
+  leave()
+  writes[0]!.result.reject(new Error("offline"))
+  expect(await app.waitFor("failed")).toEqual({ _tag: "failed", draft: "" })
+  app.start()
+  app.at("failed")!.retry()
+  expect(writes[1]?.draft).toBe("")
+  writes[1]!.result.resolve()
+  await app.waitFor("idle")
+  app.stop()
+})
+
+it("aborts a detached write on explicit stop and discards its reply after restart", async () => {
+  const { app, clock, writes, leave } = editor()
+  clock.advance(1500)
+  leave()
+  app.stop()
+  expect(writes[0]!.signal.aborted).toBe(true)
+  app.start()
+  writes[0]!.result.resolve()
+  writes[1]!.result.reject(new Error("offline"))
+  expect(await app.waitFor("failed")).toMatchObject({ draft: "A" })
+  app.stop()
+})
+
+it("releases the debounce on last unsubscribe and starts a fresh deadline on resume", () => {
+  const { app, clock, writes, leave } = editor()
+  clock.advance(1499)
+  leave()
+  expect(clock.pending).toBe(0)
+  clock.advance(1500)
+  app.subscribe(() => {})
+  clock.advance(1499)
+  expect(writes).toHaveLength(0)
+  clock.advance(1)
+  expect(writes[0]?.draft).toBe("A")
+  app.stop()
+})

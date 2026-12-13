@@ -1,0 +1,99 @@
+export type Tagged = { readonly _tag: string }
+export type Variant<U extends Tagged, K extends string> = Extract<U, { readonly _tag: K }>
+export type Bare<U extends Tagged> = {
+  [K in U["_tag"]]: { readonly _tag: K } extends Variant<U, K> ? K : never
+}[U["_tag"]]
+export type Input<U extends Tagged> = U | Bare<U>
+
+export type Accepted<S, O> = {
+  readonly _tag: "accepted"
+  readonly kind: "enter" | "stay"
+  readonly state: S
+  readonly outputs: readonly O[]
+}
+
+export type Step<S extends Tagged, O extends Tagged = never, R = never> =
+  | Accepted<S, O>
+  | ([R] extends [never] ? never : { readonly _tag: "refused"; readonly reason: R })
+  | { readonly _tag: "ignored" }
+
+export type Transition<S extends Tagged, E extends Tagged, O extends Tagged = never, R = never> = {
+  readonly prev: S
+  readonly event: E
+  readonly step: Step<S, O, R>
+}
+
+export type Edge<S extends Tagged, E extends Tagged> = {
+  readonly kind: "enter" | "stay"
+  readonly from: S["_tag"]
+  readonly event: E["_tag"]
+  readonly to: S["_tag"]
+}
+
+type Fields<E> = Omit<E, "_tag"> & { readonly _tag?: never }
+// Distribute before looking at keys. Two alternatives may share only their tag.
+export type Args<E extends Tagged> = E extends Tagged
+  ? keyof E extends "_tag"
+    ? []
+    : {} extends Fields<E>
+      ? [fields?: Fields<E>]
+      : [fields: Fields<E>]
+  : never
+
+/** Only bind the row's own keys, including names such as "constructor". */
+export function bind(names: Iterable<string>, send: (event: Tagged) => unknown): object {
+  const methods: Record<string, (fields?: object) => unknown> = Object.create(null)
+  for (const _tag of names) methods[_tag] = (fields) => send({ ...fields, _tag })
+  return Object.freeze(methods)
+}
+
+export interface Model<S extends Tagged, E extends Tagged, O extends Tagged = never, R = never> {
+  readonly initial: S
+  readonly states: readonly S["_tag"][]
+  readonly edges: readonly Edge<S, E>[]
+  readonly attempt: (state: Input<S>, event: Input<E>) => Step<S, O, R>
+}
+
+export interface Readable<S extends Tagged> {
+  readonly get: () => S
+  readonly subscribe: (listener: (state: S) => void) => () => void
+}
+
+/** Shorthand for a union of tagged records. Use void for a case with no fields. */
+export type Cases<T> = {
+  [K in keyof T & string]: { readonly _tag: K } & (T[K] extends void ? unknown : Readonly<T[K]>)
+}[keyof T & string]
+
+export function tagged<U extends Tagged>(input: Input<U>): U {
+  // Bare<U> proves that the tag alone satisfies this member of U.
+  const event: Tagged = typeof input === "string" ? { _tag: input } : input
+  return event as U
+}
+
+export type StateOf<M> = M extends { readonly attempt: (state: infer S, event: never) => unknown }
+  ? Extract<S, Tagged>
+  : M extends Readable<infer S>
+    ? S
+    : never
+export type EventOf<M> = M extends { readonly attempt: (state: never, event: infer E) => unknown }
+  ? Extract<E, Tagged>
+  : M extends { readonly send: (event: infer E) => void }
+    ? Extract<E, Tagged>
+    : never
+type Outcome<M> = M extends { readonly attempt: (...args: never[]) => infer T } ? T : never
+export type OutputOf<M> =
+  Extract<Outcome<M>, { _tag: "accepted" }> extends { outputs: readonly (infer O)[] } ? O : never
+type Reason<T> = T extends { readonly _tag: "refused"; readonly reason: infer R } ? R : never
+export type ReasonOf<M> = Reason<Outcome<M>>
+
+type Arms<S extends Tagged> = { readonly [K in S["_tag"]]: (state: Variant<S, K>) => unknown }
+
+/** Exhaustive elimination of a state, event, output or any other tagged union. */
+export function match<S extends Tagged, const A extends Arms<S>>(
+  state: S,
+  arms: A & Record<Exclude<keyof A, S["_tag"]>, never>,
+): ReturnType<A[S["_tag"]]> {
+  if (!Object.hasOwn(arms, state._tag)) throw new TypeError(`Missing handler for "${state._tag}"`)
+  const handle = arms[state._tag as S["_tag"]] as (value: S) => ReturnType<A[S["_tag"]]>
+  return handle(state)
+}

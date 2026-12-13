@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Autosave across unmounts</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0 auto;
+        max-width: 750px;
+        color: var(--foreground, #202826);
+        font: 14px/1.5 var(--font-sans, system-ui);
+      }
+      :root {
+        --hairline: var(--border, #d9deda);
+        --tint: var(--secondary, #f4f6f5);
+        --ink: var(--foreground, #202826);
+        --sub: color-mix(in srgb, var(--ink) 70%, var(--background, #fff));
+        --type: var(--font-mono, ui-monospace, monospace);
+      }
+      header,
+      nav,
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      header {
+        justify-content: space-between;
+      }
+      h1 {
+        font-size: 17px;
+        font-weight: 600;
+        letter-spacing: -0.3px;
+        margin: 0;
+      }
+      p {
+        color: var(--sub);
+        margin: 4px 0 16px;
+      }
+      small {
+        font: 12px var(--type);
+        color: var(--sub);
+      }
+      button {
+        font: 500 13px var(--font-sans, system-ui);
+        letter-spacing: -0.1px;
+        border: 1px solid var(--hairline);
+        color: inherit;
+        background: none;
+        padding: 8px 13px;
+        border-radius: var(--radius, 8px);
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--tint);
+      }
+      button:focus-visible {
+        outline: 2px solid var(--ring, #3c76cf);
+        outline-offset: 2px;
+      }
+      button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      #finish {
+        color: var(--background, white);
+        background: var(--ink);
+        border-color: var(--ink);
+      }
+      #reset {
+        margin-left: auto;
+        border-color: transparent;
+        color: var(--sub);
+      }
+      #trace {
+        font: 12px var(--type);
+        padding: 12px 0 14px;
+        color: var(--sub);
+        overflow-wrap: anywhere;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 55px repeat(3, minmax(0, 1fr));
+        gap: 6px;
+        margin: 6px 0;
+      }
+      .row span {
+        text-align: center;
+        font-size: 12px;
+        color: var(--sub);
+      }
+      .row b {
+        font-weight: 500;
+        font-size: 13px;
+      }
+      .row i {
+        height: 29px;
+        display: grid;
+        place-items: center;
+        background: var(--tint);
+        border-radius: 5px;
+        font: 500 12px var(--font-sans, system-ui);
+      }
+      .row .waiting {
+        color: var(--ink);
+        box-shadow: inset 0 0 0 1px var(--hairline);
+      }
+      .row .writing {
+        background: color-mix(in srgb, var(--info, #2e60ac) 20%, var(--background, #fff));
+        color: var(--ink);
+      }
+      .row .saved {
+        background: color-mix(in srgb, var(--success, #13765b) 22%, var(--background, #fff));
+        color: var(--ink);
+      }
+      .row .failed {
+        background: color-mix(in srgb, var(--destructive, #ad4533) 18%, var(--background, #fff));
+        color: var(--ink);
+      }
+      output {
+        display: block;
+        min-height: 44px;
+        font-size: 14px;
+        padding-top: 8px;
+      }
+      nav {
+        flex-wrap: wrap;
+      }
+      @media (max-width: 500px) {
+        h1 {
+          font-size: 15px;
+        }
+        .row {
+          grid-template-columns: 50px repeat(3, minmax(0, 1fr));
+          gap: 4px;
+        }
+        button {
+          font-size: 12px;
+          padding: 8px;
+        }
+        #reset {
+          margin-left: 0;
+        }
+        nav {
+          gap: 4px;
+        }
+        output {
+          min-height: 65px;
+        }
+      }
+      @media (display-mode: standalone) {
+        body {
+          margin-top: 24px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Autosave across unmounts</h1>
+        <small id="editor"></small>
+      </header>
+      <p>Draft B arrived while A was saving. Unmount the editor, finish A, then remount.</p>
+      <div class="row"><b></b><span>Queue</span><span>Request</span><span>Result</span></div>
+      <div class="row" id="a"><b>Draft A</b><i></i><i></i><i></i></div>
+      <div class="row" id="b"><b>Draft B</b><i></i><i></i><i></i></div>
+      <output aria-live="polite"></output>
+      <nav aria-label="Control the editor and server">
+        <button id="mount"></button>
+        <button id="finish"></button>
+        <button id="fail"></button>
+        <button id="reset">Reset</button>
+      </nav>
+      <div id="trace"></div>
+    </main>
+    <!-- bundle -->
+  </body>
+</html>

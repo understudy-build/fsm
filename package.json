@@ -1,0 +1,107 @@
+{
+  "name": "@local/fsm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A standalone prototype for typed transitions, visit-bound actions and scoped work",
+  "files": [
+    "dist",
+    "README.md",
+    "DESIGN.md",
+    "CORPUS.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./verify": {
+      "types": "./dist/verify.d.ts",
+      "default": "./dist/verify.js"
+    },
+    "./persist": {
+      "types": "./dist/persist.d.ts",
+      "default": "./dist/persist.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "default": "./dist/react.js"
+    },
+    "./solid": {
+      "types": "./dist/solid.d.ts",
+      "default": "./dist/solid.js"
+    },
+    "./vue": {
+      "types": "./dist/vue.d.ts",
+      "default": "./dist/vue.js"
+    },
+    "./svelte": {
+      "types": "./dist/svelte.d.ts",
+      "default": "./dist/svelte.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "format": "oxfmt",
+    "lint": "oxlint --deny-warnings",
+    "check": "pnpm format --check && pnpm lint && pnpm typecheck && pnpm test && pnpm build && node scripts/consumer.mjs && node scripts/size.mjs && node scripts/authoring.mjs && pnpm demo",
+    "consumer": "pnpm build && node scripts/consumer.mjs",
+    "size": "pnpm build && node scripts/size.mjs && node scripts/authoring.mjs",
+    "compare": "node scripts/compare.mjs",
+    "corpus": "vitest run tests/corpus.test.ts && node scripts/corpus.mjs && node scripts/inspect-corpus.mjs",
+    "demo": "node scripts/demo.mjs"
+  },
+  "devDependencies": {
+    "@solidjs/web": "^2.0.4",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "^24.0.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "happy-dom": "21.0.4",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "solid-js": "^2.0.4",
+    "svelte": "^5.57.3",
+    "ts5": "npm:typescript@5.9.3",
+    "ts6": "npm:typescript@6.0.3",
+    "typescript": "7.0.2",
+    "valibot": "1.6.0",
+    "vite": "^8.4.2",
+    "vitest": "5.1.2",
+    "vue": "^3.5.45",
+    "zod": "4.6.7"
+  },
+  "peerDependencies": {
+    "@solidjs/web": "^2.0.4",
+    "react": ">=18",
+    "solid-js": "^2.0.4",
+    "svelte": "^5.57.3",
+    "vue": "^3.5.45"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    },
+    "@solidjs/web": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    }
+  },
+  "packageManager": "pnpm@12.26.0"
+}
