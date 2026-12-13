@@ -1,4 +1,4 @@
-import { actor, machine } from "../src/index.js"
+import { on, actor, machine } from "../src/index.js"
 
 const light = machine({
   initial: "off",
@@ -8,14 +8,14 @@ const light = machine({
 export function makeLamp() {
   const signals: AbortSignal[] = []
   const lamp = actor(light, {
-    work: {
+    work: on({
       off: (_, { signal }) => {
         signals.push(signal)
       },
       on: (_, { signal }) => {
         signals.push(signal)
       },
-    },
+    }),
   })
   return { lamp, signals, active: () => signals.filter((signal) => !signal.aborted).length }
 }

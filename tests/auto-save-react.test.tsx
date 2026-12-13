@@ -174,8 +174,8 @@ it("a rerender updates the next save handler without restarting the debounce", a
   function Editor({ prefix }: { prefix: string }) {
     const { state, actions } = useMachine(drafts, {
       key: "notes",
-      work: {
-        async saving({ current }) {
+      tasks: {
+        async save({ current }) {
           saved.push(prefix + current)
         },
       },
@@ -205,7 +205,7 @@ it.each(["pause", "continue"] as const)(
   "lets the document owner %s the queue when its view closes",
   async (policy) => {
     const writes = server()
-    const session = actor(drafts, { work: draftWork("notes") })
+    const session = actor(drafts, { tasks: draftWork("notes") })
     if (policy === "continue") session.start()
     const open = () => render(<SharedDraftEditor session={session} initialText="original" />)
 
@@ -232,7 +232,7 @@ it.each(["pause", "continue"] as const)(
 
 it("runs a started document's debounce after the view closes and restores a failed draft", async () => {
   const writes = server()
-  const session = actor(drafts, { work: draftWork("notes") }).start()
+  const session = actor(drafts, { tasks: draftWork("notes") }).start()
   const open = () => render(<SharedDraftEditor session={session} initialText="original" />)
   const first = open()
   fireEvent.change(first.getByRole("textbox"), { target: { value: "offline" } })

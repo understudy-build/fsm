@@ -1,5 +1,17 @@
 import { afterEach, expect, expectTypeOf, test, vi } from "vitest"
-import { actor, machine, emit, to, stay, Stopped, type ActorOf, type Cases } from "../src/index.js"
+import {
+  across,
+  on,
+  waitFor,
+  actor,
+  machine,
+  emit,
+  to,
+  stay,
+  Stopped,
+  type ActorOf,
+  type Cases,
+} from "../src/index.js"
 import { search, searchBox, type Lookup } from "../examples/search.js"
 
 afterEach(() => {
@@ -36,7 +48,7 @@ test("late replies, progress and errors cannot cross a visit, even with identica
   calls[0]!.progress(100)
   calls[0]!.resolve(["stale"])
   calls[1]!.reject(new Error("late"))
-  const ready = box.waitFor("ready")
+  const ready = waitFor(box, "ready")
   calls[2]!.resolve(["fresh"])
   expect(await ready).toEqual({ _tag: "ready", query: "A", hits: ["fresh"] })
   expect(recorded).toEqual(["A"])
@@ -56,7 +68,7 @@ test("a timeout stays anchored during progress, releases the request and permits
   expect(calls[0]!.signal.aborted).toBe(true)
   box.send("retry")
   calls[1]!.reject(new Error("network"))
-  expect((await box.waitFor("failed")).error).toBe("offline")
+  expect((await waitFor(box, "failed")).error).toBe("offline")
   expect(vi.getTimerCount()).toBe(0)
   box.stop()
 })
@@ -86,11 +98,11 @@ test("untyped workers can return null without a reply, and plain objects never e
   const app = actor(reader, {
     onError: (cause) => errors.push(cause),
     onStep: ({ event }) => events.push(event._tag),
-    watch: workers.map((run) => ({ from: ["loading"] as const, run })),
-    work: { loading: async () => "loaded" as const },
+    watch: across(workers.map((run) => ({ from: ["loading"] as const, run }))),
+    work: on({ loading: async () => "loaded" as const }),
   }).start()
   app.send("open")
-  await app.waitFor("reading")
+  await waitFor(app, "reading")
   expect(events).toEqual(["open", "loaded"])
   expect(errors).toEqual([])
   app.stop()
@@ -99,8 +111,8 @@ test("untyped workers can return null without a reply, and plain objects never e
 test("shared work lives across selected states, including synchronous replies", () => {
   const sockets: AbortSignal[] = []
   const app = actor(reader, {
-    work: { loading: () => "loaded" },
-    watch: [
+    work: on({ loading: () => "loaded" }),
+    watch: across([
       {
         from: ["loading", "reading"],
         run(state, { signal, get }) {
@@ -109,7 +121,7 @@ test("shared work lives across selected states, including synchronous replies", 
           sockets.push(signal)
         },
       },
-    ],
+    ]),
   })
   const stop = app.subscribe(() => {})
   app.send("open")
@@ -128,16 +140,44 @@ test("a queued worker event is dropped if an earlier event cancels its visit", (
   const events: string[] = []
   const app = actor(reader, {
     onStep: ({ event }) => events.push(event._tag),
-    work: {
+    work: on({
       loading: (_, { send }) => {
         send("close")
         send("loaded")
       },
-    },
+    }),
   }).start()
   app.send("open")
   expect(app.get()._tag).toBe("off")
   expect(events).toEqual(["open", "close"])
+  app.stop()
+})
+
+test("stopping clears old sends and preserves each send after a synchronous restart", () => {
+  const model = machine("ready", {
+    ready: {
+      refresh: stay(() => ({})),
+      old: "wrong",
+      tick: stay(() => ({})),
+    },
+    wrong: {},
+  })
+  const seen: string[] = []
+  const tick = { _tag: "tick" } as const
+  const app = actor(model, {
+    onStep({ event }) {
+      seen.push(event._tag)
+      if (event._tag !== "refresh") return
+      app.send("old")
+      app.stop()
+      app.start()
+      app.send(tick)
+      app.send(tick)
+    },
+  }).start()
+  app.send("refresh")
+  expect(seen).toEqual(["refresh", "tick", "tick"])
+  expect(app.get()).toEqual({ _tag: "ready" })
   app.stop()
 })
 
@@ -151,6 +191,13 @@ test("one transition delivers all outputs after subscribers and before reentrant
       idle: { start: to("busy", () => emit({}, [{ _tag: "first" }, { _tag: "last" }])) },
       busy: { end: "idle" },
     },
+  })
+  const pure = fsm.step("idle", "start")
+  expect(structuredClone(pure)).toStrictEqual({
+    _tag: "accepted",
+    kind: "enter",
+    state: { _tag: "busy" },
+    outputs: [{ _tag: "first" }, { _tag: "last" }],
   })
   const order: string[] = []
   const app = actor(fsm, {
@@ -200,18 +247,18 @@ test.each(["step", "listener", "first"])(
 )
 
 test("waiters see intermediate states, resolve immediately or reject without becoming subscribers", async () => {
-  const app = actor(reader, { work: { loading: () => "loaded" } })
-  const future = app.waitFor("reading")
+  const app = actor(reader, { work: on({ loading: () => "loaded" }) })
+  const future = waitFor(app, "reading")
   app.send("open")
-  expect(await app.waitFor("loading")).toEqual({ _tag: "loading" })
+  expect(await waitFor(app, "loading")).toEqual({ _tag: "loading" })
   app.start()
   expect(await future).toEqual({ _tag: "reading" })
   const cancel = new AbortController()
-  const pending = app.waitFor("off", { signal: cancel.signal })
+  const pending = waitFor(app, { tag: "off", signal: cancel.signal })
   cancel.abort("closed")
   await expect(pending).rejects.toBe("closed")
-  await expect(app.waitFor("reading", { signal: cancel.signal })).rejects.toBe("closed")
-  const stopped = app.waitFor("off")
+  await expect(waitFor(app, { tag: "reading", signal: cancel.signal })).rejects.toBe("closed")
+  const stopped = waitFor(app, "off")
   app.stop()
   await expect(stopped).rejects.toBeInstanceOf(Stopped)
   app.send("close")
@@ -226,13 +273,13 @@ test("long timers are chunked, Infinity is disabled and bad work reports a defec
   const errors: unknown[] = []
   const app = actor(reader, {
     onError: (cause) => errors.push(cause),
-    work: {
+    work: on({
       loading: (_, { after }) => {
         after(Infinity, "close")
         after(2 ** 31 + 2, "loaded")
         after(-1, "close")
       },
-    },
+    }),
   }).start()
   app.send("open")
   expect(errors).toHaveLength(1)
@@ -251,7 +298,7 @@ test("an observer defect does not swallow the next listener, an output or a work
   const app = actor(search, {
     onError: (e) => errors.push(e),
     onOutput: (item) => seen.push(item.query),
-    work: { loading: () => ({ _tag: "found", hits: ["river"] }) },
+    work: on({ loading: () => ({ _tag: "found", hits: ["river"] }) }),
   })
   app.subscribe(() => {
     throw new Error("observer")
@@ -280,7 +327,7 @@ test("synchronous feedback has a hard boundary and leaves no mail for the next s
 test("a stopped actor can restart inside an abort listener without inheriting older work", () => {
   const visits: AbortSignal[] = []
   const app = actor(reader, {
-    watch: [
+    watch: across([
       {
         from: ["off"],
         run: (_, { signal }) => {
@@ -288,12 +335,12 @@ test("a stopped actor can restart inside an abort listener without inheriting ol
           if (visits.length === 1) signal.addEventListener("abort", () => app.start())
         },
       },
-    ],
-    work: {
+    ]),
+    work: on({
       off: (_, { signal }) => {
         visits.push(signal)
       },
-    },
+    }),
   })
   app.start()
   app.stop()
@@ -308,7 +355,7 @@ test("late async setup still releases resources and a newer visit keeps its subs
   let visits = 0
   let retained = 0
   const app = actor(reader, {
-    work: {
+    work: on({
       loading: () => {
         if (++visits === 1) return ready.promise
         retained++
@@ -316,7 +363,7 @@ test("late async setup still releases resources and a newer visit keeps its subs
           retained--
         }
       },
-    },
+    }),
   }).start()
   app.send("open")
   app.send("close")
@@ -346,7 +393,7 @@ test("failed startup unwinds earlier workers and allows another start", () => {
   let mounted = 0
   let fail = true
   const app = actor(reader, {
-    watch: [
+    watch: across([
       {
         from: ["off"],
         run: () => {
@@ -356,8 +403,8 @@ test("failed startup unwinds earlier workers and allows another start", () => {
           }
         },
       },
-    ],
-    work: {
+    ]),
+    work: on({
       off: {
         key: () => {
           if (fail) throw new Error("no key")
@@ -365,7 +412,7 @@ test("failed startup unwinds earlier workers and allows another start", () => {
         },
         run: () => {},
       },
-    },
+    }),
   })
   expect(() => app.start()).toThrow("no key")
   expect(mounted).toBe(0)
@@ -399,11 +446,11 @@ test("re-entry discards queued clicks and old callbacks even at an identical tag
   })
   const signals: AbortSignal[] = []
   const page = actor(pager, {
-    work: {
+    work: on({
       ready: (_, { signal }) => {
         signals.push(signal)
       },
-    },
+    }),
   })
   let first = true
   page.subscribe(() => {
@@ -424,7 +471,7 @@ test("re-entry discards queued clicks and old callbacks even at an identical tag
 test("the public action returns its typed refusal or its own commit, even if work replies immediately", () => {
   const box = actor(search, {
     onOutput: () => {},
-    work: { loading: () => ({ _tag: "found", hits: ["Paris"] }) },
+    work: on({ loading: () => ({ _tag: "found", hits: ["Paris"] }) }),
   }).start()
   expectTypeOf(box).toEqualTypeOf<ActorOf<typeof search>>()
   const submit = box.at("idle")!.search
@@ -496,22 +543,22 @@ test("an update replaces only the keyed subscription and drops messages from its
   const sockets: { signal: AbortSignal; receive: (message: string) => void }[] = []
   const sessions: AbortSignal[] = []
   const chat = actor(rooms, {
-    watch: [
+    watch: across([
       {
         from: ["online"],
         run: (_, { signal }) => {
           sessions.push(signal)
         },
       },
-    ],
-    work: {
+    ]),
+    work: on({
       online: {
         key: (s) => s.room,
         run: (_, { signal, send }) => {
           sockets.push({ signal, receive: (message) => send({ _tag: "receive", message }) })
         },
       },
-    },
+    }),
   }).start()
   sockets[0]!.receive("first")
   expect(chat.get().message).toBe("first")
@@ -530,7 +577,7 @@ test("a cleanup cannot read the next state through an outgoing sibling's narrowe
   let read: () => string = () => "not started"
   const outcomes: unknown[] = []
   const app = actor(reader, {
-    watch: [
+    watch: across([
       {
         from: ["loading"],
         run: () => () => {
@@ -541,12 +588,12 @@ test("a cleanup cannot read the next state through an outgoing sibling's narrowe
           }
         },
       },
-    ],
-    work: {
+    ]),
+    work: on({
       loading: (_, { get }) => {
         read = () => get()._tag
       },
-    },
+    }),
   }).start()
   app.send("open")
   expect(read()).toBe("loading")

@@ -111,11 +111,11 @@ export type Write = (
 export function documents(write: Write, options: { clock?: f.Clock } = {}) {
   return f.actor(documentQueue, {
     ...options,
-    each: {
+    each: f.keyed({
       keys: ({ pending }) => (pending ? [pending.revision] : []),
       run: (_, { after }) => after(2000, "due"),
-    },
-    work: {
+    }),
+    work: f.on({
       editing: {
         key: ({ queue }) => queue[0]?.revision,
         async run({ id, queue }, { signal }) {
@@ -133,6 +133,6 @@ export function documents(write: Write, options: { clock?: f.Clock } = {}) {
           }
         },
       },
-    },
+    }),
   })
 }

@@ -1,14 +1,35 @@
-import type { State } from "./author.js"
-import type { Bare, Tagged, Variant } from "./model.js"
+import type { Accepted, Bare, Tagged, Untagged, Variant } from "./model.js"
 
 /** Try the next edge of an ordered choice. Its final edge must decide. */
 export const skip = Symbol("skip")
 export const decision = Symbol("decision")
 export const shape = Symbol("state")
 
-export type Refusal<R> = { readonly [decision]: "refused"; readonly reason: R }
+type Handler<O> = (output: O) => void
+export type Delivery<O extends Tagged> =
+  | Handler<O>
+  | (string extends O["_tag"] ? never : { readonly [K in O["_tag"]]: Handler<Variant<O, K>> })
+
+export const deliver = Symbol("deliver")
+type Context<O extends Tagged> = {
+  output: Delivery<O> | undefined
+  current: () => boolean
+  notify: (handle: Handler<O>, value: O) => void
+}
+
+export type Batch<O extends Tagged> = {
+  readonly [deliver]?: (context: Context<O>) => void
+}
+
+export type Refusal<R> = {
+  readonly [decision]: () => { _tag: "refused"; reason: R }
+  readonly reason: R
+}
 export type Emission<D, O> = {
-  readonly [decision]: "emit"
+  readonly [decision]: (target: {
+    kind: "stay" | "enter"
+    enter: (fields: object) => Tagged
+  }) => Accepted<Tagged, O>
   readonly data: D
   readonly outputs: readonly O[]
 }
@@ -18,7 +39,19 @@ export type Body = Data | Refusal<unknown> | Emission<Data, Tagged> | typeof ski
 
 /** Refuse a handled event, retaining the domain reason for UI, logs and tests. */
 export function refuse<const R>(reason: R): Refusal<R> {
-  return { [decision]: "refused", reason }
+  return { [decision]: () => ({ _tag: "refused", reason }), reason }
+}
+
+function send<O extends Tagged>(this: Accepted<Tagged, O>, { output, current, notify }: Context<O>) {
+  for (const item of this.outputs) {
+    if (!current()) break
+    if (typeof output === "function") notify(output, item)
+    else if (output && Object.hasOwn(output, item._tag)) {
+      // The output's tag selects exactly this variant.
+      const handle = (output as unknown as Record<string, Handler<O>>)[item._tag]!
+      notify(handle, item)
+    } else throw new TypeError(`No output handler for "${item._tag}"`)
+  }
 }
 
 /** Attach one output or an ordered batch to an accepted transition. */
@@ -26,7 +59,21 @@ export function emit<const D extends object, const O extends Tagged>(
   data: D,
   output: O | readonly O[],
 ): Emission<D, O> {
-  return { [decision]: "emit", data, outputs: Array.isArray(output) ? output : [output as O] }
+  const outputs = Array.isArray(output) ? output : [output as O]
+  return {
+    data,
+    outputs,
+    [decision]({ kind, enter }) {
+      const step: Accepted<Tagged, O> = {
+        _tag: "accepted",
+        kind,
+        state: enter(data),
+        outputs,
+      }
+      // Keep plain, serializable steps. Only emit imports the delivery loop.
+      return Object.defineProperty(step, deliver, { value: send })
+    },
+  }
 }
 
 export type Route<S, E, K extends string | null, D> = {
@@ -43,26 +90,24 @@ export function to<const K extends string, S, E, const D>(
 }
 
 /** Replace the current state's fields without leaving its visit. */
-export function stay<S, E, const D>(map: (state: S, event: E) => D): Route<S, E, null, D>
-/** Reuse a state shape as the input for this event. */
-export function stay<S, E, const D>(
-  input: State<E>,
-  map: (state: S, event: E) => D,
-): Route<S, E, null, D>
-export function stay<S, E, D>(
-  ...args: [map: (state: S, event: E) => D] | [input: State<E>, map: (state: S, event: E) => D]
-) {
-  if (args.length === 1) return { to: null, map: args[0] }
-  const [input, map] = args
-  return { to: null, map: (state: S, event: Tagged) => map(state, input[shape](event)) }
+export function stay<S, E, const D>(map: (state: S, event: E) => D): Route<S, E, null, D> {
+  return { to: null, map }
 }
 
 type Fields<U> = U extends Tagged
-  ? Omit<U, "_tag"> & { readonly _tag?: never; readonly [decision]?: never }
+  ? Untagged<U> & { readonly _tag?: never; readonly [decision]?: never }
   : never
-type Choice<S extends Tagged, From, Event, O, R, Pass = never> =
+type Choice<S extends Tagged, From extends Tagged, Event, O, R, Pass = never> =
   | ([Pass] extends [never] ? Bare<S> : never)
-  | Route<From, Event, null, Fields<From> | Emission<Fields<From>, O> | Refusal<R> | Pass>
+  | Route<
+      From,
+      Event,
+      null,
+      | Fields<Variant<S, From["_tag"]>>
+      | Emission<Fields<Variant<S, From["_tag"]>>, O>
+      | Refusal<R>
+      | Pass
+    >
   | {
       [K in S["_tag"]]: Route<
         From,
@@ -72,7 +117,7 @@ type Choice<S extends Tagged, From, Event, O, R, Pass = never> =
       >
     }[S["_tag"]]
 
-export type ChoiceOf<S extends Tagged, From, Event, O, R> =
+export type ChoiceOf<S extends Tagged, From extends Tagged, Event, O, R> =
   | Choice<S, From, Event, O, R>
   | readonly [...Choice<S, From, Event, O, R, typeof skip>[], Choice<S, From, Event, O, R>]
 

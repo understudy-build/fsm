@@ -1,5 +1,5 @@
 import { expect, expectTypeOf, test } from "vitest"
-import { actor, group, machine, refuse, state, stay, to, type StateOf } from "../src/index.js"
+import { across, actor, group, machine, refuse, state, stay, to, type StateOf } from "../src/index.js"
 import { analyze, replay, virtualClock } from "../src/verify.js"
 
 test("Escape unwinds the nearest handler. A refusal consumes the event", () => {
@@ -28,7 +28,7 @@ test("Escape unwinds the nearest handler. A refusal consumes the event", () => {
 })
 
 test("shared mappers and matches narrow to the member states with their fields", () => {
-  const doc = state({ id: "number" })
+  const doc = state(({ id }: { id: number }) => ({ id }))
   const open = group(
     { writing: doc({}), preview: doc({}) },
     {
@@ -60,7 +60,7 @@ test("a shared deadline survives navigation and starts fresh on return", () => {
   const clock = virtualClock()
   const app = actor(editor, {
     clock,
-    watch: [{ from: open.tags, run: (_, { after }) => after(100, "close") }],
+    watch: across([{ from: open.tags, run: (_, { after }) => after(100, "close") }]),
   }).start()
   clock.advance(75)
   const close = app.at("writing")!.close
@@ -75,18 +75,17 @@ test("a shared deadline survives navigation and starts fresh on return", () => {
   app.stop()
 })
 
-test("grouped row callbacks still infer event data from the direct rows", () => {
-  const draft = state({ draft: "string" })
+test("grouped rows share a typed event", () => {
+  const draft = state(({ draft }: { draft: string }) => ({ draft }))
   const open = group(
     {
       writing: draft({ edit: "writing", preview: "preview" }),
-      preview: (on) =>
-        on(draft, {
-          edit: stay((_, { draft }) => {
-            expectTypeOf(draft).toEqualTypeOf<string>()
-            return { draft }
-          }),
+      preview: draft({
+        edit: stay((_, { draft }: { draft: string }) => {
+          expectTypeOf(draft).toEqualTypeOf<string>()
+          return { draft }
         }),
+      }),
     },
     { close: "closed" },
   )

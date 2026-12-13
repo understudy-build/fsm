@@ -17,16 +17,18 @@ export const desk = f.machine<{
 })
 
 // Checkout is only available after a price wins. Failure leaves the original deadline running.
-const price = f.state({ price: "number" })
-const quote = f.request<number>()
+const price = f.state<{ price: number }>()
 
 export const checkout = f.machine("waiting", {
   waiting: {
-    [f.task]: quote({
+    quote: f.task<number>()({
       done: f.to("priced", (_, price) => ({ price })),
       fail: f.stay(() => ({})),
     }),
-    [f.after]: [2_000, f.to("priced", () => ({ price: 12 }))],
+    deadline: f.after(
+      2_000,
+      f.to("priced", () => ({ price: 12 })),
+    ),
   },
   priced: price({ checkout: f.to("charged", ({ price }) => ({ price })) }),
   charged: price({}),

@@ -5,7 +5,7 @@ import { draftWork } from "./auto-save-http.js"
 
 // Closing this editor cancels the request and discards queued edits.
 export function DraftEditor({ id, initialText }: { id: string; initialText: string }) {
-  const view = useMachine(drafts, { key: id, work: draftWork(id) })
+  const view = useMachine(drafts, { key: id, tasks: draftWork(id) })
   return <DraftForm key={id} initialText={initialText} {...view} />
 }
 

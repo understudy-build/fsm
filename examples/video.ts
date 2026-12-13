@@ -23,7 +23,7 @@ export const player = f.machine({
 })
 
 export const controls = f.machine("visible", {
-  visible: { wake: "visible", focus: "pinned", [f.after]: [2_500, "hidden"] },
+  visible: { wake: "visible", focus: "pinned", hide: f.after(2_500, "hidden") },
   hidden: { wake: "visible", focus: "pinned" },
   pinned: { blur: "visible" },
 })

@@ -16,17 +16,17 @@ export const drafts = f.machine<{ state: State; event: Event }>()({
   initial: "idle",
   states: {
     idle: { edit },
-    editing: { edit, [f.after]: [1_500, save] },
+    editing: { edit, debounce: f.after(1_500, save) },
     saving: {
       edit: f.stay(({ current }, { draft }) => ({ current, queued: draft })),
-      [f.task]: {
+      save: f.task({
         onUnsubscribe: "finish",
         done: [
           f.to("saving", ({ queued }) => (queued === undefined ? f.skip : { current: queued })),
           "idle",
         ],
         fail: f.to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
-      },
+      }),
     },
     failed: { edit, retry: save },
   },
@@ -37,6 +37,6 @@ type Save = (draft: string, signal: AbortSignal) => Promise<void>
 export function autoSave(save: Save, options: { clock?: f.Clock; onStep?: () => void } = {}) {
   return f.actor(drafts, {
     ...options,
-    work: { saving: ({ current }, { signal }) => save(current, signal) },
+    tasks: { save: ({ current }, { signal }) => save(current, signal) },
   })
 }

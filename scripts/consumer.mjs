@@ -21,15 +21,16 @@ try {
   const file = readdirSync(dir).find((name) => name.endsWith(".tgz"))
   write("package.json", JSON.stringify({ name: "consumer", private: true, type: "module" }))
   run("npm", ["install", "--offline", "--no-audit", "--no-fund", "--ignore-scripts", "./" + file])
-  // The packed module resolves only its optional framework peers from this installation.
+  // The consumer provides its own validators and optional framework peers.
   mkdirSync(join(dir, "node_modules/@types"), { recursive: true })
-  for (const peer of ["react", "@types/react", "vue", "solid-js", "svelte"]) {
+  for (const peer of ["react", "@types/react", "vue", "solid-js", "svelte", "valibot", "zod"]) {
     symlinkSync(resolve("node_modules", peer), join(dir, "node_modules", peer), "dir")
   }
   const consumerSource = (file) =>
     read(file)
       .replaceAll("../src/index.js", "@local/fsm")
       .replace(/\.\.\/src\/(react|solid|vue|svelte)\.js/g, "@local/fsm/$1")
+      .replaceAll("../src/verify.js", "@local/fsm/verify")
       .replaceAll("../examples/", "./")
   write(
     "tsconfig.json",
@@ -80,6 +81,7 @@ try {
     console.log("Packed corpus",corpus.length,"cases,",runs,"runs,",rows,"observations")
   `,
   )
+  write("request.ts", read("benchmarks/request.ts"))
   write("contracts.ts", consumerSource("tests/contracts.ts"))
   write("adapter-contracts.ts", consumerSource("tests/adapter-contracts.ts"))
   write(
@@ -88,17 +90,18 @@ try {
     import "./corpus/index.js"
     import {searchBox} from "./search.js"
     import {drafts} from "./auto-save.js"
+    import {waitFor} from "@local/fsm"
     import {verify, replay} from "@local/fsm/verify"
     import {snapshot} from "@local/fsm/persist"
 
     const box=searchBox(async query=>[query],()=>{}).start()
     box.at("idle")?.search({query:"lake"})
-    const {hits}=await box.waitFor("ready",{signal:AbortSignal.timeout(1000)})
+    const {hits}=await waitFor(box,{tag:"ready",signal:AbortSignal.timeout(1000)})
     if(hits[0]!=="lake") throw Error("wrong response")
     box.stop()
     if(typeof snapshot !== "function") throw Error("missing subpath")
     const report=verify(drafts,{
-      events:[{_tag:"edit",draft:"A"},{_tag:"edit",draft:""},"editing.after","saving.done",{_tag:"saving.fail",error:"offline"},"retry"],
+      events:[{_tag:"edit",draft:"A"},{_tag:"edit",draft:""},"debounce.after","save.done",{_tag:"save.fail",error:"offline"},"retry"],
       goal: s=>s._tag==="idle"
     })
     if(report._tag!=="checked" || report.uncovered.length) throw Error("coverage")
@@ -132,45 +135,58 @@ try {
   write(
     "downstream/check.ts",
     `
+    import { billing } from "../lib/contracts.js"
+    const entry = billing.next.open({ raw: "25" })
+    const charge: number = entry.state.cents
+    const receipt: "ready" = entry.state._tag
+    // @ts-expect-error a schema transform preserves the input contract across declaration emit
+    billing.next.open({ cents: 25 })
+    // @ts-expect-error the raw form field never enters the state
+    entry.state.raw
     import { paymentMachine } from "../lib/payment.js"
+    import { simulate } from "@local/fsm/verify"
+    const visit = simulate(paymentMachine)
+    visit.job("pay").resolve("challenged")
+    // @ts-expect-error a simulated task requires the declared result
+    visit.job("pay").resolve("typo")
     import { drafts } from "../lib/auto-save.js"
-    import { actor,machine,state,type TasksOf } from "@local/fsm"
+    import { actor,across,machine,state,type TasksOf } from "@local/fsm"
     import { draftSlot, useEditors, useDocument } from "../lib/adapter-contracts.js"
     import { editor as editorModel, openEditor, open } from "../lib/editor.js"
     const { children } = useDocument()
     children.draft?.actions.edit({draft:"downstream"})
     // @ts-expect-error a child view cannot finish a task
-    children.draft?.actions["saving.done"]()
+    children.draft?.actions["save.done"]()
     // @ts-expect-error consumers only see the declared names
     children.missing
-    const { screen, draft } = openEditor({ saving: async () => {} })
+    const { screen, draft } = openEditor({ save: async () => {} })
     const editor = useEditors(draft()!)[0]!
-    const parent = actor(editorModel, {watch:[{from:open.tags,run:draftSlot}]}).start()
+    const parent = actor(editorModel, {watch:across([{from:open.tags,run:draftSlot}])}).start()
     const shared = draftSlot.get(parent)
     shared?.at("idle")?.edit({draft:"hi"})
     // @ts-expect-error a child imported from another package still hides task outcomes
-    shared?.send("saving.done")
+    shared?.send("save.done")
     parent.stop()
     if (open.matches(screen.get())) screen.at("writing")?.close()
     editor.actions.edit({ draft: "hi" })
     // @ts-expect-error a second consumer still cannot forge the completion of a save
-    editor.actions["saving.done"]()
+    editor.actions["save.done"]()
     // @ts-expect-error retry is available only after failure
     editor.actions.retry()
     const bank = paymentMachine.next.pay({ invoice: "I" })
-    const exact: "confirming" = bank.next["paying.done"]({value:"challenged"}).state._tag
-    const service:TasksOf<typeof paymentMachine>["paying"] = async invoice => invoice.trim() ? "paid":"challenged"
+    const exact: "confirming" = bank.next["pay.done"]({value:"challenged"}).state._tag
+    const service:TasksOf<typeof paymentMachine>["pay"] = async invoice => invoice.trim() ? "paid":"challenged"
     // @ts-expect-error a second consumer still needs an invoice
     paymentMachine.next.pay()
     const editing=drafts.next.edit({draft:"A"})
     const edited:string=editing.state.draft
-    const saving=editing.next["editing.after"]()
+    const saving=editing.next["debounce.after"]()
     const queued:string | undefined=saving.next.edit({draft:"B"}).state.queued
     // @ts-expect-error a queued edit needs the same text as the initial edit
     saving.next.edit({draft:42})
     // @ts-expect-error retry reads the draft from the failed state
-    saving.next["saving.fail"]({error:"offline"}).next.retry({draft:"late"})
-    const row=state({id:"string"})
+    saving.next["save.fail"]({error:"offline"}).next.retry({draft:"late"})
+    const row=state(({id}:{id:string})=>({id}))
     const m=machine("idle",{idle:{start:"s0"},${rows.join(",")}})
     const next:"s1"=m.next.start({id:"a"}).next.run({id:"b"}).state._tag
   `,

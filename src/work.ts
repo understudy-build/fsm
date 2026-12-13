@@ -1,5 +1,5 @@
 import type { Machine } from "./machine.js"
-import type { Plan, TaskStates, TaskInput } from "./activity.js"
+import type { Plan, Names, Source, TaskInput, Events } from "./activity.js"
 import type { Input, Tagged, Variant } from "./model.js"
 
 // Keep ownership and inherited services private to the session and its children.
@@ -12,6 +12,7 @@ export interface Scope<S, E extends Tagged> {
     readonly clock: Clock | undefined
     readonly report: (cause: unknown) => void
     readonly publish: Publish | undefined
+    readonly plans: readonly Plan[]
   }
   readonly signal: AbortSignal
   /** Read the latest state of this visit, even after progress updates. */
@@ -27,96 +28,89 @@ export type Work<S, E extends Tagged> = (
   scope: Scope<S, E>,
 ) => Reply<E> | PromiseLike<Reply<E>>
 export type Activity<S, E extends Tagged> = {
+  readonly onUnsubscribe?: never
   readonly key?: (state: S) => unknown
   readonly run: Work<S, E>
 }
 export type Task<S, V> = (state: S, scope: { readonly signal: AbortSignal }) => PromiseLike<V>
-type Local<E extends Tagged, T, K> = K extends keyof T ? Variant<E, keyof T[K] & string> : never
+type Local<E extends Tagged, T, K> = K extends keyof T ? Variant<E, keyof Events<T[K]> & string> : never
 type Job<S, E extends Tagged> = Work<S, E> | Activity<S, E>
 type Value<E extends Tagged, K extends string> =
   Variant<E, `${K}.done`> extends { readonly value: infer V } ? V : void
 type Tasks<S extends Tagged, E extends Tagged, T> = {
-  readonly [K in S["_tag"] & TaskStates<T>]: Task<TaskInput<Variant<S, K>, T[K & keyof T]>, Value<E, K>>
+  readonly [N in Names<T>]: Task<TaskInput<Variant<S, Source<T, N>>, T, N>, Value<E, N>>
 }
-type Jobs<S extends Tagged, E extends Tagged, T> = {
-  readonly [K in Exclude<S["_tag"], TaskStates<T>>]?: Job<Variant<S, K>, Local<E, T, K>>
-} & Tasks<S, E, T>
-/** Service implementations inferred from all task rows, including selected inputs. */
 export type TasksOf<M> =
   M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer _P>
     ? Tasks<S, E, T>
     : never
-export type WorkOptions<S extends Tagged, E extends Tagged, T> = [TaskStates<T>] extends [never]
-  ? { readonly work?: Jobs<S, E, T> }
-  : { readonly work: Jobs<S, E, T> }
+// Infer the installed workers alongside their contextual types. An unconstrained
+// intersection here would silently accept misspelled options.
+type KnownKeys<T, Shape> = Record<Exclude<keyof T, keyof Shape>, never>
+export type Installed<Settings, C> = Settings &
+  C &
+  KnownKeys<C, Settings> & {
+    [K in keyof C & keyof Settings & ("work" | "tasks")]: C[K] extends Setup<infer W>
+      ? NonNullable<Settings[K]> extends Setup<infer J>
+        ? { spec: KnownKeys<W, J> }
+        : never
+      : KnownKeys<C[K], NonNullable<Settings[K]>>
+  }
+
+export type WorkOptions<S extends Tagged, E extends Tagged, T> = {
+  readonly work?: Setup<{ readonly [K in S["_tag"]]?: Job<Variant<S, K>, Local<E, T, K>> }>
+} & ([Names<T>] extends [never] ? { readonly tasks?: never } : { readonly tasks: Tasks<S, E, T> })
 
 export type Groups<S extends Tagged> = readonly (readonly [S["_tag"], ...S["_tag"][]])[]
 export type Watches<S extends Tagged, E extends Tagged, G extends Groups<S>> = {
   readonly [I in keyof G]: { readonly from: G[I] } & NoInfer<Activity<Variant<S, G[I][number]>, E>>
 }
 
-export type Runner<S, E extends Tagged> = {
-  readonly run: Work<S, E>
-  readonly key?: Activity<S, E>["key"]
-  readonly from?: ReadonlySet<string>
+export interface Launch {
+  readonly signal: AbortSignal
+  readonly send: (event: Tagged) => void
+  readonly current: () => boolean
+  readonly parent: Scope<Tagged, Tagged>[typeof host]
+}
+export type Lifetime =
+  | { readonly state: string; readonly keep?: never }
+  | {
+      readonly state?: never
+      readonly keep: (tag: string) => boolean
+    }
+export type Runner = Lifetime & {
+  readonly run: (state: Tagged, launch: Launch) => void
+  readonly key?: ((state: Tagged) => unknown) | undefined
   readonly onUnsubscribe?: "finish" | "cancel"
 }
-
-/** Install deadlines before starting requests. Both are revoked on exit, even on same-tag reentry. */
-export function bindWork<S extends Tagged, E extends Tagged>(
-  model: { readonly states: readonly string[]; readonly plans: readonly Plan[] },
-  work: object | undefined,
-) {
-  const jobs = new Map<string, Runner<S, E>[]>()
-  const owners = new Map<string, Runner<S, E>>()
-  const provided = new Map<string, unknown>(Object.entries(work ?? {}))
-  function add(tag: string, runner: Runner<S, E>) {
-    const current = jobs.get(tag) ?? []
-    current.push(runner)
-    jobs.set(tag, current)
-    return runner
-  }
-  // The compiler created each private event and paired its mapper with this exact state.
-  for (const plan of model.plans) {
-    const tag = plan.state
-    if (plan.kind === "timer") {
-      const timer = add(tag, {
-        run: (_, scope) => scope.after(plan.ms, { _tag: plan.event } as E),
-      })
-      owners.set(plan.event, timer)
-    } else {
-      const run = provided.get(tag)
-      if (typeof run !== "function") throw new TypeError(`Missing task for "${tag}"`)
-      provided.delete(tag)
-      const job = add(tag, {
-        onUnsubscribe: plan.onUnsubscribe,
-        async run(state, { signal }) {
-          try {
-            const input =
-              plan.input === undefined
-                ? state
-                : Object.hasOwn(state, plan.input)
-                  ? (state as Record<string, unknown>)[plan.input]
-                  : undefined
-            const value: unknown = await run(input, { signal })
-            return { _tag: plan.done, ...(value === undefined ? {} : { value }) } as E
-          } catch (error) {
-            const failure = { _tag: plan.fail, error }
-            return failure as unknown as E
-          }
-        },
-      })
-      owners.set(plan.done, job)
-      owners.set(plan.fail, job)
-    }
-  }
-  // The actor only starts these callbacks in their named state.
-  for (const [tag, job] of provided as Map<string, Job<S, E>>) {
-    if (!model.states.includes(tag)) throw new TypeError(`Unknown work state "${tag}"`)
-    add(tag, typeof job === "function" ? { run: job } : { run: job.run, key: job.key })
-  }
-  return { jobs, owners }
+export type Setup<W, Kind extends "on" | "across" = "on"> = {
+  readonly kind: Kind
+  readonly spec: W
+  readonly install: (model: { states: readonly string[] }) => Runner[]
 }
+// Capture the surrounding machine's unions for contextual inference through a setup call.
+declare const context: unique symbol
+export type Family<S, E extends Tagged, K> = {
+  readonly [context]?: [S, E]
+  readonly keys: (state: S) => Iterable<K>
+  readonly run: (key: K, scope: Scope<S, E>) => NoInfer<Reply<E> | PromiseLike<Reply<E>>>
+}
+export type Watch<S extends Tagged, E extends Tagged, G extends Groups<S>> = Setup<
+  Watches<S, E, G>,
+  "across"
+> & {
+  readonly [context]?: [S, E, G]
+}
+export type Reconcile = (state: Tagged | undefined, leaving?: Runner[]) => Iterable<Runner>
+export type Keyed<W> = { readonly spec: W; readonly install: () => Reconcile }
+
+export type Control = (operation: {
+  name: string
+  input: unknown
+  signal: AbortSignal
+  resolve: (value: unknown) => void
+  reject: (error: unknown) => void
+}) => void
 
 const maxDelay = 2_147_483_647
 export interface Clock {

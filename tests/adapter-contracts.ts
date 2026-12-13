@@ -1,21 +1,21 @@
 import { drafts } from "../examples/auto-save.js"
 import { paymentMachine } from "../examples/payment.js"
 import { search } from "../examples/search.js"
-import { actor, child, machine, type ChildOf, type TasksOf } from "../src/index.js"
+import { across, keyed, on, actor, child, machine, type ChildOf, type TasksOf } from "../src/index.js"
 import * as react from "../src/react.js"
 import * as vue from "../src/vue.js"
 import * as svelte from "../src/svelte.js"
 import * as solid from "../src/solid.js"
 
 const light = machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
-const work: TasksOf<typeof drafts> = { saving: async () => {} }
-const session = actor(drafts, { work })
-export const draftSlot = child(drafts, { work })
+const tasks: TasksOf<typeof drafts> = { save: async () => {} }
+const session = actor(drafts, { tasks })
+export const draftSlot = child(drafts, { tasks })
 
 export function useEditors(draft: ChildOf<typeof drafts>) {
   const local = react.useMachine(drafts, {
-    work: {
-      async saving({ current }, { signal }) {
+    tasks: {
+      async save({ current }, { signal }) {
         current.toUpperCase()
         signal.throwIfAborted()
         // @ts-expect-error a draft is text
@@ -24,9 +24,9 @@ export function useEditors(draft: ChildOf<typeof drafts>) {
     },
   })
   const editors: (typeof local)[] = [
-    vue.useMachine(drafts, { work }).value,
-    svelte.useMachine(drafts, { work }).current,
-    solid.useMachine(drafts, { work })(),
+    vue.useMachine(drafts, { tasks }).value,
+    svelte.useMachine(drafts, { tasks }).current,
+    solid.useMachine(drafts, { tasks })(),
     react.useActor(draft),
     vue.useActor(draft).value,
     svelte.useActor(draft).current,
@@ -43,19 +43,19 @@ export function useEditors(draft: ChildOf<typeof drafts>) {
   // @ts-expect-error an edit requires the draft
   local.actions.edit()
   // @ts-expect-error only the worker can finish a save
-  local.actions["saving.done"]()
+  local.actions["save.done"]()
   // @ts-expect-error no deadline actions on a shared actor either
-  vue.useActor(session).value.actions["editing.after"]()
+  vue.useActor(session).value.actions["debounce.after"]()
   // @ts-expect-error a task needs its service
   react.useMachine(drafts)
   // @ts-expect-error the supplied work must cover saving
-  solid.useMachine(drafts, { work: {} })
+  solid.useMachine(drafts, { tasks: {} })
   // @ts-expect-error a machine that emits requires onOutput even without tasks
   svelte.useMachine(search)
   vue.useMachine(paymentMachine, {
-    work: {
-      paying: async () => "paid" as const,
-      confirming: async () => ({ _tag: "paid" }) as const,
+    tasks: {
+      pay: async () => "paid" as const,
+      confirm: async () => ({ _tag: "paid" }) as const,
     },
     // @ts-expect-error payment also emits failures
     onOutput: { redirect() {} },
@@ -69,7 +69,7 @@ export function useLight() {
   svelte.useMachine(light).current.actions.toggle()
   solid.useMachine(light)().actions.toggle()
   return react.useMachine(light, {
-    watch: [
+    watch: across([
       {
         from: ["off"],
         run(state) {
@@ -77,20 +77,20 @@ export function useLight() {
           void tag
         },
       },
-    ],
-    each: {
+    ]),
+    each: keyed({
       keys: () => [1],
       run(room) {
         room.toFixed()
       },
-    },
+    }),
   })
 }
 
 const door = machine("open", { open: { close: "closed" }, closed: { open: "open" } })
 export function useDocument() {
-  const draft = child(drafts, { as: "draft", work })
-  const app = react.useMachine(door, { watch: [{ from: ["open"], run: draft }] })
+  const draft = child(drafts, { as: "draft", tasks })
+  const app = react.useMachine(door, { watch: across([{ from: ["open"], run: draft }]) })
   const { children } = app
   children.draft?.actions.edit({ draft: "hello" })
   children.draft?.actions.retry?.()
@@ -100,35 +100,39 @@ export function useDocument() {
   // @ts-expect-error named children are checked
   void children.other
   // @ts-expect-error task outcomes stay private
-  children.draft?.actions["saving.done"]()
+  children.draft?.actions["save.done"]()
   // @ts-expect-error child's inputs stay typed
   children.draft?.actions.edit({ draft: 123 })
   // @ts-expect-error option names stay checked
   react.useMachine(door, { watcher: [] })
-  const options = { work: { open: draft } }
+  const options = { work: on({ open: draft }) }
   vue.useMachine(door, options).value.children.draft?.actions.edit({ draft: "text" })
   solid.useMachine(door, options)().children.draft?.actions.edit({ draft: "text" })
   svelte.useMachine(door, options).current.children.draft?.actions.edit({ draft: "text" })
-  const keyed = react.useMachine(door, { each: { keys: () => ["a", "b"], run: draft } })
-  keyed.children.draft?.get("a")?.actions.edit({ draft: "hi" })
+  const games = react.useMachine(door, { each: keyed({ keys: () => ["a", "b"], run: draft }) })
+  games.children.draft?.get("a")?.actions.edit({ draft: "hi" })
   // @ts-expect-error string keys only
-  keyed.children.draft?.get(1)
+  games.children.draft?.get(1)
 
   // @ts-expect-error a child cannot be installed on a misspelled row
-  react.useMachine(door, { work: { open: draftSlot, missing: draftSlot } })
+  react.useMachine(door, { work: on({ open: draftSlot, missing: draftSlot }) })
   // @ts-expect-error a watch must name real parent states
-  react.useMachine(door, { watch: [{ from: ["missing"], run: draftSlot }] })
-  // @ts-expect-error completion cannot forge a parent event
-  react.useMachine(door, { work: { open: child(light, { as: "switch", done: { on: "missing" } }) } })
+  react.useMachine(door, { watch: across([{ from: ["missing"], run: draftSlot }]) })
+  react.useMachine(door, {
+    // @ts-expect-error completion cannot forge a parent event
+    work: on({ open: child(light, { as: "switch", done: { on: "missing" } }) }),
+  })
   // @ts-expect-error named children must still supply required work
-  react.useMachine(door, { work: { open: child(drafts, { as: "draft" }) } })
-  const recovery = child(drafts, { as: "save", initial: { _tag: "editing", draft: "hi" }, work })
-  react.useMachine(door, { work: { open: recovery } }).children.save?.actions.edit({ draft: "next" })
+  react.useMachine(door, { work: on({ open: child(drafts, { as: "draft" }) }) })
+  const recovery = child(drafts, { as: "save", initial: { _tag: "editing", draft: "hi" }, tasks })
+  react
+    .useMachine(door, { work: on({ open: recovery }) })
+    .children.save?.actions.edit({ draft: "next" })
   // @ts-expect-error a static starting state cannot widen the child's state union
-  child(drafts, { as: "save", initial: { _tag: "misspelled" }, work })
+  child(drafts, { as: "save", initial: { _tag: "misspelled" }, tasks })
   // @ts-expect-error a static starting state needs its fields
-  child(drafts, { as: "save", initial: { _tag: "editing" }, work })
+  child(drafts, { as: "save", initial: { _tag: "editing" }, tasks })
   // @ts-expect-error the starting state must use the declared field types
-  child(drafts, { as: "save", initial: { _tag: "editing", draft: 12 }, work })
+  child(drafts, { as: "save", initial: { _tag: "editing", draft: 12 }, tasks })
   return app
 }

@@ -1,5 +1,5 @@
 import { session, type Actions, type Actor, type ActorRef, type Key, type Options } from "./actor.js"
-import type { TaskStates } from "./activity.js"
+import type { Names, Events } from "./activity.js"
 import type { Machine } from "./machine.js"
 import type { Readable, Tagged } from "./model.js"
 import type { Groups } from "./work.js"
@@ -9,10 +9,9 @@ type Available<S extends Tagged, E extends Tagged, T> = {
     Partial<Record<Exclude<E["_tag"], keyof Actions<S, E, K, T[K & keyof T]>>, never>>
 }[S["_tag"]]
 
-// Materialize just the public rows before declaration emit. Otherwise an exported hook
-// leaks computed [task] and [after] keys from a different module (TS4058).
+// Export only the public handlers, even when a service shares an event name.
 type PublicRows<T, E extends Tagged> = {
-  [K in keyof T]: { [J in keyof T[K] as J extends E["_tag"] ? J : never]: T[K][J] }
+  [K in keyof T]: { [J in keyof Events<T[K]> as J extends E["_tag"] ? J : never]: T[K][J] }
 }
 export type PublicRef<S extends Tagged, E extends Tagged, T, O extends Tagged, R> =
   PublicRows<T, E> extends infer Rows ? ActorRef<S, E, Rows, O, R> : never
@@ -29,17 +28,7 @@ export type ViewOf<M> =
     ? PublicView<S, Exclude<E, { _tag: P }>, T>
     : never
 
-// Infer the installed workers alongside their contextual types. An unconstrained
-// intersection here would silently accept misspelled options.
-type KnownKeys<T, Shape> = Record<Exclude<keyof T, keyof Shape>, never>
-export type Installed<Settings, C> = Settings &
-  C &
-  KnownKeys<C, Settings> &
-  (C extends { work: infer W }
-    ? Settings extends { work?: infer Jobs }
-      ? { work: KnownKeys<W, Jobs> }
-      : unknown
-    : unknown)
+export type { Installed } from "./work.js"
 type Worker<J> = J extends { readonly run: infer Run } ? Run : J
 type Named<J, K = never> = J extends {
   readonly as: infer Name extends string
@@ -50,9 +39,9 @@ type Named<J, K = never> = J extends {
     : never
   : never
 type Children<C> =
-  | (C extends { work: infer W } ? Named<Worker<W[keyof W]>> : never)
-  | (C extends { watch: readonly (infer W)[] } ? Named<Worker<W>> : never)
-  | (C extends { each: { run: infer W; keys: (...args: never[]) => Iterable<infer K> } }
+  | (C extends { work: { spec: infer W } } ? Named<Worker<W[keyof W]>> : never)
+  | (C extends { watch: { spec: readonly (infer W)[] } } ? Named<Worker<W>> : never)
+  | (C extends { each: { spec: { run: infer W; keys: (...args: never[]) => Iterable<infer K> } } }
       ? Named<W, K>
       : never)
 export type MachineView<S extends Tagged, E extends Tagged, T, C> = [Children<C>] extends [never]
@@ -61,7 +50,7 @@ export type MachineView<S extends Tagged, E extends Tagged, T, C> = [Children<C>
       readonly children: { readonly [Child in Children<C> as Child["name"]]?: Child["view"] }
     }
 
-export type MachineArgs<O, T, Settings> = [O | TaskStates<T>] extends [never]
+export type MachineArgs<O, T, Settings> = [O | Names<T>] extends [never]
   ? [options?: Settings]
   : [options: Settings]
 
@@ -124,7 +113,11 @@ export function own<
   model: Machine<S, E, O, R, T, I, P>,
   options: Options<S, E, O, R, T, G, K> | undefined,
 ): Source<PublicView<S, Exclude<E, { _tag: P }>, T>> {
-  const jobs = [...Object.values(options?.work ?? {}), ...(options?.watch ?? []), options?.each]
+  const jobs = [
+    ...Object.values(options?.work?.spec ?? {}),
+    ...(options?.watch?.spec ?? []),
+    options?.each?.spec,
+  ]
   const named = jobs.some((job) => {
     const run = job && typeof job === "object" && "run" in job ? job.run : job
     return typeof run === "function" && "as" in run && typeof run.as === "string"

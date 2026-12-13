@@ -1,22 +1,6 @@
 import type { Tagged } from "./model.js"
-
-/** Standard Schema validation issue, including the path supplied by the validator. */
-export type Issue = {
-  readonly message: string
-  readonly path?: readonly (PropertyKey | { readonly key: PropertyKey })[] | undefined
-}
-
-type Validation<A> =
-  | { readonly value: A; readonly issues?: undefined }
-  | { readonly issues: readonly Issue[] }
-
-type Schema<A, I = unknown> = {
-  readonly "~standard": {
-    readonly version: 1
-    readonly types?: { readonly input: I; readonly output: A } | undefined
-    readonly validate: (input: unknown) => Validation<A> | Promise<Validation<A>>
-  }
-}
+import type { Issue, Schema } from "./schema.js"
+export type { Issue } from "./schema.js"
 
 type Ok<A> = { readonly _tag: "ok"; readonly value: A }
 type Invalid =

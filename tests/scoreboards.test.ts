@@ -1,5 +1,5 @@
 import { test, expect } from "vitest"
-import { actor, machine, stay, type Cases } from "../src/index.js"
+import { on, keyed, actor, machine, stay, type Cases } from "../src/index.js"
 import { virtualClock } from "../src/verify.js"
 import { dashboard, liveScores } from "../examples/scoreboards.js"
 
@@ -9,7 +9,7 @@ function manualScores(follow: Parameters<typeof liveScores>[0]) {
   let refresh: (() => void) | undefined
   return actor(dashboard, {
     onStep: () => refresh?.(),
-    work: {
+    work: on({
       live(_, { get, send }) {
         refresh = () => {
           const keys = new Set(get().games)
@@ -35,7 +35,7 @@ function manualScores(follow: Parameters<typeof liveScores>[0]) {
           for (const stop of stops) stop()
         }
       },
-    },
+    }),
   })
 }
 
@@ -88,12 +88,12 @@ for (const build of [manualScores, liveScores]) {
 test("a reply queued before a removal cannot reach the replacement, even in one drain", () => {
   const { streams, follow } = feed()
   const view = actor(dashboard, {
-    each: {
+    each: keyed({
       keys: (s) => s.games,
       run(game, { send }) {
         return follow(game, (points) => send({ _tag: "score", game, points }))
       },
-    },
+    }),
     onStep: ({ event }) => {
       if (event._tag === "show" && event.games[0] === "B") {
         view.send({ _tag: "show", games: [] })
@@ -114,12 +114,12 @@ test("pausing closes every member, cancels delays and permits fresh work on rest
   const clock = virtualClock()
   const view = actor(dashboard, {
     clock,
-    each: {
+    each: keyed({
       keys: (s) => s.games,
       run(game, { after }) {
         after(50, { _tag: "score", game, points: 3 })
       },
-    },
+    }),
   })
   const leave = view.subscribe(() => {})
   expect(clock.pending).toBe(2)
@@ -145,14 +145,14 @@ test("a synchronous member may remove a sibling before startup, and a late clean
   const started: string[] = []
   let closed = 0
   const view = actor(dashboard, {
-    each: {
+    each: keyed({
       keys: (s) => s.games,
       run(game, { send }) {
         started.push(game)
         send({ _tag: "show", games: [] })
         return close.promise
       },
-    },
+    }),
   }).start()
   expect(started).toEqual(["A"])
   close.resolve(() => {
@@ -179,7 +179,7 @@ test("selector faults are atomic and settled keys stay spent", () => {
     },
   })
   const a = actor(table, {
-    each: { keys: (s) => s.ids, run: (id) => ({ _tag: "received" as const, id }) },
+    each: keyed({ keys: (s) => s.ids, run: (id) => ({ _tag: "received" as const, id }) }),
   }).start()
   expect(() => a.send({ _tag: "set", ids: [2, NaN] })).toThrow(/Work keys/)
   expect(a.get()).toEqual({ _tag: "live", ids: [1], received: [1] })
@@ -191,7 +191,7 @@ test("selector faults are atomic and settled keys stay spent", () => {
 test("a failing sibling selector cannot orphan a live subscription during rollback", () => {
   const { streams, follow } = feed()
   const board = actor(dashboard, {
-    work: {
+    work: on({
       live: {
         key: ({ games }) => {
           if (games.includes("bad")) throw new Error("malformed game")
@@ -199,13 +199,13 @@ test("a failing sibling selector cannot orphan a live subscription during rollba
         },
         run: () => {},
       },
-    },
-    each: {
+    }),
+    each: keyed({
       keys: (s) => s.games,
       run(game, { send }) {
         return follow(game, (points) => send({ _tag: "score", game, points }))
       },
-    },
+    }),
   }).start()
   expect(() => board.send({ _tag: "show", games: ["bad"] })).toThrow("malformed game")
   streams[0]!.score(4)

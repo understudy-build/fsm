@@ -1,19 +1,20 @@
+import * as v from "valibot"
 import * as f from "../src/index.js"
 
-const charge = f.request<"paid" | "challenged">()
-const confirm = f.request<f.Cases<{ paid: void; redirect: { url: string } }>>()
-const invoice = f.state({ invoice: "string" })
+const charge = f.task<"paid" | "challenged">()
+const confirm = f.task<f.Cases<{ paid: void; redirect: { url: string } }>>()
+const invoice = f.schema(v.object({ invoice: v.string() }))
 const fail = f.to("idle", (_, error: unknown) => f.emit({}, { _tag: "payFailed", error }))
 
 export const paymentMachine = f.machine("idle", {
   idle: { pay: "paying" },
   paying: invoice({
     cancel: "idle",
-    [f.task]: charge({ input: "invoice", match: { paid: "idle", challenged: "confirming" }, fail }),
+    pay: charge({ input: "invoice", match: { paid: "idle", challenged: "confirming" }, fail }),
   }),
   confirming: invoice({
     cancel: "idle",
-    [f.task]: confirm({
+    confirm: confirm({
       input: "invoice",
       match: {
         paid: "idle",
@@ -22,30 +23,26 @@ export const paymentMachine = f.machine("idle", {
       fail,
     }),
   }),
-  redirecting: invoice({ [f.after]: [10_000, "idle"] }),
+  redirecting: invoice({ reset: f.after(10_000, "idle") }),
 })
 
 export type Payment = f.StateOf<typeof paymentMachine>
 export const isPaymentBusy = (state: Payment) => state._tag === "paying" || state._tag === "confirming"
 
-type Tasks = f.TasksOf<typeof paymentMachine>
-export type PaymentDeps = { pay: Tasks["paying"]; confirm: Tasks["confirming"] }
+export type PaymentDeps = f.TasksOf<typeof paymentMachine>
 type Options = {
   redirect: (url: string) => void
   payFailed: (error: unknown) => void
   clock?: f.Clock
 }
 
-export function createPayment(
-  { pay, confirm }: PaymentDeps,
-  { redirect, payFailed, ...options }: Options,
-) {
+export function createPayment(tasks: PaymentDeps, { redirect, payFailed, ...options }: Options) {
   return f.actor(paymentMachine, {
     ...options,
     onOutput: {
       redirect: ({ url }) => redirect(url),
       payFailed: ({ error }) => payFailed(error),
     },
-    work: { paying: pay, confirming: confirm },
+    tasks,
   })
 }

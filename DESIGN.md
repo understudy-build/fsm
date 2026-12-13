@@ -27,52 +27,63 @@ The source, tests, adapters and packaging start from the local Turn v1 revision 
 
 ## Decisions that must agree
 
-### One table, two ways to call it
+### One table from a toggle to a payment
 
-Start with `machine(initial, rows)` to infer state and event types. Add `[task]` or `[after]` to the row that owns a request or a deadline. Use the explicit contract form when the application already has tagged unions or needs to mark ordinary worker events private.
+Use `machine(initial, rows)`. A string names a destination, `to` maps its fields and `stay` keeps the visit. A row key names an event unless its value is a `task` or `after` declaration. The same row syntax works in `machine<Contract>()({ initial, states, internal })` when an existing application owns the unions. The object form also lets inferred machines mark worker events private.
 
-The table compiles to ordered branches and declared edges. A mapper computes the destination fields and optional outputs. It cannot redirect an edge. A single evaluator drives strict calls, dynamic attempts, fluent methods, `can`, actors, replay and verification. A plain state stays suitable for a database column, optimistic locking, a UI selector or a test fixture.
+The [payment](examples/payment.ts) actor takes `tasks: { pay, confirm }` directly. The state names describe what the user sees. Service names describe what the application supplies. A public `pay` in idle and a service called `pay` in paying can coexist. Each declared task needs one binding. The compiler reserves its generated outcome tags and checks every branch of a finite result. A recorded `pay.done` carrying `"challenged"` selects only the confirming state, including through emitted declarations.
 
-An event that does nothing has three possible meanings. No handler gives `ignored`. A domain guard gives `refused` with its exact reason. A successful `stay` can emit a receipt even when the data is unchanged. Each outcome is observable without comparing objects.
+### Selecting fields
 
-### Let the destination define the input
+`state<Fields>()` supplies the source type for a direct row. TypeScript erases the fields. Supply required data with a mapper. A bare destination with only optional fields takes no payload unless a projector consumes it. The table also checks that the actual source provides every field read by an extracted task or timer selector.
 
-Turn v2's useful observation is that the caller already knows where `pay` goes. If `paying` stores an invoice, `pay: "paying"` can require that invoice. The author declares `const invoice = state({ invoice: "string" })` once. The same definition types the public method, filters the fields copied at entry, and supplies the invoice to the bank with `input: "invoice"`. A private result or timeout has no caller, so its bare destination takes fields from the latest state of that visit. Use `to` for renamed fields, computations or values from a reply. All uses of a public event must accept the same input.
+A projector such as `state(({ file }: { file: string }) => ({ file }))` selects fields from trusted data. For runtime checks, `schema(fields)` accepts a synchronous [Standard Schema v1](https://standardschema.dev/schema). The application chooses how to handle strings, booleans, defaults, nested fields and extra keys. The library shares the protocol with [persistence](src/persist.ts) and has no validator dependency.
 
-Two ideas came from schema libraries. [Valibot pipelines](https://valibot.dev/guides/pipelines/) compose small functions that can be imported separately. Here, the `task` and `after` symbols each bring their own compiler. [ArkType definitions](https://arktype.io/docs/intro/your-first-type) show how much TypeScript can infer from a literal. Here, the only field syntax beyond a normal object is a trailing question mark for optional data. A custom `field<T>()` carries a type without a decoder.
+The schema input describes the fields an action sends. The output describes the fields a guard, task or view reads. A bare transition passes the event fields, or the latest source fields for a private reply, without the machine tag. A mapper supplies the input explicitly. The same entry function parses bare transitions, `to`, `stay` and `emit` before publishing a state or delivering outputs. Each accepted decision runs the parser once. Initial states and restored snapshots already contain the output.
 
-We exercised a parsed signature language and generic row builders against the same payment and autosave tests. The parser repeated the grammar in TypeScript and JavaScript. Generic rows kept the runtime small but still needed explicit identity mappers to copy fields. Inferring every field from incoming callbacks also lost context on cycles. Declaring fields at the destination breaks the cycle and leaves ordinary TypeScript expressions in each row.
+The machine spreads the parsed record into a new state and adds `_tag`. Object spread skips non-enumerable fields, so the adapter rejects them before the commit. The validation path identifies the offending string or symbol key. Only the top level is copied.
 
-Run `pnpm size` to compare the complete [explicit payment](benchmarks/table-payment.ts) and [autosave](benchmarks/table-auto-save.ts) callers with their [inferred payment](examples/payment.ts) and [autosave](examples/auto-save.ts) equivalents. Both pairs import the library as `f`. The inferred versions cut non-whitespace source characters from 2,492 to 2,086 and add 255 bytes to the combined gzip bundle for field projection and checks (5,141 to 5,396 bytes).
+A schema issue throws `ValidationError` with the original paths. A queued send or private reply reports the error through the actor's `onError`. A refusal carries a typed business reason and never calls the destination parser. The [schema tests](tests/schema.test.ts) exercise both paths and replay invalid input through the simulator.
 
-TypeScript checks a nested `f.stay` call before it has inferred its sibling rows. A row callback gives the compiler a second pass. In `saving: on => on(f.state(…), …)`, the compiler infers the `edit` payload from the direct rows and the source fields from the inline `f.state` call. It can reuse those inputs for several handlers regardless of row order. For one event, `f.stay(draft, map)` is shorter. When a named destination supplies the input, both forms copy and check the same fields. A mapper annotation supplies only a static type.
+A transition must finish synchronously. Standard Schema lets a validator return a promise, so the machine can only detect that case after calling it. It observes a returned rejection and throws a synchronous `TypeError`. A validator can start additional work internally. In Zod 4.6.7 a throwing async transform ran twice and left the first rejection outside the returned promise. Keep state schemas synchronous and free of side effects. Run asynchronous checks at the boundary before dispatch.
 
-The type checker then checks each row against its source and named destinations. Checking every state as a possible destination hit the compiler's instantiation limit on a 320-row cycle. `pnpm check` installs the tarball and checks that cycle, a misspelled target and the emitted declarations in a second project on three TypeScript versions.
+[Payment](examples/payment.ts) uses `schema(v.object({ invoice: v.string() }))` for every state that carries an invoice. In [autosave](examples/auto-save.ts), TypeScript checks the `saving` row before inferring its siblings. The `stay` mapper therefore uses `v.InferInput<typeof fields>` for the edit event. The saving schema checks both the current draft and the optional queued draft, including empty strings.
+
+After a build, `node scripts/authoring.mjs --baseline` counts every non-whitespace character in the complete example modules, including imports, service bindings and output handlers. All five versions implement the same workflows. Giving validated rows their own export adds three characters across both examples.
+
+| Field declarations                | Payment | Autosave | Combined |
+| --------------------------------- | ------: | -------: | -------: |
+| Descriptors `14b14d6`             |   1,262 |      824 |    2,086 |
+| Projectors `c746100`              |   1,249 |      930 |    2,179 |
+| String helper `e298929`           |   1,153 |      849 |    2,002 |
+| Shared `state` overload `ceb6286` |   1,189 |      950 |    2,139 |
+| Separate `schema` export          |   1,190 |      952 |    2,142 |
 
 ### What each import includes
 
-`pnpm size` bundles the compiled ESM with esbuild 0.28.2 for ES2022 browsers, minifies it and measures gzip level 9. Framework peers stay external. Each row is a separate bundle. The editor includes the component and its model.
+`pnpm size` bundles the compiled ESM with esbuild 0.28.2 for ES2022 browsers, minifies it and measures gzip level 9. Framework peers stay external. Each activity declaration brings its own compiler. The machine calls it while building the row. `pnpm check` executes the esbuild and Vite bundles with neither activity, each activity alone and both declaration orders. It also checks that observing an actor omits actor creation.
 
-| Imports or example                                     | Before (gzip bytes) | Now (gzip bytes) |
-| ------------------------------------------------------ | ------------------: | ---------------: |
-| `machine`                                              |               2,048 |            1,457 |
-| `machine, after`                                       |               2,054 |            1,808 |
-| `machine, task`                                        |               2,054 |            1,911 |
-| `machine, actor`                                       |               4,469 |            4,068 |
-| `machine, after, task, actor`                          |               4,480 |            4,614 |
-| `machine` with React `useMachine`                      |               4,924 |            4,521 |
-| [React autosave editor](examples/auto-save-react.tsx)  |               5,844 |            5,963 |
-| `machine, group`                                       |                     |            1,638 |
-| `machine, actor, child`                                |                     |            4,653 |
-| `machine, actor, group, child`                         |                     |            4,831 |
-| [React editor with a child](examples/editor-react.tsx) |                     |            6,828 |
-| All root exports                                       |               5,294 |            5,776 |
+Each task or timer supplies its own code for starting work. The session owns the queue, visits, delivery order, subscriptions and cancellation in all cases. `waitFor(app, tag)` observes commits through a private channel. Explicit imports for `on`, `across` and `keyed` add a call around each manual worker configuration. They let a request omit stream cleanup, watch membership and keyed reconciliation. Named tasks still take a plain object of services.
 
-A machine reads the symbols on each row. Only the matching symbol can reach its private compiler. The registry must stay private and code must never enumerate it. This lets a bundler discard an unused symbol and its registration together. The [door example](README.md#typed-state-machines) costs 1,502 bytes gzipped and includes neither compiler.
+Pure and live actions now bind the compiled row directly. A live actor uses the action table itself to reject stale clicks at send and delivery. Each send queues a fresh record in insertion order. Clearing the queue on stop discards earlier sends, even if a callback immediately restarts the actor. Timers and tasks register separately so deadlines start first without a sort.
 
-A plain `useMachine` shares the actor's work and cancellation logic while omitting `send`, `can` and `waitFor`. Adding a child includes its dispatch methods. The parent still needs no waiters. An existing actor needs only the subscription adapter from `useActor`. The public `actor` still supports work selected at runtime through options such as `each` and `watch`.
+A refusal or emission supplies its own decision code. Only `emit` imports the output delivery loop. The actor calls it after subscribers through a non-enumerable symbol on the accepted step. Cloning the step preserves the data and drops that method. The [bundle checks](scripts/size.mjs) execute projection, refusal and ordered output delivery with esbuild and Vite.
 
-`pnpm check` executes the minified esbuild and Vite bundles with neither activity, each activity alone and both declaration orders. It also checks that observing an actor omits actor creation.
+`state<Fields>()` and `state(project)` share a small row builder with `schema(fields)`. TypeScript erases overloads, so bundlers had to keep the validator branch for every call to the original `state` function. Only the separate `schema` export imports the validation logic. Both forms use the same graph, entry hooks and actor. The [bundle checks](scripts/size.mjs) execute trusted rows in esbuild and Vite and check that the adapter and `ValidationError` are absent. They also exercise a validated row with Valibot.
+
+Run `pnpm benchmark --baseline` with `14b14d6`, `c746100`, `e298929` and `ceb6286` available locally. The script extracts the earlier sources into temporary directories, builds all five revisions with the installed compiler and bundles consumers through the public package exports. Run `pnpm benchmark` for the current package alone. Both commands execute the minified code. The [request](benchmarks/request.ts) includes the machine, actor and injected service. The test cancels, checks the abort signal, retries, delivers an old result and tests fresh success and rejection separately.
+
+Each cell shows minified bytes followed by gzip bytes. Payment and autosave include their entire example modules and the Valibot code they use.
+
+| Consumer            | Original `14b14d6` | Reviewed `c746100` | Before schemas `e298929` | Shared overload `ceb6286` |        Current |
+| ------------------- | -----------------: | -----------------: | -----------------------: | ------------------------: | -------------: |
+| Toggle              |      3,400 / 1,512 |      3,205 / 1,474 |            2,801 / 1,402 |             2,848 / 1,432 |  2,848 / 1,432 |
+| Toggle with actor   |      9,597 / 4,126 |      6,910 / 3,097 |            5,970 / 2,826 |             6,017 / 2,860 |  6,017 / 2,860 |
+| Cancellable request |     11,526 / 4,850 |      8,231 / 3,626 |            7,203 / 3,330 |             7,963 / 3,627 |  7,289 / 3,372 |
+| Payment             |     12,432 / 5,148 |      9,871 / 4,233 |            9,241 / 4,100 |            12,397 / 5,208 | 12,511 / 5,267 |
+| Autosave            |     12,307 / 5,104 |      9,698 / 4,168 |            8,710 / 3,903 |            12,086 / 5,093 | 12,199 / 5,148 |
+
+The unchanged request saves 255 gzip bytes by omitting the adapter. It remains 372 bytes above the 3,000-byte target. The [benchmark](scripts/benchmark.mjs) checks the esbuild input list for the adapter and validator dependencies. The request uses `state<{ body: string }>()` and omits the adapter, Zod, Valibot, manual workers, timers, waits, children, verification and output delivery.
 
 ### State-owned requests and deadlines
 
@@ -80,7 +91,9 @@ A plain `useMachine` shares the actor's work and cancellation logic while omitti
 
 [Autosave](examples/auto-save.ts) dropped three private declarations and the timer worker. A task may start with draft A and finish after an edit queues B. The actor starts the request with A, then applies its outcome to the latest fields of the same visit. The [quote](examples/quote.ts) needs a request and a deadline to run together. Each gets its own cancellation scope.
 
-The symbol keys `[task]` and `[after]` leave ordinary names such as `task`, `after` and `done` available to the domain. The compiler reserves only the generated event names for that machine. Renaming a state changes its recorded outcome tags. Migrate stored traces if those names change. Each row supports one deadline and one task or ordinary worker. Use ordinary workers for streams and dynamically scheduled events.
+A task named `quote` generates `quote.done` and `quote.fail`. A timer named `deadline` generates `deadline.after`. Ordinary events can still use names such as `task`, `after` or `done`. Renaming a service changes its recorded tags. Migrate stored traces if those names change. Use state workers for streams or dynamic subscriptions.
+
+In [account](examples/account.ts), one state owns the profile, team permissions, a hint and a shared deadline. The session checks each selector against the latest committed data. A reply consumes only its own activation. A changed team replaces permissions without reloading the profile or extending the deadline. The session detaches outgoing scopes before abort listeners run and checks queued ownership again at delivery.
 
 ### Updating, restarting and releasing
 
@@ -118,13 +131,17 @@ For a goal such as returning to idle, the verifier walks observed edges backward
 
 ## Evidence and limits
 
-`pnpm compare` reads the sibling implementations. `pnpm corpus` reads the sibling replay documents. It bundles their source in memory. It pairs the blog's actual autosave definition with local mini-fsm 0.9.0. Turn v1's own comparison pins 0.8.0, so that comparison alone would describe a different build.
+`pnpm compare` reads the sibling implementations. Set `FSM_PROJECTS` to their parent directory in a separate worktree. `pnpm corpus` reads the sibling replay documents. It bundles their source in memory. It pairs the blog's actual autosave definition with local mini-fsm 0.9.0. Turn v1's own comparison pins 0.8.0, so that comparison alone would describe a different build.
 
 1. Begin A, queue B, remove the last subscriber, resolve A, then subscribe again. The Turn v1 example aborts A and issues A, A, B across the two mounts. Mini-fsm and this prototype issue A, B. The prototype needs no revision counter for equal drafts. This counts calls to a controlled service, with no claim about server-side commits.
 2. Cancel a request, repeat it with the same input and deliver the old response first. Waystate, Turn v2 and the prototype retain only the fresh result. The prototype also rejects an old cancel button and keeps the response event private.
 3. The packed consumer explores autosave with two draft values, one empty, plus save, success, failure and retry. It visits 11 distinct data states across four tags, makes 66 attempts and replays all nine edges. Actor tests cover scheduling and late delivery separately.
 
-The bounded checker treats worker replies as possible events. It may show a reply ordering that a real clock or one-shot task excludes. The virtual clock controls scheduled callbacks. Native promises still settle on the host microtask queue. No in-memory actor can retract a write that a server already accepted.
+Pure replay can accept both `quote.fail` and `quote.done` in one visit. The [simulator](src/simulate.ts) uses the actor session and replaces the service call with a pending handle. It can deliver only one reply for that activation. The simulator records the activation number so replay rejects a stale settlement even after re-entry. Rejection at 1,999 ms leaves the original 2,000 ms deadline armed. The actor tests exercise native promises separately.
+
+`explore` searches sampled commands breadth first. It replays prefixes instead of merging by state, because identical data can hide a spent task or a different remaining deadline. After each timer returns, outputs and newly started work are visible. The search checks invariants and queues each available send, settlement and sampled lifecycle action at that point. The current advance also continues uninterrupted in timer registration order for tied deadlines.
+
+An interrupted advance records the absolute step count in `through`. Replay stops after that step, even between two timers with the same deadline. An advance costs one command regardless of how many timers it delivered. An intervening action costs one more. Bounds produce a partial report if they prevent checking an alternative. Manual workers and external I/O need separate integration tests. No in-memory actor can retract a write that a server already accepted.
 
 ## Recommendation
 

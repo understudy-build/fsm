@@ -34,7 +34,10 @@ export const search = f.machine<{ state: State; event: Event }>()({
       progress: f.stay(({ query }, { received }) => ({ query, received })),
       found: f.to("ready", ({ query }, { hits }) => f.emit({ query, hits }, { _tag: "record", query })),
       failed: f.to("failed", ({ query }) => ({ query, error: "offline" })),
-      [f.after]: [5_000, f.to("failed", ({ query }) => ({ query, error: "timeout" }))],
+      deadline: f.after(
+        5_000,
+        f.to("failed", ({ query }) => ({ query, error: "timeout" })),
+      ),
     },
     ready: submit,
     failed: { ...submit, retry: f.to("loading", ({ query }) => ({ query, received: 0 })) },
@@ -49,7 +52,7 @@ export type Lookup = (
 export function searchBox(lookup: Lookup, record: (query: string) => void) {
   return f.actor(search, {
     onOutput: { record: ({ query }) => record(query) },
-    work: {
+    work: f.on({
       async loading({ query }, { signal, send }) {
         try {
           const hits = await lookup(query, {
@@ -61,6 +64,6 @@ export function searchBox(lookup: Lookup, record: (query: string) => void) {
           return "failed" as const
         }
       },
-    },
+    }),
   })
 }

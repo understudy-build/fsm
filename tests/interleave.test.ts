@@ -1,6 +1,6 @@
 import { checkout, desk } from "../examples/quote.js"
 import { test, expect } from "vitest"
-import { state, field, machine, refuse, stay, emit } from "../src/index.js"
+import { state, machine, refuse, stay, emit } from "../src/index.js"
 import { interleave, replay } from "../src/verify.js"
 import { pipeline } from "../examples/release.js"
 
@@ -24,7 +24,7 @@ test("discovery and compile can race. Both results replay, and expanding depende
 })
 
 test("insertion order alone does not make concurrent map and set updates a race", () => {
-  const collection = state({ names: field<Set<string>>(), ids: field<Map<string, number>>() })
+  const collection = state<{ names: Set<string>; ids: Map<string, number> }>()
   const store = machine(
     { _tag: "open", names: new Set<string>(), ids: new Map<string, number>() },
     {
@@ -85,7 +85,7 @@ test("within-feed order is fixed, even with empty feeds and a fixed setup", () =
   const ledger = machine(
     { _tag: "open", sequence: "" },
     {
-      open: state({ sequence: "string" })({
+      open: state<{ sequence: string }>()({
         record: stay(({ sequence }, { text }: { text: string }) => ({ sequence: sequence + text })),
       }),
     },
@@ -149,7 +149,7 @@ test("a throwing branch returns exactly its failing prefix", () => {
   const m = machine(
     { _tag: "gate", ok: false },
     {
-      gate: state({ ok: "boolean" })({
+      gate: state<{ ok: boolean }>()({
         open: stay(() => ({ ok: true })),
         read: stay(({ ok }) => {
           if (!ok) throw Error("closed")
@@ -173,7 +173,7 @@ test("both quote models agree on the receipt across deadline races, including a 
       after: ["checkout"],
     })
     const fromTable = interleave(checkout, {
-      lanes: [[{ _tag: "waiting.done", value: amount }], ["waiting.after"]],
+      lanes: [[{ _tag: "quote.done", value: amount }], ["deadline.after"]],
       after: ["checkout"],
     })
     if (fromData._tag !== "different" || fromTable._tag !== "different")

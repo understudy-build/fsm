@@ -1,6 +1,13 @@
+import { z } from "zod"
+import * as v from "valibot"
+import { simulate, explore } from "../src/verify.js"
+import { account } from "../examples/account.js"
 import { paymentMachine } from "../examples/payment.js"
 import { search, searchBox } from "../examples/search.js"
 import {
+  on,
+  across,
+  keyed,
   match,
   group,
   child,
@@ -11,7 +18,7 @@ import {
   refuse,
   machine,
   state,
-  request,
+  schema,
   to,
   stay,
   skip,
@@ -62,9 +69,9 @@ box.send("search")
 // @ts-expect-error an actor must consume every output
 actor(search)
 // @ts-expect-error unknown work state
-actor(light, { work: { out: () => {} } })
+actor(light, { work: on({ out: () => {} }) })
 // @ts-expect-error a work reply must be an event
-actor(light, { work: { off: () => "bad" } })
+actor(light, { work: on({ off: () => "bad" }) })
 // @ts-expect-error override must carry destination fields
 actor(search, { initial: { _tag: "loading" }, onOutput: () => {} })
 const payment = machine<{ state: S; event: E; output: { _tag: "notify" }; reason: "blocked" }>()
@@ -79,16 +86,16 @@ payment({
   states: { idle: { start: to("idle", () => refuse("unknown")) }, active: {} },
 })
 // @ts-expect-error a worker cannot return an event unavailable in its own state
-actor(light, { work: { off: () => "turnOff" } })
+actor(light, { work: on({ off: () => "turnOff" }) })
 actor(search, {
   onOutput: () => {},
-  work: {
+  work: on({
     loading: ({ query }, { send }) => {
       query.trim()
       // @ts-expect-error loading has no retry handler
       send("retry")
     },
-  },
+  }),
 })
 const current = box.get()
 // @ts-expect-error union sources must handle the event in every possible state
@@ -116,7 +123,7 @@ define({
   states: { idle: { start: ["idle", "idle"] }, active: {} },
 })
 // @ts-expect-error a watcher needs a nonempty lifetime
-actor(light, { watch: [{ from: [], run: () => {} }] })
+actor(light, { watch: across([{ from: [], run: () => {} }]) })
 // @ts-expect-error an internal event must be handled somewhere in the table
 define({ initial: "idle", internal: ["stop"], states: { idle: {}, active: {} } })
 
@@ -152,7 +159,7 @@ load?.search()
 // @ts-expect-error only loading can cancel
 box.at("idle")?.cancel()
 // @ts-expect-error a stream must stop when the last subscriber leaves
-actor(light, { work: { off: { onUnsubscribe: "finish", run: () => () => {} } } })
+actor(light, { work: on({ off: { onUnsubscribe: "finish", run: () => () => {} } }) })
 
 const identify = machine<{
   state: Cases<{ start: void; done: void }>
@@ -164,9 +171,9 @@ identify.next.choose({ name: "three" })
 identify.next.choose()
 
 // @ts-expect-error an object cannot identify a long-lived resource
-actor(light, { each: { keys: () => [{}], run: () => {} } })
+actor(light, { each: keyed({ keys: () => [{}], run: () => {} }) })
 actor(light, {
-  each: {
+  each: keyed({
     keys: (s) => [s._tag],
     run(id, { send }) {
       const key: "on" | "off" = id
@@ -174,7 +181,7 @@ actor(light, {
       send("blink")
       void key
     },
-  },
+  }),
 })
 
 const service = machine<{
@@ -214,81 +221,131 @@ client.at("active")?.receive({ n: 1 })
 // @ts-expect-error observers must send events to edit committed data
 client.get().n = 4
 
-const defineRequest = machine<{ state: S; event: E; tasks: { active: number } }>()
-const lookup = defineRequest({
+const lookup = define({
   initial: "idle",
   states: {
     idle: { start: to("active", (_, { id }) => ({ id })) },
     active: {
       stop: "idle",
-      [task]: { done: to("active", (_, n) => ({ id: n + 1 })), fail: "idle" },
+      refresh: task<number>()({ done: to("active", (_, n) => ({ id: n + 1 })), fail: "idle" }),
     },
   },
 })
-const worker = actor(lookup, { work: { active: async ({ id }) => id } })
+const worker = actor(lookup, { tasks: { refresh: async ({ id }) => id } })
 worker.send("stop")
-lookup.step({ _tag: "active", id: 2 }, { _tag: "active.done", value: 5 }).state.id.toFixed()
+lookup.step({ _tag: "active", id: 2 }, { _tag: "refresh.done", value: 5 }).state.id.toFixed()
 // @ts-expect-error completion is private to the actor
-worker.send({ _tag: "active.done", value: 2 })
+worker.send({ _tag: "refresh.done", value: 2 })
 // @ts-expect-error failure is private to the actor
-worker.at("active")?.["active.fail"]({ error: "offline" })
+worker.at("active")?.["refresh.fail"]({ error: "offline" })
 // @ts-expect-error pure replay needs the task result
-lookup.step({ _tag: "active", id: 2 }, "active.done")
+lookup.step({ _tag: "active", id: 2 }, "refresh.done")
 // @ts-expect-error the implementation is mandatory
 actor(lookup)
-// @ts-expect-error the work dictionary must bind every task
-actor(lookup, { work: {} })
+// @ts-expect-error the dictionary must bind every task
+actor(lookup, { tasks: {} })
 // @ts-expect-error supplying unrelated options cannot skip task binding
 actor(lookup, { onError: () => {} })
 // @ts-expect-error the promise must return the declared value
-actor(lookup, { work: { active: async () => "wrong" } })
+actor(lookup, { tasks: { refresh: async () => "wrong" } })
 // @ts-expect-error every task defines a failure edge
-defineRequest({ initial: "idle", states: { idle: {}, active: { [task]: { done: "idle" } } } })
-// @ts-expect-error missing task on declared state
-defineRequest({ initial: "idle", states: { idle: {}, active: {} } })
-defineRequest({
+task({ done: "idle" })
+define({
   initial: "idle",
-  // @ts-expect-error task result has an excess field on the destination
-  states: { idle: {}, active: { [task]: { done: to("idle", (_, id) => ({ id })), fail: "idle" } } },
+  states: {
+    idle: {},
+    // @ts-expect-error task result has an excess field on the destination
+    active: { load: task<number>()({ done: to("idle", (_, id) => ({ id })), fail: "idle" }) },
+  },
 })
 define({
   initial: "idle",
   // @ts-expect-error timers require all destination fields
-  states: { idle: { [after]: [5, "active"] }, active: {} },
+  states: { idle: { deadline: after(5, "active") }, active: {} },
 })
-
-const response = machine<{ state: S; event: E; tasks: { active: "paid" | "challenged" } }>()
-response({
-  initial: "idle",
-  // @ts-expect-error a new response needs an explicit branch
-  states: { idle: {}, active: { [task]: { match: { paid: "idle" }, fail: "idle" } } },
-})
-response({
+const charge = task<"paid" | "challenged">()
+// @ts-expect-error a new response needs an explicit branch
+charge({ match: { paid: "idle" }, fail: "idle" })
+define({
   initial: "idle",
   states: {
     idle: {},
-    // @ts-expect-error response names must belong to the result type
-    active: { [task]: { match: { paid: "idle", challenged: "idle", typo: "idle" }, fail: "idle" } },
+    active: {
+      // @ts-expect-error response names must belong to the result type
+      charge: charge({ match: { paid: "idle", challenged: "idle", typo: "idle" }, fail: "idle" }),
+    },
   },
 })
-response({
+define({
   initial: "idle",
   states: {
     idle: {},
     // @ts-expect-error unknown exceptions must be narrowed before reading fields
-    active: { [task]: { done: "idle", fail: to("active", (_, error) => ({ id: error.id })) } },
+    active: { charge: charge({ done: "idle", fail: to("active", (_, error) => ({ id: error.id })) }) },
   },
 })
 const toast = machine({
   initial: "hidden",
-  states: { hidden: { show: "visible" }, visible: { [after]: [1000, "hidden"] } },
+  states: { hidden: { show: "visible" }, visible: { hide: after(1000, "hidden") } },
 })
-toast.next.show().next["visible.after"]()
+toast.next.show().next["hide.after"]()
 // @ts-expect-error the timer belongs to the machine
-actor(toast).send("visible.after")
+actor(toast).send("hide.after")
 // @ts-expect-error a timer cannot reference a missing state
-machine({ initial: "hidden", states: { hidden: { [after]: [100, "missing"] } } })
-
+machine("hidden", { hidden: { hide: after(100, "missing") } })
+const expiry = after(10, { key: (s: { id: string }) => s.id.toLowerCase(), next: "done" })
+// @ts-expect-error a fieldless state cannot host a timer keyed by id
+machine("idle", { idle: { timeout: expiry }, done: {} })
+machine("idle", {
+  // @ts-expect-error inline selectors also require a compatible source
+  idle: { timeout: after(10, { key: (s: { id: string }) => s.id, next: "done" }) },
+  done: {},
+})
+const timed = machine(
+  { _tag: "busy", id: "A", count: 0 },
+  {
+    busy: state<{ id: string; count: number }>()({
+      timeout: expiry,
+      refresh: after(2, { key: ({ count }) => count.toFixed(), next: "done" }),
+    }),
+    done: {},
+  },
+)
+const expired: "done" = timed.next["timeout.after"]().state._tag
+void expired
+const { refresh } = state<{ id: string }>()({
+  refresh: task({ key: ({ id }) => id.toLowerCase(), done: "idle", fail: "idle" }),
+})
+// @ts-expect-error the state also owns the task selector
+machine("idle", { idle: { refresh } })
+const accountRun = simulate(account)
+accountRun.job("permissions").resolve(["read"])
+// @ts-expect-error a profile cannot be delivered to the permissions service
+accountRun.job("permissions").resolve({ name: "Ada" })
+// @ts-expect-error a timer is not an injected service
+accountRun.job("hint")
+// @ts-expect-error every task has an independent required binding
+actor(account, { tasks: { profile: async () => ({ name: "Ada" }) } })
+// @ts-expect-error an internal timer cannot be sent by public callers
+accountRun.send("deadline.after")
+const rehearsal = simulate(paymentMachine)
+rehearsal.job("pay").resolve("paid")
+// @ts-expect-error task names, not state names
+rehearsal.job("paying")
+// @ts-expect-error a redirect carries a URL
+rehearsal.job("confirm").resolve({ _tag: "redirect" })
+// @ts-expect-error private replies cannot be forged through simulation
+rehearsal.send({ _tag: "pay.done", value: "paid" })
+// @ts-expect-error a public payment on idle does not expose a pay action on paying
+rehearsal.get().pay()
+const live = actor(paymentMachine, {
+  tasks: { pay: async () => "paid", confirm: async () => ({ _tag: "paid" }) },
+  onOutput: () => {},
+})
+// @ts-expect-error service and public event sharing a name cannot leak into each other's rows
+live.at("paying")?.pay({ invoice: "I" })
+// @ts-expect-error exploration must sample the service's result type
+explore(lookup, { events: [], tasks: { refresh: [{ value: "no" }] }, invariants: {} })
 const ordinary = machine<{
   state: Cases<{ idle: void }>
   event: Cases<{ "idle.done": { value: number; source: string }; task: void; after: void }>
@@ -300,8 +357,8 @@ ordinary.next.task().next.after().next["idle.done"]({ value: 3, source: "user" }
 // @ts-expect-error a domain event with a .done suffix still requires all of its own fields
 ordinary.next["idle.done"]({ value: 3 })
 
-const name = state({ name: "string" })
-const id = state({ id: "number" })
+const name = state(({ name }: { name: string }) => ({ name }))
+const id = state(({ id }: { id: number }) => ({ id }))
 const names = machine("idle", { idle: { select: "chosen" }, chosen: name({ reset: "idle" }) })
 names.next.select({ name: "A" }).next.reset()
 // @ts-expect-error input follows its destination
@@ -313,7 +370,7 @@ machine("chosen", { idle: { select: "chosen" }, chosen: name({}) })
 // @ts-expect-error a public event has a single contract across the graph
 machine("idle", { idle: { select: "chosen" }, chosen: name({ select: "other" }), other: id({}) })
 // @ts-expect-error a deadline cannot carry a field the source lacks
-machine("idle", { idle: { [after]: [5, "chosen"] }, chosen: name({}) })
+machine("idle", { idle: { deadline: after(5, "chosen") }, chosen: name({}) })
 // @ts-expect-error typo on an incoming edge
 machine("idle", { idle: { select: "chosn" }, chosen: name({}) })
 // @ts-expect-error a mapper must return destination fields
@@ -321,72 +378,62 @@ machine("idle", { idle: { select: to("chosen", () => ({})) }, chosen: name({}) }
 // @ts-expect-error extra mapper fields cannot be silently retained
 machine("idle", { idle: { select: to("chosen", () => ({ name: "a", extra: 2 })) }, chosen: name({}) })
 // @ts-expect-error deadlines cannot collide with public events
-machine("idle", { idle: { [after]: [5, "idle"], "idle.after": "idle" } })
-// @ts-expect-error required and optional forms must have distinct names
-state({ id: "number", "id?": "number" })
+machine("idle", { idle: { expire: after(5, "idle"), "expire.after": "idle" } })
 // @ts-expect-error the discriminant cannot be declared as data
-state({ _tag: "string" })
-const submit = request<"ok" | "denied">()
+state<{ _tag: string }>()
+// @ts-expect-error type-only fields require an explicit mapper for nonempty states
+machine("idle", { idle: { select: "chosen" }, chosen: state<{ id: number }>()({}) })
+const submit = task<"ok" | "denied">()
 const submitter = machine("idle", {
   idle: { submit: "busy" },
-  busy: id({ [task]: submit({ input: "id", match: { ok: "idle", denied: "idle" }, fail: "idle" }) }),
+  busy: id({ send: submit({ input: "id", match: { ok: "idle", denied: "idle" }, fail: "idle" }) }),
 })
-actor(submitter, { work: { busy: async (n) => (n > 0 ? "ok" : "denied") } })
+actor(submitter, { tasks: { send: async (n) => (n > 0 ? "ok" : "denied") } })
 // @ts-expect-error the input selector takes the id alone
-actor(submitter, { work: { busy: async ({ id }) => (id ? "ok" : "denied") } })
+actor(submitter, { tasks: { send: async ({ id }) => (id ? "ok" : "denied") } })
 // @ts-expect-error a new result must be handled before the service can return it
-actor(submitter, { work: { busy: async () => "unknown" } })
+actor(submitter, { tasks: { send: async () => "unknown" } })
 // @ts-expect-error the request must have a worker
 actor(submitter)
 // @ts-expect-error public calls cannot settle a request
-actor(submitter, { work: { busy: async () => "ok" } }).send({ _tag: "busy.done", value: "ok" })
+actor(submitter, { tasks: { send: async () => "ok" } }).send({ _tag: "send.done", value: "ok" })
 // @ts-expect-error the request must cover denied too
-id({ [task]: submit({ input: "id", match: { ok: "idle" }, fail: "idle" }) })
+id({ send: submit({ input: "id", match: { ok: "idle" }, fail: "idle" }) })
 // @ts-expect-error only state fields can supply a task input
-id({ [task]: submit({ input: "missing", match: { ok: "idle", denied: "idle" }, fail: "idle" }) })
-// @ts-expect-error a deadline must be a pair
-machine("idle", { idle: { [after]: "idle" } })
+id({ send: submit({ input: "missing", match: { ok: "idle", denied: "idle" }, fail: "idle" }) })
+// @ts-expect-error a deadline needs a destination
+after(10)
 // @ts-expect-error task options must be known
-machine("idle", { idle: { [task]: { done: "idle", fail: "idle", typo: "idle" } } })
-
-const draft = state({ draft: "string" })
-const writing = state({ current: "string", "queued?": "string" })
+machine("idle", { idle: { run: task({ done: "idle", fail: "idle", typo: "idle" }) } })
+// @ts-expect-error duplicate service names would make ownership ambiguous
+machine("a", { a: { run: task({ done: "b", fail: "a" }) }, b: { run: task({ done: "b", fail: "a" }) } })
+type Draft = { draft: string }
+const draft = state(({ draft }: Draft) => ({ draft }))
+const writing = state<{ current: string; queued?: string }>()
 const save = draft.to("saving", ({ draft }) => ({ current: draft.trim() }))
 const editor = machine("idle", {
   idle: { edit: "editing" },
-  editing: draft({ [after]: [100, save] }),
-  saving: (on) =>
-    on(writing, {
-      edit: stay(({ current }, { draft }) => ({ current, queued: draft.trim() })),
-    }),
+  editing: draft({ debounce: after(100, save) }),
+  saving: writing({
+    edit: stay(({ current }, { draft }: Draft) => ({ current, queued: draft.trim() })),
+  }),
   failed: draft({ retry: save }),
 })
-const pending = editor.next.edit({ draft: "A" }).next["editing.after"]()
+const pending = editor.next.edit({ draft: "A" }).next["debounce.after"]()
 pending.next.edit({ draft: "" })
 editor.step({ _tag: "failed", draft: "" }, "retry").state.current.toUpperCase()
-// @ts-expect-error an input shape on stay still requires an edit payload
+// @ts-expect-error stay still requires an edit payload
 pending.next.edit()
 // @ts-expect-error the live method requires the same text as pure replay
 actor(editor).at("saving")?.edit({ draft: false })
 // @ts-expect-error extracted transitions cannot read fields of another shape
 draft.to("saving", ({ current }) => ({ current }))
-machine("idle", {
-  saving: (on) =>
-    on(writing, {
-      // @ts-expect-error edit is declared later and its draft is a string
-      edit: stay(({ current }, { draft }) => ({ current, queued: draft.toFixed() })),
-      // @ts-expect-error rename shares the payload of editing, without a current field
-      rename: stay(({ current }, edit) => ({ current: edit.current ?? current })),
-    }),
-  idle: { edit: "editing", rename: "editing" },
-  editing: draft({}),
-})
 // @ts-expect-error a transition bound to the draft cannot run on an unrelated source
 machine("idle", { idle: { save }, saving: writing({}) })
 const emptySave = draft.to("saving", () => ({}))
 // @ts-expect-error the destination still requires current
 machine("idle", { idle: {}, editing: draft({ save: emptySave }), saving: writing({}) })
-const wrongEdit = draft({ edit: stay(id, ({ draft }) => ({ draft })) })
+const wrongEdit = draft({ edit: stay(({ draft }, { id }: { id: number }) => ({ draft: draft + id })) })
 // @ts-expect-error a queued edit cannot redefine the public edit payload
 machine("idle", { idle: { edit: "editing" }, editing: wrongEdit })
 
@@ -398,11 +445,11 @@ wizard.next.cancel().next.cancel()
 // @ts-expect-error the machine validates inherited destinations
 machine("first", { ...choosing.states })
 // @ts-expect-error group work must have a shared lifetime
-group({ first: {} }, { [after]: [5, "first"] })
+group({ first: {} }, { deadline: after(5, "first") })
 // @ts-expect-error empty groups have no lifetime
 group({})
 
-const answer = state({ amount: "number" })
+const answer = state(({ amount }: { amount: number }) => ({ amount }))
 const dialog = machine("asking", {
   asking: { yes: "accepted", no: "declined" },
   accepted: answer({}),
@@ -416,7 +463,7 @@ const order = machine("open", {
 const prompt = child(dialog, {
   done: { accepted: ({ amount }) => ({ _tag: "accept", amount }), declined: "cancel" },
 })
-const owner = actor(order, { work: { open: prompt } })
+const owner = actor(order, { work: on({ open: prompt }) })
 prompt.get(owner)?.at("asking")?.yes({ amount: 1 })
 // @ts-expect-error child action payloads stay typed
 prompt.get(owner)?.at("asking")?.yes({ amount: "one" })
@@ -427,41 +474,155 @@ child(dialog, { done: { absent: "cancel" } })
 // @ts-expect-error a result only sees the fields on its own state
 child(dialog, { done: { declined: ({ amount }) => ({ _tag: "accept", amount }) } })
 // @ts-expect-error this row cannot handle the child's results
-actor(order, { work: { closed: prompt } })
+actor(order, { work: on({ closed: prompt }) })
 // @ts-expect-error the parent requires an amount
-actor(order, { work: { open: child(dialog, { done: { accepted: "accept" } }) } })
+actor(order, { work: on({ open: child(dialog, { done: { accepted: "accept" } }) }) })
 // @ts-expect-error payment still requires its services and output handlers
 child(paymentMachine)
 
 const siblings = child(dialog, { initial: (id: number) => ({ _tag: "accepted", amount: id }) })
-actor(order, { each: { keys: () => [1, 2], run: siblings } })
+actor(order, { each: keyed({ keys: () => [1, 2], run: siblings }) })
 siblings.get(owner, 1)?.send("no")
 // @ts-expect-error a numeric child needs a numeric key
 siblings.get(owner, "1")
 // @ts-expect-error keyed children cannot be installed on a single state
-actor(order, { work: { open: siblings } })
+actor(order, { work: on({ open: siblings }) })
 // @ts-expect-error the selected keys do not match the child's input
-actor(order, { each: { keys: () => ["a"], run: siblings } })
+actor(order, { each: keyed({ keys: () => ["a"], run: siblings }) })
 // @ts-expect-error the initial state is missing the amount
 child(dialog, { initial: () => ({ _tag: "accepted" }) })
 // @ts-expect-error a mapper must return a valid event including all fields
-actor(order, { work: { open: child(dialog, { done: { accepted: () => ({ _tag: "accept" }) } }) } })
+actor(order, { work: on({ open: child(dialog, { done: { accepted: () => ({ _tag: "accept" }) } }) }) })
 // @ts-expect-error a group also requires a state builder to receive its row
 group({ accepted: answer })
 // @ts-expect-error an array is not an event table
 group({ accepted: [] })
 
-actor(order, { work: { open: child(dialog, { done: { declined: () => "cancel" } }) } })
+actor(order, { work: on({ open: child(dialog, { done: { declined: () => "cancel" } }) }) })
 const invoice = machine("idle", {
   idle: { buy: "review" },
   review: answer({ accept: "paid" }),
   paid: answer({}),
 })
 actor(invoice, {
-  work: {
+  work: on({
     review: child(dialog, {
       initial: ({ amount }) => ({ _tag: "accepted", amount }),
       done: { accepted: ({ amount }) => ({ _tag: "accept", amount }) },
     }),
+  }),
+})
+
+// @ts-expect-error a projector cannot override a state's discriminant
+state((input: { _tag: string }) => input)
+// @ts-expect-error an actor must reject a misspelled worker alongside a valid worker
+actor(light, { work: on({ off() {}, missing() {} }) })
+
+type Caption = { caption?: string }
+const blank = machine("idle", { idle: { edit: "draft" }, draft: state<Caption>()({}) })
+blank.next.edit()
+actor(blank).at("idle")?.edit()
+// @ts-expect-error a type-only destination does not copy event data
+blank.next.edit({ caption: "lost" })
+// @ts-expect-error a captured action cannot accept discarded data either
+actor(blank).at("idle")?.edit({ caption: "lost" })
+// @ts-expect-error direct dispatch sees the same empty event
+actor(blank).send({ _tag: "edit", caption: "lost" })
+const caption = state((fields: Caption) =>
+  fields.caption === undefined ? {} : { caption: fields.caption },
+)
+const projected = machine("idle", { idle: { edit: "draft" }, draft: caption({}) })
+projected.next.edit()
+projected.next.edit({ caption: "keep me" }).state.caption?.trim()
+actor(projected).at("idle")?.edit({ caption: "keep me" })
+// @ts-expect-error a projected caption still has to be text
+projected.next.edit({ caption: 42 })
+const annotated = machine<{
+  state: Cases<{ idle: void; draft: Caption }>
+  event: Cases<{ edit: Caption }>
+}>()({
+  initial: "idle",
+  states: { idle: { edit: "draft" }, draft: {} },
+})
+annotated.next.edit({ caption: "explicit contract" })
+
+const price = schema(
+  z.strictObject({ raw: z.string() }).transform(({ raw }) => ({ cents: Number(raw) })),
+)
+export const billing = machine("idle", {
+  idle: { open: "ready" },
+  ready: price({
+    repeat: stay(({ cents }) => ({ raw: String(cents) })),
+    pay: task({ input: "cents", done: "paid", fail: "idle" }),
+  }),
+  paid: schema(v.object({ cents: v.number() }))({}),
+})
+billing.next.open({ raw: "25" }).next.repeat().state.cents.toFixed()
+actor(billing, {
+  tasks: {
+    pay: async (cents) => {
+      cents.toFixed()
+    },
   },
+})
+  .at("idle")
+  ?.open({ raw: "4" })
+// @ts-expect-error actions consume schema inputs, not stored values
+billing.next.open({ cents: 25 })
+// @ts-expect-error required schema inputs cannot be omitted
+billing.next.open()
+// @ts-expect-error the simulator checks the same payload
+simulate(billing).send({ _tag: "open", raw: 3 })
+// @ts-expect-error a mapper supplies the input to the transform
+machine("idle", { idle: { open: to("ready", () => ({ cents: 25 })) }, ready: price({}) })
+// @ts-expect-error a timer can only forward fields available on its source
+machine("idle", { idle: { timeout: after(2, "ready") }, ready: price({}) })
+// @ts-expect-error the FSM owns the discriminant
+schema(z.object({ _tag: z.string() }))
+// @ts-expect-error a transform cannot replace the discriminant either
+schema(z.object({ id: z.string() }).transform(() => ({ _tag: "bad" })))
+// @ts-expect-error a state needs object input fields
+schema(z.string().transform((id) => ({ id })))
+schema(
+  // @ts-expect-error schema outputs must be state fields
+  v.pipe(
+    v.object({ id: v.string() }),
+    v.transform(({ id }) => id),
+  ),
+)
+// @ts-expect-error a list cannot supply named state fields
+schema(v.array(v.string()))
+
+const passthrough = schema(z.looseObject({ id: z.string() }))
+const imports = machine("idle", {
+  idle: { load: "loaded" },
+  loaded: passthrough({ clear: "cleared" }),
+  cleared: schema(z.object({}))({}),
+})
+imports.next.load({ id: "abc", extra: true }).next.clear()
+// @ts-expect-error an index signature cannot erase required inputs
+imports.next.load({ extra: true })
+// @ts-expect-error a mapper also needs to supply every named field
+machine("idle", { idle: { load: to("loaded", () => ({ extra: true })) }, loaded: passthrough({}) })
+// @ts-expect-error open objects still cannot declare the machine tag
+schema(z.looseObject({ _tag: z.unknown() }))
+
+const explicit = machine<{
+  state: Cases<{ idle: void; ready: { cents: number } }>
+  event: Cases<{ open: { raw: string }; cancel: void }>
+}>()
+explicit({ initial: "idle", states: { idle: { open: "ready" }, ready: price({ cancel: "idle" }) } })
+explicit({
+  initial: "idle",
+  states: { idle: { open: to("ready", (_, { raw }) => ({ raw })) }, ready: price({ cancel: "idle" }) },
+})
+explicit({
+  initial: "idle",
+  // @ts-expect-error the schema input must be available on the declared event
+  states: { idle: { open: "ready" }, ready: schema(z.object({ cents: z.number() }))({}) },
+})
+explicit({
+  initial: "idle",
+  // @ts-expect-error the schema output must match the declared state
+  states: { idle: { open: "ready" }, ready: schema(z.object({ raw: z.string() }))({}) },
 })

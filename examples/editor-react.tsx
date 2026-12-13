@@ -10,22 +10,22 @@ export function useRecovery(id: string, draft: string) {
   const save = f.child(drafts, {
     as: "draft",
     initial: { _tag: "editing", draft },
-    work: draftWork(id),
+    tasks: draftWork(id),
     done: { idle: "close" },
   })
   return useMachine(editor, {
     key: id,
-    watch: [{ from: open.tags, run: save }],
+    watch: f.across([{ from: open.tags, run: save }]),
   })
 }
 
 type Document = { id: string; initialText: string }
 
 export function Editor({ id, initialText }: Document) {
-  const save = f.child(drafts, { as: "draft", work: draftWork(id) })
+  const save = f.child(drafts, { as: "draft", tasks: draftWork(id) })
   const { state, actions, children } = useMachine(editor, {
     key: id,
-    watch: [{ from: open.tags, run: save }],
+    watch: f.across([{ from: open.tags, run: save }]),
   })
   const { preview, resume, close, reopen } = actions
 

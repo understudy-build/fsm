@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { child, machine, stay } from "../src/index.js"
+import { keyed, on, across, child, machine, stay } from "../src/index.js"
 import { drafts } from "../examples/auto-save.js"
 import { editor, openEditor } from "../examples/editor.js"
 import { virtualClock } from "../src/verify.js"
@@ -85,12 +85,12 @@ it("delivers a payment result to the latest owner callback without repeating the
   const bank = Promise.withResolvers<"paid" | "challenged">()
   function Checkout({ name }: { name: string }) {
     const { state, actions } = useMachine(paymentMachine, {
-      work: {
-        paying(invoice) {
+      tasks: {
+        pay(invoice) {
           effects.push("pay " + invoice)
           return bank.promise
         },
-        async confirming(invoice) {
+        async confirm(invoice) {
           effects.push(name + " confirm " + invoice)
           return { _tag: "redirect", url: "/receipt" } as const
         },
@@ -118,12 +118,12 @@ it("renders an initial task without running it on the server and revokes its act
   function Checkout() {
     const { state, actions } = useMachine(paymentMachine, {
       initial: { _tag: "paying", invoice: "42" },
-      work: {
-        paying(_, { signal }) {
+      tasks: {
+        pay(_, { signal }) {
           calls.push(signal)
           return new Promise<never>(() => {})
         },
-        confirming: async () => ({ _tag: "paid" }) as const,
+        confirm: async () => ({ _tag: "paid" }) as const,
       },
       onOutput() {},
     })
@@ -154,12 +154,12 @@ it("releases game subscriptions on unmount even if the last render omitted their
       dashboard,
       live
         ? {
-            each: {
+            each: keyed({
               keys: ({ games }) => games,
               run(_, { signal }) {
                 feeds.push(signal)
               },
-            },
+            }),
           }
         : {},
     )
@@ -177,7 +177,7 @@ it("a parent keeps its child's save running across unmounts and cancels it on cl
   const writes: AbortSignal[] = []
   const { screen, draft } = openEditor(
     {
-      saving: (_, { signal }) => {
+      save: (_, { signal }) => {
         writes.push(signal)
         return new Promise<void>(() => {})
       },
@@ -208,7 +208,7 @@ it("exposes a keyed view per game and revokes the old buttons on removal", () =>
   let pause: (() => { _tag: string }) | undefined
   function Board() {
     const { state, actions, children } = useMachine(dashboard, {
-      each: { keys: ({ games }) => games, run: child(match, { as: "games" }) },
+      each: keyed({ keys: ({ games }) => games, run: child(match, { as: "games" }) }),
     })
     return (
       <>
@@ -256,7 +256,7 @@ it("removes a finished child even when its parent stays in the same visit", () =
   const dialog = machine("asking", { asking: { approve: "approved" }, approved: {} })
   function Review() {
     const { children } = useMachine(form, {
-      work: { open: child(dialog, { as: "dialog", done: { approved: "ack" } }) },
+      work: on({ open: child(dialog, { as: "dialog", done: { approved: "ack" } }) }),
     })
     const approve = children.dialog?.actions.approve
     return approve ? <button onClick={() => approve()}>Approve</button> : <output>Closed</output>
@@ -273,16 +273,16 @@ it("keeps named children cold on the server and uses the latest save callback af
   function Document({ prefix }: { prefix: string }) {
     const { children } = useMachine(editor, {
       clock,
-      work: {
+      work: on({
         writing: child(drafts, {
           as: "draft",
-          work: {
-            async saving({ current }) {
+          tasks: {
+            async save({ current }) {
               writes.push(prefix + current)
             },
           },
         }),
-      },
+      }),
     })
     const draft = children.draft
     return draft ? (
@@ -308,8 +308,8 @@ it("reports colliding names without losing the live child's actions", () => {
   const errors: unknown[] = []
   function Panel() {
     const { children } = useMachine(editor, {
-      watch: [{ from: ["writing"], run: child(light, { as: "lamp" }) }],
-      work: { writing: child(light, { as: "lamp" }) },
+      watch: across([{ from: ["writing"], run: child(light, { as: "lamp" }) }]),
+      work: on({ writing: child(light, { as: "lamp" }) }),
       onError: (error) => errors.push(error),
     })
     const lamp = children.lamp

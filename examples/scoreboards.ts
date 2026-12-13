@@ -26,11 +26,11 @@ export const dashboard = f.machine<{ state: f.Cases<{ live: Board }>; event: Eve
 type Follow = (game: string, receive: (points: number) => void) => () => void
 export function liveScores(follow: Follow) {
   return f.actor(dashboard, {
-    each: {
+    each: f.keyed({
       keys: ({ games }) => games,
       run(game, { send }) {
         return follow(game, (points) => send({ _tag: "score", game, points }))
       },
-    },
+    }),
   })
 }

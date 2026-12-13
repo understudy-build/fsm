@@ -513,3 +513,4 @@ export function interleave<S extends Tagged, E extends Tagged, O extends Tagged,
   } while (advanceOrder(order))
   return { _tag: "same", first, schedules, steps }
 }
+export { simulate, explore, type Simulation } from "./simulate.js"

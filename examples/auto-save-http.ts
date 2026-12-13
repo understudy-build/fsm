@@ -3,7 +3,7 @@ import type { drafts } from "./auto-save.js"
 
 export function draftWork(id: string): f.TasksOf<typeof drafts> {
   return {
-    async saving({ current }, { signal }) {
+    async save({ current }, { signal }) {
       const response = await fetch(`/api/documents/${encodeURIComponent(id)}/draft`, {
         method: "PUT",
         body: current,

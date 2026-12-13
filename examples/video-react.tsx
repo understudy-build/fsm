@@ -21,8 +21,8 @@ function Clip({ src, title }: Video) {
       toolbar.current?.contains(document.activeElement) ? { _tag: "pinned" } : controls.initial,
   })
   const { state, actions, children } = useMachine(player, {
-    watch: [{ from: active.tags, run: (_, scope) => play(video.current!, scope) }],
-    work: { playing: autoHide },
+    watch: f.across([{ from: active.tags, run: (_, scope) => play(video.current!, scope) }]),
+    work: f.on({ playing: autoHide }),
   })
 
   const bar = children.controls

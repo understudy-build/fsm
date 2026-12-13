@@ -4,15 +4,20 @@ import { build } from "esbuild"
 
 const peers = ["react", "vue", "solid-js", "svelte", "@solidjs/web"]
 export const target = "es2022"
+// Original ranking, reviewed rows, string projector and the first Standard Schema API.
+export const ranking = "14b14d6"
+export const baselines = [ranking, "c746100", "e298929", "ceb6286"]
 
-export async function bundle(contents) {
+export async function bundle(contents, { root = process.cwd(), loader = "js" } = {}) {
   const result = await build({
-    stdin: { contents, resolveDir: process.cwd() },
+    stdin: { contents, resolveDir: root, loader },
     bundle: true,
     format: "esm",
     minify: true,
     target,
     platform: "browser",
+    legalComments: "none",
+    define: { "process.env.NODE_ENV": '"production"' },
     jsx: "automatic",
     external: peers,
     write: false,
@@ -23,7 +28,7 @@ export async function bundle(contents) {
         name: "compiled-examples",
         setup(builder) {
           builder.onResolve({ filter: /^\.\.\/src\// }, ({ path }) => ({
-            path: resolve("dist", basename(path)),
+            path: resolve(root, "dist", basename(path)),
           }))
         },
       },
@@ -32,8 +37,12 @@ export async function bundle(contents) {
   const file = result.outputFiles[0]
   const bytes = file.contents
   const gzip = gzipSync(bytes, { level: 9 }).length
-  const modules = Object.entries(Object.values(result.metafile.outputs)[0].inputs)
+  const inputs = Object.entries(Object.values(result.metafile.outputs)[0].inputs)
     .filter(([, stats]) => stats.bytesInOutput)
-    .map(([path]) => basename(path))
-  return { code: file.text, modules, minified: bytes.length, gzip }
+    .map(([path]) => path)
+  const modules = inputs.map((path) => basename(path))
+  const validators = ["valibot", "zod"].filter((name) =>
+    inputs.some((path) => path.includes(`node_modules/${name}/`)),
+  )
+  return { code: file.text, modules, validators, minified: bytes.length, gzip }
 }

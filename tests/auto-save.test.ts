@@ -1,3 +1,4 @@
+import { waitFor } from "../src/index.js"
 import { expect, it, vi } from "vitest"
 import { autoSave } from "../examples/auto-save.js"
 import { virtualClock } from "../src/clock.js"
@@ -40,7 +41,7 @@ it("resets the debounce for equal text, coalesces edits and saves identical draf
   await next
   expect(writes.map((w) => w.draft)).toEqual(["A", "A"])
   writes[1]!.result.resolve()
-  expect(await app.waitFor("idle")).toEqual({ _tag: "idle" })
+  expect(await waitFor(app, "idle")).toEqual({ _tag: "idle" })
   app.stop()
 })
 
@@ -59,7 +60,7 @@ it("finishes A after unmount, waits to start B and never repeats A", async () =>
   app.subscribe(() => {})
   expect(writes.map((w) => w.draft)).toEqual(["A", "B"])
   writes[1]!.result.resolve()
-  await app.waitFor("idle")
+  await waitFor(app, "idle")
   app.stop()
 })
 
@@ -69,12 +70,12 @@ it("keeps the most recent draft, including empty text, after a detached write fa
   app.send(edit(""))
   leave()
   writes[0]!.result.reject(new Error("offline"))
-  expect(await app.waitFor("failed")).toEqual({ _tag: "failed", draft: "" })
+  expect(await waitFor(app, "failed")).toEqual({ _tag: "failed", draft: "" })
   app.start()
   app.at("failed")!.retry()
   expect(writes[1]?.draft).toBe("")
   writes[1]!.result.resolve()
-  await app.waitFor("idle")
+  await waitFor(app, "idle")
   app.stop()
 })
 
@@ -87,7 +88,7 @@ it("aborts a detached write on explicit stop and discards its reply after restar
   app.start()
   writes[0]!.result.resolve()
   writes[1]!.result.reject(new Error("offline"))
-  expect(await app.waitFor("failed")).toMatchObject({ draft: "A" })
+  expect(await waitFor(app, "failed")).toMatchObject({ draft: "A" })
   app.stop()
 })
 

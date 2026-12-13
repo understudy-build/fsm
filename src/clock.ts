@@ -1,8 +1,11 @@
 import type { Clock } from "./work.js"
 
 export interface VirtualClock extends Clock {
-  readonly advance: (ms: number) => void
+  /** Stop after a delivery if until returns true. Other timers at that time stay armed. */
+  readonly advance: (ms: number, until?: () => boolean) => void
   readonly pending: number
+  readonly now: number
+  readonly next: number | undefined
 }
 
 /** Move only this actor's time. Equal deadlines fire in the order they were registered. */
@@ -22,10 +25,18 @@ export function virtualClock(): VirtualClock {
       timers.add(timer)
       return () => timers.delete(timer)
     },
+    get now() {
+      return now
+    },
+    get next() {
+      let next: number | undefined
+      for (const { due } of timers) if (next === undefined || due < next) next = due
+      return next
+    },
     get pending() {
       return timers.size
     },
-    advance(ms) {
+    advance(ms, until) {
       const end = deadline(ms)
       for (let count = 0; ; count++) {
         let next: Timer | undefined
@@ -37,6 +48,7 @@ export function virtualClock(): VirtualClock {
         timers.delete(next)
         now = next.due
         next.fire()
+        if (until?.()) return
       }
       now = end
     },

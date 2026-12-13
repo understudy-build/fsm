@@ -1,3 +1,4 @@
+import * as v from "valibot"
 import assert from "node:assert/strict"
 import { resolve } from "node:path"
 import { version } from "esbuild"
@@ -11,7 +12,7 @@ async function measure(name, contents) {
 }
 
 async function roll(contents) {
-  const input = resolve("bundle-entry.mjs")
+  const input = resolve("bundle-entry.ts")
   const bundle = await vite({
     configFile: false,
     logLevel: "error",
@@ -36,7 +37,6 @@ async function roll(contents) {
   return bundle.output[0].code
 }
 
-// A dropped compiler can leave a perfectly usable symbol with no behavior.
 // Run each minified bundle and check both possible declaration orders.
 async function exercise(code, names) {
   const { machine, after, task } = await import(
@@ -46,25 +46,22 @@ async function exercise(code, names) {
   const plans = []
   const replies = {}
   if (names.includes("after")) {
-    activities.push([after, [20, "timeout"]])
+    activities.push(["deadline", after(20, "timeout")])
     plans.push("timer")
   }
   if (names.includes("task")) {
-    activities.push([task, { done: "saved", fail: "failed" }])
+    activities.push(["save", task({ done: "saved", fail: "failed" })])
     plans.push("task")
-    replies["busy.done"] = "saved"
-    replies["busy.fail"] = "failed"
+    replies["save.done"] = "saved"
+    replies["save.fail"] = "failed"
   }
-  if (names.includes("after")) replies["busy.after"] = "timeout"
+  if (names.includes("after")) replies["deadline.after"] = "timeout"
   const orders = activities.length === 2 ? [activities, activities.toReversed()] : [activities]
   for (const order of orders) {
     const busy = { cancel: "idle", ...Object.fromEntries(order) }
     const model = machine("busy", { busy, idle: {}, timeout: {}, saved: {}, failed: {} })
-    assert.deepEqual(
-      model.plans.map((plan) => plan.kind),
-      plans,
-    )
-    assert.deepEqual(model.internal, Object.keys(replies))
+    assert.deepEqual(model.plans.map((plan) => plan.kind).sort(), plans.toSorted())
+    assert.deepEqual(model.internal.toSorted(), Object.keys(replies).sort())
     for (const [event, target] of Object.entries({ cancel: "idle", ...replies }))
       assert.equal(model.step("busy", event).state._tag, target)
   }
@@ -84,9 +81,90 @@ for (const names of ["machine", "machine,after", "machine,task", "machine,task,a
 }
 console.log("Activity bundles passed in esbuild and Vite (Rolldown", rolldownVersion + ")")
 
-for (const names of ["actor", "machine,actor", "machine,after,task,actor"]) {
-  const { modules } = await measure(names, "export {" + names + '} from "@local/fsm"')
+// Exercise the compiled public package with both forms of trusted state.
+const trusted = `
+  import * as f from "@local/fsm"
+  const selection = f.state(({ id }: { id: string }) => ({ id }))
+  export const model = f.machine("idle", {
+    idle: { select: "selected" },
+    selected: selection({ accept: f.to("accepted", ({ id }) => ({ id })) }),
+    accepted: f.state<{ id: string }>()({}),
+  })
+`
+const plain = await bundle(trusted, { loader: "ts" })
+assert(!plain.modules.includes("schema.js"))
+assert.deepEqual(plain.validators, [])
+for (const source of [plain.code, await roll(trusted)]) {
+  assert.doesNotMatch(source, /~standard|ValidationError|ZodError|~run|~types/)
+  const { model } = await import(
+    "data:text/javascript;base64," + Buffer.from(source).toString("base64")
+  )
+  const selected = model.next.select({ id: "1", extra: true })
+  assert.deepEqual(selected.state, { _tag: "selected", id: "1" })
+  assert.deepEqual(selected.next.accept().state, { _tag: "accepted", id: "1" })
+}
+
+// These diagnostics belong to the implementations, so they also catch accidental
+// retention of one optional feature by another in the same source module.
+const features = {
+  emit: "No output handler",
+  schema: "~standard",
+  on: "Unknown work state",
+  across: "A watch needs",
+  keyed: "Work keys",
+  waitFor: "Actor stopped",
+  task: "Missing task for",
+  after: "Deadline needs",
+}
+for (const names of [
+  "actor",
+  "machine,actor",
+  "machine,actor,state",
+  ...Object.keys(features).map((name) => "machine,actor," + name),
+  "machine,after,task,actor",
+  "machine,actor,to,schema,emit,refuse,ValidationError",
+]) {
+  const contents = "export {" + names + '} from "@local/fsm"'
+  const { code, modules } = await measure(names, contents)
   assert(!modules.includes("group.js") && !modules.includes("child.js"), names)
+  const imports = new Set(names.split(","))
+  assert.equal(modules.includes("schema.js"), imports.has("schema"), names)
+  for (const source of [code, await roll(contents)]) {
+    assert.doesNotMatch(source, /~run|~types|ZodError/)
+    for (const [feature, diagnostic] of Object.entries(features))
+      assert.equal(source.includes(diagnostic), imports.has(feature), names + " / " + feature)
+    if (imports.has("refuse")) {
+      const { machine, actor, to, schema, emit, refuse, ValidationError } = await import(
+        "data:text/javascript;base64," + Buffer.from(source).toString("base64")
+      )
+      const model = machine("idle", {
+        idle: { edit: "editing" },
+        editing: schema(v.object({ draft: v.string() }))({
+          save: to("idle", ({ draft }) =>
+            draft ? emit({}, [{ _tag: "save", draft }, { _tag: "close" }]) : refuse("empty"),
+          ),
+        }),
+      })
+      const seen = []
+      const app = actor(model, { onOutput: (item) => seen.push(item) })
+      assert.throws(
+        () => app.send({ _tag: "edit", draft: 1 }),
+        (error) => error instanceof ValidationError && error.issues[0].path[0].key === "draft",
+      )
+      app.send({ _tag: "edit", draft: "" })
+      assert.deepEqual(app.send("save"), { _tag: "refused", reason: "empty" })
+      assert.deepEqual(seen, [])
+      app.stop()
+      const edit = actor(model, { onOutput: (item) => seen.push(item) })
+      edit.send({ _tag: "edit", draft: "hello", extra: true })
+      assert.deepEqual(edit.get(), { _tag: "editing", draft: "hello" })
+      edit.send("save")
+      assert.deepEqual(seen, [{ _tag: "save", draft: "hello" }, { _tag: "close" }])
+      edit.stop()
+    }
+    const schedules = ["on", "across", "keyed", "after"].some((name) => imports.has(name))
+    assert.equal(source.includes("setTimeout"), schedules, names)
+  }
 }
 for (const names of ["machine,group", "machine,actor,child", "machine,actor,group,child"]) {
   const { modules } = await measure(names, "export {" + names + '} from "@local/fsm"')

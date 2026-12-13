@@ -18,56 +18,47 @@ const fail = f.to("idle", (_, error: unknown) => f.emit({}, { _tag: "payFailed",
 export const paymentMachine = f.machine<{
   state: Payment
   event: Event
-  tasks: { paying: Charge; confirming: Confirmation }
 }>()({
   initial: "idle",
   states: {
     idle: { pay: f.to("paying", (_, { invoice }) => ({ invoice })) },
     paying: {
       cancel: "idle",
-      [f.task]: {
+      pay: f.task<Charge>()({
         match: { paid: "idle", challenged: f.to("confirming", ({ invoice }) => ({ invoice })) },
+        input: "invoice",
         fail,
-      },
+      }),
     },
     confirming: {
       cancel: "idle",
-      [f.task]: {
+      confirm: f.task<Confirmation>()({
         match: {
           paid: "idle",
           redirect: f.to("redirecting", ({ invoice }, result) => f.emit({ invoice }, result)),
         },
+        input: "invoice",
         fail,
-      },
+      }),
     },
-    redirecting: { [f.after]: [10_000, "idle"] },
+    redirecting: { reset: f.after(10_000, "idle") },
   },
 })
 
-type Request = { signal: AbortSignal }
-export type PaymentDeps = {
-  pay: (invoice: string, options: Request) => Promise<Charge>
-  confirm: (invoice: string, options: Request) => Promise<Confirmation>
-}
+export type PaymentDeps = f.TasksOf<typeof paymentMachine>
 type Options = {
   redirect: (url: string) => void
   payFailed: (error: unknown) => void
   clock?: f.Clock
 }
 
-export function createPayment(
-  { pay, confirm }: PaymentDeps,
-  { redirect, payFailed, ...options }: Options,
-) {
+export function createPayment(tasks: PaymentDeps, { redirect, payFailed, ...options }: Options) {
   return f.actor(paymentMachine, {
     ...options,
     onOutput: {
       redirect: ({ url }) => redirect(url),
       payFailed: ({ error }) => payFailed(error),
     },
-    work: {
-      paying: ({ invoice }, scope) => pay(invoice, scope),
-      confirming: ({ invoice }, scope) => confirm(invoice, scope),
-    },
+    tasks,
   })
 }

@@ -1,3 +1,7 @@
+export function invalid(message: string): never {
+  throw new TypeError(message)
+}
+
 export type Tagged = { readonly _tag: string }
 export type Variant<U extends Tagged, K extends string> = Extract<U, { readonly _tag: K }>
 export type Bare<U extends Tagged> = {
@@ -30,7 +34,9 @@ export type Edge<S extends Tagged, E extends Tagged> = {
   readonly to: S["_tag"]
 }
 
-type Fields<E> = Omit<E, "_tag"> & { readonly _tag?: never }
+// Omit loses named fields when a schema also allows arbitrary string keys.
+export type Untagged<E> = { [K in keyof E as Exclude<K, "_tag">]: E[K] }
+type Fields<E> = Untagged<E> & { readonly _tag?: never }
 // Distribute before looking at keys. Two alternatives may share only their tag.
 export type Args<E extends Tagged> = E extends Tagged
   ? keyof E extends "_tag"
@@ -40,10 +46,16 @@ export type Args<E extends Tagged> = E extends Tagged
       : [fields: Fields<E>]
   : never
 
+export const names = Symbol("names")
+
 /** Only bind the row's own keys, including names such as "constructor". */
-export function bind(names: Iterable<string>, send: (event: Tagged) => unknown): object {
+export function bind(
+  keys: Iterable<string>,
+  { send, internal }: { send: (event: Tagged) => unknown; internal?: Set<string> },
+): object {
   const methods: Record<string, (fields?: object) => unknown> = Object.create(null)
-  for (const _tag of names) methods[_tag] = (fields) => send({ ...fields, _tag })
+  for (const _tag of keys)
+    if (!internal?.has(_tag)) methods[_tag] = (fields) => send({ ...fields, _tag })
   return Object.freeze(methods)
 }
 

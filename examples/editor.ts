@@ -11,10 +11,12 @@ export const editor = f.machine("writing", {
 })
 
 export function openEditor(
-  work: f.TasksOf<typeof drafts>,
+  tasks: f.TasksOf<typeof drafts>,
   options: { clock?: f.Clock } = {},
 ): { screen: f.ActorOf<typeof editor>; draft: () => f.ChildOf<typeof drafts> | undefined } {
-  const draft = f.child(drafts, { work })
-  const screen = f.actor(editor, { ...options, watch: [{ from: open.tags, run: draft }] }).start()
+  const draft = f.child(drafts, { tasks })
+  const screen = f
+    .actor(editor, { ...options, watch: f.across([{ from: open.tags, run: draft }]) })
+    .start()
   return { screen, draft: () => draft.get(screen) }
 }

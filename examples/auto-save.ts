@@ -1,23 +1,25 @@
+import * as v from "valibot"
 import * as f from "../src/index.js"
 
-const draft = f.state({ draft: "string" })
+const fields = v.object({ draft: v.string() })
+const draft = f.schema(fields)
+const saving = f.schema(v.object({ current: v.string(), queued: v.exactOptional(v.string()) }))
 const save = draft.to("saving", ({ draft }) => ({ current: draft }))
 
 export const drafts = f.machine("idle", {
   idle: { edit: "editing" },
-  editing: draft({ edit: "editing", [f.after]: [1_500, save] }),
-  saving: (on) =>
-    on(f.state({ current: "string", "queued?": "string" }), {
-      edit: f.stay(({ current }, { draft }) => ({ current, queued: draft })),
-      [f.task]: {
-        onUnsubscribe: "finish",
-        done: [
-          f.to("saving", ({ queued }) => (queued === undefined ? f.skip : { current: queued })),
-          "idle",
-        ],
-        fail: f.to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
-      },
+  editing: draft({ edit: "editing", debounce: f.after(1_500, save) }),
+  saving: saving({
+    edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({ current, queued: draft })),
+    save: f.task({
+      onUnsubscribe: "finish",
+      done: [
+        f.to("saving", ({ queued }) => (queued === undefined ? f.skip : { current: queued })),
+        "idle",
+      ],
+      fail: f.to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
     }),
+  }),
   failed: draft({ edit: "editing", retry: save }),
 })
 
@@ -26,6 +28,6 @@ type Save = (draft: string, signal: AbortSignal) => Promise<void>
 export function autoSave(save: Save, options: { clock?: f.Clock; onStep?: () => void } = {}) {
   return f.actor(drafts, {
     ...options,
-    work: { saving: ({ current }, { signal }) => save(current, signal) },
+    tasks: { save: ({ current }, { signal }) => save(current, signal) },
   })
 }

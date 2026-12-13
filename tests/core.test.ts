@@ -203,13 +203,13 @@ test("the compiler rejects collisions with generated replies across rows, and in
     collision({
       initial: "waiting",
       // @ts-expect-error a public event cannot impersonate a private deadline
-      states: { waiting: { [after]: [1, "done"] }, done: { "waiting.after": "waiting" } },
+      states: { waiting: { waiting: after(1, "done") }, done: { "waiting.after": "waiting" } },
     }),
   ).toThrow(/conflicts/)
   expect(() =>
     machine<{ state: State; event: never }>()({
       initial: "waiting",
-      states: { waiting: { [after]: [-1, "done"] }, done: {} },
+      states: { waiting: { waiting: after(-1, "done") }, done: {} },
     }),
   ).toThrow(RangeError)
 })

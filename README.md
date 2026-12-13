@@ -23,9 +23,10 @@ Save this as `gallery.mts` and run `node gallery.mts`.
 ```ts
 import * as f from "@local/fsm"
 
+const photo = f.state(({ file }: { file: string }) => ({ file }))
 const gallery = f.machine("grid", {
   grid: { open: "preview" },
-  preview: f.state({ file: "string" })({ open: "preview", close: "grid" }),
+  preview: photo({ open: "preview", close: "grid" }),
 })
 
 const viewer = f.actor(gallery)
@@ -43,7 +44,7 @@ A **visit** lasts from entry until exit. Opening a second photo starts another v
 
 Read `viewer.get()` for the initial view. `viewer.subscribe(render)` calls `render` on later commits and returns an unsubscribe function. Sending events works without `start()`.
 
-[Requests](#run-a-request-with-a-deadline) · [Auto-save](#auto-save-while-the-user-keeps-typing) · [UI adapters](#choose-who-owns-the-work) · [Verification](#check-that-a-goal-stays-reachable) · [Persistence](#restore-a-saved-workflow)
+[Validation](#validate-state-fields) · [Requests](#run-a-request-with-a-deadline) · [Concurrent tasks](#load-independent-data-together) · [Auto-save](#auto-save-while-the-user-keeps-typing) · [UI adapters](#choose-who-owns-the-work) · [Verification](#check-that-a-goal-stays-reachable) · [Simulation](#replay-a-schedule) · [Persistence](#restore-a-saved-workflow)
 
 ## Test a transition without an actor
 
@@ -66,14 +67,12 @@ Use `next` for a known sequence. TypeScript allows `step(state, event)` only if 
 
 ## Carry data and refuse an action
 
-A named destination determines the event fields. In the gallery, both `open` methods require `{ file: string }` because `preview` stores a file.
-
-Declare fields inline with `f.state(fields)(handlers)` when only one state uses them. Here, `draft` and `pending` share a title, so both use the same `article` definition. Use `f.to` when the destination needs data from the current state or a decision can fail.
+For trusted data, `f.state<Fields>()(handlers)` types a row and `f.to(destination, mapper)` supplies its required fields. To use the destination name alone, give `f.state` a function that selects fields. In the gallery, both `open` actions require `{ file: string }` and copy only `file`. Here, `draft` and `pending` share the same title.
 
 ```ts
 import * as f from "@local/fsm"
 
-const article = f.state({ title: "string" })
+const article = f.state(({ title }: { title: string }) => ({ title }))
 const review = f.machine(
   { _tag: "draft", title: "" },
   {
@@ -101,23 +100,64 @@ post.send("submit") // Review requested for Field notes
 
 Keep mappers synchronous and free of side effects. Even `can` runs the decision.
 
-- A named destination copies its declared fields from the event. For a task or timer, it copies them from the latest state of the visit.
+- For a bare destination such as `edit: "draft"`, the projector receives the event. For a task outcome or timer, it receives the latest state of the visit. A type-only row such as `f.state<{ title?: string }>()` has no projector. A bare transition to that row takes no arguments and produces only `_tag`.
 - Mappers in `f.to` and `f.stay` return the complete destination fields. Omitted fields disappear.
-- Shorthand transitions check required keys and primitive types. Write `"caption?"` for an optional field. Explicit `undefined` counts as absent. `f.field<T>()` supplies only a static type. [Decode external data](#restore-a-saved-workflow) before sending it.
+- TypeScript erases field types at runtime. Use [`f.schema`](#validate-state-fields) when the machine needs to check values.
+
+## Validate state fields
+
+Pass a synchronous [Standard Schema v1](https://standardschema.dev/schema) to `f.schema`. It returns a row builder just like `f.state`. Use a schema that takes and returns plain objects without `_tag`. All top-level output fields must be enumerable so the machine can copy them into state. Bundlers can omit the adapter when you use only `f.state<Fields>()` or `f.state(project)`.
+
+Your app chooses the validator. The next example uses Zod 4 (`pnpm add zod`). The payment and autosave examples use Valibot (`pnpm add valibot`). Both are installed in this checkout.
+
+```ts
+import * as f from "@local/fsm"
+import { z } from "zod"
+
+const quantity = z.strictObject({
+  units: z.string().regex(/^\d+$/).transform(Number),
+  gift: z.boolean().default(false),
+})
+
+const cart = f.machine("empty", {
+  empty: { add: "filled" },
+  filled: f.schema(quantity)({ clear: "empty" }),
+})
+
+const added = cart.next.add({ units: "3" })
+console.log(added.state) // { units: 3, gift: false, _tag: "filled" }
+
+const basket = f.actor(cart)
+try {
+  basket.at("empty")?.add({ units: "many" })
+} catch (error) {
+  if (!(error instanceof f.ValidationError)) throw error
+  console.log(error.issues[0]?.path) // ["units"]
+}
+console.log(basket.get()) // { _tag: "empty" }
+```
+
+The action takes the schema input. State readers, guards and tasks see the parsed output. Here `units` changes from a string to a number, and `gift` becomes a required boolean.
+
+- A bare destination receives the event fields, or the latest source fields for a task or timer. The machine removes `_tag` before validation and sets the destination tag afterward. The schema decides whether to strip, keep or reject extra fields.
+- `f.to`, `f.stay` and `f.emit` supply the destination schema's input. The machine parses it once per accepted decision. A refusal or skipped branch bypasses validation. Initial states and restored snapshots already contain output fields. [Decode untrusted snapshots](#restore-a-saved-workflow) before use.
+- A failed check throws `f.ValidationError` with the original issues and paths. The current visit survives. Subscribers and output handlers receive nothing. A queued send or worker reply reports the error through `onError`. Use `f.refuse` for a typed business decision.
+- Keep schemas synchronous and free of side effects. `can`, replay and verification also evaluate them. A validator that returns a promise triggers a `TypeError` and may already have started work. For asynchronous checks, use [`persist.decode`](#restore-a-saved-workflow) before dispatch. Send the decoded value to a row that accepts it directly to avoid transforming it twice.
 
 ## Run a request with a deadline
 
 ```ts
 import * as f from "@local/fsm"
+import * as v from "valibot"
 
-const invoice = f.state({ invoice: "string" })
-const charge = f.request<"paid" | "challenged">()
+const invoice = f.schema(v.object({ invoice: v.string() }))
+const charge = f.task<"paid" | "challenged">()
 const payment = f.machine("idle", {
   idle: { pay: "paying" },
   paying: invoice({
     cancel: "idle",
-    [f.after]: [10_000, "expired"],
-    [f.task]: charge({
+    deadline: f.after(10_000, "expired"),
+    pay: charge({
       input: "invoice",
       match: { paid: "paid", challenged: "confirming" },
       fail: "failed",
@@ -130,8 +170,8 @@ const payment = f.machine("idle", {
 })
 
 const checkout = f.actor(payment, {
-  work: {
-    async paying(invoice, { signal }) {
+  tasks: {
+    async pay(invoice, { signal }) {
       signal.throwIfAborted()
       return invoice === "inv-42" ? "challenged" : "paid"
     },
@@ -141,18 +181,43 @@ const checkout = f.actor(payment, {
 try {
   checkout.start()
   checkout.at("idle")?.pay({ invoice: "inv-42" })
-  const pending = await checkout.waitFor("confirming", { signal: AbortSignal.timeout(1_000) })
+  const pending = await f.waitFor(checkout, { tag: "confirming", signal: AbortSignal.timeout(1_000) })
   console.log(pending.invoice) // inv-42
 } finally {
   checkout.stop()
 }
 ```
 
-The actor runs the simulated bank request on entry to `paying`. Pass `signal` to a real request. Leaving `paying` cancels the deadline, aborts the request and discards late replies. Aborting a client request cannot undo a server commit.
+The `invoice` row definition checks the invoice on entry and carries it into `confirming`, `paid`, `failed` or `expired`. In `idle`, `pay` names a public event. In `paying`, it names the task bound to `tasks.pay`. The task and timer generate private events `pay.done`, `pay.fail` and `deadline.after`. Pure transitions can replay them. The actor rejects attempts to send them from outside their owning task or timer.
+
+The actor starts the bank request on entry to `paying`. Pass `signal` to a real request. Leaving `paying` cancels the deadline, aborts the request and discards late replies. Aborting a client request cannot undo a server commit.
 
 Omit `input` to receive the entry state. Use `done` for a single success handler or `match` for an exhaustive set of outcomes. A thrown error or rejected promise reaches `fail` as `unknown`. The [full payment flow](examples/payment.ts) handles confirmation, redirect and failure.
 
-The ten-second `[f.after]` deadline changes the payment state. The one-second signal only cancels the wait. `waitFor` never starts work and resolves immediately if the actor is already there. An abort rejects the wait with the signal’s reason. `stop()` rejects pending waits with `f.Stopped`.
+The ten-second `f.after` deadline changes the payment state. The one-second signal only cancels the wait. `waitFor` never starts work and resolves immediately if the actor is already there. An abort rejects the wait with the signal’s reason. `stop()` rejects pending waits with `f.Stopped`.
+
+## Load independent data together
+
+The [account workflow](examples/account.ts) starts `profile` and `permissions` together. At 500 ms it shows a slow-loading hint. At 2,000 ms a shared deadline cancels unfinished work. Either reply can arrive first.
+
+This snippet and the [quote simulation](#replay-a-schedule) import models from the repository's `examples/` directory. To use them in a separate app, copy [account.ts](examples/account.ts) and [quote.ts](examples/quote.ts) beside the snippets and replace `"../src/index.js"` with `"@local/fsm"` in those files.
+
+```ts
+import { simulate } from "@local/fsm/verify"
+import { account } from "./account.js"
+
+const page = simulate(account)
+page.send({ _tag: "load", user: "Ada", team: "A" })
+const old = page.job("permissions")
+page.job("profile").resolve({ name: "Ada" })
+page.advance(500)
+page.send({ _tag: "switchTeam", team: "B" })
+console.log(old.resolve(["write"])) // false
+page.job("permissions").resolve(["read"])
+console.log(page.get()) // ready with Ada's profile and read access
+```
+
+Name tasks and timers with distinct row keys. Each task name and each timer name must be unique across the machine. A `key` selector restarts just that job when its value changes under `Object.is`. Use `after(ms, { key, next })` for a keyed timer. A selector must accept the fields of the row where you install it, including when you reuse a timer declared elsewhere. Selecting a service `input` alone does not restart the job. A completed job remains spent until its key changes, the state is entered again or the actor stops. An unfinished task can opt into `onUnsubscribe: "finish"` independently of its siblings.
 
 ## Auto-save while the user keeps typing
 
@@ -181,32 +246,34 @@ sequenceDiagram
 Save the model as `auto-save.ts`. The worker and React components below use TypeScript’s NodeNext import convention, so local imports end in `.js`.
 
 ```ts
+import * as v from "valibot"
 import * as f from "@local/fsm"
 
-const draft = f.state({ draft: "string" })
+const fields = v.object({ draft: v.string() })
+const draft = f.schema(fields)
+const saving = f.schema(v.object({ current: v.string(), queued: v.exactOptional(v.string()) }))
 const save = draft.to("saving", ({ draft }) => ({ current: draft }))
 
 export const drafts = f.machine("idle", {
   idle: { edit: "editing" },
-  editing: draft({ edit: "editing", [f.after]: [1_500, save] }),
-  saving: (on) =>
-    on(f.state({ current: "string", "queued?": "string" }), {
-      edit: f.stay(({ current }, { draft }) => ({ current, queued: draft })),
-      [f.task]: {
-        onUnsubscribe: "finish",
-        done: [
-          f.to("saving", ({ queued }) => (queued === undefined ? f.skip : { current: queued })),
-          "idle",
-        ],
-        fail: f.to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
-      },
+  editing: draft({ edit: "editing", debounce: f.after(1_500, save) }),
+  saving: saving({
+    edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({ current, queued: draft })),
+    save: f.task({
+      onUnsubscribe: "finish",
+      done: [
+        f.to("saving", ({ queued }) => (queued === undefined ? f.skip : { current: queued })),
+        "idle",
+      ],
+      fail: f.to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
     }),
+  }),
   failed: draft({ edit: "editing", retry: save }),
 })
 ```
 
 - `edit: "editing"` starts a new visit and resets the timer. `f.stay` updates the current visit, so typing during a save leaves the request running.
-- `on(f.state(…), …)` declares the fields of `saving` and lets TypeScript infer the `edit` payload from `idle` and `editing`. At least one direct row must establish the input. The callback runs once when the machine is defined.
+- In `saving`, `v.InferInput<typeof fields>` gives `edit` the same payload as in `idle`. The saving schema checks both the in-flight and queued drafts. A failed write keeps the latest draft for retry.
 - Only `f.skip` tries the next choice. The last choice must decide. Test for `undefined` because clearing the editor queues a valid empty string.
 
 Save the worker as `auto-save-http.ts`. The endpoint accepts a plain-text PUT. Throw on a non-2xx response because `fetch` resolves even on HTTP errors.
@@ -217,7 +284,7 @@ import type { drafts } from "./auto-save.js"
 
 export function draftWork(id: string): f.TasksOf<typeof drafts> {
   return {
-    async saving({ current }, { signal }) {
+    async save({ current }, { signal }) {
       const response = await fetch(`/api/documents/${encodeURIComponent(id)}/draft`, {
         method: "PUT",
         body: current,
@@ -241,7 +308,7 @@ import { drafts } from "./auto-save.js"
 import { draftWork } from "./auto-save-http.js"
 
 export function DraftEditor({ id }: { id: string }) {
-  const { state, actions } = useMachine(drafts, { key: id, work: draftWork(id) })
+  const { state, actions } = useMachine(drafts, { key: id, tasks: draftWork(id) })
   const { edit, retry } = actions
   return (
     <>
@@ -274,7 +341,7 @@ import { draftWork } from "./auto-save-http.js"
 type Session = f.ActorOf<typeof drafts>
 
 export function openDocument(id: string): Session {
-  return f.actor(drafts, { work: draftWork(id) }).start()
+  return f.actor(drafts, { tasks: draftWork(id) }).start()
 }
 
 export function SaveStatus({ session }: { session: Session }) {
@@ -283,7 +350,7 @@ export function SaveStatus({ session }: { session: Session }) {
 }
 ```
 
-The `Session` return type keeps private task and timer symbols out of the factory’s inferred declaration. To pause work between readers, omit `.start()` in `openDocument`.
+To pause work between readers, omit `.start()` in `openDocument`.
 
 Suppose the server is saving A and C is queued when the last editor closes.
 
@@ -327,7 +394,7 @@ export const editor = f.machine("writing", {
 
 Spread a group's `states` into another group to nest it. A leaf handler wins over its nearest group, even when it refuses an event. The machine still has one flat set of state names. Target a leaf such as `writing`. Use `open.matches(state)` to narrow the state to the group's members.
 
-A row's `[f.after]` starts on each visit. For one deadline across the whole group, add `{ from: open.tags, run: (_, { after }) => after(60_000, "close") }` to `watch`. The timer starts on entry and stops on exit.
+A row's `f.after` starts on each visit. For one deadline across the whole group, add `{ from: open.tags, run: (_, { after }) => after(60_000, "close") }` to `watch: f.across([...])`. The timer starts on entry and stops on exit.
 
 ## Read a child from `useMachine`
 
@@ -341,10 +408,10 @@ import { draftWork } from "./auto-save-http.js"
 import { editor, open } from "./editor.js"
 
 export function Editor({ id }: { id: string }) {
-  const save = f.child(drafts, { as: "draft", work: draftWork(id) })
+  const save = f.child(drafts, { as: "draft", tasks: draftWork(id) })
   const { state, actions, children } = useMachine(editor, {
     key: id,
-    watch: [{ from: open.tags, run: save }],
+    watch: f.across([{ from: open.tags, run: save }]),
   })
   const { preview, resume, close, reopen } = actions
   const draft = children.draft
@@ -374,11 +441,11 @@ export function Editor({ id }: { id: string }) {
 
 Read the same child as `screen.value.children.draft` in Vue, `screen.current.children.draft` in Svelte or `screen().children.draft` in Solid. A child update refreshes the view even when the parent stays in the same state.
 
-| Where you install the child                                  | How long it runs                           | How to read it            |
-| ------------------------------------------------------------ | ------------------------------------------ | ------------------------- |
-| `work: { writing: save }`                                    | One visit to `writing`                     | `children.draft`          |
-| `watch: [{ from: open.tags, run: save }]`                    | Across writing and preview                 | `children.draft`          |
-| `each: { keys: s => s.games, run: game }` with `as: "games"` | One child per continuously present game ID | `children.games?.get(id)` |
+| Where you install the child                                           | How long it runs                           | How to read it            |
+| --------------------------------------------------------------------- | ------------------------------------------ | ------------------------- |
+| `work: f.on({ writing: save })`                                       | One visit to `writing`                     | `children.draft`          |
+| `watch: f.across([{ from: open.tags, run: save }])`                   | Across writing and preview                 | `children.draft`          |
+| `each: f.keyed({ keys: s => s.games, run: game })` with `as: "games"` | One child per continuously present game ID | `children.games?.get(id)` |
 
 Give simultaneous children distinct names. Omit `as` for background work that only sends a result to the parent. In React, keep the child names and job structure fixed for a given machine key. New work uses callbacks from the latest committed render.
 
@@ -389,7 +456,7 @@ Attach a child to `work` to run it for one visit. The keys in `done` say which c
 ```ts
 import * as f from "@local/fsm"
 
-const price = f.state({ amount: "number" })
+const price = f.state(({ amount }: { amount: number }) => ({ amount }))
 const approval = f.machine("asking", {
   asking: { approve: "approved", reject: "denied" },
   approved: price({}),
@@ -407,21 +474,21 @@ const dialog = f.child(approval, {
     denied: "cancel",
   },
 })
-const order = f.actor(checkout, { work: { review: dialog } }).start()
+const order = f.actor(checkout, { work: f.on({ review: dialog }) }).start()
 dialog.get(order)?.at("asking")?.approve({ amount: 42 })
 console.log(order.get()) // { _tag: "paid", amount: 42 }
 order.stop()
 ```
 
-The child delivers its final outputs, stops and sends the result through its parent's queue. Leaving the parent visit cancels pending replies and stops all descendants. A captured action or `send` on an expired child returns `stale`. Mark a parent event `internal` in an explicit contract if only a worker should send it.
+The child delivers its final outputs, stops and sends the result through its parent's queue. Here, leaving `review` stops the dialog and discards any queued reply because `f.on` ties it to that visit. A captured action or `send` on an expired child returns `stale`. List a parent event in `internal` if only a worker should send it.
 
-`f.child` takes the same work and output handlers as `f.actor`. It inherits the parent's clock and error handler. Its `initial` option also accepts a function of the entry state, or of the key when used as `each.run`. With a standalone actor, look up a keyed child with `games.get(board, id)`. Removing a key stops just that child.
+`f.child` takes the same work and output handlers as `f.actor`. It inherits the parent's clock and error handler. An `initial` function receives the entry state with `f.on` or `f.across`. With `each: f.keyed({ keys, run: games })`, it receives the key. Look up a keyed child with `games.get(board, id)`. Removing a key stops just that child.
 
 `get` returns `undefined` before the child starts and after it stops. Pass a live child to `useActor` in any adapter. The parent owns its lifetime, so a reader can unmount without interrupting the work. See the [editor](examples/editor.ts) and [keyed scoreboard test](tests/child.test.ts).
 
 ## Manage streams and subscriptions
 
-Use `[f.task]` for one promise per visit. For progress, streams or subscriptions, give a row without `[f.task]` a `work` function. It receives the entry state and `{ signal, get, send, after }`. Call `get()` for the latest fields after a `f.stay`. Return a cleanup function to release the resource on exit.
+Use `f.task` for a promise. For progress, streams or subscriptions, bind a state worker with `work: f.on({ loading: run })`. It receives the entry state and `{ signal, get, send, after }`. Call `get()` for the latest fields after a `f.stay`. Return a cleanup function to release the resource on exit.
 
 | Lifetime                               | Example in the checkout                                                                                                                  |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -432,7 +499,9 @@ Use `[f.task]` for one promise per visit. For progress, streams or subscriptions
 
 ## Use existing state and event types
 
-Use `f.machine<Contract>()({ initial, states, internal })` for an explicit protocol. Define `state` and `event` in the contract with your own tagged unions or `f.Cases`. Supply mappers for destinations with data. Events listed in `internal` remain available to `step` and `attempt` for replay.
+Use `f.machine<Contract>()({ initial, states, internal })` for an explicit protocol, as in [search](examples/search.ts). Define `state` and `event` with your own tagged unions or `f.Cases`. The contract can also specify `output` and `reason`. For a schema-backed row, the event contract supplies the input and the state contract describes its output.
+
+The inferred form `f.machine({ initial, states, internal })` also accepts private worker events. Events listed in `internal` remain available to `step` and `attempt` for replay. Tasks and timers reserve their own replies automatically.
 
 For inferred models, `f.StateOf<typeof model>` and `f.EventOf<typeof model>` recover those unions. `f.EventOf<typeof session>` excludes private replies. Use `f.ReasonOf` and `f.OutputOf` for the inferred refusal reasons and outputs.
 
@@ -464,7 +533,7 @@ if (result._tag === "stranded") {
 }
 ```
 
-`check.verify` explores decisions breadth first. Supply `events` for payloads and private outcomes such as `paying.done`, `paying.fail` and `paying.after`. Check `uncovered` even when the result is `checked`. Missing samples or an exhausted budget return `limited`. The defaults are depth 32, 10,000 states and 100,000 attempts.
+`check.verify` explores decisions breadth first. Supply `events` for payloads and private outcomes such as `pay.done`, `pay.fail` and `deadline.after`. Check `uncovered` even when the result is `checked`. Missing samples or an exhausted budget return `limited`. The defaults are depth 32, 10,000 states and 100,000 attempts.
 
 Add `invariants` to check states and `transitions` to check attempts, including refusals. A `broken` result includes the failing check and a replayable trace.
 
@@ -473,6 +542,46 @@ Add `invariants` to check states and `transitions` to check attempts, including 
 - `check.interleave` tries different orders of independent event streams while preserving order within each stream. A `different` result includes two replayable traces. See the [release race](CORPUS.md#callback-order-needs-a-witness).
 
 `check.verify` and `check.interleave` ignore insertion order in maps and sets by default. Supply `key(state)` for custom classes or when iteration order affects behavior. Only merge states with the same possible futures and check results.
+
+## Replay a schedule
+
+Pure `verify`, `interleave` and `replay` can apply both failure and success to one request. They check the transition table. Use `simulate` to run a session with controlled services and virtual time. A handle only settles its own request once. A late call returns `false`.
+
+```ts
+import { simulate, explore } from "@local/fsm/verify"
+import { checkout } from "./quote.js"
+
+const order = simulate(checkout)
+const quote = order.job("quote")
+order.advance(1999)
+quote.reject("offline")
+console.log(quote.resolve(0)) // false
+console.log(order.pending.length, order.next) // 0 2000
+order.advance(1)
+console.log(order.get()) // { _tag: "priced", price: 12 }
+
+const result = explore(checkout, {
+  events: ["checkout"],
+  tasks: { quote: [{ value: 0 }, { error: "offline" }] },
+  invariants: {
+    positive: ({ get }) => {
+      const state = get()
+      return state._tag === "waiting" || state.price > 0
+    },
+  },
+})
+if (result._tag === "broken") console.log(simulate(checkout, result.trace).steps)
+```
+
+After rejection, `order.pending` has no requests and `order.next` still points to the original deadline at 2,000 ms. Replay the commands with `simulate(checkout, order.trace)`. Each settlement identifies the exact request, so a reply from an earlier visit cannot settle its replacement.
+
+The [quote example](examples/quote.ts) accepts zero, so the positive-price check fails. The shortest trace resolves one pending quote. `explore` tries sample events handled by the current row, answers for pending tasks and jumps to the next deadline. Add `advances` for smaller time steps or `lifecycle` to include pauses, resumes, starts and stops. A simulation starts with one subscriber. `pause()` removes it, `resume()` restores it and `start()` pins work until `stop()`.
+
+One call to `advance` can deliver several timers. `explore` checks each delivery and tries pending replies, public events and sampled lifecycle actions before the next timer fires. A request started by a debounce can finish before a zero-delay timeout. If no action intervenes, timers with equal deadlines fire in registration order.
+
+A `broken` result gives the virtual time in `now` and the number of delivered steps in `step`. An advance with `through` stops after that numbered step. Replay the `trace` to reach the failing state. Use `advance(0)` to run any remaining timers due at that instant.
+
+The search keeps separate histories, even at equal states. It reports `limited` if depth (8) or schedules (10,000) prevent completion. `checked` covers the supplied samples only. Use real actor tests for arbitrary workers, watches, child sessions and native promise timing. Traces hold in-memory values, including errors.
 
 ## Restore a saved workflow
 
@@ -485,3 +594,5 @@ The snapshot defaults are version 1 and a 1 MiB size limit. See the [persistence
 ## Check the prototype
 
 Run `pnpm run check` to test the library and compile these snippets against the packed package on TypeScript 5.9, 6 and 7. `pnpm run size` measures [tree-shaking and bundle sizes](DESIGN.md#what-each-import-includes) with framework peers excluded. For the offline inspector and 725 replays, see the [corpus guide](CORPUS.md#reproduce-a-case).
+
+Run `pnpm benchmark --baseline` to build and execute five minified consumers at `14b14d6`, `c746100`, `e298929`, `ceb6286` and in your checkout. The [cancellable request](benchmarks/request.ts) uses `f.state<{ body: string }>()` and omits the schema adapter. It measures 3,372 gzip bytes, 372 above the 3,000-byte target. After building, run `node scripts/authoring.mjs --baseline` to compare the complete payment and autosave examples across the same revisions.

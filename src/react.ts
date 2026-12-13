@@ -15,7 +15,7 @@ import {
 } from "./binding.js"
 import type { Machine } from "./machine.js"
 import type { Readable, Tagged } from "./model.js"
-import { configure, type Groups } from "./work.js"
+import { configure, type Setup, type Keyed, type Groups } from "./work.js"
 
 /** Follow an existing actor. The caller retains ownership. */
 export function useActor<S extends Tagged, E extends Tagged, T, O extends Tagged, R>(
@@ -44,9 +44,10 @@ type Run = Callback & {
 type Job = Run | { readonly run: Run; readonly key?: Callback }
 type Settings = {
   readonly initial?: unknown
-  readonly work?: Record<string, Job>
-  readonly watch?: readonly Job[]
-  readonly each?: { readonly keys: Callback; readonly run: Run }
+  readonly tasks?: Record<string, Callback>
+  readonly work?: Setup<Partial<Record<string, Job>>>
+  readonly watch?: Setup<readonly Job[], "across">
+  readonly each?: Keyed<{ readonly keys: Callback; readonly run: Run }>
   readonly onStep?: unknown
   readonly onOutput?: unknown
   readonly onError?: unknown
@@ -79,22 +80,28 @@ function forward(job: Job, read: () => Job | undefined): Job {
 function callbacks(read: () => Settings | undefined): Settings {
   const options = read()
   const work = Object.fromEntries(
-    Object.entries<Job>(options?.work ?? {}).map(([name, job]) => [
+    Object.entries(options?.work?.spec ?? {}).map(([name, job]) => [
       name,
-      forward(job, () => read()?.work?.[name]),
+      forward(job!, () => read()?.work?.spec[name]),
     ]),
   )
-  const watch = options?.watch?.map((job, i) => forward(job, () => read()?.watch?.[i]))
-  const family = options?.each
+  const watch = options?.watch?.spec.map((job, i) => forward(job, () => read()?.watch?.spec[i]))
+  const family = options?.each?.spec
   const each = family && {
-    keys: (...args: never[]) => read()?.each?.keys(...args) ?? [],
-    run: runner(forward(family.run, () => read()?.each?.run)),
+    keys: (...args: never[]) => read()?.each?.spec.keys(...args) ?? [],
+    run: runner(forward(family.run, () => read()?.each?.spec.run)),
   }
   return {
     ...options,
-    work,
-    ...(watch && { watch }),
-    ...(each && { each }),
+    ...(options?.work && { work: { ...options.work, spec: work } }),
+    tasks: Object.fromEntries(
+      Object.entries(options?.tasks ?? {}).map(([name, job]) => [
+        name,
+        forward(job, () => read()?.tasks?.[name]) as Callback,
+      ]),
+    ),
+    ...(options?.watch && watch && { watch: { ...options.watch, spec: watch } }),
+    ...(options?.each && each && { each: { ...options.each, spec: each } }),
     get initial() {
       return read()?.initial
     },

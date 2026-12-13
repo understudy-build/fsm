@@ -5,21 +5,22 @@ import { setImmediate } from "node:timers/promises"
 import { test } from "node:test"
 import { build } from "esbuild"
 
+const siblings = process.env.FSM_PROJECTS ?? ".."
 const result = await build({
   stdin: {
     contents: `
-      export {actor as mini} from "../mini-fsm/src/index.ts"
-      export {autoSaveMachine} from "../blog/src/components/demos/StateMachine/autoSaveMachine.ts"
-      export {createAutoSave as turn} from "../turn-v1/examples/mini-fsm/auto-save.ts"
+      export {actor as mini} from ${JSON.stringify(resolve(siblings, "mini-fsm/src/index.ts"))}
+      export {autoSaveMachine} from ${JSON.stringify(resolve(siblings, "blog/src/components/demos/StateMachine/autoSaveMachine.ts"))}
+      export {createAutoSave as turn} from ${JSON.stringify(resolve(siblings, "turn-v1/examples/mini-fsm/auto-save.ts"))}
       export {autoSave} from "./examples/auto-save.ts"
-      export {run} from "../turn-v2/src/index.ts"
-      export {search} from "../turn-v2/examples/search.ts"
-      export {race} from "../waystate/examples/race.ts"
+      export {run} from ${JSON.stringify(resolve(siblings, "turn-v2/src/index.ts"))}
+      export {search} from ${JSON.stringify(resolve(siblings, "turn-v2/examples/search.ts"))}
+      export {race} from ${JSON.stringify(resolve(siblings, "waystate/examples/race.ts"))}
       export {searchBox} from "./examples/search.ts"
     `,
     resolveDir: process.cwd(),
   },
-  alias: { "@understudy-build/mini-fsm": resolve("../mini-fsm/src/index.ts") },
+  alias: { "@understudy-build/mini-fsm": resolve(siblings, "mini-fsm/src/index.ts") },
   format: "esm",
   platform: "node",
   bundle: true,

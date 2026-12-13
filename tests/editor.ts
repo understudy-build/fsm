@@ -2,21 +2,21 @@ import { fireEvent, within } from "@testing-library/dom"
 import { expect, it } from "vitest"
 import { drafts } from "../examples/auto-save.js"
 import { virtualClock } from "../src/clock.js"
-import { actor, child, type ActorOf, type TasksOf } from "../src/index.js"
+import { on, actor, child, type ActorOf, type TasksOf } from "../src/index.js"
 
 export function documentWork() {
   const clock = virtualClock()
   const writes: { text: string; signal: AbortSignal; done: () => void }[] = []
-  const work: TasksOf<typeof drafts> = {
-    saving({ current }, { signal }) {
+  const tasks: TasksOf<typeof drafts> = {
+    save({ current }, { signal }) {
       return new Promise<void>((done) => writes.push({ text: current, signal, done }))
     },
   }
-  return { writes, options: { work, clock } }
+  return { writes, options: { tasks, clock } }
 }
 
-function nested({ clock, work }: ReturnType<typeof documentWork>["options"]) {
-  return { clock, work: { writing: child(drafts, { as: "draft", work }) } }
+function nested({ clock, tasks }: ReturnType<typeof documentWork>["options"]) {
+  return { clock, work: on({ writing: child(drafts, { as: "draft", tasks }) }) }
 }
 
 export type EditorProps =
@@ -30,7 +30,7 @@ type Editor = {
   close: () => void | Promise<void>
 }
 
-/** The same document and user actions run through each framework's real component lifecycle. */
+/** The same document and user actions run through each frametasks's real component lifecycle. */
 export function checkEditor(mount: (props: EditorProps) => Editor) {
   it.each(["owned", "nested"])(
     "observes the %s draft and aborts its write on unmount",

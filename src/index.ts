@@ -1,14 +1,6 @@
-export {
-  state,
-  field,
-  request,
-  type Request,
-  type Field,
-  type Inferred,
-  type StateRow,
-  type State,
-} from "./author.js"
-export { after, task } from "./activity.js"
+export { schema, ValidationError, type Issue } from "./schema.js"
+export { state, type Inferred, type StateRow, type State } from "./author.js"
+export { after, task, type Request, type Timer } from "./activity.js"
 export { machine, type Machine, type Next } from "./machine.js"
 export { group } from "./group.js"
 export { child, type Slot, type ChildOf } from "./child.js"
@@ -33,7 +25,6 @@ export type {
 export {
   actor,
   FeedbackLoop,
-  Stopped,
   type Actor,
   type ActorRef,
   type Key,
@@ -43,3 +34,5 @@ export {
 export type { Activity, Clock, Scope, Task, TasksOf, Work } from "./work.js"
 export { match } from "./model.js"
 export type { View, ViewOf } from "./binding.js"
+export { waitFor, Stopped } from "./wait.js"
+export { on, across, keyed } from "./workers.js"
