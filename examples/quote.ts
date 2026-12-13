@@ -1,33 +1,33 @@
-import { machine, to, stay, task, after, request, state, type Cases } from "../src/index.js"
+import * as p from "../src/index.js"
 
 // The corpus version keeps one empty price slot. Zero is a valid quote.
-export const desk = machine<{
-  state: Cases<{ open: { price: number | null; receipt: number | null } }>
-  event: Cases<{ quote: { amount: number }; timeout: void; checkout: void }>
+export const desk = p.machine<{
+  state: p.Cases<{ open: { price: number | null; receipt: number | null } }>
+  event: p.Cases<{ quote: { amount: number }; timeout: void; checkout: void }>
 }>()({
   initial: { _tag: "open", price: null, receipt: null },
   internal: ["quote", "timeout"],
   states: {
     open: {
-      quote: stay(({ price, receipt }, { amount }) => ({ price: price ?? amount, receipt })),
-      timeout: stay(({ price, receipt }) => ({ price: price ?? 12, receipt })),
-      checkout: stay(({ price, receipt }) => ({ price, receipt: receipt ?? price })),
+      quote: p.stay(({ price, receipt }, { amount }) => ({ price: price ?? amount, receipt })),
+      timeout: p.stay(({ price, receipt }) => ({ price: price ?? 12, receipt })),
+      checkout: p.stay(({ price, receipt }) => ({ price, receipt: receipt ?? price })),
     },
   },
 })
 
 // Checkout is only available after a price wins. Failure leaves the original deadline running.
-const price = state({ price: "number" })
-const quote = request<number>()
+const price = p.state({ price: "number" })
+const quote = p.request<number>()
 
-export const checkout = machine("waiting", {
+export const checkout = p.machine("waiting", {
   waiting: {
-    [task]: quote({
-      done: to("priced", (_, price) => ({ price })),
-      fail: stay(() => ({})),
+    [p.task]: quote({
+      done: p.to("priced", (_, price) => ({ price })),
+      fail: p.stay(() => ({})),
     }),
-    [after]: [2_000, to("priced", () => ({ price: 12 }))],
+    [p.after]: [2_000, p.to("priced", () => ({ price: 12 }))],
   },
-  priced: price({ checkout: to("charged", ({ price }) => ({ price })) }),
+  priced: price({ checkout: p.to("charged", ({ price }) => ({ price })) }),
   charged: price({}),
 })

@@ -1,31 +1,31 @@
-import { actor, after, machine, skip, stay, task, to, type Cases, type Clock } from "../src/index.js"
+import * as p from "../src/index.js"
 
-type State = Cases<{
+type State = p.Cases<{
   idle: void
   editing: { draft: string }
   saving: { current: string; queued?: string }
   failed: { draft: string }
 }>
 
-type Event = Cases<{ edit: { draft: string }; retry: void }>
+type Event = p.Cases<{ edit: { draft: string }; retry: void }>
 
-const edit = to("editing", (_, { draft }: { draft: string }) => ({ draft }))
-const save = to("saving", ({ draft }: { draft: string }) => ({ current: draft }))
+const edit = p.to("editing", (_, { draft }: { draft: string }) => ({ draft }))
+const save = p.to("saving", ({ draft }: { draft: string }) => ({ current: draft }))
 
-export const drafts = machine<{ state: State; event: Event }>()({
+export const drafts = p.machine<{ state: State; event: Event }>()({
   initial: "idle",
   states: {
     idle: { edit },
-    editing: { edit, [after]: [1_500, save] },
+    editing: { edit, [p.after]: [1_500, save] },
     saving: {
-      edit: stay(({ current }, { draft }) => ({ current, queued: draft })),
-      [task]: {
+      edit: p.stay(({ current }, { draft }) => ({ current, queued: draft })),
+      [p.task]: {
         onUnsubscribe: "finish",
         done: [
-          to("saving", ({ queued }) => (queued === undefined ? skip : { current: queued })),
+          p.to("saving", ({ queued }) => (queued === undefined ? p.skip : { current: queued })),
           "idle",
         ],
-        fail: to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
+        fail: p.to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
       },
     },
     failed: { edit, retry: save },
@@ -34,8 +34,8 @@ export const drafts = machine<{ state: State; event: Event }>()({
 
 type Save = (draft: string, signal: AbortSignal) => Promise<void>
 
-export function autoSave(save: Save, options: { clock?: Clock; onStep?: () => void } = {}) {
-  return actor(drafts, {
+export function autoSave(save: Save, options: { clock?: p.Clock; onStep?: () => void } = {}) {
+  return p.actor(drafts, {
     ...options,
     work: { saving: ({ current }, { signal }) => save(current, signal) },
   })

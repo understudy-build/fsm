@@ -1,12 +1,12 @@
-import { actor, after, emit, machine, refuse, stay, to, type Cases } from "../src/index.js"
+import * as p from "../src/index.js"
 
-export type State = Cases<{
+export type State = p.Cases<{
   idle: void
   loading: { query: string; received: number }
   ready: { query: string; hits: readonly string[] }
   failed: { query: string; error: "timeout" | "offline" }
 }>
-type Event = Cases<{
+type Event = p.Cases<{
   search: { query: string }
   cancel: void
   progress: { received: number }
@@ -17,13 +17,13 @@ type Event = Cases<{
 
 function begin(state: State, { query }: Extract<Event, { _tag: "search" }>) {
   const text = query.trim()
-  if (state._tag === "loading" && state.query === text) return refuse("pending")
-  return text ? { query: text, received: 0 } : refuse("empty")
+  if (state._tag === "loading" && state.query === text) return p.refuse("pending")
+  return text ? { query: text, received: 0 } : p.refuse("empty")
 }
 
-const submit = { search: to("loading", begin) }
+const submit = { search: p.to("loading", begin) }
 
-export const search = machine<{ state: State; event: Event }>()({
+export const search = p.machine<{ state: State; event: Event }>()({
   initial: "idle",
   internal: ["progress", "found", "failed"],
   states: {
@@ -31,13 +31,13 @@ export const search = machine<{ state: State; event: Event }>()({
     loading: {
       ...submit,
       cancel: "idle",
-      progress: stay(({ query }, { received }) => ({ query, received })),
-      found: to("ready", ({ query }, { hits }) => emit({ query, hits }, { _tag: "record", query })),
-      failed: to("failed", ({ query }) => ({ query, error: "offline" })),
-      [after]: [5_000, to("failed", ({ query }) => ({ query, error: "timeout" }))],
+      progress: p.stay(({ query }, { received }) => ({ query, received })),
+      found: p.to("ready", ({ query }, { hits }) => p.emit({ query, hits }, { _tag: "record", query })),
+      failed: p.to("failed", ({ query }) => ({ query, error: "offline" })),
+      [p.after]: [5_000, p.to("failed", ({ query }) => ({ query, error: "timeout" }))],
     },
     ready: submit,
-    failed: { ...submit, retry: to("loading", ({ query }) => ({ query, received: 0 })) },
+    failed: { ...submit, retry: p.to("loading", ({ query }) => ({ query, received: 0 })) },
   },
 })
 
@@ -47,7 +47,7 @@ export type Lookup = (
 ) => Promise<readonly string[]>
 
 export function searchBox(lookup: Lookup, record: (query: string) => void) {
-  return actor(search, {
+  return p.actor(search, {
     onOutput: { record: ({ query }) => record(query) },
     work: {
       async loading({ query }, { signal, send }) {

@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { child, type ViewOf } from "../src/index.js"
+import * as p from "../src/index.js"
 import { useMachine } from "../src/react.js"
 import { drafts } from "./auto-save.js"
 import { draftWork } from "./auto-save-http.js"
@@ -7,7 +7,7 @@ import { editor, open } from "./editor.js"
 
 // A recovered draft already has its text. Close the recovery screen on success.
 export function useRecovery(id: string, draft: string) {
-  const save = child(drafts, {
+  const save = p.child(drafts, {
     as: "draft",
     initial: { _tag: "editing", draft },
     work: draftWork(id),
@@ -22,7 +22,7 @@ export function useRecovery(id: string, draft: string) {
 type Document = { id: string; initialText: string }
 
 export function Editor({ id, initialText }: Document) {
-  const save = child(drafts, { as: "draft", work: draftWork(id) })
+  const save = p.child(drafts, { as: "draft", work: draftWork(id) })
   const { state, actions, children } = useMachine(editor, {
     key: id,
     watch: [{ from: open.tags, run: save }],
@@ -42,7 +42,7 @@ export function Editor({ id, initialText }: Document) {
   )
 }
 
-type DraftProps = ViewOf<typeof drafts> & { initialText: string; mode: (typeof open.tags)[number] }
+type DraftProps = p.ViewOf<typeof drafts> & { initialText: string; mode: (typeof open.tags)[number] }
 
 function Draft({ state, actions, initialText, mode }: DraftProps) {
   const [text, setText] = useState(initialText)

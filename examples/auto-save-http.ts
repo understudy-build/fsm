@@ -1,7 +1,7 @@
-import type { TasksOf } from "../src/index.js"
+import type * as p from "../src/index.js"
 import type { drafts } from "./auto-save.js"
 
-export function draftWork(id: string): TasksOf<typeof drafts> {
+export function draftWork(id: string): p.TasksOf<typeof drafts> {
   return {
     async saving({ current }, { signal }) {
       const response = await fetch(`/api/documents/${encodeURIComponent(id)}/draft`, {

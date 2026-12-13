@@ -43,7 +43,7 @@ Two ideas came from schema libraries. [Valibot pipelines](https://valibot.dev/gu
 
 We exercised a parsed signature language and generic row builders against the same payment and autosave tests. The parser repeated the grammar in TypeScript and JavaScript. Generic rows kept the runtime small but still needed explicit identity mappers to copy fields. Inferring every field from incoming callbacks also lost context on cycles. Declaring fields at the destination breaks the cycle and leaves ordinary TypeScript expressions in each row.
 
-Run `pnpm size` to compare the complete [explicit payment](benchmarks/table-payment.ts) and [autosave](benchmarks/table-auto-save.ts) callers with their [inferred payment](examples/payment.ts) and [autosave](examples/auto-save.ts) equivalents. Both pairs use the same library. The inferred versions cut non-whitespace source characters from 2,541 to 2,192 and add 264 bytes to the combined gzip bundle for field projection and checks (5,140 to 5,404 bytes).
+Run `pnpm size` to compare the complete [explicit payment](benchmarks/table-payment.ts) and [autosave](benchmarks/table-auto-save.ts) callers with their [inferred payment](examples/payment.ts) and [autosave](examples/auto-save.ts) equivalents. Both pairs import the library as `p`. The inferred versions cut non-whitespace source characters from 2,492 to 2,106 and add 260 bytes to the combined gzip bundle for field projection and checks (5,141 to 5,401 bytes).
 
 TypeScript checks a nested `stay` call before it has inferred its sibling rows. A row callback gives the compiler a second pass. In `saving: on => on(writing, …)`, the compiler infers `edit` from the direct rows and uses `writing` for the source. It can reuse those inputs for several handlers regardless of row order. For one event, `stay(draft, map)` is shorter. When a named destination supplies the input, both forms copy and check the same fields. A mapper annotation supplies only a static type.
 
@@ -61,7 +61,7 @@ The type checker then checks each row against its source and named destinations.
 | `machine, actor`                                       |               4,469 |            4,068 |
 | `machine, after, task, actor`                          |               4,480 |            4,614 |
 | `machine` with React `useMachine`                      |               4,924 |            4,521 |
-| [React autosave editor](examples/auto-save-react.tsx)  |               5,844 |            5,964 |
+| [React autosave editor](examples/auto-save-react.tsx)  |               5,844 |            5,963 |
 | `machine, group`                                       |                     |            1,638 |
 | `machine, actor, child`                                |                     |            4,653 |
 | `machine, actor, group, child`                         |                     |            4,831 |

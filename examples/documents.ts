@@ -1,4 +1,4 @@
-import { actor, machine, stay, refuse, type Cases, type Clock } from "../src/index.js"
+import * as p from "../src/index.js"
 
 type Visibility = "private" | "public"
 type Draft = { text: string; visibility: Visibility }
@@ -23,7 +23,7 @@ const initial: Editor = {
   sync: { _tag: "idle" },
 }
 
-type Event = Cases<{
+type Event = p.Cases<{
   edit: { text: string }
   visibility: { value: Visibility }
   flush: void
@@ -45,33 +45,33 @@ function flush(editor: Editor): Editor {
   return { ...editor, pending: null, queue, sync: { _tag: queue.length ? "waiting" : "done" } }
 }
 
-export const documentQueue = machine<{ state: Cases<{ editing: Editor }>; event: Event }>()({
+export const documentQueue = p.machine<{ state: p.Cases<{ editing: Editor }>; event: Event }>()({
   initial: { _tag: "editing", ...initial },
   internal: ["due", "finish"],
   states: {
     editing: {
-      edit: stay(({ _tag, ...editor }, { text }) => {
+      edit: p.stay(({ _tag, ...editor }, { text }) => {
         if (editor.sync._tag === "failed" && editor.sync.reason === "uncertain")
-          return refuse("reconcile")
-        if (!text.trim()) return refuse("empty")
+          return p.refuse("reconcile")
+        if (!text.trim()) return p.refuse("empty")
         const draft = { ...editor.draft, text, revision: editor.draft.revision + 1 }
         return editor.sync._tag === "waiting"
           ? flush({ ...editor, draft })
           : { ...editor, draft, pending: draft, sync: { _tag: "idle" } }
       }),
-      visibility: stay(({ _tag, ...editor }, { value }) => {
+      visibility: p.stay(({ _tag, ...editor }, { value }) => {
         if (editor.draft.visibility === value) return editor
         const draft = { ...editor.draft, visibility: value, revision: editor.draft.revision + 1 }
         if (editor.sync._tag === "waiting") return flush({ ...editor, draft })
         return { ...editor, draft, sync: editor.sync._tag === "done" ? { _tag: "idle" } : editor.sync }
       }),
-      flush: stay(({ _tag, ...editor }) => {
+      flush: p.stay(({ _tag, ...editor }) => {
         if (editor.sync._tag === "failed" && editor.sync.reason === "uncertain")
-          return refuse("reconcile")
-        if (!editor.draft.text.trim()) return refuse("empty")
+          return p.refuse("reconcile")
+        if (!editor.draft.text.trim()) return p.refuse("empty")
         return flush(editor)
       }),
-      reconcile: stay(({ _tag, ...editor }, { confirmed }) => {
+      reconcile: p.stay(({ _tag, ...editor }, { confirmed }) => {
         if (editor.sync._tag !== "failed" || editor.sync.reason !== "uncertain") return editor
         return {
           ...editor,
@@ -80,12 +80,12 @@ export const documentQueue = machine<{ state: Cases<{ editing: Editor }>; event:
           sync: { _tag: "idle" },
         }
       }),
-      due: stay(({ _tag, ...editor }) => ({
+      due: p.stay(({ _tag, ...editor }) => ({
         ...editor,
         pending: null,
         queue: editor.pending ? enqueue(editor, editor.pending) : editor.queue,
       })),
-      finish: stay(({ _tag, ...editor }, { result }) => {
+      finish: p.stay(({ _tag, ...editor }, { result }) => {
         const [current, ...queue] = editor.queue
         if (!current) return editor
         if (result._tag === "failed")
@@ -108,8 +108,8 @@ export type Write = (
 ) => Promise<Receipt>
 
 /** One actor per document. The first write obtains the ID for all subsequent writes. */
-export function documents(write: Write, options: { clock?: Clock } = {}) {
-  return actor(documentQueue, {
+export function documents(write: Write, options: { clock?: p.Clock } = {}) {
+  return p.actor(documentQueue, {
     ...options,
     each: {
       keys: ({ pending }) => (pending ? [pending.revision] : []),
