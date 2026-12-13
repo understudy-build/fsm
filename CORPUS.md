@@ -1,12 +1,12 @@
-# What the replays changed
+# Corpus replays and design lessons
 
 Use a separate row when a phase changes which actions are legal. Update independent facts within one row using `stay`. Give each active resource a lifetime of its own.
 
-The exercise covers 200 cases, 725 named runs and 977 observation rows. The executable schedules contain 3,146 event deliveries. These are models of the supplied pseudocode and schedules. The runs include failures and historical bugs. A passing test means the model reproduced the asserted observations. The tests do not run the source applications.
+The corpus covers 200 cases, 725 named runs, 977 observation rows, and 3,146 executable event deliveries modeled from supplied pseudocode and schedules, including historical bugs. A passing test confirms the model reproduced the asserted observations; the tests do not run the source applications.
 
 ## Reproduce a case
 
-Run `pnpm corpus` with the original directory at `../implicit-state-machines-examples`, or set `FSM_CORPUS` to its location. Open `artifacts/corpus.html` offline. Search by title or path, choose a run and step through the inputs. The inspector shows the reported observation at the end of its row, the fields changed by each event, emitted outputs, a full snapshot and the TypeScript definition. It bundles the schedules, source excerpts and executable models locally.
+Run `pnpm run corpus` with the sibling repository at `../implicit-state-machines-examples` (or set `FSM_CORPUS`), then open `artifacts/corpus.html` offline to step through runs, changed fields, emitted outputs, snapshots, and definitions.
 
 The inspector check opens every run and clicks every event. The packed consumer compiles all models against the installed declarations and checks every observation with TypeScript 5.9, 6.0 and 7.0.
 

@@ -61,7 +61,7 @@ After a build, `node scripts/authoring.mjs --baseline` counts every non-whitespa
 
 ### What each import includes
 
-`pnpm size` bundles the compiled ESM with esbuild 0.28.2 for ES2022 browsers, minifies it and measures gzip level 9. Framework peers stay external. Each activity declaration brings its own compiler. The machine calls it while building the row. `pnpm check` executes the esbuild and Vite bundles with neither activity, each activity alone and both declaration orders. It also checks that observing an actor omits actor creation.
+`pnpm run size` bundles the compiled ESM with esbuild 0.28.2 for ES2022 browsers, minifies it and measures gzip level 9. Framework peers stay external. Each activity declaration brings its own compiler, which the machine calls while building the row. `pnpm run check` executes the esbuild and Vite bundles with neither activity, each activity alone and both declaration orders, and verifies that observing an actor omits actor creation.
 
 Each task or timer supplies its own code for starting work. The session owns the queue, visits, delivery order, subscriptions and cancellation in all cases. `waitFor(app, tag)` observes commits through a private channel. Explicit imports for `on`, `across` and `keyed` add a call around each manual worker configuration. They let a request omit stream cleanup, watch membership and keyed reconciliation. Named tasks still take a plain object of services.
 
@@ -71,7 +71,7 @@ A refusal or emission supplies its own decision code. Only `emit` imports the ou
 
 `state<Fields>()` and `state(project)` share a small row builder with `schema(fields)`. TypeScript erases overloads, so bundlers had to keep the validator branch for every call to the original `state` function. Only the separate `schema` export imports the validation logic. Both forms use the same graph, entry hooks and actor. The [bundle checks](scripts/size.mjs) execute trusted rows in esbuild and Vite and check that the adapter and `ValidationError` are absent. They also exercise a validated row with Valibot.
 
-Run `pnpm benchmark --baseline` with `14b14d6`, `c746100`, `e298929` and `ceb6286` available locally. The script extracts the earlier sources into temporary directories, builds all five revisions with the installed compiler and bundles consumers through the public package exports. Run `pnpm benchmark` for the current package alone. Both commands execute the minified code. The [request](benchmarks/request.ts) includes the machine, actor and injected service. The test cancels, checks the abort signal, retries, delivers an old result and tests fresh success and rejection separately.
+Run `pnpm run benchmark --baseline` with `14b14d6`, `c746100`, `e298929` and `ceb6286` available locally. The script extracts the earlier sources into temporary directories, builds all five revisions with the installed compiler and bundles consumers through the public package exports. Run `pnpm run benchmark` for the current package alone. Both commands execute the minified code. The [request](benchmarks/request.ts) includes the machine, actor and injected service; it cancels, checks the abort signal, retries, delivers an old result and tests fresh success and rejection separately.
 
 Each cell shows minified bytes followed by gzip bytes. Payment and autosave include their entire example modules and the Valibot code they use.
 
@@ -131,7 +131,7 @@ For a goal such as returning to idle, the verifier walks observed edges backward
 
 ## Evidence and limits
 
-`pnpm compare` reads the sibling implementations. Set `FSM_PROJECTS` to their parent directory in a separate worktree. `pnpm corpus` reads the sibling replay documents. It bundles their source in memory. It pairs the blog's actual autosave definition with local mini-fsm 0.9.0. Turn v1's own comparison pins 0.8.0, so that comparison alone would describe a different build.
+`pnpm run compare` reads the sibling implementations (set `FSM_PROJECTS` to their parent directory in a separate worktree). `pnpm run corpus` reads the sibling replay documents and bundles their source in memory. It pairs the blog's actual autosave definition with local mini-fsm 0.9.0; Turn v1's own comparison pins 0.8.0, so that comparison alone would describe a different build.
 
 1. Begin A, queue B, remove the last subscriber, resolve A, then subscribe again. The Turn v1 example aborts A and issues A, A, B across the two mounts. Mini-fsm and this prototype issue A, B. The prototype needs no revision counter for equal drafts. This counts calls to a controlled service, with no claim about server-side commits.
 2. Cancel a request, repeat it with the same input and deliver the old response first. Waystate, Turn v2 and the prototype retain only the fresh result. The prototype also rejects an old cancel button and keeps the response event private.
