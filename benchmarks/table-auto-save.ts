@@ -1,31 +1,31 @@
-import * as p from "../src/index.js"
+import * as f from "../src/index.js"
 
-type State = p.Cases<{
+type State = f.Cases<{
   idle: void
   editing: { draft: string }
   saving: { current: string; queued?: string }
   failed: { draft: string }
 }>
 
-type Event = p.Cases<{ edit: { draft: string }; retry: void }>
+type Event = f.Cases<{ edit: { draft: string }; retry: void }>
 
-const edit = p.to("editing", (_, { draft }: { draft: string }) => ({ draft }))
-const save = p.to("saving", ({ draft }: { draft: string }) => ({ current: draft }))
+const edit = f.to("editing", (_, { draft }: { draft: string }) => ({ draft }))
+const save = f.to("saving", ({ draft }: { draft: string }) => ({ current: draft }))
 
-export const drafts = p.machine<{ state: State; event: Event }>()({
+export const drafts = f.machine<{ state: State; event: Event }>()({
   initial: "idle",
   states: {
     idle: { edit },
-    editing: { edit, [p.after]: [1_500, save] },
+    editing: { edit, [f.after]: [1_500, save] },
     saving: {
-      edit: p.stay(({ current }, { draft }) => ({ current, queued: draft })),
-      [p.task]: {
+      edit: f.stay(({ current }, { draft }) => ({ current, queued: draft })),
+      [f.task]: {
         onUnsubscribe: "finish",
         done: [
-          p.to("saving", ({ queued }) => (queued === undefined ? p.skip : { current: queued })),
+          f.to("saving", ({ queued }) => (queued === undefined ? f.skip : { current: queued })),
           "idle",
         ],
-        fail: p.to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
+        fail: f.to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
       },
     },
     failed: { edit, retry: save },
@@ -34,8 +34,8 @@ export const drafts = p.machine<{ state: State; event: Event }>()({
 
 type Save = (draft: string, signal: AbortSignal) => Promise<void>
 
-export function autoSave(save: Save, options: { clock?: p.Clock; onStep?: () => void } = {}) {
-  return p.actor(drafts, {
+export function autoSave(save: Save, options: { clock?: f.Clock; onStep?: () => void } = {}) {
+  return f.actor(drafts, {
     ...options,
     work: { saving: ({ current }, { signal }) => save(current, signal) },
   })

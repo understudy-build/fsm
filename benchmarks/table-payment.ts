@@ -1,46 +1,46 @@
-import * as p from "../src/index.js"
+import * as f from "../src/index.js"
 
 type Invoice = { invoice: string }
-export type Payment = p.Cases<{
+export type Payment = f.Cases<{
   idle: void
   paying: Invoice
   confirming: Invoice
   redirecting: Invoice
 }>
-type Event = p.Cases<{ pay: Invoice; cancel: void }>
+type Event = f.Cases<{ pay: Invoice; cancel: void }>
 type Charge = "paid" | "challenged"
-type Confirmation = p.Cases<{ paid: void; redirect: { url: string } }>
+type Confirmation = f.Cases<{ paid: void; redirect: { url: string } }>
 
 export const isPaymentBusy = (state: Payment) => state._tag === "paying" || state._tag === "confirming"
 
-const fail = p.to("idle", (_, error: unknown) => p.emit({}, { _tag: "payFailed", error }))
+const fail = f.to("idle", (_, error: unknown) => f.emit({}, { _tag: "payFailed", error }))
 
-export const paymentMachine = p.machine<{
+export const paymentMachine = f.machine<{
   state: Payment
   event: Event
   tasks: { paying: Charge; confirming: Confirmation }
 }>()({
   initial: "idle",
   states: {
-    idle: { pay: p.to("paying", (_, { invoice }) => ({ invoice })) },
+    idle: { pay: f.to("paying", (_, { invoice }) => ({ invoice })) },
     paying: {
       cancel: "idle",
-      [p.task]: {
-        match: { paid: "idle", challenged: p.to("confirming", ({ invoice }) => ({ invoice })) },
+      [f.task]: {
+        match: { paid: "idle", challenged: f.to("confirming", ({ invoice }) => ({ invoice })) },
         fail,
       },
     },
     confirming: {
       cancel: "idle",
-      [p.task]: {
+      [f.task]: {
         match: {
           paid: "idle",
-          redirect: p.to("redirecting", ({ invoice }, result) => p.emit({ invoice }, result)),
+          redirect: f.to("redirecting", ({ invoice }, result) => f.emit({ invoice }, result)),
         },
         fail,
       },
     },
-    redirecting: { [p.after]: [10_000, "idle"] },
+    redirecting: { [f.after]: [10_000, "idle"] },
   },
 })
 
@@ -52,14 +52,14 @@ export type PaymentDeps = {
 type Options = {
   redirect: (url: string) => void
   payFailed: (error: unknown) => void
-  clock?: p.Clock
+  clock?: f.Clock
 }
 
 export function createPayment(
   { pay, confirm }: PaymentDeps,
   { redirect, payFailed, ...options }: Options,
 ) {
-  return p.actor(paymentMachine, {
+  return f.actor(paymentMachine, {
     ...options,
     onOutput: {
       redirect: ({ url }) => redirect(url),

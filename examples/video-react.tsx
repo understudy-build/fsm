@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import * as p from "../src/index.js"
+import * as f from "../src/index.js"
 import { useMachine } from "../src/react.js"
 import { active, controls, play, player } from "./video.js"
 
@@ -14,7 +14,7 @@ function Clip({ src, title }: Video) {
   const toolbar = useRef<HTMLDivElement>(null)
   const [duration, setDuration] = useState(0)
   const [position, setPosition] = useState(0)
-  const autoHide = p.child(controls, {
+  const autoHide = f.child(controls, {
     as: "controls",
     // Resuming after a stall can leave focus inside the controls.
     initial: () =>
@@ -30,7 +30,7 @@ function Clip({ src, title }: Video) {
   const hidden = bar?.state._tag === "hidden"
   const { play: start, pause, replay, retry } = actions
   const press = start ?? pause ?? replay ?? retry
-  const status = p.match(state, {
+  const status = f.match(state, {
     paused: () => "Paused",
     starting: () => "Starting…",
     playing: () => "Playing",

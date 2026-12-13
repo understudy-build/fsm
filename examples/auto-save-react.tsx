@@ -1,4 +1,4 @@
-import * as p from "../src/index.js"
+import * as f from "../src/index.js"
 import { useActor, useMachine } from "../src/react.js"
 import { drafts } from "./auto-save.js"
 import { draftWork } from "./auto-save-http.js"
@@ -10,16 +10,16 @@ export function DraftEditor({ id, initialText }: { id: string; initialText: stri
 }
 
 // The document owns this actor. A later mount can rejoin a pending or failed save.
-type Shared = { session: p.ActorOf<typeof drafts>; initialText: string }
+type Shared = { session: f.ActorOf<typeof drafts>; initialText: string }
 
 export function SharedDraftEditor({ session, initialText }: Shared) {
   const view = useActor(session)
   return <DraftForm initialText={initialText} {...view} />
 }
 
-function DraftForm({ state, actions, initialText }: p.ViewOf<typeof drafts> & { initialText: string }) {
+function DraftForm({ state, actions, initialText }: f.ViewOf<typeof drafts> & { initialText: string }) {
   const { edit, retry } = actions
-  const { text, status } = p.match(state, {
+  const { text, status } = f.match(state, {
     idle: () => ({ text: initialText, status: "Saved" }),
     editing: ({ draft }) => ({ text: draft, status: "Unsaved changes" }),
     saving: ({ current, queued }) => ({

@@ -1,7 +1,7 @@
-import * as p from "../src/index.js"
+import * as f from "../src/index.js"
 
 // One play request stays alive across stalls. Leaving the group cancels it.
-export const active = p.group(
+export const active = f.group(
   {
     starting: { playing: "playing", waiting: "buffering" },
     playing: { waiting: "buffering" },
@@ -10,7 +10,7 @@ export const active = p.group(
   { pause: "paused", ended: "ended", denied: "blocked", error: "failed" },
 )
 
-export const player = p.machine({
+export const player = f.machine({
   initial: "paused",
   internal: ["playing", "waiting", "ended", "denied", "error"],
   states: {
@@ -22,13 +22,13 @@ export const player = p.machine({
   },
 })
 
-export const controls = p.machine("visible", {
-  visible: { wake: "visible", focus: "pinned", [p.after]: [2_500, "hidden"] },
+export const controls = f.machine("visible", {
+  visible: { wake: "visible", focus: "pinned", [f.after]: [2_500, "hidden"] },
   hidden: { wake: "visible", focus: "pinned" },
   pinned: { blur: "visible" },
 })
 
-type Playback = p.Scope<p.StateOf<typeof player>, p.EventOf<typeof player>>
+type Playback = f.Scope<f.StateOf<typeof player>, f.EventOf<typeof player>>
 
 export function play(video: HTMLVideoElement, { signal, send }: Playback) {
   if (video.error) video.load()

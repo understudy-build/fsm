@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import * as React from "react"
-import * as p from "../src/index.js"
+import * as f from "../src/index.js"
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
 import { afterEach, expect, expectTypeOf, it, vi } from "vitest"
 import { VideoPlayer } from "../examples/video-react.js"
@@ -31,8 +31,8 @@ function mount() {
 }
 
 it("keeps browser notifications out of the public controls", () => {
-  const app = p.actor(player)
-  expectTypeOf<p.EventOf<typeof app>["_tag"]>().toEqualTypeOf<"play" | "pause" | "replay" | "retry">()
+  const app = f.actor(player)
+  expectTypeOf<f.EventOf<typeof app>["_tag"]>().toEqualTypeOf<"play" | "pause" | "replay" | "retry">()
   expect(Object.keys(app.at("paused")!)).toEqual(["play"])
   app.send("play")
   expect(Object.keys(app.at("starting")!)).toEqual(["pause"])

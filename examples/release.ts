@@ -1,4 +1,4 @@
-import * as p from "../src/index.js"
+import * as f from "../src/index.js"
 
 type Build = {
   compiled: boolean
@@ -9,7 +9,7 @@ type Build = {
   passed: readonly string[]
   failed: readonly string[]
 }
-type Event = p.Cases<{
+type Event = f.Cases<{
   compile: void
   discover: { tests: string[]; expandFirst?: boolean }
   exclude: { test: string }
@@ -26,7 +26,7 @@ function scan(build: Build): Build {
 }
 
 // Reproduce the original race and check the fix against the same schedules.
-export const pipeline = p.machine<{ state: p.Cases<{ building: Build }>; event: Event }>()({
+export const pipeline = f.machine<{ state: f.Cases<{ building: Build }>; event: Event }>()({
   initial: {
     _tag: "building",
     compiled: false,
@@ -39,21 +39,21 @@ export const pipeline = p.machine<{ state: p.Cases<{ building: Build }>; event: 
   },
   states: {
     building: {
-      compile: p.stay(({ _tag, ...build }) => scan({ ...build, compiled: true })),
-      discover: p.stay(({ _tag, ...build }, { tests, expandFirst }) => {
+      compile: f.stay(({ _tag, ...build }) => scan({ ...build, compiled: true })),
+      discover: f.stay(({ _tag, ...build }, { tests, expandFirst }) => {
         const discovered = { ...build, discovered: true }
         const current = expandFirst ? discovered : scan(discovered)
         return scan({ ...current, tests: [...tests] })
       }),
-      exclude: p.stay(({ _tag, ...build }, { test }) => ({
+      exclude: f.stay(({ _tag, ...build }, { test }) => ({
         ...build,
         exclude: [...build.exclude, test],
       })),
-      pass: p.stay(({ _tag, ...build }, { test }) =>
+      pass: f.stay(({ _tag, ...build }, { test }) =>
         scan({ ...build, passed: [...build.passed, test] }),
       ),
-      fail: p.stay(({ _tag, ...build }, { test }) =>
-        p.emit({ ...build, failed: [...build.failed, test] }, { _tag: "failure", test }),
+      fail: f.stay(({ _tag, ...build }, { test }) =>
+        f.emit({ ...build, failed: [...build.failed, test] }, { _tag: "failure", test }),
       ),
     },
   },
