@@ -1,0 +1,352 @@
+import { expect, expectTypeOf, test } from "vitest"
+import * as v from "valibot"
+import * as f from "../src/index.js"
+import { simulate, virtualClock } from "../src/verify.js"
+import { checkout, openCheckout } from "../examples/checkout.js"
+import { editor } from "../examples/editor.js"
+
+test("only the current approval can complete its checkout", () => {
+  const app = openCheckout()
+  const other = openCheckout()
+  expect(Object.keys(app.at("review")!)).toEqual(["cancel"])
+  const old = app.children.approval!.at("asking")!.approve
+  app.send("cancel")
+  expect(app.children.approval).toBeUndefined()
+  app.send("retry")
+  expect(old({ amount: 42 })).toEqual({ _tag: "stale" })
+  expect(app.get()).toEqual({ _tag: "review" })
+  app.children.approval!.at("asking")!.reject()
+  expect(app.get()).toEqual({ _tag: "closed" })
+  app.send("retry")
+  app.children.approval!.at("asking")!.approve({ amount: 42 })
+  expect(app.get()).toEqual({ _tag: "paid", amount: 42 })
+  expect(app.children.approval).toBeUndefined()
+  expect(other.children.approval?.get()).toEqual({ _tag: "asking" })
+  other.stop()
+  app.stop()
+})
+
+test("only the child can send its private completion to a live actor", () => {
+  const errors: unknown[] = []
+  const app = f
+    .actor(checkout, {
+      onError: (error) => errors.push(error),
+      work: f.on({
+        review: (_, scope) => {
+          // @ts-expect-error a manual worker cannot forge a child completion
+          scope.send("approval.done.denied")
+        },
+      }),
+    })
+    .start()
+  expect(errors).toEqual([
+    expect.objectContaining({ message: expect.stringContaining("another activity") }),
+  ])
+  // @ts-expect-error even untyped callers cannot complete a child from outside
+  expect(() => app.send("approval.done.denied")).toThrow("Internal event")
+  expect(app.get()).toEqual({ _tag: "review" })
+  app.stop()
+})
+
+const approve = f.machine("asking", {
+  asking: { accept: "approved" },
+  approved: f.state(({ amount, id }: { amount: number; id: string }) => ({ amount, id }))({}),
+})
+const price = f.state(({ amount }: { amount: number }) => ({ amount: amount * 100 }))
+
+test("a shared completion uses the current row and applies the destination projector once", () => {
+  const group = f.group(
+    { review: { next: "confirm" }, confirm: {} },
+    {
+      check: f.child(approve, { done: { approved: "paid" } }),
+    },
+  )
+  const order = f.machine("review", { ...group.states, paid: price({}) })
+  const app = f.actor(order).start()
+  const accept = app.children.check!.at("asking")!.accept
+  app.send("next")
+  accept({ amount: 2, id: "ignored" })
+  expect(app.get()).toEqual({ _tag: "paid", amount: 200 })
+  expect(app.children.check).toBeUndefined()
+  app.stop()
+})
+
+test("a completion queued behind re-entry cannot finish the replacement visit", () => {
+  const order = f.machine("review", {
+    review: {
+      check: f.child(approve, { done: { approved: "paid" } }),
+      update: f.stay(() => ({})),
+      replace: "review",
+    },
+    paid: price({}),
+  })
+  const app = f
+    .actor(order, {
+      onStep: ({ event }) => {
+        if (event._tag !== "update") return
+        app.send("replace")
+        app.children.check!.at("asking")!.accept({ amount: 2, id: "old" })
+      },
+    })
+    .start()
+  const first = app.children.check!
+  app.send("update")
+  expect(app.get()).toEqual({ _tag: "review" })
+  expect(app.children.check).not.toBe(first)
+  expect(app.children.check?.get()).toEqual({ _tag: "asking" })
+  app.stop()
+})
+
+test("an initial completion passes stored fields to a schema before any child work starts", () => {
+  const clock = virtualClock()
+  const result = f.machine(
+    { _tag: "ready", raw: "42" },
+    {
+      ready: f.state<{ raw: string }>()({ leave: f.after(1, "end") }),
+      end: {},
+    },
+  )
+  const flow = f.machine("start", {
+    start: { check: f.child(result, { done: { ready: "paid" } }) },
+    paid: f.schema(
+      v.pipe(
+        v.object({ raw: v.string() }),
+        v.transform(({ raw }) => ({ amount: Number(raw) })),
+      ),
+    )({}),
+  })
+  const app = f.actor(flow, { clock }).start()
+  expect(app.get()).toEqual({ _tag: "paid", amount: 42 })
+  expect(clock.pending).toBe(0)
+  expect(app.children.check).toBeUndefined()
+  app.stop()
+})
+
+test("the last unsubscribe and stop revoke a draft, including a retained reader", () => {
+  const clock = virtualClock()
+  const app = f.actor(editor, {
+    clock,
+    children: {
+      draft: {
+        tasks: {
+          save: async ({ current }, { signal }) => {
+            expectTypeOf(current).toEqualTypeOf<string>()
+            expectTypeOf(signal).toEqualTypeOf<AbortSignal>()
+          },
+        },
+      },
+    },
+  })
+  expect(app.children.draft).toBeUndefined()
+  const leave = app.subscribe(() => {})
+  const first = app.children.draft!
+  const detach = first.subscribe(() => {})
+  first.at("idle")!.edit({ draft: "A" })
+  leave()
+  expect(clock.pending).toBe(0)
+  expect(app.children.draft).toBeUndefined()
+  app.start()
+  const second = app.children.draft!
+  expect(second).not.toBe(first)
+  app.stop()
+  app.start()
+  expect(second.send({ _tag: "edit", draft: "stale" })).toEqual({ _tag: "stale" })
+  expect(app.children.draft?.get()).toEqual({ _tag: "idle" })
+  detach()
+  app.stop()
+})
+
+test("simulation shares virtual time and replays across the editor group", () => {
+  const page = simulate(editor)
+  page.children.draft!.send({ _tag: "edit", draft: "A" })
+  page.send("preview")
+  page.advance(1500)
+  const job = page.children.draft!.job("save")
+  expect(job.input.current).toBe("A")
+  job.resolve()
+  expect(simulate(editor, page.trace).children.draft!.get()).toEqual({ _tag: "idle" })
+})
+
+test("invalid child declarations fail when the parent graph is built", () => {
+  expect(() =>
+    f.machine("review", {
+      // @ts-expect-error the completion target must exist
+      review: { check: f.child(approve, { done: { approved: "missing" } }) },
+    }),
+  ).toThrow("Unknown target")
+  expect(() =>
+    f.machine("review", {
+      // @ts-expect-error no such child state
+      review: { check: f.child(approve, { done: { typo: "review" } }) },
+    }),
+  ).toThrow("Unknown child state")
+  expect(() =>
+    f.machine("review", {
+      review: { check: f.child(approve, { done: { approved: "paid" } }) },
+      // @ts-expect-error private reply names cannot double as public events
+      paid: { "check.done.approved": "review" },
+    }),
+  ).toThrow("conflicts with a reply")
+  expect(() =>
+    f.machine("review", {
+      review: { check: f.child(approve) },
+      other: { check: f.child(approve) },
+    }),
+  ).toThrow("Conflicting child")
+})
+
+test("bound child outputs precede completion and a rejected projector reports to the parent", () => {
+  const events: unknown[] = []
+  const receipt = f.machine("waiting", {
+    waiting: { issue: f.to("issued", () => f.emit({ amount: -1 }, { _tag: "print", copies: 2 })) },
+    issued: f.state<{ amount: number }>()({}),
+  })
+  const invalid = new RangeError("Negative total")
+  const flow = f.machine("review", {
+    review: { receipt: f.child(receipt, { done: { issued: "paid" } }) },
+    paid: f.state(({ amount }: { amount: number }) => {
+      if (amount < 0) throw invalid
+      return { amount }
+    })({}),
+  })
+  const app = f
+    .actor(flow, {
+      children: { receipt: { onOutput: { print: ({ copies }) => events.push(copies) } } },
+      onError: (cause) => events.push(cause),
+    })
+    .start()
+  app.children.receipt!.send("issue")
+  expect(events).toEqual([2, invalid])
+  expect(app.children.receipt).toBeUndefined()
+  expect(app.get()).toEqual({ _tag: "review" })
+  app.stop()
+})
+
+test("actor checks the child's services even when the editor starts closed", () => {
+  const initial = { _tag: "closed" } as const
+  const save = async () => {}
+  // @ts-expect-error an untyped caller omitted the task
+  expect(() => f.actor(editor, { initial })).toThrow('Missing task for "save"')
+  expect(() =>
+    // @ts-expect-error unknown child
+    f.actor(editor, { initial, children: { draft: { tasks: { save } }, typo: {} } }),
+  ).toThrow("Unknown child binding")
+  expect(() =>
+    // @ts-expect-error unknown service
+    f.actor(editor, { initial, children: { draft: { tasks: { save, typo: save } } } }),
+  ).toThrow("Unknown task binding")
+})
+
+test("malformed rows report the event location", () => {
+  // @ts-expect-error a number cannot be a transition
+  expect(() => f.machine("a", { a: { x: 42 } })).toThrow("Missing mapper at a.x")
+})
+
+test("a completed shared child stays absent until the next group visit", () => {
+  const panel = f.group(
+    { first: {}, second: { back: "first" } },
+    {
+      check: f.child(approve, { done: { approved: "second" } }),
+      leave: "closed",
+    },
+  )
+  const flow = f.machine("first", { ...panel.states, closed: { open: "first" } })
+  const app = f.actor(flow).start()
+  const first = app.children.check!
+  first.at("asking")!.accept({ amount: 1, id: "1" })
+  expect(app.get()._tag).toBe("second")
+  expect(app.children.check).toBeUndefined()
+  app.send("back")
+  expect(app.children.check).toBeUndefined()
+  app.send("leave")
+  app.send("open")
+  expect(app.children.check?.get()._tag).toBe("asking")
+  expect(app.children.check).not.toBe(first)
+  app.stop()
+})
+
+test("an explicit parent routes the child's task result and cancels its sibling and deadline", async () => {
+  const clock = virtualClock()
+  const upload = f.machine("sending", {
+    sending: { send: f.task({ done: "saved", fail: "failed" }) },
+    saved: {},
+    failed: {},
+  })
+  const parent = f.machine<{
+    state: f.Cases<{ review: void; paid: { amount: number }; closed: void }>
+    event: f.Cases<{ cancel: void }>
+  }>()({
+    initial: "review",
+    states: {
+      review: {
+        check: f.child(approve, { done: { approved: "paid" } }),
+        upload: f.child(upload, { done: { saved: "closed" } }),
+        timeout: f.after(100, "closed"),
+        cancel: "closed",
+      },
+      paid: price({}),
+      closed: {},
+    },
+  })
+  const request = Promise.withResolvers<void>()
+  const app = f
+    .actor(parent, { clock, children: { upload: { tasks: { send: () => request.promise } } } })
+    .start()
+  const accept = app.children.check!.at("asking")!.accept
+  expect(clock.pending).toBe(1)
+  request.resolve()
+  await expect.poll(app.get).toEqual({ _tag: "closed" })
+  expect(clock.pending).toBe(0)
+  expect(app.children.check).toBeUndefined()
+  expect(app.children.upload).toBeUndefined()
+  expect(accept({ amount: 42, id: "late" })).toEqual({ _tag: "stale" })
+  app.stop()
+})
+
+test("an initial completion aborts running siblings and skips later work", () => {
+  const clock = virtualClock()
+  const running = f.machine("busy", { busy: { load: f.task({ done: "end", fail: "end" }) }, end: {} })
+  const flow = f.machine("opening", {
+    opening: {
+      first: f.child(running),
+      ready: f.child(approve, { done: { asking: "closed" } }),
+      last: f.child(running),
+      timeout: f.after(100, "closed"),
+    },
+    closed: {},
+  })
+  const signals: AbortSignal[] = []
+  const tasks: f.TasksOf<typeof running> = {
+    load: (_, { signal }) => {
+      signals.push(signal)
+      return new Promise<void>(() => {})
+    },
+  }
+  const app = f.actor(flow, { clock, children: { first: { tasks }, last: { tasks } } }).start()
+  expect(app.get()).toEqual({ _tag: "closed" })
+  expect(signals.map((signal) => signal.aborted)).toEqual([true])
+  expect(clock.pending).toBe(0)
+  expect(app.children.first).toBeUndefined()
+  expect(app.children.last).toBeUndefined()
+  app.stop()
+})
+
+test("a completion that re-enters its only row starts a fresh child", () => {
+  const flow = f.machine("review", {
+    review: { check: f.child(approve, { done: { approved: "review" } }) },
+  })
+  const app = f.actor(flow).start()
+  const accept = app.children.check!.at("asking")!.accept
+  accept({ amount: 1, id: "first" })
+  expect(app.children.check?.get()).toEqual({ _tag: "asking" })
+  expect(accept({ amount: 1, id: "late" })).toEqual({ _tag: "stale" })
+  app.stop()
+})
+
+test("only children can share a group's activity lifetime", () => {
+  // @ts-expect-error a deadline belongs to a row
+  expect(() => f.group({ open: {} }, { limit: f.after(10, "closed") })).toThrow("Shared work")
+  const load = f.task({ done: "ready", fail: "failed" })
+  // @ts-expect-error a task belongs to a row
+  expect(() => f.group({ open: {} }, { load })).toThrow("Shared work")
+})

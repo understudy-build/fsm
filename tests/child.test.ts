@@ -5,7 +5,7 @@ import {
   waitFor,
   actor,
   after,
-  child,
+  slot,
   emit,
   machine,
   state,
@@ -17,25 +17,25 @@ import { virtualClock } from "../src/verify.js"
 import { dashboard } from "../examples/scoreboards.js"
 import { openEditor } from "../examples/editor.js"
 
-test("the draft survives preview, uses the editor clock and is revoked when the editor closes", () => {
+test("the draft survives preview, uses the editor clock and is revoked when the editor closes", async () => {
   const clock = virtualClock()
   const writes: { text: string; signal: AbortSignal }[] = []
-  const { screen, draft } = openEditor(
-    {
-      save({ current }, { signal }) {
-        writes.push({ text: current, signal })
-        return new Promise<void>(() => {})
-      },
-    },
-    { clock },
-  )
+  const pending = Promise.withResolvers<void>()
+  const fresh = Promise.withResolvers<void>()
+  const screen = openEditor(({ current }, { signal }) => {
+    writes.push({ text: current, signal })
+    return writes.length === 1 ? pending.promise : fresh.promise
+  }, clock)
+  const draft = () => screen.children.draft
   const first = draft()!
   const edit = first.at("idle")!.edit
   edit({ draft: "A" })
-  clock.advance(1000)
+  clock.advance(1499)
   screen.send("preview")
   expect(draft()).toBe(first)
-  clock.advance(500)
+  expect(writes).toHaveLength(0)
+  clock.advance(1)
+  const late = first.at("saving")!.edit
   expect(writes.map((w) => w.text)).toEqual(["A"])
   screen.at("preview")!.close()
   expect(writes[0]!.signal.aborted).toBe(true)
@@ -45,9 +45,39 @@ test("the draft survives preview, uses the editor clock and is revoked when the 
   expect(first.send({ _tag: "edit", draft: "late" })).toEqual({ _tag: "stale" })
   expect(first.at("saving")!.edit({ draft: "later" })).toEqual({ _tag: "stale" })
   expect(first.can({ _tag: "edit", draft: "late" })).toBe(false)
-  expect(draft()!.get()).toEqual({ _tag: "idle" })
+  expect(late({ draft: "old" })).toEqual({ _tag: "stale" })
+  draft()!.at("idle")!.edit({ draft: "B" })
+  clock.advance(1500)
+  pending.resolve()
+  await pending.promise
+  expect(draft()!.get()).toEqual({ _tag: "saving", current: "B" })
+  expect(writes[1]!.signal.aborted).toBe(false)
+  fresh.resolve()
+  await expect.poll(() => draft()!.get()).toEqual({ _tag: "idle" })
   screen.stop()
   expect(draft()).toBeUndefined()
+})
+
+test("a write can fail in preview and retry on the same draft after returning", async () => {
+  const clock = virtualClock()
+  const jobs: PromiseWithResolvers<void>[] = []
+  const screen = openEditor(() => {
+    const job = Promise.withResolvers<void>()
+    jobs.push(job)
+    return job.promise
+  }, clock)
+  const draft = screen.children.draft!
+  draft.at("idle")!.edit({ draft: "B" })
+  clock.advance(1500)
+  screen.send("preview")
+  jobs[0]!.reject(new Error("offline"))
+  await expect.poll(() => draft.get()._tag).toBe("failed")
+  screen.send("resume")
+  expect(screen.children.draft).toBe(draft)
+  draft.at("failed")!.retry()
+  jobs[1]!.resolve()
+  await expect.poll(() => draft.get()._tag).toBe("idle")
+  screen.stop()
 })
 
 const price = state(({ amount }: { amount: number }) => ({ amount }))
@@ -63,7 +93,7 @@ const checkout = machine("review", {
 })
 
 test("a typed child result only reaches the owning parent, including after re-entry", () => {
-  const discount = child(approval, {
+  const discount = slot(approval, {
     done: {
       approved: ({ amount }) => {
         expectTypeOf(amount).toEqualTypeOf<number>()
@@ -97,7 +127,7 @@ test("a child delivers its final outputs before its result, and cannot start wor
     ready: { send: to("done", () => emit({}, { _tag: "receipt" })) },
     done: { reset: after(1, "ready") },
   })
-  const transfer = child(upload, {
+  const transfer = slot(upload, {
     onOutput: { receipt: () => trace.push("receipt") },
     done: { done: "update" },
   })
@@ -123,7 +153,7 @@ test("stopping an ancestor aborts a pending grandchild and suppresses late repli
     complete: {},
     failed: {},
   })
-  const worker = child(taskModel, {
+  const worker = slot(taskModel, {
     tasks: {
       upload: (_, { signal }) => {
         signals.push(signal)
@@ -132,7 +162,7 @@ test("stopping an ancestor aborts a pending grandchild and suppresses late repli
     },
     done: { complete: "reject" },
   })
-  const middle = child(approval, { work: on({ asking: worker }), done: { denied: "cancel" } })
+  const middle = slot(approval, { work: on({ asking: worker }), done: { denied: "cancel" } })
   const app = actor(checkout, { work: on({ review: middle }) }).start()
   const inner = middle.get(app)!
   expect(worker.get(inner)?.get()._tag).toBe("running")
@@ -161,7 +191,7 @@ test("each key seeds one child and only removed games lose their visit", () => {
     }),
     final: match({}),
   })
-  const games = child(game, {
+  const games = slot(game, {
     initial: (game: string) => ({ _tag: "live", game, points: 0 }),
     done: { final: ({ game, points }) => ({ _tag: "score", game, points }) },
   })
@@ -184,7 +214,7 @@ test("each key seeds one child and only removed games lose their visit", () => {
 
 test("the parent state seeds a child and an initial result is queued without starting work", () => {
   const starts: number[] = []
-  const review = child(approval, {
+  const review = slot(approval, {
     initial: ({ amount }: { amount: number }) => ({ _tag: "approved", amount }),
     done: { approved: ({ amount }) => ({ _tag: "apply", amount }) },
     work: on({
@@ -207,7 +237,7 @@ test("the parent state seeds a child and an initial result is queued without sta
 })
 
 test("a result queued after an exit cannot target a replacement visit", () => {
-  const review = child(approval, { done: { denied: "cancel" } })
+  const review = slot(approval, { done: { denied: "cancel" } })
   const app = actor(checkout, {
     work: on({ review }),
     onStep: ({ event }) => {
@@ -226,7 +256,7 @@ test("a result queued after an exit cannot target a replacement visit", () => {
 
 test("the last parent reader releases descendants even if the child has readers", () => {
   const cleanups: string[] = []
-  const dialog = child(approval, {
+  const dialog = slot(approval, {
     work: on({
       asking: () => () => {
         cleanups.push("dismiss")
@@ -253,7 +283,7 @@ test("the last parent reader releases descendants even if the child has readers"
 test("a failing result mapper closes its child and reports to the parent", () => {
   const errors: unknown[] = []
   const cause = new Error("Approval expired")
-  const dialog = child(approval, {
+  const dialog = slot(approval, {
     done: {
       denied: () => {
         throw cause

@@ -3,7 +3,16 @@ export { state, type Inferred, type StateRow, type State } from "./author.js"
 export { after, task, type Request, type Timer } from "./activity.js"
 export { machine, type Machine, type Next } from "./machine.js"
 export { group } from "./group.js"
-export { child, type Slot, type ChildOf } from "./child.js"
+export {
+  child,
+  join,
+  slot,
+  type Join,
+  type Slot,
+  type Child,
+  type ChildRef,
+  type ChildOf,
+} from "./child.js"
 export { emit, refuse, skip, stay, to, type Route, type Refusal, type Emission } from "./edge.js"
 export type {
   Bare,

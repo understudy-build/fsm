@@ -2,7 +2,7 @@ import { fireEvent, within } from "@testing-library/dom"
 import { expect, it } from "vitest"
 import { drafts } from "../examples/auto-save.js"
 import { virtualClock } from "../src/clock.js"
-import { on, actor, child, type ActorOf, type TasksOf } from "../src/index.js"
+import { actor, type ActorOf, type TasksOf } from "../src/index.js"
 
 export function documentWork() {
   const clock = virtualClock()
@@ -16,7 +16,7 @@ export function documentWork() {
 }
 
 function nested({ clock, tasks }: ReturnType<typeof documentWork>["options"]) {
-  return { clock, work: on({ writing: child(drafts, { as: "draft", tasks }) }) }
+  return { clock, children: { draft: { tasks } } }
 }
 
 export type EditorProps =

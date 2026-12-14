@@ -43,6 +43,7 @@ type Run = Callback & {
 }
 type Job = Run | { readonly run: Run; readonly key?: Callback }
 type Settings = {
+  readonly children?: Record<string, Settings> | undefined
   readonly initial?: unknown
   readonly tasks?: Record<string, Callback>
   readonly work?: Setup<Partial<Record<string, Job>>>
@@ -94,6 +95,11 @@ function callbacks(read: () => Settings | undefined): Settings {
   return {
     ...options,
     ...(options?.work && { work: { ...options.work, spec: work } }),
+    children:
+      options?.children &&
+      Object.fromEntries(
+        Object.keys(options.children).map((name) => [name, callbacks(() => read()?.children?.[name])]),
+      ),
     tasks: Object.fromEntries(
       Object.entries(options?.tasks ?? {}).map(([name, job]) => [
         name,

@@ -1,3 +1,4 @@
+import { tree, type Handles, type Position } from "./tree.js"
 import {
   bind,
   invalid,
@@ -12,7 +13,8 @@ import {
   type Transition,
   type Variant,
 } from "./model.js"
-import type { Manual, Names } from "./activity.js"
+import type { Manual } from "./activity.js"
+import type { Children, Bindings, RequiredBindings } from "./child.js"
 import type { Machine, RequiredEvents, Strict } from "./machine.js"
 import type {
   Clock,
@@ -39,7 +41,6 @@ export type Options<
   K extends Key,
   Initial = NoInfer<S>,
 > = {
-  readonly initial?: Initial
   readonly clock?: Clock
   /** Maximum synchronous steps in one send, including feedback from observers and work. */
   readonly maxSteps?: number
@@ -48,8 +49,12 @@ export type Options<
   readonly watch?: Watch<S, Manual<E, T>, G>
   /** One independent lifetime per distinct key. A removed key revokes its own replies immediately. */
   readonly each?: Keyed<Family<S, Manual<E, T>, K>>
-} & NoInfer<WorkOptions<S, E, T>> &
-  ([O] extends [never] ? { readonly onOutput?: never } : { readonly onOutput: NoInfer<Delivery<O>> })
+} & (
+  | { readonly initial?: Initial; readonly restore?: never }
+  | { readonly restore: NoInfer<Position<S, T>>; readonly initial?: never }
+) &
+  NoInfer<WorkOptions<S, E, T> & Bindings<T>> &
+  ([O] extends [never] ? { readonly onOutput?: never } : NoInfer<{ readonly onOutput: Delivery<O> }>)
 
 export class FeedbackLoop extends Error {
   readonly _tag = "FeedbackLoop"
@@ -94,6 +99,7 @@ export interface Actor<S extends Tagged, E extends Tagged, T, O extends Tagged, 
   R
 > {
   readonly send: (event: Input<E>) => Step<S, O, R> | typeof queued
+  readonly children: Children<T>
   /** Keep work alive independently of subscribers. Idempotent. */
   readonly start: () => Actor<S, E, T, O, R>
   /** Cancel work, drop subscriptions and pending events. The last state survives. */
@@ -111,7 +117,12 @@ type Visit = {
   controller: AbortController
   status: NonNullable<Runner["onUnsubscribe"]> | "spent" | "stream"
 }
-type Mail<E> = { readonly event: E; readonly visit?: Visit; readonly actions?: object }
+type Mail<E> = {
+  readonly event: E
+  readonly visit?: Visit
+  readonly actions?: object
+  readonly commit?: (() => void) | undefined
+}
 type Waiter<S> = (state?: S) => void
 
 /** An actor owns a live state and its work. Pure sends need no start or subscription. */
@@ -131,7 +142,8 @@ export function actor<
   options: Installed<Options<S, E, O, R, T, G, K>, C>,
 ): Actor<S, Exclude<E, { _tag: P }>, T, O, R>
 export function actor<S extends Tagged, E extends Tagged, R, T, I, P extends E["_tag"]>(
-  model: Machine<S, E, never, R, T, I, P> & ([Names<NoInfer<T>>] extends [never] ? unknown : never),
+  model: Machine<S, E, never, R, T, I, P> &
+    ([RequiredBindings<NoInfer<T>>] extends [never] ? unknown : never),
 ): Actor<S, Exclude<E, { _tag: P }>, T, never, R>
 export function actor<
   S extends Tagged,
@@ -206,13 +218,13 @@ export function session<
     child,
   }: {
     opts: Options<S, E, O, R, T, G, K> | undefined
-    control?: Control
+    control?: Control | undefined
     publish?: Publish
     child?: { current: () => boolean; complete: (state: S) => void }
   },
 ) {
   type Public = Exclude<E, { _tag: P }>
-  let state = opts?.initial ?? model.initial
+  let state: S = opts?.restore?.state ?? opts?.initial ?? model.initial
   const get = () => state
   // Validate an initial override before installing any work.
   model[names](state)
@@ -232,12 +244,26 @@ export function session<
   let draining = false
   const watches = opts?.watch?.install(model) ?? []
   const reconcile = opts?.each?.install()
+  const parent = {
+    get,
+    clock: opts?.clock,
+    report,
+    publish,
+    plans: model.plans,
+    restore: opts?.restore?.children,
+  }
   const services = new Map<string, unknown>(Object.entries(opts?.tasks ?? {}))
-  const jobs = model.plans.map((plan) => plan.bind({ services, control }))
+  const handles: Children<T> & Handles = Object.create(null)
+  const children = opts?.children && new Map(Object.entries<object>(opts.children))
+  const jobs = model.plans.map((plan) => plan.bind({ parent, services, control, handles, children }))
+  if (children?.size) invalid("Unknown child binding")
   if (services.size) invalid("Unknown task binding")
   jobs.push(...(opts?.work?.install(model) ?? []))
   // Detach every outgoing scope before firing any abort listener. A listener may resubscribe.
-  function release(kind: Accepted<S, O>["kind"] | "pause" | "stop", next = state) {
+  function release(
+    { kind, state: next }: { kind: Accepted<S, O>["kind"] | "pause" | "stop"; state: S },
+    commit?: () => void,
+  ) {
     const leaving: Runner[] = []
     for (const [job, visit] of live) {
       if (kind === "pause") {
@@ -254,6 +280,8 @@ export function session<
     reconcile?.(listeners.size ? next : undefined, leaving)
     // Dropping the last subscription can pause work without ending the visit (React Strict Mode).
     if (kind === "stop" || kind === "enter") actions = undefined
+    commit?.()
+    if (kind !== "stay") handles[tree]?.release(kind, next._tag)
     state = next
     const controllers = leaving.map((job) => {
       const visit = live.get(job)
@@ -281,8 +309,6 @@ export function session<
     }
   }
 
-  const parent = { get, clock: opts?.clock, report, publish, plans: model.plans }
-
   function begin(job: Runner) {
     if (live.has(job) || !listeners.size || queue.size) return
     const controller = new AbortController()
@@ -298,9 +324,9 @@ export function session<
         signal: controller.signal,
         parent,
         current,
-        send(event) {
+        send(event, commit) {
           if (!current()) return
-          drain({ event: event as E, visit })
+          drain({ event: event as E, visit, commit })
         },
       })
     } catch (cause) {
@@ -308,7 +334,7 @@ export function session<
     }
   }
 
-  function process({ event, visit, actions: owner }: Mail<E>) {
+  function process({ event, visit, actions: owner, commit }: Mail<E>) {
     if (owner && owner !== actions) return
     if (visit) {
       if (visit.controller.signal.aborted || visit.status === "spent") return
@@ -321,7 +347,7 @@ export function session<
     const step = model.attempt(state, event)
     const accepted = step._tag === "accepted"
     if (accepted) {
-      release(step.kind, step.state)
+      release(step, commit)
       for (const visit of waiters) visit(state)
     }
     if (opts?.onStep) notify(opts.onStep, { prev, event, step })
@@ -360,7 +386,8 @@ export function session<
           const members = reconcile?.(state) ?? []
           for (const job of watches) if (job.keep!(state._tag)) begin(job)
           for (const job of members) begin(job)
-          for (const job of jobs) if (job.state === state._tag) begin(job)
+          for (const job of jobs)
+            if (job.keep ? job.keep(state._tag) : job.state === state._tag) begin(job)
         }
       } while (queue.size)
       return first ?? queued
@@ -386,7 +413,8 @@ export function session<
   function attach(entry: (state: S) => void) {
     listeners.add(entry)
     function remove() {
-      if (listeners.delete(entry) && !listeners.size) release(entry === pin ? "stop" : "pause")
+      if (listeners.delete(entry) && !listeners.size)
+        release({ kind: entry === pin ? "stop" : "pause", state })
     }
     try {
       drain()
@@ -399,6 +427,7 @@ export function session<
 
   return {
     [observers]: waiters,
+    children: Object.freeze(handles),
     internal,
     enqueue: drain,
     start() {
@@ -420,7 +449,7 @@ export function session<
       listeners.clear()
       queue.clear()
       for (const visit of waiters) visit()
-      release("stop")
+      release({ kind: "stop", state })
     },
   }
 }

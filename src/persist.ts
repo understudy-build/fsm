@@ -1,3 +1,8 @@
+import type { ActorOf } from "./actor.js"
+import type { ChildModel } from "./activity.js"
+import type { ChildNames, Member, RowsOf } from "./child.js"
+import type { StateOf } from "./model.js"
+import { capture, type Live, type Node, type Position } from "./tree.js"
 import type { Tagged } from "./model.js"
 import type { Issue, Schema } from "./schema.js"
 export type { Issue } from "./schema.js"
@@ -104,7 +109,11 @@ export function snapshot<S extends Tagged, I>(
   schema: Schema<S, I>,
   ...args: SnapshotArgs<NoInfer<S>, NoInfer<I>>
 ): Snapshot<S> {
-  const { version = 1, maxBytes = 1_048_576, migrate = {}, encode } = args[0] ?? {}
+  return codec(schema, args[0] ?? {})
+}
+
+function codec<S, I>(schema: Schema<S, I>, options: Options<I> & Partial<Encoder<S, I>>): Snapshot<S> {
+  const { version = 1, maxBytes = 1_048_576, migrate = {}, encode } = options
   if (!isVersion(version)) throw new RangeError("version must be a non-negative safe integer")
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
     throw new RangeError("maxBytes must be a positive safe integer")
@@ -152,5 +161,126 @@ export function snapshot<S extends Tagged, I>(
       const result = await decode(migration, wire.state)
       return result._tag === "ok" ? decode(schema, result.value) : result
     },
+  }
+}
+
+type Schemas<M, T = RowsOf<M>> = { readonly state: Schema<StateOf<M>> } & ([ChildNames<T>] extends [
+  never,
+]
+  ? { readonly children?: never }
+  : { readonly children: { readonly [N in ChildNames<T>]: Schemas<Member<T, N>> } })
+type Validators = {
+  readonly state: Schema<Tagged>
+  readonly children?: Record<string, Validators>
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+type Path = readonly (string | number)[]
+type Parser = (input: unknown, path: Path) => Promise<Decoded<Node>>
+
+// Bind every descendant once, including rows that are inactive in the initial state.
+function parser(
+  model: ChildModel,
+  { schemas, done }: { schemas: Validators; done?: Readonly<Record<string, string>> },
+): Parser {
+  const { state: schema, children } = schemas
+  const standard = schema?.["~standard"]
+  if (standard?.version !== 1 || typeof standard.validate !== "function")
+    throw new TypeError("Expected Standard Schema v1")
+  const available = new Map(Object.entries(children ?? {}))
+  const plans = model.plans
+    .filter((plan) => plan.kind === "child")
+    .map((plan) => ({
+      from: plan.from,
+      keeps: plan.keeps,
+      members: plan.members.map(({ name, model, done }) => {
+        const child = available.get(name)
+        if (!child) throw new TypeError(`Missing child schema "${name}"`)
+        available.delete(name)
+        return { name, done, parse: parser(model, { schemas: child, done }) }
+      }),
+    }))
+  for (const name of available.keys()) throw new TypeError(`Unknown child schema "${name}"`)
+
+  return async (input, path) => {
+    const invalid = (message: string, field: string[] = []): Invalid => ({
+      _tag: "invalid",
+      issues: [{ path: [...path, ...field], message }],
+    })
+    if (!record(input)) return invalid("Expected state and children")
+    if (input.pending === true) return invalid("Parent did not accept child completion")
+    if (
+      Object.keys(input).length !== 2 ||
+      !Object.hasOwn(input, "state") ||
+      !Object.hasOwn(input, "children") ||
+      !record(input.children)
+    )
+      return invalid("Expected state and children")
+    const checked = await decode(schema, input.state)
+    if (checked._tag === "schemaError") return checked
+    if (checked._tag === "invalid")
+      return {
+        _tag: "invalid",
+        issues: checked.issues.map((issue) => ({
+          ...issue,
+          path: [...path, "state", ...(issue.path ?? [])],
+        })),
+      }
+    const state = checked.value
+    if (!model.states.includes(state._tag)) return invalid("Unknown state", ["state", "_tag"])
+    const children: Record<string, Node> = Object.create(null)
+    const names = new Set(Object.keys(input.children))
+    if (!done || !Object.hasOwn(done, state._tag))
+      for (const plan of plans) {
+        if (!plan.from.has(state._tag)) continue
+        let completed = 0
+        for (const { name, done, parse } of plan.members) {
+          if (!names.delete(name)) return invalid("Missing child", ["children", name])
+          const result = await parse(input.children[name], [...path, "children", name])
+          if (result._tag !== "ok") return result
+          children[name] = result.value
+          if (Object.hasOwn(done, result.value.state._tag)) completed++
+        }
+        if (completed === plan.members.length) {
+          const first = plan.members[0]!
+          const target = first.done[children[first.name]!.state._tag]!
+          if (!plan.keeps(target))
+            return invalid("Completion already left this visit", ["children", first.name])
+        }
+      }
+    for (const name of names) return invalid("Inactive child", ["children", name])
+    return { _tag: "ok", value: { state, children } }
+  }
+}
+
+export interface Tree<M> {
+  readonly save: (app: ActorOf<M>) => Promise<Saved>
+  readonly restore: (text: unknown) => Promise<Restored<Position<StateOf<M>, RowsOf<M>>>>
+}
+
+/** Validate a whole declared tree as one versioned envelope. Work restarts on entry. */
+export function tree<const M extends ChildModel>(
+  model: M,
+  options: Schemas<NoInfer<M>> & Options<Node>,
+): Tree<M>
+export function tree(model: ChildModel, options: Validators & Options<Node>): unknown {
+  const parse = parser(model, { schemas: options })
+  const schema: Schema<Node, Node> = {
+    "~standard": {
+      version: 1,
+      async validate(input) {
+        const result = await parse(input, [])
+        if (result._tag === "schemaError") throw result.cause
+        return result
+      },
+    },
+  }
+  const store = codec(schema, options)
+  return {
+    save: (app: Live) => store.save(capture(app)),
+    restore: store.restore,
   }
 }

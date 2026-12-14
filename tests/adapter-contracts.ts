@@ -1,7 +1,8 @@
+import { editor } from "../examples/editor.js"
 import { drafts } from "../examples/auto-save.js"
 import { paymentMachine } from "../examples/payment.js"
 import { search } from "../examples/search.js"
-import { across, keyed, on, actor, child, machine, type ChildOf, type TasksOf } from "../src/index.js"
+import { across, keyed, on, actor, slot, machine, type ChildOf, type TasksOf } from "../src/index.js"
 import * as react from "../src/react.js"
 import * as vue from "../src/vue.js"
 import * as svelte from "../src/svelte.js"
@@ -10,7 +11,7 @@ import * as solid from "../src/solid.js"
 const light = machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
 const tasks: TasksOf<typeof drafts> = { save: async () => {} }
 const session = actor(drafts, { tasks })
-export const draftSlot = child(drafts, { tasks })
+export const draftSlot = slot(drafts, { tasks })
 
 export function useEditors(draft: ChildOf<typeof drafts>) {
   const local = react.useMachine(drafts, {
@@ -89,8 +90,8 @@ export function useLight() {
 
 const door = machine("open", { open: { close: "closed" }, closed: { open: "open" } })
 export function useDocument() {
-  const draft = child(drafts, { as: "draft", tasks })
-  const app = react.useMachine(door, { watch: across([{ from: ["open"], run: draft }]) })
+  const draft = slot(drafts, { as: "draft", tasks })
+  const app = react.useMachine(editor, { children: { draft: { tasks } } })
   const { children } = app
   children.draft?.actions.edit({ draft: "hello" })
   children.draft?.actions.retry?.()
@@ -120,19 +121,19 @@ export function useDocument() {
   react.useMachine(door, { watch: across([{ from: ["missing"], run: draftSlot }]) })
   react.useMachine(door, {
     // @ts-expect-error completion cannot forge a parent event
-    work: on({ open: child(light, { as: "switch", done: { on: "missing" } }) }),
+    work: on({ open: slot(light, { as: "switch", done: { on: "missing" } }) }),
   })
   // @ts-expect-error named children must still supply required work
-  react.useMachine(door, { work: on({ open: child(drafts, { as: "draft" }) }) })
-  const recovery = child(drafts, { as: "save", initial: { _tag: "editing", draft: "hi" }, tasks })
+  react.useMachine(door, { work: on({ open: slot(drafts, { as: "draft" }) }) })
+  const recovery = slot(drafts, { as: "save", initial: { _tag: "editing", draft: "hi" }, tasks })
   react
     .useMachine(door, { work: on({ open: recovery }) })
     .children.save?.actions.edit({ draft: "next" })
   // @ts-expect-error a static starting state cannot widen the child's state union
-  child(drafts, { as: "save", initial: { _tag: "misspelled" }, tasks })
+  slot(drafts, { as: "save", initial: { _tag: "misspelled" }, tasks })
   // @ts-expect-error a static starting state needs its fields
-  child(drafts, { as: "save", initial: { _tag: "editing" }, tasks })
+  slot(drafts, { as: "save", initial: { _tag: "editing" }, tasks })
   // @ts-expect-error the starting state must use the declared field types
-  child(drafts, { as: "save", initial: { _tag: "editing", draft: 12 }, tasks })
+  slot(drafts, { as: "save", initial: { _tag: "editing", draft: 12 }, tasks })
   return app
 }

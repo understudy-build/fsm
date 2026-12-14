@@ -1,6 +1,10 @@
+import { socket } from "../examples/socket.js"
+import { store } from "../examples/socket-store.js"
 import { z } from "zod"
 import * as v from "valibot"
 import { simulate, explore } from "../src/verify.js"
+import { editor as composed } from "../examples/editor.js"
+import { checkout } from "../examples/checkout.js"
 import { account } from "../examples/account.js"
 import { paymentMachine } from "../examples/payment.js"
 import { search, searchBox } from "../examples/search.js"
@@ -10,7 +14,9 @@ import {
   keyed,
   match,
   group,
+  join,
   child,
+  slot,
   task,
   after,
   actor,
@@ -460,7 +466,7 @@ const order = machine("open", {
   paid: answer({}),
   closed: {},
 })
-const prompt = child(dialog, {
+const prompt = slot(dialog, {
   done: { accepted: ({ amount }) => ({ _tag: "accept", amount }), declined: "cancel" },
 })
 const owner = actor(order, { work: on({ open: prompt }) })
@@ -470,17 +476,17 @@ prompt.get(owner)?.at("asking")?.yes({ amount: "one" })
 // @ts-expect-error a borrowed child cannot outlive or stop its owner
 prompt.get(owner)?.stop()
 // @ts-expect-error unknown child state
-child(dialog, { done: { absent: "cancel" } })
+slot(dialog, { done: { absent: "cancel" } })
 // @ts-expect-error a result only sees the fields on its own state
-child(dialog, { done: { declined: ({ amount }) => ({ _tag: "accept", amount }) } })
+slot(dialog, { done: { declined: ({ amount }) => ({ _tag: "accept", amount }) } })
 // @ts-expect-error this row cannot handle the child's results
 actor(order, { work: on({ closed: prompt }) })
 // @ts-expect-error the parent requires an amount
-actor(order, { work: on({ open: child(dialog, { done: { accepted: "accept" } }) }) })
+actor(order, { work: on({ open: slot(dialog, { done: { accepted: "accept" } }) }) })
 // @ts-expect-error payment still requires its services and output handlers
-child(paymentMachine)
+actor(order, { work: on({ open: slot(paymentMachine) }) })
 
-const siblings = child(dialog, { initial: (id: number) => ({ _tag: "accepted", amount: id }) })
+const siblings = slot(dialog, { initial: (id: number) => ({ _tag: "accepted", amount: id }) })
 actor(order, { each: keyed({ keys: () => [1, 2], run: siblings }) })
 siblings.get(owner, 1)?.send("no")
 // @ts-expect-error a numeric child needs a numeric key
@@ -490,15 +496,15 @@ actor(order, { work: on({ open: siblings }) })
 // @ts-expect-error the selected keys do not match the child's input
 actor(order, { each: keyed({ keys: () => ["a"], run: siblings }) })
 // @ts-expect-error the initial state is missing the amount
-child(dialog, { initial: () => ({ _tag: "accepted" }) })
+slot(dialog, { initial: () => ({ _tag: "accepted" }) })
 // @ts-expect-error a mapper must return a valid event including all fields
-actor(order, { work: on({ open: child(dialog, { done: { accepted: () => ({ _tag: "accept" }) } }) }) })
+actor(order, { work: on({ open: slot(dialog, { done: { accepted: () => ({ _tag: "accept" }) } }) }) })
 // @ts-expect-error a group also requires a state builder to receive its row
 group({ accepted: answer })
 // @ts-expect-error an array is not an event table
 group({ accepted: [] })
 
-actor(order, { work: on({ open: child(dialog, { done: { declined: () => "cancel" } }) }) })
+actor(order, { work: on({ open: slot(dialog, { done: { declined: () => "cancel" } }) }) })
 const invoice = machine("idle", {
   idle: { buy: "review" },
   review: answer({ accept: "paid" }),
@@ -506,7 +512,7 @@ const invoice = machine("idle", {
 })
 actor(invoice, {
   work: on({
-    review: child(dialog, {
+    review: slot(dialog, {
       initial: ({ amount }) => ({ _tag: "accepted", amount }),
       done: { accepted: ({ amount }) => ({ _tag: "accept", amount }) },
     }),
@@ -626,3 +632,254 @@ explicit({
   // @ts-expect-error the schema output must match the declared state
   states: { idle: { open: "ready" }, ready: schema(z.object({ raw: z.string() }))({}) },
 })
+
+// @ts-expect-error the draft needs a save service
+actor(composed)
+// @ts-expect-error the children option is required even with other options
+actor(composed, { maxSteps: 10 })
+// @ts-expect-error the draft has no other service
+actor(composed, { children: { draft: { tasks: { other: async () => {} } } } })
+const screen = actor(composed, { children: { draft: { tasks: { save: async () => {} } } } }).start()
+// @ts-expect-error the child is absent outside its group
+screen.children.draft.get()
+// @ts-expect-error child names are not parent events
+screen.at("writing")?.draft()
+// @ts-expect-error child activities stay private
+screen.children.draft?.send("save.done")
+const app = actor(checkout).start()
+// @ts-expect-error child completions are private
+app.send("approval.done.approved")
+// @ts-expect-error even the full payload cannot forge a completion
+app.send({ _tag: "approval.done.approved", amount: 5 })
+// @ts-expect-error the approval payload requires a number
+app.children.approval?.at("asking")?.approve({ amount: "5" })
+// @ts-expect-error the parent has no approve action
+app.at("review")?.approve({ amount: 42 })
+// @ts-expect-error the child has no start method
+app.children.approval?.start()
+// @ts-expect-error the parent cannot dispatch a child name
+app.send("approval")
+// @ts-expect-error private completions are absent from visit actions
+app.at("review")?.["approval.done.approved"]({ amount: 1 })
+machine("review", {
+  // @ts-expect-error closed has no amount to supply to the parent
+  review: { check: child(checkout, { done: { closed: "paid" } }) },
+  paid: answer({}),
+})
+machine("review", {
+  // @ts-expect-error fields cannot enter a required destination without a projector
+  review: { check: child(checkout, { done: { paid: "paid" } }) },
+  paid: state<{ amount: number }>()({}),
+})
+machine("review", {
+  // @ts-expect-error the child supplies a number, not a string
+  review: { check: child(checkout, { done: { paid: "paid" } }) },
+  paid: state(({ amount }: { amount: string }) => ({ amount }))({}),
+})
+const paymentParent = machine("open", { open: { payment: child(paymentMachine) } })
+actor(paymentParent, {
+  children: {
+    // @ts-expect-error a child that emits still requires output handlers
+    payment: { tasks: { pay: async () => "paid", confirm: async () => ({ _tag: "paid" }) } },
+  },
+})
+// @ts-expect-error a private completion target must be a parent row
+machine("review", { review: { check: child(checkout, { done: { paid: "typo" } }) } })
+const route = checkout.next["approval.done.approved"]({ amount: 10 })
+route.state.amount.toFixed()
+// @ts-expect-error a pure replay must supply the child's completion payload
+checkout.next["approval.done.approved"]()
+// @ts-expect-error a second, misspelled child cannot hide alongside draft
+actor(composed, { children: { draft: { tasks: { save: async () => {} } }, typo: {} } })
+// @ts-expect-error the child needs a void task
+actor(composed, { children: { draft: { tasks: { save: async () => 1 } } } })
+actor(composed, {
+  children: {
+    draft: {
+      tasks: {
+        save: async ({ current }, { signal }) => {
+          current.trim()
+          signal.throwIfAborted()
+          // @ts-expect-error current is a string
+          current.toFixed()
+        },
+      },
+    },
+  },
+})
+
+// @ts-expect-error a misspelling beside a valid child task is still an error
+actor(composed, { children: { draft: { tasks: { save: async () => {}, typo: async () => {} } } } })
+declare const destination: "paid" | "receipt"
+machine("review", {
+  // @ts-expect-error every possible destination must accept the completed state
+  review: { check: child(checkout, { done: { paid: destination } }) },
+  paid: answer({}),
+  receipt: state(({ id }: { id: string }) => ({ id }))({}),
+})
+
+const nestedEditor = machine("open", { open: { editor: child(composed) } })
+// @ts-expect-error the grandchild needs a save service
+actor(nestedEditor)
+actor(nestedEditor, {
+  children: {
+    editor: {
+      children: {
+        draft: {
+          tasks: {
+            save: async ({ current }) => {
+              current.trim()
+            },
+          },
+        },
+      },
+    },
+  },
+})
+// @ts-expect-error use the parent's children, declarations have no slot lookup
+child(light).get(screen)
+// @ts-expect-error only a manual slot can use an initializer
+child(light, { initial: { _tag: "on" } })
+// @ts-expect-error a manual slot is a worker
+machine("one", { one: { lamp: slot(light) } })
+machine("one", {
+  // @ts-expect-error one name cannot describe different child machines
+  one: { worker: child(light), go: "two" },
+  // @ts-expect-error a different machine could hide a required service
+  two: { worker: child(paymentMachine) },
+})
+machine("one", {
+  // @ts-expect-error one name cannot have different completion targets
+  one: { worker: child(light, { done: { on: "one" } }) },
+  // @ts-expect-error the second row must share the same declaration
+  two: { worker: child(light, { done: { on: "two" } }) },
+})
+const reviewOrder = machine<{
+  state: Cases<{ review: void; paid: { amount: number } }>
+  event: Cases<{ reset: void }>
+}>()
+reviewOrder({
+  initial: "review",
+  states: {
+    review: { order: child(checkout, { done: { paid: "paid" } }) },
+    paid: answer({ reset: "review" }),
+  },
+})
+reviewOrder({
+  initial: "review",
+  states: {
+    // @ts-expect-error closed cannot supply amount
+    review: { order: child(checkout, { done: { closed: "paid" } }) },
+    paid: answer({ reset: "review" }),
+  },
+})
+reviewOrder({
+  initial: "review",
+  states: {
+    // @ts-expect-error the target must belong to the contract
+    review: { order: child(checkout, { done: { paid: "missing" } }) },
+    paid: answer({ reset: "review" }),
+  },
+})
+reviewOrder({
+  initial: "review",
+  states: {
+    // @ts-expect-error the explicit contract also rejects conflicting child models
+    review: { order: child(light) },
+    // @ts-expect-error the child conflicts with the review row
+    paid: answer({ reset: "review", order: child(paymentMachine) }),
+  },
+})
+const printer = machine("ready", { ready: { print: stay(() => emit({}, { _tag: "print" })) } })
+const desk = machine("open", { open: { printer: child(printer) } })
+const handlers = { print: () => {}, typo: () => {} }
+// @ts-expect-error an output handler must name an output
+actor(printer, { onOutput: handlers })
+// @ts-expect-error child output handlers are checked too
+actor(desk, { children: { printer: { onOutput: handlers } } })
+const nestedRun = simulate(nestedEditor)
+// @ts-expect-error a grandchild edit still requires a string
+nestedRun.children.editor?.children.draft?.send({ _tag: "edit", draft: 3 })
+// @ts-expect-error the simulator controls task completions
+nestedRun.children.editor?.children.draft?.send("save.done")
+explore(nestedEditor, {
+  events: [],
+  tasks: {},
+  // @ts-expect-error each level of child samples is required
+  children: { editor: { events: [], tasks: {} } },
+  invariants: {},
+})
+explore(composed, {
+  events: [],
+  tasks: {},
+  // @ts-expect-error the save service returns void
+  children: { draft: { events: [], tasks: { save: [{ value: "bad" }] } } },
+  invariants: {},
+})
+
+const channel = actor(socket)
+// @ts-expect-error io is a join, not a child
+void channel.children.io
+channel.send({
+  // @ts-expect-error join replies stay private
+  _tag: "io.done",
+  reader: { _tag: "closed", bytes: 1 },
+  writer: { _tag: "closed", bytes: 3 },
+})
+// @ts-expect-error join members keep their own event fields
+channel.children.reader?.send({ _tag: "finish", bytes: "3" })
+// @ts-expect-error a join needs at least one member
+join({}, "ready")
+// @ts-expect-error each selected state belongs to the corresponding child
+join({ lamp: [light, "absent"] }, "ready")
+machine("busy", {
+  // @ts-expect-error a join must target a parent state
+  busy: { wait: join({ lamp: [light, "on"] }, "missing") },
+})
+machine("busy", {
+  // @ts-expect-error the projector needs a number but lamp returns a tagged state
+  busy: { wait: join({ lamp: [light, "on"] }, "ready") },
+  ready: state(({ lamp }: { lamp: number }) => ({ lamp }))({}),
+})
+
+async function restoreSocket(text: string) {
+  const result = await store.restore(text)
+  if (result._tag !== "ok") return
+  actor(socket, { restore: result.value })
+  // @ts-expect-error select exactly one starting position
+  actor(socket, { restore: result.value, initial: "connected" })
+  // @ts-expect-error positions cannot be transferred between different trees
+  actor(checkout, { restore: result.value })
+}
+void restoreSocket
+// @ts-expect-error a raw object must be decoded first
+actor(socket, { restore: { state: { _tag: "connected" }, children: {} } })
+machine("busy", {
+  busy: {
+    lamp: child(light),
+    // @ts-expect-error a join member needs a distinct name
+    wait: join({ lamp: [light, "on"] }, "ready"),
+  },
+  ready: {},
+})
+
+const sync = join({ lamp: [light, "on"] }, "idle")
+const syncTask = task({ done: "idle", fail: "idle" })
+machine("idle", {
+  // @ts-expect-error a task already owns sync.done on another row
+  idle: { sync },
+  active: { sync: syncTask },
+})
+machine<{ state: Cases<{ idle: void; active: void }>; event: never }>()({
+  initial: "idle",
+  states: {
+    // @ts-expect-error explicit contracts also reserve sync.done
+    idle: { sync },
+    active: { sync: syncTask },
+  },
+})
+const slottedEditor = slot(composed, { children: { draft: { tasks: { save: async () => {} } } } })
+const document = slottedEditor.get(screen)
+document?.children.draft?.at("idle")?.edit({ draft: "nested" })
+// @ts-expect-error a nested draft's task completion stays private
+document?.children.draft?.send("save.done")

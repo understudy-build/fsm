@@ -14,7 +14,7 @@ function Clip({ src, title }: Video) {
   const toolbar = useRef<HTMLDivElement>(null)
   const [duration, setDuration] = useState(0)
   const [position, setPosition] = useState(0)
-  const autoHide = f.child(controls, {
+  const autoHide = f.slot(controls, {
     as: "controls",
     // Resuming after a stall can leave focus inside the controls.
     initial: () =>

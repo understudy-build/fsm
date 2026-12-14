@@ -85,7 +85,7 @@ it("runs a recovered draft as a child of useMachine and closes after it saves", 
   expect(view.queryByText("saving")).toBeNull()
 })
 
-it("keeps the draft and debounce across preview and aborts the save on close", async () => {
+it("keeps the draft across preview and aborts pending saves on close and unmount", async () => {
   const writes = server()
   const view = render(
     <StrictMode>
@@ -112,6 +112,12 @@ it("keeps the draft and debounce across preview and aborts the save on close", a
   click("Reopen")
   expect(draft()).toHaveProperty("value", "Original")
   expect(view.getByRole("status").textContent).toBe("idle")
+  fireEvent.change(draft(), { target: { value: "New visit" } })
+  await advance(1500)
+  expect(await writes[1]!.request.text()).toBe("New visit")
+  expect(writes[1]!.request.signal.aborted).toBe(false)
+  view.unmount()
+  expect(writes[1]!.request.signal.aborted).toBe(true)
 })
 
 it("debounces a PUT, queues the latest edit, and keeps text visible after saving", async () => {

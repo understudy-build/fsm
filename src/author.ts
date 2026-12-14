@@ -20,8 +20,9 @@ import {
   type Reasons,
   type Route,
 } from "./edge.js"
+import type { Child, ChildNames, DeclarationOf, Join, Results } from "./child.js"
 import type { Machine } from "./machine.js"
-import type { Tagged, Input, Cases, Untagged, Variant } from "./model.js"
+import type { Tagged, Bare, Input, Cases, StateOf, Untagged, Variant } from "./model.js"
 
 type Problem<M extends string> = { readonly [K in M]: never }
 type Project = (input: Tagged) => Record<string, unknown>
@@ -55,7 +56,10 @@ export type Definition = Record<string, object>
 type Fields<R> = R extends StateRow<infer S, unknown> ? S : void
 type Incoming<R> = R extends StateRow<unknown, infer I> ? I : never
 type States<T> = Cases<{ [K in keyof T]: Fields<T[K]> }>
-export type Fallbacks<T, S = States<T>> = Record<string, Handler<S> | readonly Handler<S>[]>
+export type Fallbacks<T, S = States<T>> = Record<
+  string,
+  Handler<S> | readonly Handler<S>[] | Child | Join
+>
 type EventData<T, C> = C extends readonly (infer B)[]
   ? EventData<T, B>
   : C extends keyof T & string
@@ -115,15 +119,41 @@ type Validate<T, F extends keyof T & string, K, C, S extends Tagged> = C extends
       ? Check<S, C, F>
       : never
     : never
+// Only a projector can carry fields through a bare destination.
+type Destination<T, S extends Tagged, K, Fields> = K extends keyof T
+  ? [Incoming<T[K]>] extends [never]
+    ? K & Bare<S>
+    : [Fields] extends [Incoming<T[K]>]
+      ? K
+      : never
+  : never
+type CheckChild<T, N, M, D, S extends Tagged = States<T>> = [DeclarationOf<T, N>] extends [Child<M, D>]
+  ? {
+      readonly done: {
+        [K in keyof D]: Destination<T, S, D[K], Untagged<Extract<StateOf<M>, { _tag: K }>>>
+      }
+    }
+  : Problem<"Conflicting child declaration">
+// A name has one owner. Reusing the same join across group rows is valid.
+type CheckJoin<T, N, C, S extends Tagged = States<T>> =
+  C extends Join<infer P, infer D>
+    ? [keyof P & ChildNames<T, N>, N & Names<T>, DeclarationOf<T, N, Join>] extends [never, never, C]
+      ? { readonly done: Destination<T, S, D, Results<P>> }
+      : Problem<"Conflicting child declaration">
+    : never
 type ValidCell<T, F extends keyof T & string, K, C, S extends Tagged> = K extends Replies<
   Normal<T>
 >["_tag"]
   ? Problem<`Private outcome "${K}" cannot be an event`>
-  : C extends Declaration
-    ? K extends Names<Omit<Normal<T>, F>, C["kind"]>
-      ? Problem<"Duplicate activity name">
-      : Validate<T, F, K, C, S>
-    : Validate<T, F, K, C, S>
+  : C extends Child<infer M, infer D>
+    ? CheckChild<T, K, M, D>
+    : C extends Join
+      ? CheckJoin<T, K, C>
+      : C extends Declaration
+        ? K extends Names<Omit<Normal<T>, F>, C["kind"]>
+          ? Problem<"Duplicate activity name">
+          : Validate<T, F, K, C, S>
+        : Validate<T, F, K, C, S>
 type Expected<T, N = Normal<T>, R = Rows<Normal<T>>> = {
   [F in keyof T & keyof N & keyof R & string]: {
     [J in keyof N[F]]: ValidCell<T, F, J, N[F][J], Neighbors<T, F, R[F]>>
@@ -193,15 +223,19 @@ export type Exact<
     ? string extends keyof T[F]
       ? unknown
       : Matches<T[F], Variant<S, F>> & {
-          [J in keyof N[F]]?: N[F][J] extends Declaration
-            ? J extends Names<Omit<N, F>, N[F][J]["kind"]>
-              ? never
-              : CheckActivity<D, Variant<S, F>, N[F][J], O, R>
-            : J extends E["_tag"]
-              ? N[F][J] extends ChoiceOf<D, Variant<S, F>, Variant<E, J>, O, R> | undefined
-                ? Check<D, N[F][J], F>
-                : never
-              : never
+          [J in keyof N[F]]?: N[F][J] extends Child<infer M, infer Done>
+            ? CheckChild<T, J, M, Done, S>
+            : N[F][J] extends Join
+              ? CheckJoin<T, J, N[F][J], S>
+              : N[F][J] extends Declaration
+                ? J extends Names<Omit<N, F>, N[F][J]["kind"]>
+                  ? never
+                  : CheckActivity<D, Variant<S, F>, N[F][J], O, R>
+                : J extends E["_tag"]
+                  ? N[F][J] extends ChoiceOf<D, Variant<S, F>, Variant<E, J>, O, R> | undefined
+                    ? Check<D, N[F][J], F>
+                    : never
+                  : never
         }
     : never
 }

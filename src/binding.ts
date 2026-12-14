@@ -1,5 +1,6 @@
 import { session, type Actions, type Actor, type ActorRef, type Key, type Options } from "./actor.js"
-import type { Names, Events } from "./activity.js"
+import type { ChildRef, ChildNames, Member, RequiredBindings } from "./child.js"
+import type { Events } from "./activity.js"
 import type { Machine } from "./machine.js"
 import type { Readable, Tagged } from "./model.js"
 import type { Groups } from "./work.js"
@@ -13,8 +14,6 @@ type Available<S extends Tagged, E extends Tagged, T> = {
 type PublicRows<T, E extends Tagged> = {
   [K in keyof T]: { [J in keyof Events<T[K]> as J extends E["_tag"] ? J : never]: T[K][J] }
 }
-export type PublicRef<S extends Tagged, E extends Tagged, T, O extends Tagged, R> =
-  PublicRows<T, E> extends infer Rows ? ActorRef<S, E, Rows, O, R> : never
 export type PublicView<S extends Tagged, E extends Tagged, T> =
   PublicRows<T, E> extends infer Rows ? View<S, E, Rows> : never
 export type View<S extends Tagged, E extends Tagged, T> = {
@@ -34,23 +33,27 @@ type Named<J, K = never> = J extends {
   readonly as: infer Name extends string
   get: (...args: never[]) => infer A
 }
-  ? A extends ActorRef<infer S, infer E, infer T, infer _O, infer _R>
-    ? { name: Name; view: [K] extends [never] ? View<S, E, T> : ReadonlyMap<K, View<S, E, T>> }
+  ? A extends ChildRef<infer S, infer E, infer T, infer _O, infer _R>
+    ? {
+        name: Name
+        view: [K] extends [never] ? PublicView<S, E, T> : ReadonlyMap<K, PublicView<S, E, T>>
+      }
     : never
   : never
-type Children<C> =
+type Children<T, C> =
+  | { [N in ChildNames<T>]: { name: N; view: ViewOf<Member<T, N>> } }[ChildNames<T>]
   | (C extends { work: { spec: infer W } } ? Named<Worker<W[keyof W]>> : never)
   | (C extends { watch: { spec: readonly (infer W)[] } } ? Named<Worker<W>> : never)
   | (C extends { each: { spec: { run: infer W; keys: (...args: never[]) => Iterable<infer K> } } }
       ? Named<W, K>
       : never)
-export type MachineView<S extends Tagged, E extends Tagged, T, C> = [Children<C>] extends [never]
+export type MachineView<S extends Tagged, E extends Tagged, T, C> = [Children<T, C>] extends [never]
   ? PublicView<S, E, T>
   : PublicView<S, E, T> & {
-      readonly children: { readonly [Child in Children<C> as Child["name"]]?: Child["view"] }
+      readonly children: { readonly [Child in Children<T, C> as Child["name"]]?: Child["view"] }
     }
 
-export type MachineArgs<O, T, Settings> = [O | Names<T>] extends [never]
+export type MachineArgs<O, T, Settings> = [O | RequiredBindings<T>] extends [never]
   ? [options?: Settings]
   : [options: Settings]
 
@@ -112,16 +115,18 @@ export function own<
 >(
   model: Machine<S, E, O, R, T, I, P>,
   options: Options<S, E, O, R, T, G, K> | undefined,
-): Source<PublicView<S, Exclude<E, { _tag: P }>, T>> {
+): Source<MachineView<S, Exclude<E, { _tag: P }>, T, {}>> {
   const jobs = [
     ...Object.values(options?.work?.spec ?? {}),
     ...(options?.watch?.spec ?? []),
     options?.each?.spec,
   ]
-  const named = jobs.some((job) => {
-    const run = job && typeof job === "object" && "run" in job ? job.run : job
-    return typeof run === "function" && "as" in run && typeof run.as === "string"
-  })
+  const named =
+    model.plans.some((plan) => plan.kind === "child") ||
+    jobs.some((job) => {
+      const run = job && typeof job === "object" && "run" in job ? job.run : job
+      return typeof run === "function" && "as" in run && typeof run.as === "string"
+    })
   // A named child can change without a parent transition. Keep each render's
   // dictionary immutable, including the empty one used for server rendering.
   let children: Record<string, unknown> = Object.create(null)
@@ -157,7 +162,7 @@ export function own<
         app.stop()
       }
     },
-  }
+  } as Source<MachineView<S, Exclude<E, { _tag: P }>, T, {}>>
 }
 
 /** Catch both changes between setup and mount and synchronous replies from the first worker. */

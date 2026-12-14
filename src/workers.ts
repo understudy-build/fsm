@@ -33,7 +33,9 @@ function run(job: Worker, scope: Lifetime): Runner {
           parent.plans.some((plan) =>
             plan.kind === "task"
               ? event._tag === plan.done || event._tag === plan.fail
-              : event._tag === plan.event,
+              : plan.kind === "timer"
+                ? event._tag === plan.event
+                : plan.replies.includes(event._tag),
           )
         )
           throw new TypeError(`"${event._tag}" belongs to another activity`)

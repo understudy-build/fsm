@@ -19,7 +19,15 @@ export function group<const T extends Definition, const C extends Fallbacks<T> =
 export function group(rows: Definition, common: object = {}) {
   const tags = Object.freeze(Object.keys(rows))
   if (!tags.length) throw new TypeError("A group needs at least one state")
-  if (Object.values(common).some((value) => value && typeof value === "object" && "expand" in value))
+  if (
+    Object.values(common).some(
+      (value) =>
+        value &&
+        typeof value === "object" &&
+        "kind" in value &&
+        (value.kind === "task" || value.kind === "timer"),
+    )
+  )
     throw new TypeError("Shared work belongs in watch with the group's tags")
   const states = Object.fromEntries(
     Object.entries(rows).map(([name, row]) => {

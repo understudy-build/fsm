@@ -1,5 +1,5 @@
 import { decision, shape, skip, type Body } from "./edge.js"
-import type { TimerPlan, TaskPlan, Branch, Entry, Row } from "./activity.js"
+import type { TimerPlan, Context, Branch, Entry, Row } from "./activity.js"
 import { bind, invalid, names, tagged, type Edge, type Step, type Tagged } from "./model.js"
 
 const ignored = Object.freeze({ _tag: "ignored" } as const)
@@ -16,12 +16,13 @@ export type Definition = {
 }
 
 export function build({ initial: entry, states: definitions, internal = [] }: Definition) {
-  const tasks: TaskPlan[] = []
+  const jobs: Context["jobs"] = []
+  const children: Context["children"] = new Map()
   const timers: TimerPlan[] = []
   const initial = tagged<Tagged>(entry)
   const states = new Map(Object.entries(definitions))
   const events = new Set<string>()
-  const replies = new Set<string>()
+  const replies = new Map<string, Entry["owner"]>()
   const edges: Edge<Tagged, Tagged>[] = []
   const rows = new Map<string, Map<string, Dispatch>>()
   for (const [from, row] of states) {
@@ -29,11 +30,12 @@ export function build({ initial: entry, states: definitions, internal = [] }: De
       invalid(`Expected an event table for "${from}"`)
     const routes = new Map<string, Dispatch>()
     rows.set(from, routes)
-    const add = (event: string, { choice: fallback, field, match }: Entry) => {
-      if (field === undefined) events.add(event)
+    const add = (event: string, { choice: fallback, field, match, owner }: Entry) => {
+      if (field === undefined && !owner) events.add(event)
       else {
-        if (replies.has(event)) invalid(`Duplicate activity "${event}"`)
-        replies.add(event)
+        if (replies.has(event) && (!owner || replies.get(event) !== owner))
+          invalid(`Duplicate activity "${event}"`)
+        replies.set(event, owner)
       }
       const location = from + "." + event
       const targets = new Set<string | null>()
@@ -44,6 +46,9 @@ export function build({ initial: entry, states: definitions, internal = [] }: De
         if (!choices.length) invalid(`No targets at ${location}`)
         for (const [index, branch] of choices.entries()) {
           const bare = typeof branch === "string"
+          const map = bare ? undefined : branch?.map
+          if (bare ? index + 1 !== choices.length : typeof map !== "function")
+            invalid(`${bare ? "Early fallback" : "Missing mapper"} at ${location}`)
           const dest = bare ? branch : branch?.to
           const to = dest === null ? from : dest
           const kind = dest === null ? "stay" : "enter"
@@ -53,9 +58,6 @@ export function build({ initial: entry, states: definitions, internal = [] }: De
           targets.add(dest)
           const { project, parse } = target[shape] ?? {}
           const enter = (fields: object) => ({ ...(parse ? parse(fields) : fields), _tag: to })
-          const map = bare ? undefined : branch.map
-          if (bare ? index + 1 !== choices.length : typeof map !== "function")
-            invalid(`${bare ? "Early fallback" : "Missing mapper"} at ${location}`)
           compiled.push((state, event) => {
             const arg = field === null ? undefined : field ? event[field] : event
             if (
@@ -91,11 +93,12 @@ export function build({ initial: entry, states: definitions, internal = [] }: De
     }
     for (const [name, value] of Object.entries(row)) {
       if (value && typeof value === "object" && "expand" in value)
-        value.expand({ state: from, name, tasks, timers, reply: add })
+        value.expand({ state: from, name, jobs, timers, children, reply: add })
       else add(name, { choice: value })
     }
   }
-  for (const name of replies) if (events.has(name)) invalid(`Event "${name}" conflicts with a reply`)
+  for (const name of replies.keys())
+    if (events.has(name)) invalid(`Event "${name}" conflicts with a reply`)
   for (const name of internal) if (!events.has(name)) invalid(`Unknown internal event "${name}"`)
 
   function rowFor(state: Tagged) {
@@ -129,9 +132,9 @@ export function build({ initial: entry, states: definitions, internal = [] }: De
     get next() {
       return next(initial)
     },
-    internal: Object.freeze([...internal, ...replies]),
+    internal: Object.freeze([...internal, ...replies.keys()]),
     // Arm deadlines before calling a service, preserving registration order within each kind.
-    plans: Object.freeze([...timers, ...tasks]),
+    plans: Object.freeze([...timers, ...jobs]),
     states: Object.freeze([...rows.keys()]),
     edges: Object.freeze(edges),
     attempt,

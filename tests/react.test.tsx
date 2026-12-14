@@ -1,6 +1,20 @@
 // @vitest-environment happy-dom
-import { keyed, on, across, child, machine, stay } from "../src/index.js"
-import { drafts } from "../examples/auto-save.js"
+import { socket } from "../examples/socket.js"
+import { store } from "../examples/socket-store.js"
+import {
+  group,
+  actor,
+  keyed,
+  on,
+  across,
+  child,
+  slot,
+  emit,
+  task,
+  to,
+  machine,
+  stay,
+} from "../src/index.js"
 import { editor, openEditor } from "../examples/editor.js"
 import { virtualClock } from "../src/verify.js"
 import { act, fireEvent, render } from "@testing-library/react"
@@ -175,16 +189,11 @@ it("releases game subscriptions on unmount even if the last render omitted their
 it("a parent keeps its child's save running across unmounts and cancels it on close", () => {
   const clock = virtualClock()
   const writes: AbortSignal[] = []
-  const { screen, draft } = openEditor(
-    {
-      save: (_, { signal }) => {
-        writes.push(signal)
-        return new Promise<void>(() => {})
-      },
-    },
-    { clock },
-  )
-  const app = draft()!
+  const screen = openEditor((_, { signal }) => {
+    writes.push(signal)
+    return new Promise<void>(() => {})
+  }, clock)
+  const app = screen.children.draft!
   function Editor() {
     const { state, actions } = useActor(app)
     return <button onClick={() => actions.edit({ draft: "A" })}>{state._tag}</button>
@@ -208,7 +217,7 @@ it("exposes a keyed view per game and revokes the old buttons on removal", () =>
   let pause: (() => { _tag: string }) | undefined
   function Board() {
     const { state, actions, children } = useMachine(dashboard, {
-      each: keyed({ keys: ({ games }) => games, run: child(match, { as: "games" }) }),
+      each: keyed({ keys: ({ games }) => games, run: slot(match, { as: "games" }) }),
     })
     return (
       <>
@@ -256,7 +265,7 @@ it("removes a finished child even when its parent stays in the same visit", () =
   const dialog = machine("asking", { asking: { approve: "approved" }, approved: {} })
   function Review() {
     const { children } = useMachine(form, {
-      work: on({ open: child(dialog, { as: "dialog", done: { approved: "ack" } }) }),
+      work: on({ open: slot(dialog, { as: "dialog", done: { approved: "ack" } }) }),
     })
     const approve = children.dialog?.actions.approve
     return approve ? <button onClick={() => approve()}>Approve</button> : <output>Closed</output>
@@ -273,16 +282,15 @@ it("keeps named children cold on the server and uses the latest save callback af
   function Document({ prefix }: { prefix: string }) {
     const { children } = useMachine(editor, {
       clock,
-      work: on({
-        writing: child(drafts, {
-          as: "draft",
+      children: {
+        draft: {
           tasks: {
             async save({ current }) {
               writes.push(prefix + current)
             },
           },
-        }),
-      }),
+        },
+      },
     })
     const draft = children.draft
     return draft ? (
@@ -306,10 +314,11 @@ it("keeps named children cold on the server and uses the latest save callback af
 it("reports colliding names without losing the live child's actions", () => {
   const light = machine("off", { off: { switchOn: "on" }, on: {} })
   const errors: unknown[] = []
+  const panel = machine("writing", { writing: {} })
   function Panel() {
-    const { children } = useMachine(editor, {
-      watch: across([{ from: ["writing"], run: child(light, { as: "lamp" }) }]),
-      work: on({ writing: child(light, { as: "lamp" }) }),
+    const { children } = useMachine(panel, {
+      watch: across([{ from: ["writing"], run: slot(light, { as: "lamp" }) }]),
+      work: on({ writing: slot(light, { as: "lamp" }) }),
       onError: (error) => errors.push(error),
     })
     const lamp = children.lamp
@@ -319,5 +328,102 @@ it("reports colliding names without losing the live child's actions", () => {
   expect(errors).toEqual([new TypeError('Child "lamp" is already active')])
   fireEvent.click(view.getByRole("button", { name: "off" }))
   expect(view.getByRole("button", { name: "on" })).toBeDefined()
+  view.unmount()
+})
+
+it("uses the latest committed task and output handlers of a declared child", async () => {
+  const calls: string[] = []
+  const request = Promise.withResolvers<void>()
+  const job = machine("ready", {
+    ready: { start: "busy" },
+    busy: {
+      load: task({ done: to("done", () => emit({}, { _tag: "notify" })), fail: "ready" }),
+    },
+    done: {},
+  })
+  const panel = machine("closed", { closed: { open: "open" }, open: { job: child(job) } })
+  function Panel({ id }: { id: string }) {
+    const { actions, children } = useMachine(panel, {
+      children: {
+        job: {
+          tasks: {
+            load: () => {
+              calls.push("load " + id)
+              return request.promise
+            },
+          },
+          onOutput: {
+            notify: () => {
+              calls.push("notify " + id)
+            },
+          },
+        },
+      },
+    })
+    const active = children.job
+    return actions.open ? (
+      <button onClick={() => actions.open?.()}>Open</button>
+    ) : (
+      <button onClick={() => active?.actions.start?.()}>{active?.state._tag}</button>
+    )
+  }
+  const screen = (id: string) => (
+    <StrictMode>
+      <Panel id={id} />
+    </StrictMode>
+  )
+  const view = render(screen("first"))
+  view.rerender(screen("second"))
+  fireEvent.click(view.getByRole("button", { name: "Open" }))
+  fireEvent.click(view.getByRole("button", { name: "ready" }))
+  expect(view.getByRole("button", { name: "busy" })).toBeDefined()
+  view.rerender(screen("third"))
+  await act(async () => request.resolve())
+  expect(view.getByRole("button", { name: "done" })).toBeDefined()
+  expect(calls).toEqual(["load second", "notify third"])
+  view.unmount()
+})
+
+it("retains a restored join through the Strict Mode subscription probe", async () => {
+  const app = actor(socket).start()
+  app.children.reader!.send({ _tag: "finish", bytes: 3 })
+  const saved = await store.save(app)
+  if (saved._tag !== "ok") throw Error(saved._tag)
+  app.stop()
+  const restored = await store.restore(saved.value)
+  if (restored._tag !== "ok") throw Error(restored._tag)
+  const restore = restored.value
+  function Channel() {
+    const { children, state } = useMachine(socket, { restore })
+    const finish = children.writer?.actions.finish
+    if (state._tag === "released") return <output>{state.reader.bytes + state.writer.bytes}</output>
+    return <button onClick={() => finish?.({ bytes: 5 })}>Finish</button>
+  }
+  const view = render(
+    <StrictMode>
+      <Channel />
+    </StrictMode>,
+  )
+  fireEvent.click(view.getByRole("button", { name: "Finish" }))
+  expect(view.getByRole("status").textContent).toBe("8")
+  view.unmount()
+})
+
+it("delivers an immediately completed group child once in Strict Mode", () => {
+  const probe = machine("ready", { ready: {} })
+  const pages = group({ opening: {}, shown: {} }, { probe: child(probe, { done: { ready: "shown" } }) })
+  const panel = machine("opening", pages.states)
+  const steps: string[] = []
+  function Panel() {
+    const { state } = useMachine(panel, { onStep: ({ event }) => steps.push(event._tag) })
+    return <output>{state._tag}</output>
+  }
+  const view = render(
+    <StrictMode>
+      <Panel />
+    </StrictMode>,
+  )
+  expect(view.getByRole("status").textContent).toBe("shown")
+  expect(steps).toEqual(["probe.done.ready"])
   view.unmount()
 })

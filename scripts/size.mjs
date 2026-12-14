@@ -166,6 +166,10 @@ for (const names of [
     assert.equal(source.includes("setTimeout"), schedules, names)
   }
 }
+const manual = 'export { machine, actor, slot } from "@local/fsm"'
+for (const source of [(await measure("machine,actor,slot", manual)).code, await roll(manual)]) {
+  assert.doesNotMatch(source, /Conflicting child|Unknown child state/)
+}
 for (const names of ["machine,group", "machine,actor,child", "machine,actor,group,child"]) {
   const { modules } = await measure(names, "export {" + names + '} from "@local/fsm"')
   assert.equal(modules.includes("group.js"), names.includes("group"), names)
@@ -190,8 +194,11 @@ for (const framework of ["react", "vue", "svelte", "solid"]) {
     adapter + " pulled in actor creation",
   )
 }
-for (const name of ["payment", "auto-save", "search", "scoreboards", "editor"])
+for (const name of ["payment", "auto-save", "search", "scoreboards", "editor", "checkout"])
   await measure(name, 'export * from "./examples/' + name + '.ts"')
+const socket = await measure("joined children", 'export {socket} from "./examples/socket.ts"')
+assert(!socket.modules.includes("persist.js") && !socket.modules.includes("simulate.js"))
+await measure("joined children + storage", 'export {store} from "./examples/socket-store.ts"')
 await measure("React autosave editor", 'export { DraftEditor } from "./examples/auto-save-react.tsx"')
 const editor = await measure(
   "React editor with child",

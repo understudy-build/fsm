@@ -1,6 +1,7 @@
+import type { Node } from "./tree.js"
 import type { Machine } from "./machine.js"
 import type { Plan, Names, Source, TaskInput, Events } from "./activity.js"
-import type { Input, Tagged, Variant } from "./model.js"
+import type { Input, Tagged, Variant, Edge, Transition } from "./model.js"
 
 // Keep ownership and inherited services private to the session and its children.
 export const host = Symbol("host")
@@ -13,6 +14,7 @@ export interface Scope<S, E extends Tagged> {
     readonly report: (cause: unknown) => void
     readonly publish: Publish | undefined
     readonly plans: readonly Plan[]
+    readonly restore: Node["children"] | undefined
   }
   readonly signal: AbortSignal
   /** Read the latest state of this visit, even after progress updates. */
@@ -37,7 +39,7 @@ type Local<E extends Tagged, T, K> = K extends keyof T ? Variant<E, keyof Events
 type Job<S, E extends Tagged> = Work<S, E> | Activity<S, E>
 type Value<E extends Tagged, K extends string> =
   Variant<E, `${K}.done`> extends { readonly value: infer V } ? V : void
-type Tasks<S extends Tagged, E extends Tagged, T> = {
+export type Tasks<S extends Tagged, E extends Tagged, T> = {
   readonly [N in Names<T>]: Task<TaskInput<Variant<S, Source<T, N>>, T, N>, Value<E, N>>
 }
 export type TasksOf<M> =
@@ -47,14 +49,29 @@ export type TasksOf<M> =
 // Infer the installed workers alongside their contextual types. An unconstrained
 // intersection here would silently accept misspelled options.
 type KnownKeys<T, Shape> = Record<Exclude<keyof T, keyof Shape>, never>
+type Callback = (...args: never[]) => unknown
+type OutputKeys<C, Shape> = C extends Callback ? unknown : KnownKeys<C, Exclude<Shape, Callback>>
+type ChildBindings<C, Settings> = KnownKeys<C, Settings> & {
+  [N in keyof C & keyof Settings]: KnownKeys<C[N], Settings[N]> & {
+    [K in keyof C[N] & keyof Settings[N] & ("tasks" | "onOutput" | "children")]: K extends "children"
+      ? ChildBindings<C[N][K], Settings[N][K]>
+      : K extends "tasks"
+        ? KnownKeys<C[N][K], Settings[N][K]>
+        : OutputKeys<C[N][K], Settings[N][K]>
+  }
+}
 export type Installed<Settings, C> = Settings &
   C &
   KnownKeys<C, Settings> & {
-    [K in keyof C & keyof Settings & ("work" | "tasks")]: C[K] extends Setup<infer W>
-      ? NonNullable<Settings[K]> extends Setup<infer J>
-        ? { spec: KnownKeys<W, J> }
-        : never
-      : KnownKeys<C[K], NonNullable<Settings[K]>>
+    [K in keyof C & keyof Settings & ("work" | "tasks" | "children" | "onOutput")]: K extends "children"
+      ? NoInfer<ChildBindings<C[K], NonNullable<Settings[K]>>>
+      : K extends "onOutput"
+        ? NoInfer<OutputKeys<C[K], Settings[K]>>
+        : C[K] extends Setup<infer W>
+          ? NonNullable<Settings[K]> extends Setup<infer J>
+            ? { spec: KnownKeys<W, J> }
+            : never
+          : KnownKeys<C[K], NonNullable<Settings[K]>>
   }
 
 export type WorkOptions<S extends Tagged, E extends Tagged, T> = {
@@ -68,7 +85,7 @@ export type Watches<S extends Tagged, E extends Tagged, G extends Groups<S>> = {
 
 export interface Launch {
   readonly signal: AbortSignal
-  readonly send: (event: Tagged) => void
+  readonly send: (event: Tagged, commit?: () => void) => void
   readonly current: () => boolean
   readonly parent: Scope<Tagged, Tagged>[typeof host]
 }
@@ -104,13 +121,24 @@ export type Watch<S extends Tagged, E extends Tagged, G extends Groups<S>> = Set
 export type Reconcile = (state: Tagged | undefined, leaving?: Runner[]) => Iterable<Runner>
 export type Keyed<W> = { readonly spec: W; readonly install: () => Reconcile }
 
-export type Control = (operation: {
-  name: string
-  input: unknown
-  signal: AbortSignal
-  resolve: (value: unknown) => void
-  reject: (error: unknown) => void
-}) => void
+export interface Control {
+  child(
+    name: string,
+    source: {
+      edges: readonly Edge<Tagged, Tagged>[]
+      read: () => { get: () => Tagged; send: (event: Tagged) => unknown } | undefined
+    },
+  ): Control
+  onStep(step: Transition<Tagged, Tagged, Tagged, unknown>): void
+  onOutput(output: Tagged): void
+  task(operation: {
+    name: string
+    input: unknown
+    signal: AbortSignal
+    resolve: (value: unknown) => void
+    reject: (error: unknown) => void
+  }): void
+}
 
 const maxDelay = 2_147_483_647
 export interface Clock {

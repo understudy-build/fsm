@@ -1,6 +1,8 @@
-import { schedule, type Runner, type Control, type Task } from "./work.js"
+import type { Handles } from "./tree.js"
+import { schedule, type Runner, type Launch, type Control, type Task } from "./work.js"
 import { shape, type Body, type Check, type ChoiceOf, type Route } from "./edge.js"
 import { invalid, type Tagged, type Variant } from "./model.js"
+import type { Child, Join, Completions } from "./child.js"
 import type { Shape } from "./author.js"
 
 type Lifetime = "cancel" | "finish"
@@ -36,10 +38,10 @@ export type Timer<C, S = never> = {
   readonly kind: "timer"
   readonly next: C
 }
-export type Declaration = { readonly kind: "task" | "timer" }
+export type Declaration = { readonly kind: "task" | "timer" | "child" | "join" }
 export type Scheduled<S> = Request<S, unknown> | Timer<Choice<S, void>, S>
 export type Handler<S> = string | { readonly to: string | null; map(state: S, event: unknown): Body }
-export type Local<S> = Record<string, Handler<S> | readonly Handler<S>[] | Scheduled<S>>
+export type Local<S> = Record<string, Handler<S> | readonly Handler<S>[] | Scheduled<S> | Child | Join>
 export type Table<S extends Tagged, E extends Tagged, O, R, D extends Tagged> = {
   readonly [F in S["_tag"]]: {
     readonly [T in E["_tag"]]?:
@@ -88,6 +90,7 @@ type SuccessEvent<N extends string, V> = { readonly _tag: `${N}.done` } & ([V] e
   ? unknown
   : { readonly value: V })
 export type Replies<T> =
+  | { [F in keyof T]: Completions<T[F]>["event"] }[keyof T]
   | {
       [N in Names<T>]:
         | SuccessEvent<N, Value<Service<T, N>>>
@@ -100,6 +103,8 @@ export type Manual<E, T> = Exclude<E, { readonly _tag: Replies<T>["_tag"] }>
 export type Events<Row> = { [K in keyof Row as Row[K] extends Declaration ? never : K]: Row[K] }
 export type Rows<T> = {
   [F in keyof T]: Events<T[F]> & {
+    [C in Completions<T[F]> as C["event"]["_tag"]]: C["target"]
+  } & {
     [N in Keys<T[F], "task"> as `${N}.done`]: T[F][N] extends { spec: infer J } ? Success<J> : never
   } & {
     [N in Keys<T[F], "task"> as `${N}.fail`]: T[F][N] extends { spec: { fail: infer X } } ? X : never
@@ -137,21 +142,37 @@ export type TimerPlan = Job & {
   readonly ms: number
   readonly event: string
 }
-export type Plan = TaskPlan | TimerPlan
+export type ChildModel = { readonly plans: readonly Plan[]; readonly states: readonly string[] }
+export type ChildPlan = {
+  readonly members: readonly {
+    readonly name: string
+    readonly model: ChildModel
+    readonly done: Readonly<Record<string, string>>
+  }[]
+  readonly keeps: (tag: string) => boolean
+  readonly from: ReadonlySet<string>
+  readonly kind: "child"
+  readonly replies: readonly string[]
+  readonly name: string
+  readonly bind: (options: Bindings) => Runner
+}
+export type Plan = TaskPlan | TimerPlan | ChildPlan
 
 type Outcome = Choice<Tagged, unknown>
 export type Row = Record<string, Outcome | { expand: (context: Context) => void }> & {
   readonly [shape]?: Shape
 }
 type SuccessCases = { done: Outcome; match?: never } | { done?: never; match: Record<string, Outcome> }
-export type Entry =
+export type Entry = { owner?: ReadonlySet<string> } & (
   | { choice: Outcome; field?: "value" | "error" | null; match?: never }
   | { field: "value"; match: Record<string, Outcome>; choice?: never }
-type Context = {
+)
+export type Context = {
+  children: Map<string, { name: string; owner: (context: Context) => void; from: Set<string> }>
   state: string
   name: string
   timers: TimerPlan[]
-  tasks: TaskPlan[]
+  jobs: (TaskPlan | ChildPlan)[]
   reply: (event: string, entry: Entry) => void
 }
 
@@ -177,7 +198,7 @@ export function task(spec?: unknown): unknown {
   return {
     kind: "task",
     spec,
-    expand({ state, name, tasks, reply }: Context) {
+    expand({ state, name, jobs, reply }: Context) {
       const done = name + ".done",
         fail = name + ".fail"
       reply(
@@ -185,7 +206,7 @@ export function task(spec?: unknown): unknown {
         job.match ? { field: "value", match: job.match } : { field: "value", choice: job.done },
       )
       reply(fail, { choice: job.fail, field: "error" })
-      tasks.push(
+      jobs.push(
         Object.freeze({
           state,
           name,
@@ -228,13 +249,29 @@ export function after(
   }
 }
 
-type Bindings = { services: Map<string, unknown>; control: Control | undefined }
+export type Services = {
+  readonly tasks?: object
+  readonly onOutput?: unknown
+  readonly children?: Record<string, Services>
+}
+type Bindings = {
+  parent: Launch["parent"]
+  handles: Handles
+  children: Map<string, Services> | undefined
+  services: Map<string, unknown>
+  control: Control | undefined
+}
+
+export function takeTask(services: Map<string, unknown>, name: string) {
+  const service = services.get(name)
+  if (typeof service !== "function") invalid(`Missing task for "${name}"`)
+  services.delete(name)
+  return service
+}
 
 function bindTask(this: TaskPlan, { services, control }: Bindings): Runner {
   const { name, input, done, fail } = this
-  const service = services.get(name)
-  if (!control && typeof service !== "function") invalid(`Missing task for "${name}"`)
-  services.delete(name)
+  const service = control ? undefined : takeTask(services, name)
   return {
     ...this,
     run(source, { signal, send, parent }) {
@@ -250,7 +287,7 @@ function bindTask(this: TaskPlan, { services, control }: Bindings): Runner {
         const event = { _tag: fail, error }
         send(event)
       }
-      if (control) return control({ name, input: data, signal, resolve, reject })
+      if (control) return control.task({ name, input: data, signal, resolve, reject })
       async function invoke() {
         let value: unknown
         try {

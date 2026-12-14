@@ -3,17 +3,22 @@ import * as f from "../src/index.js"
 import { useMachine } from "../src/react.js"
 import { drafts } from "./auto-save.js"
 import { draftWork } from "./auto-save-http.js"
-import { editor, open } from "./editor.js"
+import { editor, open, pages } from "./editor.js"
+
+const recovery = f.machine("writing", {
+  ...f.group(pages, { close: "closed" }).states,
+  closed: {},
+})
 
 // A recovered draft already has its text. Close the recovery screen on success.
 export function useRecovery(id: string, draft: string) {
-  const save = f.child(drafts, {
+  const save = f.slot(drafts, {
     as: "draft",
     initial: { _tag: "editing", draft },
     tasks: draftWork(id),
     done: { idle: "close" },
   })
-  return useMachine(editor, {
+  return useMachine(recovery, {
     key: id,
     watch: f.across([{ from: open.tags, run: save }]),
   })
@@ -22,10 +27,9 @@ export function useRecovery(id: string, draft: string) {
 type Document = { id: string; initialText: string }
 
 export function Editor({ id, initialText }: Document) {
-  const save = f.child(drafts, { as: "draft", tasks: draftWork(id) })
   const { state, actions, children } = useMachine(editor, {
     key: id,
-    watch: f.across([{ from: open.tags, run: save }]),
+    children: { draft: { tasks: draftWork(id) } },
   })
   const { preview, resume, close, reopen } = actions
 

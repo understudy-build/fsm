@@ -42,7 +42,7 @@ A **machine** defines transitions and is shared across instances. An **actor** h
 
 Read `get()` for the current state and pass a listener to `subscribe(render)` for later commits (returns an unsubscribe function). Pure `send` calls work without `start()`.
 
-[Validation](#validate-state-fields) · [Requests](#run-a-request-with-a-deadline) · [Concurrent tasks](#load-independent-data-together) · [Auto-save](#auto-save-while-the-user-keeps-typing) · [UI adapters](#choose-who-owns-the-work) · [Verification](#check-that-a-goal-stays-reachable) · [Simulation](#replay-a-schedule) · [Persistence](#restore-a-saved-workflow)
+[Validation](#validate-state-fields) · [Requests](#run-a-request-with-a-deadline) · [Concurrent tasks](#load-independent-data-together) · [Auto-save](#auto-save-while-the-user-keeps-typing) · [UI adapters](#choose-who-owns-the-work) · [Children](#share-a-child-across-states) · [Verification](#check-that-a-goal-stays-reachable) · [Simulation](#replay-a-schedule) · [Persistence](#restore-a-saved-workflow)
 
 ## Test a transition without an actor
 
@@ -370,43 +370,124 @@ Adapter specifics:
 - Vue: connects on `onMounted` inside components (staying cold during SSR), or immediately inside a standalone `effectScope()`.
 - Solid: connects in `onSettled`.
 
-## Share handlers across states
+## Share a child across states
 
-`f.group` expands shared fallback handlers into each member state before the machine compiles, keeping one flat set of state tags (`editor.ts`):
+Declare a child where its lifetime belongs. In the [editor](examples/editor.ts), both `writing` and `preview` own the same draft. The actor supplies the save service once.
+
+```ts
+import * as f from "@local/fsm"
+import { drafts } from "./auto-save.js"
+
+const open = f.group(
+  { writing: { preview: "preview" }, preview: { resume: "writing" } },
+  { draft: f.child(drafts), close: "closed" },
+)
+const editor = f.machine("writing", {
+  ...open.states,
+  closed: { reopen: "writing" },
+})
+
+const screen = f
+  .actor(editor, {
+    children: { draft: { tasks: { save: async ({ current }) => console.log(current) } } },
+  })
+  .start()
+
+const draft = screen.children.draft!
+draft.at("idle")!.edit({ draft: "Field notes" })
+screen.send("preview")
+console.log(screen.children.draft === draft) // true
+screen.send("close")
+console.log(screen.children.draft) // undefined
+screen.send("reopen")
+console.log(draft.send({ _tag: "edit", draft: "late" })) // { _tag: "stale" }
+screen.stop()
+```
+
+The draft inherits the parent clock. Switching tabs preserves its debounce deadline and pending save. Leaving the group aborts both. Reopening starts a fresh draft. Read `screen.children.draft` each time you need the current child. A borrowed handle can read, subscribe and send events. Only its parent controls when it starts and stops.
+
+`f.group` copies shared entries into each member row. A local handler always wins, even when it returns `refused`. Spread a group's `states` into another group to nest fallbacks. Target leaf states directly and use `open.matches(state)` to narrow a state to group members. Shared entries can include children and events. For a deadline spanning the group, use `watch: f.across([{ from: open.tags, run: (_, { after }) => after(60_000, "close") }])`.
+
+## Return a child result to its parent
+
+In [checkout](examples/checkout.ts), each visit to `review` starts a new approval. The keys in `done` name child states. Each value names a parent destination.
 
 ```ts
 import * as f from "@local/fsm"
 
-export const open = f.group(
-  { writing: { preview: "preview" }, preview: { resume: "writing" } },
-  { close: "closed" },
-)
-export const editor = f.machine("writing", {
-  ...open.states,
-  closed: { reopen: "writing" },
+const price = f.state(({ amount }: { amount: number }) => ({ amount }))
+const approval = f.machine("asking", {
+  asking: { approve: "approved", reject: "denied" },
+  approved: price({}),
+  denied: {},
 })
+
+const checkout = f.machine("review", {
+  review: {
+    approval: f.child(approval, { done: { approved: "paid", denied: "closed" } }),
+    cancel: "closed",
+  },
+  paid: price({}),
+  closed: { retry: "review" },
+})
+
+const order = f.actor(checkout).start()
+order.children.approval!.at("asking")!.approve({ amount: 42 })
+console.log(order.get()) // { amount: 42, _tag: "paid" }
+order.stop()
 ```
 
-Spread a group's `states` into another group to nest fallbacks. A leaf handler always wins over its enclosing group, even when it returns `refused`. Target leaf states directly, and use `open.matches(state)` to narrow a state to the group's members.
+The `paid` projector selects `amount` from the child's stored fields. TypeScript checks that the child can supply the projector or schema input. A plain destination discards the fields. The only parent action in `review` is `cancel`. The child delivers its final outputs, stops before starting work in the completed state, then queues a private reply. Cancel and retry invalidate both old approval actions and queued replies.
 
-`f.group` rejects `f.task` and `f.after` in its shared handlers. For a single deadline or resource spanning the whole group, pass `{ from: open.tags, run: (_, { after }) => after(60_000, "close") }` to `watch: f.across([...])`.
+A child that completes inside its group stays absent until the next group visit. A single row owns a new child on every entry, including a transition back to itself.
+
+When the last subscriber leaves an unpinned parent, the actor revokes child handles and cancels work. Resubscribing starts fresh handles at the latest child states and keeps finished results, including partial joins. This also applies during React’s Strict Mode subscription check. Calling `stop()` explicitly clears child positions. The next `start()` keeps the parent state and starts its children from scratch.
+
+Bind each child's tasks and output handlers under its row name. Nest `children` at each level, just as you would read `app.children.document?.children.draft`. Actor construction checks child names and task bindings throughout the tree, even when a child starts later.
+
+## Wait for several children
+
+Use `f.join` for a fixed set of children. Each pair names a model and the state that finishes that member. In [the socket example](examples/socket.ts), either side can finish first.
+
+```ts
+import * as f from "@local/fsm"
+
+const side = f.machine("open", {
+  open: { finish: "closed" },
+  closed: f.state(({ bytes }: { bytes: number }) => ({ bytes }))({}),
+})
+const socket = f.machine("connected", {
+  connected: {
+    io: f.join({ reader: [side, "closed"], writer: [side, "closed"] }, "released"),
+    cancel: "cancelled",
+  },
+  released: {},
+  cancelled: {},
+})
+
+const app = f.actor(socket).start()
+app.children.reader!.send({ _tag: "finish", bytes: 3 })
+console.log(app.children.reader) // undefined
+app.children.writer!.send({ _tag: "finish", bytes: 5 })
+console.log(app.get()) // { _tag: "released" }
+app.stop()
+```
+
+The last completion queues one private `io.done` reply. A task and a join need distinct names because both reserve a `.done` reply. A destination projector or schema receives the tagged final states under `reader` and `writer`. Bind services under those same names. Leaving the owning row or group cancels unfinished members and drops partial results. A state other than the one selected for a member keeps it active.
 
 ## Read a child from `useMachine`
 
-Give a child a name with `as` to expose its live `{ state, actions }` under `children[name]` in `useMachine`. Installing it via `watch: f.across([...])` on `open.tags` keeps the pending save alive across `writing` and `preview` and aborts it on `closed`.
+Use the same [editor](examples/editor.ts) and `children` bindings in React, Vue, Solid and Svelte. Each declared child publishes its current `{ state, actions }` under its row name. React reads task and output callbacks from the latest committed render without restarting a pending save.
 
 ```tsx
-import * as f from "@local/fsm"
 import { useMachine } from "@local/fsm/react"
-import { drafts } from "./auto-save.js"
 import { draftWork } from "./auto-save-http.js"
-import { editor, open } from "./editor.js"
+import { editor } from "./editor.js"
 
 export function Editor({ id }: { id: string }) {
-  const save = f.child(drafts, { as: "draft", tasks: draftWork(id) })
   const { state, actions, children } = useMachine(editor, {
     key: id,
-    watch: f.across([{ from: open.tags, run: save }]),
+    children: { draft: { tasks: draftWork(id) } },
   })
   const { preview, resume, close, reopen } = actions
   const draft = children.draft
@@ -434,48 +515,19 @@ export function Editor({ id }: { id: string }) {
 
 `children.draft` is `undefined` before mount (including SSR) and after the child stops. Re-entering `open` starts a fresh child, and actions captured from the old one return `stale`. Child commits refresh the parent view without sending parent events. See [examples/editor-react.tsx](examples/editor-react.tsx) for preserving textarea text across preview toggles.
 
+## Install a manual child slot
+
+Use `f.slot` when a worker needs an initializer, a per-key lifetime or a result mapped to a parent **event**. For example, `done: { approved: ({ amount }) => ({ _tag: "apply", amount }) }` sends `apply` to the parent. A row's `f.child` maps to a **destination**. To migrate a manual worker, change its constructor from `f.child` to `f.slot`.
+
+Bind services on the slot, as in `const save = f.slot(drafts, { as: "draft", tasks: draftWork(id) })`. The `initial` option can read the entry state or key. Look up a live child with `save.get(parent)` or `game.get(parent, id)` and pass it to `useActor`. A slot returns the same borrowed handle type as a declared child, `f.ChildOf<typeof drafts>` for this draft. A slotted editor exposes its draft through `editorSlot.get(parent)?.children.draft`. See [manual slot tests](tests/child.test.ts).
+
 | Installation                                                          | Child lifetime                         | View access               |
 | --------------------------------------------------------------------- | -------------------------------------- | ------------------------- |
 | `work: f.on({ writing: save })`                                       | One visit to `writing`                 | `children.draft`          |
 | `watch: f.across([{ from: open.tags, run: save }])`                   | Across `writing` and `preview`         | `children.draft`          |
 | `each: f.keyed({ keys: s => s.games, run: game })` with `as: "games"` | One child per continuously present key | `children.games?.get(id)` |
 
-Simultaneous children need distinct `as` names; omit `as` for background children that only report a result. In React, keep child names and `work`/`watch`/`each` slots fixed for a given `key` (changing them throws `TypeError`); callbacks are read from the latest committed render without restarting active work.
-
-## Return a child result to its parent
-
-Attach a child with `done` to run it under a parent lifetime and forward its terminal states as parent events.
-
-```ts
-import * as f from "@local/fsm"
-
-const price = f.state(({ amount }: { amount: number }) => ({ amount }))
-const approval = f.machine("asking", {
-  asking: { approve: "approved", reject: "denied" },
-  approved: price({}),
-  denied: {},
-})
-const checkout = f.machine("review", {
-  review: { apply: "paid", cancel: "closed" },
-  paid: price({}),
-  closed: {},
-})
-
-const dialog = f.child(approval, {
-  done: {
-    approved: ({ amount }) => ({ _tag: "apply", amount }),
-    denied: "cancel",
-  },
-})
-const order = f.actor(checkout, { work: f.on({ review: dialog }) }).start()
-dialog.get(order)?.at("asking")?.approve({ amount: 42 })
-console.log(order.get()) // { amount: 42, _tag: "paid" }
-order.stop()
-```
-
-Entering a `done` state delivers the child's final outputs, stops the child before any work in that state starts, and enqueues the mapped event on the parent. Leaving the parent visit stops descendants and discards pending child replies; expired child handles return `stale`.
-
-`f.child` accepts the same options as `f.actor` and inherits the parent's `clock` and `onError`. Its `initial` option also accepts a function of the entry state (under `f.on` or `f.across`) or of the key (under `f.keyed`). On standalone actors, look up a live child with `slot.get(parent)` or `slot.get(parent, id)` (returns `undefined` when inactive) and pass it to `useActor` without tying its lifetime to the reader. See [examples/editor.ts](examples/editor.ts) and [tests/child.test.ts](tests/child.test.ts).
+Give concurrent views distinct names. Omit `as` for background slots that only report a result. In React, keep child names and worker registrations fixed for a given `key`. Callbacks can change on each render.
 
 ## Manage streams and subscriptions
 
@@ -569,7 +621,33 @@ Replay any captured command sequence with `simulate(model, trace)`. Each settlem
 - `simulate` starts with one subscriber: `pause()` removes it, `resume()` restores it, and `start()` pins work until `stop()`.
 - `explore` searches sampled public events handled by the current row, sampled answers for pending tasks, and jumps to `next` (add `advances` for smaller steps or `lifecycle` for pause/resume/start/stop). When one `advance` delivers multiple timers, `explore` checks invariants and branches between deliveries; tied deadlines otherwise fire in registration order.
 - A `broken` result reports `now` and `step`, and its `trace` can end with an `advance` carrying `through` to stop after that numbered step (call `advance(0)` after replaying to fire remaining timers due at that instant).
-- `explore` keeps distinct histories even at equal states because remaining deadlines or spent tasks can differ. Defaults are `depth` 8 and `maxSchedules` 10,000 (`limited` if exceeded). `checked` covers only the supplied samples; use actor tests for manual workers, watches, children, and real promise timing.
+- `explore` keeps distinct histories even at equal states because remaining deadlines or spent tasks can differ. Defaults are `depth` 8 and `maxSchedules` 10,000 (`limited` if exceeded). `checked` covers only the supplied samples; use actor tests for manual workers, watches, slots, and real promise timing.
+
+### Explore a tree
+
+Give each declared child its own samples, recursively. `simulate` exposes the same child names as the actor. Each active child has its own `get`, `send`, `job`, `pending`, `steps`, `outputs` and `children`. The root owns time, the trace and the lifecycle.
+
+```ts
+import { explore, simulate } from "@local/fsm/verify"
+import { socket } from "./socket.js"
+
+const side = { events: [{ _tag: "finish", bytes: 3 }], tasks: {} } as const
+const result = explore(socket, {
+  events: [],
+  tasks: {},
+  children: { reader: side, writer: side },
+  invariants: {
+    // Deliberately too strict so the search returns a replayable example.
+    bothOpen: ({ children }) => Boolean(children.reader) === Boolean(children.writer),
+  },
+})
+if (result._tag === "broken") {
+  const replay = simulate(socket, result.trace)
+  console.log(replay.children.reader?.get(), replay.children.writer?.get())
+}
+```
+
+A child command records each ancestor's name and activation ID. Replaying a command from a cancelled visit fails even if the same child is active again. The clock counts deliveries across the tree, so a trace can stop between tied sibling timers. See [recursive schedules](tests/tree.test.ts) for a grandchild task failure.
 
 ## Restore a saved workflow
 
@@ -580,9 +658,39 @@ Replay any captured command sequence with `simulate(model, trace)`. Each settlem
 - `save` rejects non-JSON values (`Date`, `Map`, `Set`, `undefined`, `-0`, `NaN`, `Infinity`, sparse arrays, getters) with `encodeError` unless you supply `encode`.
 - Pass a restored `value` as `f.actor(model, { initial })`. Starting a restored actor can re-run the entry state's task, so use idempotent writes for durable mutations. See [tests/persist.test.ts](tests/persist.test.ts) for migrations and custom encoders.
 
+### Save a tree and resume a partial join
+
+Use `persist.tree(model, { state, children })` with a Standard Schema for each node's stored state. The [socket codec](examples/socket-store.ts) supplies a schema for the parent and both sides. The codec checks the schema names and Standard Schema interfaces for every descendant at construction, including inactive rows. The version, byte limit and migrations apply to the entire tree. Migrated data passes through the current tree schemas and membership checks.
+
+```ts
+import * as f from "@local/fsm"
+import { socket } from "./socket.js"
+import { store } from "./socket-store.js"
+
+const app = f.actor(socket).start()
+app.children.reader!.send({ _tag: "finish", bytes: 3 })
+const saved = await store.save(app)
+app.stop()
+if (saved._tag !== "ok") throw Error(saved._tag)
+
+const restored = await store.restore(saved.value)
+if (restored._tag !== "ok") throw Error(restored._tag)
+const next = f.actor(socket, { restore: restored.value }).start()
+next.children.writer!.send({ _tag: "finish", bytes: 5 })
+const state = next.get()
+if (state._tag === "released") console.log(state.reader.bytes + state.writer.bytes) // 8
+next.stop()
+```
+
+Save a running actor between commands. The codec captures every declared child and completed member before awaiting validation. It rejects missing and inactive children and reports schema issues at the failing node. Use JSON-safe stored fields. Manual slots, callbacks, pending promises, elapsed time and queued events stay outside the snapshot.
+
+If a parent projector throws on completion, `onError` receives the original error. The child stays closed. Saving returns `invalid` with the child path until the parent leaves that visit. This prevents a restore from treating a rejected reply as a successful join.
+
+Restoring starts fresh visits with the saved data. Supply services again. A pause preserves changes made since restore. A new visit starts from the model’s initial state. Timers restart with their full delay and active tasks run again, so durable writes need idempotency keys. A completed member contributes its saved result without starting work or emitting outputs again. See [tree persistence tests](tests/tree-persist.test.ts).
+
 ## Check the prototype
 
 - `pnpm run check`: lint, typecheck, test, build, compile and run all README snippets against the packed tarball on TypeScript 5.9, 6.0, and 7.0, plus size, benchmark, authoring, and demo checks.
 - `pnpm run size`: [bundle and tree-shaking measurements](DESIGN.md#what-each-import-includes) with framework peers external.
-- `pnpm run benchmark --baseline` and `node scripts/authoring.mjs --baseline`: build and execute five minified consumers (`benchmarks/request.ts`, toggles, payment, autosave) across `14b14d6`, `c746100`, `e298929`, `ceb6286`, and the current checkout. The schema-free [cancellable request](benchmarks/request.ts) measures 3,372 gzip bytes (372 above the 3,000-byte target).
+- `pnpm run benchmark --baseline` and `node scripts/authoring.mjs --baseline`: build and execute five minified consumers (`benchmarks/request.ts`, toggles, payment, autosave) across `14b14d6`, `c746100`, `e298929`, `ceb6286`, and the current checkout. The schema-free [cancellable request](benchmarks/request.ts) measures 3,556 gzip bytes (556 above the 3,000-byte target).
 - [CORPUS.md](CORPUS.md#reproduce-a-case): offline inspector and 725 corpus replays.

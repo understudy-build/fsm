@@ -31,6 +31,7 @@ try {
       .replaceAll("../src/index.js", "@local/fsm")
       .replace(/\.\.\/src\/(react|solid|vue|svelte)\.js/g, "@local/fsm/$1")
       .replaceAll("../src/verify.js", "@local/fsm/verify")
+      .replaceAll("../src/persist.js", "@local/fsm/persist")
       .replaceAll("../examples/", "./")
   write(
     "tsconfig.json",
@@ -152,17 +153,38 @@ try {
     import { drafts } from "../lib/auto-save.js"
     import { actor,across,machine,state,type TasksOf } from "@local/fsm"
     import { draftSlot, useEditors, useDocument } from "../lib/adapter-contracts.js"
-    import { editor as editorModel, openEditor, open } from "../lib/editor.js"
+    import { editor as editorModel, openEditor, open, pages } from "../lib/editor.js"
+    import { openCheckout } from "../lib/checkout.js"
+    import {socket} from "../lib/socket.js"
+    import {store} from "../lib/socket-store.js"
+    const session = simulate(socket)
+    session.children.reader?.send({_tag:"finish",bytes:3})
+    // @ts-expect-error a joined child's action keeps its payload across declaration emit
+    session.children.writer?.send({_tag:"finish",bytes:"3"})
+    const savedSocket = await store.restore("")
+    if(savedSocket._tag==="ok")actor(socket,{restore:savedSocket.value})
+    // @ts-expect-error a codec only captures its own model
+    store.save(openCheckout())
+    const order = openCheckout()
+    order.children.approval?.at("asking")?.approve({amount:42})
+    // @ts-expect-error a child approval needs a number across declaration emit
+    order.children.approval?.at("asking")?.approve({amount:"42"})
+    // @ts-expect-error even downstream callers cannot send the private reply
+    order.send({_tag:"approval.done.approved",amount:42})
+    const layout = machine("writing", pages)
     const { children } = useDocument()
     children.draft?.actions.edit({draft:"downstream"})
     // @ts-expect-error a child view cannot finish a task
     children.draft?.actions["save.done"]()
     // @ts-expect-error consumers only see the declared names
     children.missing
-    const { screen, draft } = openEditor({ save: async () => {} })
-    const editor = useEditors(draft()!)[0]!
-    const parent = actor(editorModel, {watch:across([{from:open.tags,run:draftSlot}])}).start()
+    // @ts-expect-error a parent needs the draft service even across declaration emit
+    actor(editorModel)
+    const screen = openEditor(async () => {})
+    const editor = useEditors(screen.children.draft!)[0]!
+    const parent = actor(layout, {watch:across([{from:open.tags,run:draftSlot}])}).start()
     const shared = draftSlot.get(parent)
+    if (shared) useEditors(shared)
     shared?.at("idle")?.edit({draft:"hi"})
     // @ts-expect-error a child imported from another package still hides task outcomes
     shared?.send("save.done")

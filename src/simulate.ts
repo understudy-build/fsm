@@ -1,8 +1,9 @@
+import type { ChildNames, Member } from "./child.js"
 import { open, type Options } from "./actor.js"
 import { virtualClock } from "./clock.js"
 import type { Machine } from "./machine.js"
 import { tagged, type Input, type Tagged, type Transition } from "./model.js"
-import type { Control, Task, TasksOf } from "./work.js"
+import type { Control, Task, Tasks } from "./work.js"
 
 type Jobs = Record<string, Task<never, unknown>>
 type Name<J> = keyof J & string
@@ -17,11 +18,25 @@ type Settlement<J extends Jobs> = {
 }[Name<J>]
 type Advance = { readonly kind: "advance"; readonly ms: number; readonly through?: number }
 type Lifecycle = "pause" | "resume" | "start" | "stop"
-type Command<E extends Tagged, J extends Jobs> =
+type Local<E extends Tagged, J extends Jobs, T> =
   | { readonly kind: "send"; readonly event: Input<E> }
+  | Settlement<J>
+  | {
+      [N in ChildNames<T>]: {
+        readonly kind: "child"
+        readonly name: N
+        readonly id: number
+        readonly command: ChildCommand<Member<T, N>>
+      }
+    }[ChildNames<T>]
+type ChildCommand<M> =
+  M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer P>
+    ? Local<Exclude<E, { _tag: P }>, Tasks<S, E, T>, T>
+    : never
+type Command<E extends Tagged, J extends Jobs, T> =
+  | Local<E, J, T>
   | Advance
   | { readonly kind: Lifecycle }
-  | Settlement<J>
 
 type Pending<J extends Jobs, K extends Name<J> = Name<J>> =
   K extends Name<J>
@@ -51,28 +66,184 @@ function settlement<J extends Jobs>(
   ) as Settlement<J>
 }
 
-export interface Simulation<
+type ChildView<M, Inspect extends boolean> =
+  M extends Machine<infer S, infer E, infer O, infer R, infer T, infer _I, infer P>
+    ? Branch<S, E, O, R, P, Tasks<S, E, T>, T, Inspect>
+    : never
+
+type Branch<
   S extends Tagged,
   E extends Tagged,
   O extends Tagged,
   R,
   P extends string,
   J extends Jobs,
-> {
+  T,
+  Inspect extends boolean,
+> = {
   readonly get: () => S
-  readonly now: number
-  readonly next: number | undefined
-  readonly pending: readonly Operation<J>[]
-  readonly job: <K extends Name<J>>(name: K) => Extract<Operation<J>, { name: K }>
   readonly outputs: readonly O[]
   readonly steps: readonly Transition<S, E, O, R>[]
-  readonly trace: readonly Command<Exclude<E, { _tag: P }>, J>[]
-  readonly send: (event: Input<Exclude<E, { _tag: P }>>) => void
-  readonly advance: (ms: number) => void
-  readonly pause: () => void
-  readonly resume: () => void
-  readonly start: () => void
-  readonly stop: () => void
+  readonly children: { readonly [N in ChildNames<T>]?: ChildView<Member<T, N>, Inspect> }
+} & (Inspect extends true
+  ? { readonly pending: readonly Pending<J>[] }
+  : {
+      readonly pending: readonly Operation<J>[]
+      readonly job: <K extends Name<J>>(name: K) => Extract<Operation<J>, { name: K }>
+      readonly send: (event: Input<Exclude<E, { _tag: P }>>) => void
+    })
+
+type Time = { readonly now: number; readonly next: number | undefined }
+export type Simulation<
+  S extends Tagged,
+  E extends Tagged,
+  O extends Tagged,
+  R,
+  P extends string,
+  J extends Jobs,
+  T = {},
+> = Branch<S, E, O, R, P, J, T, false> &
+  Time & {
+    readonly trace: readonly Command<Exclude<E, { _tag: P }>, J, T>[]
+    readonly advance: (ms: number) => void
+    readonly pause: () => void
+    readonly resume: () => void
+    readonly start: () => void
+    readonly stop: () => void
+  }
+
+type Action =
+  | { kind: "send"; event: Tagged | string }
+  | Settlement<Jobs>
+  | { kind: "child"; name: string; id: number; command: Action }
+type SamplesTree = {
+  events: readonly (Tagged | string)[]
+  tasks: Record<string, readonly Answer<unknown>[]>
+  children?: Record<string, SamplesTree>
+}
+type Source = Parameters<Control["child"]>[1]
+
+// Each child activation owns its pending jobs. Wrap commands at every boundary
+// so replay cannot deliver them to another sibling or a replacement visit.
+function branch(
+  source: Source,
+  session: {
+    record: (action: Action) => void
+    serial: () => number
+    step: () => void
+  },
+) {
+  const pending = new Map<string, Operation<Record<string, Task<unknown, unknown>>>>()
+  const children = new Map<string, { id: number; node: ReturnType<typeof branch> }>()
+  const outputs: Tagged[] = []
+  const steps: Transition<Tagged, Tagged, Tagged, unknown>[] = []
+  const control: Control = {
+    onStep(step) {
+      session.step()
+      steps.push(step)
+    },
+    onOutput(output) {
+      outputs.push(output)
+    },
+    child(name, child) {
+      const id = session.serial()
+      const node = branch(
+        { ...child, read: () => (children.get(name)?.id === id ? child.read() : undefined) },
+        {
+          ...session,
+          record: (command) => session.record({ kind: "child", name, id, command }),
+        },
+      )
+      children.set(name, { id, node })
+      return node.control
+    },
+    task({ name, input, signal, resolve, reject }) {
+      const id = session.serial()
+      function settle(answer: Answer<unknown>) {
+        if (pending.get(name)?.id !== id) return false
+        pending.delete(name)
+        session.record(settlement<Jobs>({ name, id }, answer))
+        if ("error" in answer) reject(answer.error)
+        else resolve(answer.value)
+        return true
+      }
+      pending.set(name, {
+        name,
+        id,
+        signal,
+        input,
+        resolve: (value) => settle({ value }),
+        reject: (error) => settle({ error }),
+      })
+      signal.addEventListener(
+        "abort",
+        () => {
+          if (pending.get(name)?.id === id) pending.delete(name)
+        },
+        { once: true },
+      )
+    },
+  }
+  function run(action: Action): void {
+    if (action.kind === "child") {
+      const child = children.get(action.name)
+      if (!child || child.id !== action.id || !child.node.read())
+        throw new RangeError(`No active child ${action.name} #${action.id}`)
+      return child.node.run(action.command)
+    }
+    if (action.kind === "settle") {
+      const job = pending.get(action.name)
+      if (!job || job.id !== action.id) throw new RangeError(`No pending ${action.name} #${action.id}`)
+      if ("error" in action) job.reject(action.error)
+      else job.resolve(action.value)
+      return
+    }
+    const app = source.read()
+    if (!app) throw new RangeError("Inactive child")
+    session.record(action)
+    app.send(tagged<Tagged>(action.event))
+  }
+  function choices(samples: SamplesTree, add: (action: Action) => void): void {
+    const app = source.read()
+    if (!app) return
+    for (const event of samples.events) {
+      const tag = tagged<Tagged>(event)._tag
+      if (source.edges.some((edge) => edge.from === app.get()._tag && edge.event === tag))
+        add({ kind: "send", event })
+    }
+    for (const job of pending.values())
+      for (const answer of samples.tasks[job.name]!) add(settlement<Jobs>(job, answer))
+    for (const [name, { id, node }] of children)
+      if (node.read()) {
+        const child = samples.children?.[name]
+        if (!child) throw new TypeError("Missing samples for child " + name)
+        node.choices(child, (command) => add({ kind: "child", name, id, command }))
+      }
+  }
+  const view = {
+    get() {
+      const current = source.read()
+      if (!current) throw new RangeError("Inactive child")
+      return current.get()
+    },
+    steps,
+    outputs,
+    get children(): Record<string, unknown> {
+      const active: Record<string, unknown> = Object.create(null)
+      for (const [name, { node }] of children) if (node.read()) active[name] = node.view
+      return active
+    },
+    get pending() {
+      return [...pending.values()]
+    },
+    job(name: string) {
+      const job = pending.get(name)
+      if (!job) throw new RangeError(`No pending task "${name}"`)
+      return job
+    },
+    send: (event: Tagged | string) => run({ kind: "send", event }),
+  }
+  return { control, view, read: source.read, run, choices }
 }
 
 /** Start with one subscriber. Only the clock and task services are controlled. */
@@ -86,9 +257,9 @@ export function simulate<
   P extends E["_tag"],
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  history: NoInfer<Simulation<S, E, O, R, P, TasksOf<typeof model>>["trace"]> = [],
-): Simulation<S, E, O, R, P, TasksOf<typeof model>> {
-  return play(model, { history })
+  history: NoInfer<Simulation<S, E, O, R, P, Tasks<S, E, T>, T>["trace"]> = [],
+): Simulation<S, E, O, R, P, Tasks<S, E, T>, T> {
+  return play(model, { history }).view as unknown as Simulation<S, E, O, R, P, Tasks<S, E, T>, T>
 }
 
 function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P extends E["_tag"]>(
@@ -97,79 +268,56 @@ function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P e
     history,
     until,
   }: {
-    history: Simulation<S, E, O, R, P, TasksOf<typeof model>>["trace"]
-    until?: (view: Simulation<S, E, O, R, P, TasksOf<typeof model>>, cut: Advance) => boolean
+    history: Simulation<S, E, O, R, P, Tasks<S, E, T>, T>["trace"]
+    until?: (view: Runtime, cut: Advance) => boolean
   },
 ) {
-  type J = TasksOf<typeof model>
-  type Public = Exclude<E, { _tag: P }>
-  type Action = Command<Public, J>
-  const trace: Action[] = []
-  const outputs: O[] = []
-  const steps: Transition<S, E, O, R>[] = []
+  const trace: (Action | Advance | { kind: Lifecycle })[] = []
   const clock = virtualClock()
   let serial = 0
-  const pending = new Map<string, Operation<J>>()
-  const control: Control = ({ name, input, signal, resolve, reject }) => {
-    const id = ++serial
-    function settle(answer: Answer<unknown>) {
-      if (pending.get(name)?.id !== id) return false
-      pending.delete(name)
-      trace.push(settlement<J>({ name, id }, answer))
-      if ("error" in answer) reject(answer.error)
-      else resolve(answer.value)
-      return true
-    }
-    const job = {
-      name,
-      id,
-      signal,
-      input,
-      resolve: (value: unknown) => settle({ value }),
-      reject: (error: unknown) => settle({ error }),
-    }
-    pending.set(name, job as Operation<J>)
-    signal.addEventListener(
-      "abort",
-      () => {
-        if (pending.get(name)?.id === id) pending.delete(name)
-      },
-      { once: true },
-    )
-  }
+  let count = 0
+  const root = branch(
+    {
+      edges: model.edges,
+      read: () => ({
+        get: app.get,
+        send: (event) => app.send(event as Input<Exclude<E, { _tag: P }>>),
+      }),
+    },
+    {
+      serial: () => ++serial,
+      step: () => count++,
+      record: (action) => trace.push(action),
+    },
+  )
   const opts = {
     clock,
-    onStep: (step: Transition<S, E, O, R>) => steps.push(step),
-    onOutput: (output: O) => outputs.push(output),
+    onStep: root.control.onStep,
+    onOutput: root.control.onOutput,
     onError: (cause: unknown) => {
       throw cause
     },
   }
-  // Controlled services replace every required binding. No external callbacks run.
-  const app = open(model, { control, opts: opts as unknown as Options<S, E, O, R, T, [], never> })
+  const app = open(model, {
+    control: root.control,
+    opts: opts as unknown as Options<S, E, O, R, T, [], never>,
+  })
   let leave: (() => void) | undefined = app.subscribe(() => {})
-  function run(action: Action, inspect?: (cut: Advance) => boolean) {
-    if (action.kind === "settle") {
-      const job = pending.get(action.name)
-      if (!job || job.id !== action.id) throw new RangeError(`No pending ${action.name} #${action.id}`)
-      if ("error" in action) job.reject(action.error)
-      else job.resolve(action.value)
-      return
-    }
+  function run(action: Action | Advance | { kind: Lifecycle }, inspect?: (cut: Advance) => boolean) {
     if (action.kind === "advance") {
       const { through } = action
       // An advance can cover several commits, even at the same millisecond.
       // Keep one command in the trace and stop replay at the same delivered step.
-      if (through !== undefined && (!Number.isSafeInteger(through) || through <= steps.length))
+      if (through !== undefined && (!Number.isSafeInteger(through) || through <= count))
         throw new RangeError("Invalid replay step")
       const end = clock.now + action.ms
-      let observed = steps.length
+      let observed = count
       let delivered = action
       clock.advance(action.ms, () => {
-        if (steps.length === through) return true
+        if (count === through) return true
         // Chunking a long delay can wake the clock without delivering an event.
-        if (!inspect || observed === steps.length) return false
-        observed = steps.length
+        if (!inspect || observed === count) return false
+        observed = count
         // The caller visits the endpoint. Only split where this advance would continue.
         if (clock.now === end && clock.next !== end) return false
         const cut = { ...action, through: observed }
@@ -177,15 +325,14 @@ function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P e
         delivered = cut
         return true
       })
-      if (through !== undefined && steps.length !== through) throw new RangeError("Missing replay step")
+      if (through !== undefined && count !== through) throw new RangeError("Missing replay step")
       trace.push(delivered)
       return
     }
+    if (action.kind === "send" || action.kind === "settle" || action.kind === "child")
+      return root.run(action)
     trace.push(action)
     switch (action.kind) {
-      case "send":
-        app.send(action.event)
-        break
       case "start":
         app.start()
         break
@@ -202,42 +349,46 @@ function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P e
         break
     }
   }
-  const view: Simulation<S, E, O, R, P, J> = {
-    get: app.get,
-    steps,
-    outputs,
+  const view = Object.assign(root.view, {
     trace,
-    get now() {
-      return clock.now
-    },
-    get next() {
-      return clock.next
-    },
-    get pending() {
-      return [...pending.values()]
-    },
-    job<K extends Name<J>>(name: K) {
-      const job = pending.get(name)
-      if (!job) throw new RangeError(`No pending task "${name}"`)
-      return job as Extract<Operation<J>, { name: K }>
-    },
-    send: (event) => run({ kind: "send", event }),
-    advance: (ms) => run({ kind: "advance", ms }),
+    advance: (ms: number) => run({ kind: "advance", ms }),
     pause: () => run({ kind: "pause" }),
     resume: () => run({ kind: "resume" }),
     start: () => run({ kind: "start" }),
     stop: () => run({ kind: "stop" }),
+  })
+  Object.defineProperties(view, { now: { get: () => clock.now }, next: { get: () => clock.next } })
+  const runtime = {
+    view,
+    trace,
+    choices: root.choices,
+    get count() {
+      return count
+    },
+    clock,
   }
   for (const action of history) {
     // Earlier prefixes were checked by the breadth-first search.
-    run(action, until && trace.length + 1 === history.length ? (cut) => until(view, cut) : undefined)
+    run(action, until && trace.length + 1 === history.length ? (cut) => until(runtime, cut) : undefined)
   }
-  return view
+  return runtime
 }
+
+type Runtime = ReturnType<typeof play>
 
 type Samples<J extends Jobs> = {
   [K in Name<J>]: readonly [Answer<Value<J, K>>, ...Answer<Value<J, K>>[]]
 }
+type ChildSamples<M> =
+  M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer P>
+    ? Inputs<Exclude<E, { _tag: P }>, Tasks<S, E, T>, T>
+    : never
+type Inputs<E extends Tagged, J extends Jobs, T> = {
+  readonly events: readonly Input<E>[]
+  readonly tasks: Samples<J>
+} & ([ChildNames<T>] extends [never]
+  ? {}
+  : { readonly children: { readonly [N in ChildNames<T>]: ChildSamples<Member<T, N>> } })
 type Exploration<A> = { readonly schedules: number } & (
   | { readonly _tag: "checked" }
   | { readonly _tag: "limited"; readonly reason: "depth" | "maxSchedules" }
@@ -263,31 +414,26 @@ export function explore<
   P extends E["_tag"],
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  options: NoInfer<{
-    readonly events: readonly Input<Exclude<E, { _tag: P }>>[]
-    readonly tasks: Samples<TasksOf<typeof model>>
-    readonly lifecycle?: readonly Lifecycle[]
-    readonly advances?: readonly number[]
-    readonly invariants: Record<
-      string,
-      (
-        view: Pick<
-          Simulation<S, E, O, R, P, TasksOf<typeof model>>,
-          "get" | "now" | "steps" | "outputs"
-        > & { readonly pending: readonly Pending<TasksOf<typeof model>>[] },
-      ) => boolean
-    >
-    readonly depth?: number
-    readonly maxSchedules?: number
-  }>,
-): Exploration<Command<Exclude<E, { _tag: P }>, TasksOf<typeof model>>> {
+  options: NoInfer<
+    Inputs<Exclude<E, { _tag: P }>, Tasks<S, E, T>, T> & {
+      readonly lifecycle?: readonly Lifecycle[]
+      readonly advances?: readonly number[]
+      readonly invariants: Record<
+        string,
+        (view: Branch<S, E, O, R, P, Tasks<S, E, T>, T, true> & Time) => boolean
+      >
+      readonly depth?: number
+      readonly maxSchedules?: number
+    }
+  >,
+): Exploration<Command<Exclude<E, { _tag: P }>, Tasks<S, E, T>, T>> {
   const { depth = 8, maxSchedules = 10000 } = options
   for (const n of [depth, maxSchedules])
     if (!Number.isSafeInteger(n) || n < 0) throw new RangeError("Invalid exploration bound")
-  type J = TasksOf<typeof model>
-  type Action = Command<Exclude<E, { _tag: P }>, J>
+  type J = Tasks<S, E, T>
+  type Sample = Command<Exclude<E, { _tag: P }>, J, T>
   const invariants = Object.entries(options.invariants)
-  const queue: Action[][] = [[]]
+  const queue: Sample[][] = [[]]
   let schedules = 0
   let limit: "depth" | "maxSchedules" | undefined
   for (const trace of queue) {
@@ -295,9 +441,9 @@ export function explore<
     schedules++
     try {
       let failure: string | undefined
-      function visit(view: Simulation<S, E, O, R, P, J>, cut?: Advance) {
+      function visit(view: Runtime, cut?: Advance) {
         for (const [name, holds] of invariants) {
-          if (!holds(view)) {
+          if (!holds(view.view as unknown as Parameters<typeof holds>[0])) {
             failure = name
             return true
           }
@@ -305,22 +451,16 @@ export function explore<
         // While the clock is advancing, view.trace ends just before this command.
         // Each alternative replaces that advance with its replayable prefix.
         const prefix = cut ? [...view.trace, cut] : view.trace
-        function add(action: Action) {
+        function add(action: Action | Advance | { kind: Lifecycle }) {
           if (prefix.length === depth) limit ??= "depth"
           else if (queue.length === maxSchedules) limit = "maxSchedules"
-          else queue.push([...prefix, action])
+          else queue.push([...prefix, action] as Sample[])
         }
-        for (const event of options.events) {
-          const tag = tagged<Exclude<E, { _tag: P }>>(event)._tag
-          if (model.edges.some((edge) => edge.from === view.get()._tag && edge.event === tag))
-            add({ kind: "send", event })
-        }
-        for (const job of view.pending)
-          for (const answer of options.tasks[job.name]) add(settlement<J>(job, answer))
+        view.choices(options as SamplesTree, add)
         // Continuing the current advance already explores the next timer in order.
         if (!cut) {
           const times = new Set(options.advances)
-          if (view.next !== undefined) times.add(view.next - view.now)
+          if (view.clock.next !== undefined) times.add(view.clock.next - view.clock.now)
           for (const ms of times) add({ kind: "advance", ms })
         }
         for (const kind of options.lifecycle ?? []) add({ kind })
@@ -332,10 +472,10 @@ export function explore<
         return {
           _tag: "broken",
           invariant: failure,
-          trace: view.trace,
+          trace: view.trace as Sample[],
           schedules,
-          now: view.now,
-          step: view.steps.length,
+          now: view.clock.now,
+          step: view.count,
         }
     } catch (cause) {
       return { _tag: "crashed", cause, trace, schedules }
