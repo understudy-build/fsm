@@ -1,6 +1,10 @@
-import { tagged } from "./model.js"
+import { tagged, trail, startup, type Entry, type Path } from "./model.js"
 import type { Bare, Edge, Input, Model, Tagged, Transition } from "./model.js"
 export { virtualClock, type VirtualClock } from "./clock.js"
+
+function boot(model: { [startup]?: () => Entry<Tagged> }) {
+  return model[startup]?.()[trail]?.path ?? []
+}
 
 /** Structural paths ignore guards and require no samples or running actor. */
 export function analyze<S extends Tagged, E extends Tagged, O extends Tagged, R>(
@@ -13,7 +17,7 @@ export function analyze<S extends Tagged, E extends Tagged, O extends Tagged, R>
     outgoing.set(edge.from, row)
   }
   const incoming = new Map<string, Edge<S, E>>()
-  const reached = new Set([model.initial._tag])
+  const reached = new Set([boot(model)[0]?.from ?? model.initial._tag])
   for (const from of reached) {
     for (const edge of outgoing.get(from) ?? []) {
       if (reached.has(edge.to)) continue
@@ -259,17 +263,22 @@ export function verify<S extends Tagged, E extends Tagged, O extends Tagged, R>(
   const stateRule = violation<S>(options?.invariants)
   const transitionRule = violation<Transition<S, E, O, R>>(options?.transitions)
   const expected = new Map<string, Set<E["_tag"]>>()
-  for (const { from, event } of model.edges) {
+  for (const { from, event, automatic } of model.edges) {
+    if (automatic) continue
     if (!expected.has(from)) expected.set(from, new Set())
     expected.get(from)?.add(event)
   }
   // Omitting samples is allowed only if every event accepts a bare tag.
   const samples =
-    options?.events ?? (Array.from(new Set(model.edges.map((edge) => edge.event))) as Bare<E>[])
+    options?.events ??
+    (Array.from(
+      new Set(model.edges.filter((edge) => !edge.automatic).map((edge) => edge.event)),
+    ) as Bare<E>[])
   const initialVisit: Visit<S, E> = { state: model.initial, depth: 0 }
   const seen = new Map([[identify(model.initial), initialVisit]])
   const parents = new Map<Visit<S, E>, Set<Visit<S, E>>>()
-  const taken = new Map<string, { visit: Visit<S, E>; event: E }>()
+  const taken = new Map<string, { visit: Visit<S, E>; event?: E }>()
+  for (const edge of boot(model)) taken.set(edgeKey(edge), { visit: initialVisit })
   let steps = 0
   let limit: Limit<S, E> | undefined
   function counts() {
@@ -281,7 +290,7 @@ export function verify<S extends Tagged, E extends Tagged, O extends Tagged, R>(
         covered.push({
           ...edge,
           get trace() {
-            return [...path(first.visit), first.event]
+            return first.event ? [...path(first.visit), first.event] : []
           },
         })
       else uncovered.push(edge)
@@ -318,8 +327,17 @@ export function verify<S extends Tagged, E extends Tagged, O extends Tagged, R>(
       }
       const state = step._tag === "accepted" ? step.state : prev
       if (step._tag === "accepted") {
-        const id = edgeKey({ from: prev._tag, event: event._tag, to: state._tag, kind: step.kind })
-        if (!taken.has(id)) taken.set(id, { visit, event })
+        const chain = (step as Path)[trail]
+        const first = {
+          from: prev._tag,
+          event: event._tag,
+          to: chain?.path[0]?.from ?? state._tag,
+          kind: chain?.kind ?? step.kind,
+        }
+        for (const edge of [first, ...(chain?.path ?? [])]) {
+          const id = edgeKey(edge)
+          if (!taken.has(id)) taken.set(id, { visit, event })
+        }
       }
       // Check every attempted edge before deduplication, including refusals and back-edges.
       const failed = transitionRule({ prev, event, step })
@@ -389,7 +407,7 @@ export function mermaid<S extends Tagged, E extends Tagged, O extends Tagged, R>
   return [
     "stateDiagram-v2",
     ...model.states.map((tag) => `  state "${label(tag)}" as ${ids.get(tag)}`),
-    `  [*] --> ${ids.get(model.initial._tag)}`,
+    `  [*] --> ${ids.get(boot(model)[0]?.from ?? model.initial._tag)}`,
     ...model.edges.map(
       ({ from, event, to, kind }) =>
         `  ${ids.get(from)} --> ${ids.get(to)} : ${label(event)}${kind === "stay" ? " (stay)" : ""}`,

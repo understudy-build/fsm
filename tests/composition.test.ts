@@ -1,9 +1,51 @@
 import { expect, expectTypeOf, test } from "vitest"
 import * as v from "valibot"
 import * as f from "../src/index.js"
+import { observe } from "../src/binding.js"
 import { simulate, virtualClock } from "../src/verify.js"
 import { checkout, openCheckout } from "../examples/checkout.js"
 import { editor } from "../examples/editor.js"
+
+test("a parent exit never publishes a sibling from the previous visit", () => {
+  const lamp = f.machine("off", { off: { light: "on" }, on: {} })
+  const panel = f.machine("open", {
+    open: { close: "closed", left: f.child(lamp), right: f.child(lamp) },
+    closed: {},
+  })
+  const app = f.actor(panel).start()
+  const source = observe(app)
+  const seen: string[][] = []
+  source.subscribe(() => {
+    const { state, children } = source.get()
+    seen.push([state._tag, ...Object.keys(children)])
+  })
+  app.send("close")
+  expect(seen).toEqual([["closed"]])
+  app.stop()
+})
+
+test("a faulty view subscriber cannot swallow a child's completion or another subscriber", () => {
+  const errors: unknown[] = []
+  const app = f.actor(checkout, { onError: (cause) => errors.push(cause) }).start()
+  const source = observe(app)
+  const issue = new Error("subscriber")
+  source.subscribe(() => {
+    if (source.get().is("review")) throw issue
+  })
+  const seen: string[] = []
+  const read = () => seen.push(source.get().state._tag)
+  const leave = source.subscribe(read)
+  source.subscribe(read)
+  leave()
+  app.children.approval!.send("reject")
+  expect(app.get()).toEqual({ _tag: "closed" })
+  expect(errors).toEqual([issue])
+  expect(seen).toEqual(["review", "closed"])
+  app.stop()
+  app.start().send("retry")
+  expect(seen).toEqual(["review", "closed"])
+  app.stop()
+})
 
 test("only the current approval can complete its checkout", () => {
   const app = openCheckout()

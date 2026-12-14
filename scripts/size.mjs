@@ -71,7 +71,10 @@ console.log("esbuild", version, "browser ESM, ES2022, gzip -9, framework peers e
 for (const names of ["machine", "machine,after", "machine,task", "machine,task,after"]) {
   const contents = "export {" + names + '} from "@local/fsm"'
   const { code, modules } = await measure(names, contents)
-  assert(!modules.includes("group.js") && !modules.includes("child.js"), names)
+  assert(
+    !modules.includes("group.js") && !modules.includes("child.js") && !modules.includes("scope.js"),
+    names,
+  )
   for (const source of [code, await roll(contents)]) {
     // These validations live inside the respective activity compilers.
     assert.equal(source.includes("needs fail and exactly"), names.includes("task"), names)
@@ -80,6 +83,22 @@ for (const names of ["machine", "machine,after", "machine,task", "machine,task,a
   }
 }
 console.log("Activity bundles passed in esbuild and Vite (Rolldown", rolldownVersion + ")")
+
+// A declaration imports only the compiler and runner that implement it.
+const optional = {
+  when: "automatic.js",
+  deadline: "time.js",
+  debounce: "time.js",
+  resource: "resource.js",
+  batch: "batch.js",
+}
+for (const [feature, file] of Object.entries(optional)) {
+  const names = "machine,actor," + feature
+  const { modules } = await measure(names, "export {" + names + '} from "@local/fsm"')
+  for (const other of new Set(Object.values(optional)))
+    assert.equal(modules.includes(other), other === file, names + " / " + other)
+  assert.equal(modules.includes("lifetime.js"), feature !== "when", names)
+}
 
 // Exercise the compiled public package with both forms of trusted state.
 const trusted = `
@@ -126,8 +145,19 @@ for (const names of [
 ]) {
   const contents = "export {" + names + '} from "@local/fsm"'
   const { code, modules } = await measure(names, contents)
-  assert(!modules.includes("group.js") && !modules.includes("child.js"), names)
+  assert(
+    !modules.includes("group.js") && !modules.includes("child.js") && !modules.includes("scope.js"),
+    names,
+  )
   const imports = new Set(names.split(","))
+  for (const file of Object.values(optional)) assert(!modules.includes(file), names + " / " + file)
+  const manual = ["on", "across", "keyed"].some((name) => imports.has(name))
+  assert.equal(
+    modules.includes("lifetime.js"),
+    manual || imports.has("task") || imports.has("after"),
+    names,
+  )
+  assert(!modules.includes("follow.js") && !modules.includes("view.js"), names)
   assert.equal(modules.includes("schema.js"), imports.has("schema"), names)
   for (const source of [code, await roll(contents)]) {
     assert.doesNotMatch(source, /~run|~types|ZodError/)
@@ -173,8 +203,40 @@ for (const source of [(await measure("machine,actor,slot", manual)).code, await 
 for (const names of ["machine,group", "machine,actor,child", "machine,actor,group,child"]) {
   const { modules } = await measure(names, "export {" + names + '} from "@local/fsm"')
   assert.equal(modules.includes("group.js"), names.includes("group"), names)
+  assert(!modules.includes("scope.js"), names)
   assert.equal(modules.includes("child.js"), names.includes("child"), names)
   assert.equal(modules.includes("actor.js"), names.includes("actor"), names)
+}
+const flat = await measure(
+  "flat player",
+  `
+  import * as f from "@local/fsm"
+  const active = f.group({
+    "active.buffering": {ready:"active.playing", timeout:f.after(4000,"failed")},
+    "active.playing": {wait:"active.buffering", seek:"active.seeking"},
+    "active.seeking": {ready:"active.playing", wait:"active.buffering"},
+  }, {pause:"paused", finish:"ended", error:"failed"})
+  export const player=f.machine("paused", {
+    paused: {play:"active.buffering"},
+    ...active.states,
+    ended: {replay:"active.buffering"},
+    failed: {retry:"active.buffering"},
+  })
+`,
+)
+assert(!flat.modules.includes("scope.js"))
+const { player: reference } = await import(
+  "data:text/javascript;base64," + Buffer.from(flat.code).toString("base64")
+)
+const nested = await measure("nested player", 'export { player } from "./examples/player.ts"')
+assert(nested.modules.includes("scope.js"))
+assert(!nested.modules.includes("actor.js") && !nested.modules.includes("child.js"))
+for (const code of [nested.code, await roll('export { player } from "./examples/player.ts"')]) {
+  const { player } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"))
+  assert.deepEqual(player.edges, reference.edges)
+  const current = player.next.play().next.ready()
+  assert.equal(current.state._tag, "active.playing")
+  assert.equal(current.next.pause().state._tag, "paused")
 }
 for (const name of ["root", "verify", "persist"]) {
   const path = name === "root" ? "" : "/" + name
@@ -187,7 +249,9 @@ for (const framework of ["react", "vue", "svelte", "solid"]) {
     'export {machine} from "@local/fsm"; export {useMachine} from "' + adapter + '"',
   )
   assert.doesNotMatch(code, /\bwaitFor\b|requires a live scope/)
-  assert(!included.includes("group.js") && !included.includes("child.js"), adapter)
+  assert.equal(included.includes("follow.js"), framework === "react", adapter)
+  for (const id of ["group.js", "scope.js", "child.js", "lifetime.js"])
+    assert(!included.includes(id), adapter + " pulled in " + id)
   const { modules } = await measure(framework + " useActor", 'export {useActor} from "' + adapter + '"')
   assert(
     !modules.includes("actor.js") && !modules.includes("work.js"),

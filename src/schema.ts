@@ -45,6 +45,43 @@ type InvalidFields<T> = T extends readonly unknown[] | ((...args: never[]) => un
       : never
 type FieldsOnly<T> = [InvalidFields<T>] extends [never] ? unknown : never
 
+// A schema can clone nested records on every parse. Only share an unchanged
+// reference supplied by a stay, and only after checking the parsed result.
+// Accessors, custom prototypes and cycles keep the validator's own output.
+function cloned(input: unknown, output: unknown) {
+  const seen = new WeakSet()
+  function same(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true
+    if (!a || !b || typeof a !== "object" || typeof b !== "object" || seen.has(a)) return false
+    const prototype = Object.getPrototypeOf(a)
+    if (
+      prototype !== Object.getPrototypeOf(b) ||
+      (prototype !== Object.prototype && prototype !== Array.prototype && prototype !== null)
+    )
+      return false
+    seen.add(a)
+    const keys = Reflect.ownKeys(a)
+    const parsed = Reflect.ownKeys(b)
+    return (
+      keys.length === parsed.length &&
+      keys.every((key, index) => {
+        if (key !== parsed[index]) return false
+        const left = Object.getOwnPropertyDescriptor(a, key)!
+        const right = Object.getOwnPropertyDescriptor(b, key)!
+        return (
+          "value" in left &&
+          "value" in right &&
+          left.enumerable === right.enumerable &&
+          left.writable === right.writable &&
+          left.configurable === right.configurable &&
+          same(left.value, right.value)
+        )
+      })
+    )
+  }
+  return same(input, output)
+}
+
 /** Bare transitions take the schema input. State readers see its parsed output. */
 export function schema<I extends object, S extends object>(
   fields: Schema<S, I> & FieldsOnly<SchemaFields<I> | SchemaFields<S>>,
@@ -53,7 +90,7 @@ export function schema({ "~standard": standard }: Schema<object>): unknown {
   if (standard.version !== 1) throw new TypeError("Expected Standard Schema v1")
   return row({
     project: ({ _tag, ...payload }) => payload,
-    parse(fields) {
+    parse(fields, previous) {
       const result = standard.validate(fields)
       if ("then" in result) {
         // The running validator may reject after the synchronous caller has already failed.
@@ -70,11 +107,26 @@ export function schema({ "~standard": standard }: Schema<object>): unknown {
       if (!value || (prototype && Object.getPrototypeOf(prototype)) || "_tag" in value)
         throw new TypeError("Expected plain state fields without _tag")
       // Object spread copies only enumerable own keys, including symbols.
+      let shared: Record<PropertyKey, unknown> | undefined
       for (const key of Reflect.ownKeys(value)) {
         if (!Object.prototype.propertyIsEnumerable.call(value, key))
           throw new ValidationError([{ message: "State fields must be enumerable", path: [key] }])
+        if (previous) {
+          const before = Object.getOwnPropertyDescriptor(previous, key)?.value
+          const after = Object.getOwnPropertyDescriptor(value, key)?.value
+          if (
+            before &&
+            typeof before === "object" &&
+            before !== after &&
+            before === Object.getOwnPropertyDescriptor(fields, key)?.value &&
+            cloned(before, after)
+          ) {
+            shared ??= { ...value }
+            shared[key] = before
+          }
+        }
       }
-      return value
+      return shared ?? value
     },
   })
 }

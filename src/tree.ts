@@ -1,3 +1,4 @@
+import type { views } from "./view.js"
 import type { Tagged } from "./model.js"
 
 export type Node = {
@@ -12,8 +13,12 @@ export type Position<S extends Tagged, T> = Node & { readonly state: S; readonly
 // The session owns positions across worker restarts. Keep them out of public child lookups.
 export const tree = Symbol("tree")
 export type Branch = {
+  readonly views: ReturnType<typeof views>
   readonly saved: Record<string, Node & { pending?: true }>
-  readonly release: (kind: "pause" | "stop" | "enter", next: string) => void
+  readonly release: (
+    kind: "pause" | "stop" | "enter",
+    stays: (keep: (tag: string) => boolean) => boolean,
+  ) => void
 }
 export type Handles = { readonly [tree]?: Branch } & Record<string, Live | undefined>
 export type Live = { get: () => Tagged; children: Handles }

@@ -1,0 +1,176 @@
+import type { Rule } from "./automatic.js"
+import type { Definition, EventNames, Inferred, Start, Valid } from "./author.js"
+import type { Child, Join, DeclarationOf } from "./child.js"
+import type { Declaration, Request, Timer } from "./activity.js"
+import type { Route } from "./edge.js"
+import type { Bare, Tagged, Variant, StateOf } from "./model.js"
+import type { History } from "./scope.js"
+import type { compound } from "./graph.js"
+
+export type Compound<I = string, T = Definition, C = object> = {
+  readonly [compound]: unknown
+  readonly initial: I
+  readonly states: T
+  readonly common: C
+}
+
+// A negative membership check rules out every tag in K. Widening K would
+// incorrectly rule out extra states when the predicate returns false.
+declare const members: unique symbol
+export type Membership<K extends string> = GroupCheck<K, K>
+export type GroupCheck<K extends string, Input = never> = {
+  readonly [members]: (tag: Input) => K
+  readonly tags: readonly [K, ...K[]]
+  readonly matches: <S extends Tagged>(state: S) => state is S & { readonly _tag: K }
+}
+
+type States<T> = Extract<Start<T>, Tagged>
+export type Group<T, Common> = Membership<keyof T & string> & {
+  readonly states: { [F in keyof T]: Inherit<T[F], Common> }
+}
+type Inherit<Row, Common> = Row & Omit<Common, keyof Row>
+type Path<P extends string, K extends string> = P extends "" ? K : `${P}.${K}`
+type Initial<Row, P extends string> =
+  Row extends Compound<infer I extends string, infer T, unknown>
+    ? Initial<T[I & keyof T], Path<P, I>>
+    : P
+
+// The symbol distinguishes group nodes from rows with events called "states" or "initial".
+type Tags<T, P extends string> = {
+  [K in keyof T & string]: T[K] extends Compound<string, infer Children, unknown>
+    ? Tags<Children, Path<P, K>>
+    : Path<P, K>
+}[keyof T & string]
+type Groups<T, P extends string = ""> = {
+  [K in keyof T & string]: T[K] extends Compound<string, infer Children, unknown>
+    ? | { path: Path<P, K>; entry: Initial<T[K], Path<P, K>>; tags: Tags<Children, Path<P, K>> }
+      | Groups<Children, Path<P, K>>
+    : never
+}[keyof T & string]
+type Entries<T> = { [G in Groups<T> as G["path"]]: G }
+type Resolve<K, Aliases> = K extends keyof Aliases ? Aliases[K] : K
+type Enter<K, G> = K extends keyof G ? (G[K] extends { entry: infer I } ? I : never) : K
+type Target<K, Aliases, Groups> = Enter<Resolve<K, Aliases>, Groups>
+type Branch<B, A, G> = B extends readonly unknown[]
+  ? { [K in keyof B]: Branch<B[K], A, G> }
+  : B extends string
+    ? Target<B, A, G>
+    : B extends Route<infer S, infer E, infer K, infer D>
+      ? Route<S, E, Target<K, A, G> & (string | null), D>
+      : B
+type Spec<J, A, G> = {
+  [K in keyof J]: K extends "match"
+    ? { [L in keyof J[K]]: Branch<J[K][L], A, G> }
+    : K extends "done" | "fail"
+      ? Branch<J[K], A, G>
+      : J[K]
+}
+// All saved leaves are edges. A first resume takes the initial leaf's ordinary input.
+type Resume<P, G> = P extends keyof G
+  ? G[P] extends { entry: infer I; tags: infer K extends string }
+    ? I | { [L in K]: Route<unknown, unknown, L, never> & History<P & string> }[K]
+    : never
+  : { readonly unknownGroup: P }
+type Cell<B, A, G> =
+  B extends History<infer K>
+    ? Resume<Resolve<K, A>, G>
+    : B extends Request<infer S, infer V, infer J>
+      ? Request<S, V, Spec<J, A, G>>
+      : B extends Rule<infer C, infer S>
+        ? Rule<Branch<C, A, G>, S>
+        : B extends Timer<infer C, infer S>
+          ? Timer<Branch<C, A, G>, S>
+          : B extends Child<infer M, infer D>
+            ? Child<M, { [K in keyof D]: Target<D[K], A, G> }>
+            : B extends Join<infer M, infer D>
+              ? Join<M, Target<D, A, G> & string>
+              : Branch<B, A, G>
+
+// A shared declaration becomes a private event on each leaf, with a single service binding.
+declare const owner: unique symbol
+type Scope<P extends string> = { readonly [owner]: P }
+type Job = { kind: "task" | "timer" }
+export type Shared<T, F extends keyof T, J> = J extends keyof T[F]
+  ? T[F][J] extends Scope<infer P>
+    ? [DeclarationOf<T, J, Job>] extends [Scope<P>]
+      ? true
+      : false
+    : false
+  : false
+type Row<R, A, G, P extends string = ""> = {
+  [J in keyof R]: J extends string
+    ? Cell<R[J], A, G> & (P extends "" ? unknown : R[J] extends Declaration ? Scope<P> : unknown)
+    : R[J]
+}
+type Aliases<T, P extends string, Outer> = Inherit<{ [K in keyof T & string]: Path<P, K> }, Outer>
+type Leaves<T, G, P extends string = "", Outer = {}, Common = {}, A = Aliases<T, P, Outer>> = {
+  [K in keyof T & string]: T[K] extends Compound<string, infer Children, infer C>
+    ? Leaves<
+        Children,
+        G,
+        Path<P, K>,
+        A,
+        Inherit<Row<C, Aliases<Children, Path<P, K>, A>, G, Path<P, K>>, Common>
+      >
+    : { tag: Path<P, K>; row: Inherit<Row<T[K], A, G>, Common> }
+}[keyof T & string]
+type Flat<T> = { [L in Leaves<T, Entries<T>> as L["tag"]]: L["row"] }
+type Nested<T> = Extract<T[keyof T], Compound>
+type Table<T> = [Nested<T>] extends [never] ? T : Flat<T>
+export type InitialState<T, R = Table<T>> =
+  | Start<R>
+  | ([Nested<T>] extends [never]
+      ? never
+      : {
+          [P in keyof Entries<T>]: Enter<P, Entries<T>> extends Bare<States<R>> ? P : never
+        }[keyof Entries<T>])
+export type Names<T> = EventNames<Table<T>>
+type Conflicts<Row, Parent> = {
+  [K in keyof Row & keyof Parent & string]: Extract<Row[K] | Parent[K], Declaration> extends never
+    ? never
+    : K
+}[keyof Row & keyof Parent & string]
+type InvalidNames<T, Parent = {}> = {
+  [K in keyof T & string]: K extends "" | `${string}.${string}`
+    ? K
+    : T[K] extends Compound<string, infer Children, infer Common>
+      ? Conflicts<Common, Parent> | InvalidNames<Children, Inherit<Common, Parent>>
+      : Conflicts<T[K], Parent>
+}[keyof T & string]
+type CheckLayout<T, R = Flat<T>> = [InvalidNames<T>] extends [never]
+  ? unknown extends Valid<R>
+    ? [HistoryNames<R>] extends [never]
+      ? unknown
+      : Extract<States<R>, { _history?: unknown }> extends never
+        ? unknown
+        : { readonly reservedHistory: never }
+    : { readonly invalidHierarchy: Valid<R> }
+  : { readonly invalidStateOrActivityName: InvalidNames<T> }
+export type CheckTree<T> = [Nested<T>] extends [never] ? Valid<T> : CheckLayout<T>
+type Saved<C> = C extends History<infer P> ? P : never
+type HistoryNames<R> = { [K in keyof R]: Saved<R[K][keyof R[K]]> }[keyof R]
+type Remembered<R, S = States<R>, N extends string = HistoryNames<R>> = [N] extends [never]
+  ? S
+  : S & {
+      readonly _history?: { readonly [G in N]?: Variant<States<R>, `${G}.${string}`> }
+    }
+declare const domain: unique symbol
+export type Domain<M> = M extends { readonly [domain]: infer S extends Tagged } ? S : StateOf<M>
+declare const entry: unique symbol
+export type Entry<G> = G extends { readonly [entry]: infer K } ? K : never
+export interface Chart<T, I, P extends string> extends Inferred<
+  Flat<T>,
+  Enter<I, Entries<T>>,
+  P,
+  Remembered<Flat<T>>
+> {
+  readonly [domain]: States<Flat<T>>
+  readonly groups: {
+    readonly [G in keyof Entries<T> & string]: Membership<Extract<keyof Flat<T>, `${G}.${string}`>> & {
+      readonly [entry]: Enter<G, Entries<T>>
+    }
+  }
+}
+export type Built<T, I, P extends string = never> = [Nested<T>] extends [never]
+  ? Inferred<T, I, P>
+  : Chart<T, I, P>

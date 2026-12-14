@@ -1,0 +1,99 @@
+import { reply, type Context, type Outcome, type Branch } from "./activity.js"
+import type { Result } from "./graph.js"
+import { deliver, type Batch } from "./edge.js"
+import { trail, type Accepted, type Tagged, type Edge } from "./model.js"
+
+export type Rule<C, S = never> = {
+  readonly kind: "when"
+  readonly test: (state: S) => boolean
+  readonly next: C
+}
+type Success = Accepted<Tagged, Tagged> & Batch<Tagged>
+type Test = { test: (state: Tagged) => boolean; run: (state: Tagged) => Result; event: string }
+export type Flow = {
+  rules?: Map<string, Test[]>
+  start?: (state: Tagged) => Success
+  finish?: (state: Tagged, step: Result) => Result
+  record?: ((from: Tagged, step: Result) => void) | undefined
+}
+
+function settle(flow: Flow, step: Success): Success {
+  let current: Success = step
+  const bare = new Set<string>()
+  const path: Edge<Tagged, Tagged>[] = []
+  for (;;) {
+    const source = current.state
+    let next: Success | undefined
+    for (const rule of flow.rules!.get(source._tag) ?? []) {
+      if (!rule.test(source)) continue
+      const result = rule.run(source)
+      if (result._tag !== "accepted") continue
+      if (Object.keys(source).length === 1) {
+        if (bare.has(source._tag)) throw new RangeError("Automatic transition cycle")
+        bare.add(source._tag)
+      }
+      if (path.length >= 1000) throw new RangeError("Automatic transition cycle or step limit")
+      flow.record?.(source, result)
+      path.push({ from: source._tag, event: rule.event, kind: result.kind, to: result.state._tag })
+      next = result
+      break
+    }
+    if (!next) break
+    const combined: Success = {
+      _tag: "accepted",
+      state: next.state,
+      kind: current.kind === "enter" ? "enter" : next.kind,
+      outputs: [...current.outputs, ...next.outputs],
+    }
+    const send = current[deliver] ?? next[deliver]
+    if (send) Object.defineProperty(combined, deliver, { value: send })
+    current = combined
+  }
+  return path.length
+    ? Object.defineProperty(current, trail, { value: { path, kind: step.kind } })
+    : current
+}
+
+/** Try automatic rules in declaration order before publishing the next state. */
+export function when<S, const C extends Branch<S, void>>(
+  test: (state: S) => boolean,
+  next: C,
+): Rule<C, S>
+export function when(test: (state: Tagged) => boolean, next: Outcome): unknown {
+  return {
+    kind: "when",
+    test,
+    next,
+    expand(context: Context) {
+      const { flow, state, name, source } = context
+      if (!flow.rules) {
+        flow.rules = new Map()
+        flow.start = (state) => settle(flow, { _tag: "accepted", kind: "enter", state, outputs: [] })
+        flow.finish = (from, step) => {
+          flow.record?.(from, step)
+          return step._tag === "accepted" ? settle(flow, step) : step
+        }
+      }
+      const rules = flow.rules.get(state) ?? []
+      flow.rules.set(state, rules)
+      const event = name + ".when"
+      reply(
+        {
+          ...context,
+          add(tag, targets) {
+            const run = context.route(
+              tag,
+              targets.map((target) => ({ ...target, automatic: true })),
+            )
+            rules.push({
+              event,
+              test: (state) => test(source?.(state) ?? state),
+              run: (state) => run(state, { _tag: event }),
+            })
+          },
+        },
+        { event, choice: next, field: null, owner: flow },
+      )
+    },
+  }
+}

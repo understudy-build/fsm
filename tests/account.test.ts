@@ -244,3 +244,70 @@ test("a queued timer from a replaced key or visit cannot land on the new activat
   expect(app.get()).toEqual({ _tag: "expired" })
   app.stop()
 })
+
+test("selected inputs restart independently, including a missing field, unless a key overrides them", () => {
+  const m = machine("open", {
+    open: state<{ team?: string }>()({
+      change: stay((_, fields: { team?: string }) => ({ ...(fields.team && { team: fields.team }) })),
+      read: task({ input: "team", done: "closed", fail: "closed" }),
+      write: task({ input: "team", key: () => 0, done: "closed", fail: "closed" }),
+      stream: task({ done: "closed", fail: "closed" }),
+    }),
+    closed: {},
+  })
+  const sim = simulate(m)
+  const write = sim.job("write")
+  const stream = sim.job("stream")
+  const missing = sim.job("read")
+  expect(missing.input).toBeUndefined()
+  sim.send({ _tag: "change", team: "B" })
+  expect(missing.resolve()).toBe(false)
+  const current = sim.job("read")
+  expect(current.input).toBe("B")
+  sim.send({ _tag: "change", team: "B" })
+  expect(current.signal.aborted).toBe(false)
+  sim.send("change")
+  expect(current.signal.aborted).toBe(true)
+  expect(sim.job("read").input).toBeUndefined()
+  expect(stream.signal.aborted).toBe(false)
+  expect(write.resolve()).toBe(true)
+  expect(sim.get()).toEqual({ _tag: "closed" })
+})
+
+test("a write with a fixed key finishes its entry draft while edits replace the selected read", async () => {
+  const editor = machine(
+    { _tag: "saving", draft: "A" },
+    {
+      saving: state<{ draft: string }>()({
+        edit: stay((_, { draft }: { draft: string }) => ({ draft })),
+        suggest: task({ input: "draft", done: "idle", fail: "failed" }),
+        save: task({ input: "draft", key: () => 0, done: "idle", fail: "failed" }),
+      }),
+      idle: {},
+      failed: {},
+    },
+  )
+  const writes: string[] = []
+  const reads: string[] = []
+  const save = Promise.withResolvers<void>()
+  const app = actor(editor, {
+    tasks: {
+      suggest(draft) {
+        reads.push(draft)
+        return new Promise<void>(() => {})
+      },
+      save(draft) {
+        writes.push(draft)
+        return save.promise
+      },
+    },
+  }).start()
+  const edit = app.at("saving")!.edit
+  edit({ draft: "B" })
+  edit({ draft: "B" })
+  expect(reads).toEqual(["A", "B"])
+  expect(writes).toEqual(["A"])
+  save.resolve()
+  expect(await waitFor(app, "idle")).toEqual({ _tag: "idle" })
+  app.stop()
+})

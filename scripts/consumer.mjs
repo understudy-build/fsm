@@ -85,6 +85,7 @@ try {
   write("request.ts", read("benchmarks/request.ts"))
   write("contracts.ts", consumerSource("tests/contracts.ts"))
   write("adapter-contracts.ts", consumerSource("tests/adapter-contracts.ts"))
+  write("work-contracts.ts", consumerSource("tests/work-contracts.ts"))
   write(
     "consumer.ts",
     `
@@ -136,7 +137,55 @@ try {
   write(
     "downstream/check.ts",
     `
-    import { billing } from "../lib/contracts.js"
+    import {count,build,booking,suite,release,selected,check,pipeline,run,watch} from "../lib/work-contracts.js"
+    import * as f from "@local/fsm"
+    const text:f.InputOf<typeof count,"loading">="Paris"
+    const value:f.DataOf<typeof count,"ready">=count.next.search(text).next["lookup.done"]({value:5}).state.value
+    // @ts-expect-error the typed phase receives a string
+    count.next.search(10)
+    f.actor(build,{tasks:{suite}})
+    f.actor(selected,{tasks:{check,sample: async id => id.toUpperCase()}})
+    // @ts-expect-error selected checks only accept a known suite
+    selected.next.run({ids:["docs"]})
+    // @ts-expect-error automatic refusals stay inside the rule chain
+    const refused:f.ReasonOf<typeof pipeline>="skip"
+    const finished:f.OutputOf<typeof pipeline>={_tag:"finished"}
+    const from:"testing"=watch.spec[0].from[0]
+    run.send({_tag:"run",ids:["lint"]})
+    run.job("check","lint").resolve(1)
+    // @ts-expect-error the simulation still knows the item result type
+    run.job("check","lint").resolve("bad")
+    f.actor(booking,{tasks:{room:async()=>"ok","room.release":release}})
+    import { billing,workspace } from "../lib/contracts.js"
+    import {search as city} from "../lib/city.js"
+    import {useUpload,usePlayer} from "../lib/adapter-contracts.js"
+    const visitCity=city.next.search({city:"Paris"})
+    const place:string=visitCity.next["lookup.done"]({value:{place:"Paris"}}).state.place
+    // @ts-expect-error a task result must supply the destination
+    visitCity.next["lookup.done"]({value:{city:"Paris"}})
+    actor(city,{tasks:{lookup:async city=>({place:city.trim()})}})
+    // @ts-expect-error a city is required
+    city.next.search()
+    const upload=useUpload("retry")
+    if(upload.is("uploading")){
+      upload.actions.cancel()
+      upload.children.dialog?.actions.close?.()
+      // @ts-expect-error only failed uploads can retry
+      upload.actions.retry()
+    }
+    if(upload.can("cancel"))upload.state.file.trim()
+    // @ts-expect-error omitted arms
+    upload.match({idle:()=>0})
+    const player=usePlayer()
+    if(player.can("seek"))player.actions.pause()
+    const file=workspace.next.resume().next.close().state._history?.open
+    if(file?._tag==="open.draft")file.text.trim()
+    const shelf=actor(workspace,{tasks:{sync:async()=>{}}})
+    shelf.at("open.new")?.edit({text:"hello"})
+    // @ts-expect-error parent outcomes are private
+    shelf.send("sync.done")
+    // @ts-expect-error a nested input still needs text
+    shelf.at("open.new")?.edit()
     const entry = billing.next.open({ raw: "25" })
     const charge: number = entry.state.cents
     const receipt: "ready" = entry.state._tag

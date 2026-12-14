@@ -1,3 +1,5 @@
+import { search as city } from "../examples/city.js"
+import { player } from "../examples/player.js"
 import { socket } from "../examples/socket.js"
 import { store } from "../examples/socket-store.js"
 import { z } from "zod"
@@ -14,6 +16,8 @@ import {
   keyed,
   match,
   group,
+  nest,
+  history,
   join,
   child,
   slot,
@@ -387,8 +391,9 @@ machine("idle", { idle: { select: to("chosen", () => ({ name: "a", extra: 2 })) 
 machine("idle", { idle: { expire: after(5, "idle"), "expire.after": "idle" } })
 // @ts-expect-error the discriminant cannot be declared as data
 state<{ _tag: string }>()
-// @ts-expect-error type-only fields require an explicit mapper for nonempty states
-machine("idle", { idle: { select: "chosen" }, chosen: state<{ id: number }>()({}) })
+machine("idle", { idle: { select: "chosen" }, chosen: state<{ id: number }>()({}) }).next.select({
+  id: 1,
+})
 const submit = task<"ok" | "denied">()
 const submitter = machine("idle", {
   idle: { submit: "busy" },
@@ -528,12 +533,9 @@ type Caption = { caption?: string }
 const blank = machine("idle", { idle: { edit: "draft" }, draft: state<Caption>()({}) })
 blank.next.edit()
 actor(blank).at("idle")?.edit()
-// @ts-expect-error a type-only destination does not copy event data
-blank.next.edit({ caption: "lost" })
-// @ts-expect-error a captured action cannot accept discarded data either
-actor(blank).at("idle")?.edit({ caption: "lost" })
-// @ts-expect-error direct dispatch sees the same empty event
-actor(blank).send({ _tag: "edit", caption: "lost" })
+blank.next.edit({ caption: "draft" })
+actor(blank).at("idle")?.edit({ caption: "draft" })
+actor(blank).send({ _tag: "edit", caption: "draft" })
 const caption = state((fields: Caption) =>
   fields.caption === undefined ? {} : { caption: fields.caption },
 )
@@ -883,3 +885,74 @@ const document = slottedEditor.get(screen)
 document?.children.draft?.at("idle")?.edit({ draft: "nested" })
 // @ts-expect-error a nested draft's task completion stays private
 document?.children.draft?.send("save.done")
+
+const paris = city.next.search({ city: "Paris" })
+paris.state.city.trim()
+paris.next["lookup.done"]({ value: { place: "Paris" } }).state.place.trim()
+const maps = actor(city, { tasks: { lookup: async (city) => ({ place: city.trim() }) } })
+maps.at("idle")?.search({ city: "Lyon" })
+// @ts-expect-error search needs a city
+maps.at("idle")?.search()
+// @ts-expect-error public payloads keep their field type
+city.next.search({ city: 42 })
+// @ts-expect-error excess literal fields
+city.next.search({ city: "Paris", extra: 1 })
+// @ts-expect-error reserved tag
+city.next.search({ city: "Paris", _tag: "ready" })
+// @ts-expect-error a service must return the destination fields
+actor(city, { tasks: { lookup: async (city) => ({ place: city.length }) } })
+// @ts-expect-error private success stays private
+maps.send({ _tag: "lookup.done", value: { place: "Paris" } })
+// @ts-expect-error the replay value also needs place
+paris.next["lookup.done"]({ value: { city: "Paris" } })
+machine("idle", {
+  // @ts-expect-error an explicit result must agree with the direct destination
+  idle: { load: task<number>()({ done: "loaded", fail: "idle" }) },
+  loaded: state<{ place: string }>()({}),
+})
+// @ts-expect-error timers have no result
+machine("idle", { idle: { timer: after(2, "loaded") }, loaded: state<{ place: string }>()({}) })
+machine("idle", {
+  // @ts-expect-error failures still require an explicit mapping
+  idle: { load: task({ done: "idle", fail: "loaded" }) },
+  loaded: state<{ place: string }>()({}),
+})
+// @ts-expect-error a trusted result cannot supply a state tag
+actor(city, { tasks: { lookup: async (place) => ({ place, _tag: "forged" }) } })
+// @ts-expect-error a tagged alternative also reserves the discriminant
+state<{ city: string } | { _tag: "x" }>()
+
+// @ts-expect-error groups are destinations, never runtime states
+player.step("active", "pause")
+// @ts-expect-error a local state is not a global alias
+player.step("playing", "seek")
+// @ts-expect-error the nested initial state must exist
+nest("missing", { first: {} })()
+// @ts-expect-error a nested target must resolve
+machine("active", { active: nest("first", { first: { go: "missing" } })() })
+// @ts-expect-error the outer scope cannot see an unqualified leaf
+machine("closed", { closed: { go: "first" }, active: nest("first", { first: {} })() })
+// @ts-expect-error only groups have history
+machine("closed", { closed: { go: history("closed") }, active: nest("first", { first: {} })() })
+// @ts-expect-error the initial leaf requires its fields
+machine("open", { open: nest("first", { first: state<{ file: string }>()({}) })() })
+// @ts-expect-error duplicate task declarations in separate leaves still conflict
+machine("open", {
+  open: nest("first", {
+    first: { load: task({ done: "second", fail: "second" }) },
+    second: { load: task({ done: "first", fail: "first" }) },
+  })(),
+})
+export const workspace = machine("closed", {
+  closed: { resume: history("open") },
+  open: nest("new", { new: { edit: "draft" }, draft: state<{ text: string }>()({}) })({
+    close: "closed",
+    deadline: after(1000, "closed"),
+    sync: task({ done: "closed", fail: "closed" }),
+  }),
+})
+// @ts-expect-error a nested path has unambiguous segments
+machine("active", { active: nest("a.b", { "a.b": {} })() })
+const reserved = nest("new", { new: state<{ _history?: number }>()({}) })()
+// @ts-expect-error opting into history reserves its storage key
+machine("closed", { closed: { go: history("open") }, open: reserved })

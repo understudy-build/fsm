@@ -69,5 +69,5 @@ export function useMachine<
   model: Machine<S, E, O, R, T, I, P>,
   ...[options]: MachineArgs<O, T, Installed<Options<S, E, O, R, T, G, K>, C>>
 ): ComputedRef<MachineView<S, Exclude<E, { _tag: P }>, T, C>> {
-  return mounted(own(model, options))
+  return mounted(own<S, E, O, R, T, I, P, G, K, C>(model, options))
 }

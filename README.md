@@ -23,7 +23,7 @@ Save as `gallery.mts` inside `fsm-prototype/` (or the installed app) and run `no
 ```ts
 import * as f from "@local/fsm"
 
-const photo = f.state(({ file }: { file: string }) => ({ file }))
+const photo = f.state<{ file: string }>()
 const gallery = f.machine("grid", {
   grid: { open: "preview" },
   preview: photo({ open: "preview", close: "grid" }),
@@ -65,12 +65,12 @@ Use `next` to chain a known path, `step(state, event)` when every possible sourc
 
 ## Carry data and refuse an action
 
-For trusted data, `f.state<Fields>()(handlers)` types a row and `f.to(destination, mapper)` supplies its required fields. Pass a projector to `f.state` when you want bare destinations (`edit: "draft"`) to select fields automatically.
+For trusted records, declare fields once with `f.state<Fields>()`. A bare transition like `edit: "draft"` takes the destination fields. Use `f.to(destination, mapper)` to compute different fields or refuse a transition.
 
 ```ts
 import * as f from "@local/fsm"
 
-const article = f.state(({ title }: { title: string }) => ({ title }))
+const article = f.state<{ title: string }>()
 const review = f.machine(
   { _tag: "draft", title: "" },
   {
@@ -98,7 +98,8 @@ post.send("submit") // Review requested for Field notes
 
 Keep mappers synchronous and side-effect-free, because `can` runs them.
 
-- Bare destinations pass the event to the projector on public transitions, and the visit's latest state on task or timer completions. A type-only row (`f.state<{ title?: string }>()`) has no projector; a bare transition to it takes no payload and produces only `_tag`.
+- A plain row like `closed: {}` drops the payload. A trusted row like `f.state<{ title?: string }>()({})` accepts either no argument or a record with an optional title.
+- TypeScript checks fresh literals. A variable can carry extra fields. Trusted rows shallow-copy **all enumerable own fields** and set the destination `_tag` last. Use `f.state(({ title }: { title: string }) => ({ title }))` to select just the title. The machine reserves `_tag` for its discriminant.
 - Mappers in `f.to` and `f.stay` return the complete destination fields; omitted fields are dropped.
 - TypeScript erases `f.state` types at runtime. Use [`f.schema`](#validate-state-fields) when transitions must validate values.
 
@@ -139,6 +140,74 @@ Callers pass the schema input; state readers, guards, and tasks see the parsed o
 - `f.to`, `f.stay`, and `f.emit` supply destination schema input and run the parser once per accepted transition. Refusals and skipped branches bypass validation. Initial states and restored snapshots must already hold output fields; [decode untrusted snapshots](#restore-a-saved-workflow) first.
 - Failed checks throw `f.ValidationError` (preserving validator `issues` and paths) without committing or notifying subscribers. Queued sends and worker replies route the error to `onError`. Use `f.refuse` for expected domain rejections.
 - Keep schemas synchronous and pure, because `can`, replay, and verification run them. Returning a promise throws `TypeError` (and may already have started work). For async validation, call [`persist.decode`](#restore-a-saved-workflow) before dispatch and send the decoded value to a row that accepts it without re-transforming.
+
+## Infer a search request and result
+
+The [city search](examples/city.ts) gets its public input from `loading` and its result from `ready`. Each search enters a fresh visit, so a late reply from Paris cannot replace the Lyon result.
+
+```ts
+import * as f from "@local/fsm"
+
+const search = f.machine("idle", {
+  idle: { search: "loading" },
+  loading: f.state<{ city: string }>()({
+    search: "loading",
+    lookup: f.task({ input: "city", done: "ready", fail: "failed" }),
+  }),
+  ready: f.state<{ place: string }>()({ search: "loading" }),
+  failed: { search: "loading" },
+})
+
+const app = f
+  .actor(search, {
+    tasks: { lookup: async (city) => ({ place: city.toUpperCase() }) },
+  })
+  .start()
+app.at("idle")?.search({ city: "Paris" })
+app.at("loading")?.search({ city: "Lyon" })
+console.log(await f.waitFor(app, "ready")) // { place: "LYON", _tag: "ready" }
+app.stop()
+```
+
+A single bare `done` targeting `f.state<Fields>()` expects the service to resolve to those fields. Pure replay still uses `{ _tag: "lookup.done", value: { place: "LYON" } }`. Only the live service can settle its request.
+
+A plain destination keeps the default result `void`. To map a primitive result into named fields, use `f.task<string>()({ done: f.to("ready", (_, place) => ({ place })), fail: "failed" })`. Projectors and schemas on bare task and timer destinations still read the latest **source state**. Use explicit mappers to extract fields from failures, finite result cases and ordered choices. Child and join completions still require a projector or schema to select their fields.
+
+### Carry a single value
+
+Use `f.value<T>()` for one string, number, boolean or null. Bound methods take the primitive itself. The stored state and replay event still have a named `value` field, so the wire format remains a tagged record. A direct task result uses the primitive too.
+
+```ts
+import * as f from "@local/fsm"
+
+const count = f.machine("idle", {
+  idle: { search: "loading" },
+  loading: f.value<string>()({
+    lookup: f.task({ input: "value", done: "ready", fail: "idle" }),
+  }),
+  ready: f.value<number>()({}),
+})
+const lookup: f.TaskOf<typeof count, "lookup"> = async (text) => text.length
+const app = f.actor(count, { tasks: { lookup } }).start()
+app.at("idle")!.search("Paris") // sends { _tag: "search", value: "Paris" }
+console.log((await f.waitFor(app, "ready")).value) // 5
+app.stop()
+```
+
+A named row such as `f.state<{ value: string }>()` still takes `{ value: "Paris" }`. Use named fields for records, multiple arguments and explicit projections. Both trusted forms erase their TypeScript types. Decode external data before sending it.
+
+### Derive types from a machine
+
+For a machine type `M`, these helpers add no runtime code.
+
+| Type                             | Meaning                                                                                                                      |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `f.DataOf<M, K>`                 | Stored fields after parsing, a primitive for a value row, or `void` for a bare row. A group selects the union of its leaves. |
+| `f.InputOf<M, K>`                | Entry fields before schema transforms. A group selects its initial leaf.                                                     |
+| `f.ViewOf<M, K>`                 | A live view of a leaf or group, with public actions and declared children. Omit `K` for all leaves.                          |
+| `f.ActorOf<M>`                   | The actor with the machine's public events and child handles.                                                                |
+| `f.TasksOf<M>`, `f.TaskOf<M, N>` | All task bindings or one named service, including batch items and resource releases.                                         |
+| `f.WatchOf<M, K>`                | The `run` function for an `f.across` watch over a leaf, group or union of leaves.                                            |
 
 ## Run a request with a deadline
 
@@ -209,7 +278,128 @@ page.job("permissions").resolve(["read"])
 console.log(page.get()) // ready with Ada's profile and read access
 ```
 
-Each task name and each timer name must be unique across the machine. Pass a `key` selector (or `f.after(ms, { key, next })`) to restart just that job when its key changes under `Object.is`; selecting `input` alone does not restart a job, and the selector must accept the fields of every row where it is installed. A completed job stays spent until its key changes, the state re-enters, or the actor stops. Each task chooses `onUnsubscribe: "finish"` independently of its siblings.
+A task with `input: "team"` uses the selected team as its restart key. A stay that changes A to B aborts A and requests B. The profile and original deadline keep running. A completed job remains spent until its key changes, its owner exits, or the actor stops.
+
+Keys compare with `Object.is`. A missing optional field selects `undefined`. Omitting `input` passes the full entry state and keeps one activation per visit. An explicit `key` overrides the default, so `key: () => 0` keeps a selected write in flight across edits. A relative timer declared with `f.after(ms, { key, next })` restarts on a stay only when that key changes. Task and timer names each need to be unique across the machine.
+
+Object inputs compare by reference **after parsing**. A stay that passes the same plain record or array through a cloning schema keeps the reference when the parsed data is unchanged. A new object, even with equal fields, still replaces the request. If the city alone identifies the request, use `input: "query", key: ({ query }) => query.city`. The service still receives the parsed query. A new city cancels the old request.
+
+### Use absolute time and debounce repeated input
+
+`f.after` measures a duration from entry. `f.deadline` takes an absolute millisecond timestamp from the current state. Timestamps can include fractional milliseconds and must be finite and nonnegative. The clock uses `Date.now()` by default. Supply a clock with a numeric `now` getter and `schedule` to use a different time base. The simulator starts at zero.
+
+```ts
+import * as f from "@local/fsm"
+import { simulate } from "@local/fsm/verify"
+
+const quote = f.machine("idle", {
+  idle: { open: "editing" },
+  editing: f.state<{ expires: number; text: string }>()({
+    edit: f.stay(({ expires }, { text }: { text: string }) => ({ expires, text })),
+    expire: f.deadline(({ expires }) => expires, "closed"),
+    submit: f.debounce(300, "sent"),
+  }),
+  closed: {},
+  sent: {},
+})
+const page = simulate(quote)
+page.send({ _tag: "open", expires: 400, text: "A" })
+page.advance(250)
+page.send({ _tag: "edit", text: "A" })
+page.advance(150)
+console.log(page.get()._tag) // closed
+```
+
+The actor checks the next state’s work keys before committing. An invalid deadline or duplicate batch ID rejects the transition and leaves the current work intact.
+
+A deadline fires once for a timestamp. Changing it on a stay replaces the timer. An overdue deadline runs on the next clock turn, including `advance(0)`. Re-entry starts fresh timers. A debounce starts on entry and resets on each accepted public input, even when the data repeats. Private updates that stay in the owner keep its due time. Resuming after a pause starts a fresh debounce delay and recalculates the time left until an absolute deadline. For a reset tied to one field, use `f.after(ms, { key, next })`.
+
+## Settle a batch and follow automatic transitions
+
+```ts
+import * as f from "@local/fsm"
+import { simulate } from "@local/fsm/verify"
+
+const build = f.machine("testing", {
+  testing: {
+    check: f.batch<number>()(["unit", "api"], {
+      done: f.to("review", (_, counts) => ({ counts })),
+      fail: f.to("failed", (_, { id }) => ({ id })),
+    }),
+  },
+  review: f.state<{ counts: readonly f.Item<string, number>[] }>()({
+    pass: f.when(({ counts }) => counts.every((item) => item.value === 0), "passed"),
+    retry: "testing",
+  }),
+  failed: f.state<{ id: string }>()({ retry: "testing" }),
+  passed: {},
+})
+const run = simulate(build)
+run.job("check", "api").resolve(0)
+run.job("check", "unit").resolve(0)
+console.log(run.get()._tag) // passed
+```
+
+Bind `tasks.check` as `(id, { id, signal }) => Promise<number>`. The batch starts all items together. A rejection cancels the siblings and supplies `{ id, cause }`. Late replies cannot affect the next batch. The result is a serializable array of `{ id, value }` in selection order. An empty selection resolves once with `[]`. IDs must be distinct strings or safe integers.
+
+For a list stored on the state, pass its field name in place of the array, as in `f.batch<number>()("ids", { done: "passed", fail: "failed" })`. A changed list or order replaces the batch. Equal IDs in the same order keep the pending items.
+
+For computed IDs, use a selector. When you need result mappers, the second argument can be a function receiving `to` and `stay`. This lets TypeScript infer the ID type before checking the mappers. With an unannotated selector and an object of nested `f.to` calls, TypeScript can infer `unknown` for their arguments.
+
+```ts
+import * as f from "@local/fsm"
+
+type Job = { id: "unit" | "api"; enabled: boolean }
+const checks = f.machine("idle", {
+  idle: { run: "testing" },
+  testing: f.state<{ jobs: readonly Job[] }>()({
+    check: f.batch<number>()(
+      ({ jobs }) => jobs.filter((job) => job.enabled).map((job) => job.id),
+      ({ to }) => ({
+        done: to("done", (_, items) => ({ total: items.reduce((n, item) => n + item.value, 0) })),
+        fail: to("failed", (_, { id }) => ({ id })),
+      }),
+    ),
+  }),
+  done: f.state<{ total: number }>()({}),
+  failed: f.state<{ id: Job["id"] }>()({}),
+})
+```
+
+`f.when` tries rules in declaration order until one accepts. It repeats in each destination before publishing one commit or starting work. Rule names are local to each state. A refusal lets the next rule try and contributes no reason to the inferred `f.ReasonOf`. Outputs keep transition order. Initial rules settle before the first read and deliver outputs on first activation. A cycle or more than 1,000 automatic transitions throws before commit. The graph records automatic edges and verification covers them using the triggering event, or an empty trace at startup. They require no public action or replay input. TypeScript retains every possible destination since a predicate can fail.
+
+## Release a resource on exit
+
+```ts
+import * as f from "@local/fsm"
+import { simulate } from "@local/fsm/verify"
+
+const booking = f.machine("idle", {
+  idle: { book: "open" },
+  open: f.state<{ room: string; receipt?: string }>()({
+    close: "idle",
+    reserve: f.resource<string>()({
+      input: "room",
+      done: f.stay(({ room }, receipt) => ({ room, receipt })),
+      fail: "idle",
+    }),
+  }),
+})
+const visit = simulate(booking)
+visit.send({ _tag: "book", room: "A" })
+const pending = visit.job("reserve")
+visit.send("close")
+pending.resolve("receipt-1")
+const release = visit.job("reserve.release")
+console.log(release.input) // receipt-1
+release.resolve()
+```
+
+Bind `tasks.reserve` to acquire the receipt and `tasks["reserve.release"]` to release it. Keep the receipt in its owning visit with a stay. Exiting that visit, changing the key, pausing work or stopping the actor aborts acquisition and releases any receipt. A late receipt goes straight to release with a fresh signal. The acquisition's `fail` handles a service rejection while active.
+
+Pausing or stopping preserves the last domain state. A receipt copied into it records the last acquisition. It can outlive the resource, including in saved snapshots. Resuming starts a new acquisition. Use a fresh service confirmation before treating a saved receipt as active.
+
+A release failure reaches `onError` as `f.ReleaseFailed` with `resource`, `receipt` and `cause`. Call `error.retry()` to repeat only that release. Each failure permits one retry. A second failure supplies a fresh error. The retry handle belongs to the running process, so save domain data separately if recovery must survive a reload.
 
 ## Auto-save while the user keeps typing
 
@@ -350,11 +540,46 @@ Omit `.start()` to pause work whenever no readers are subscribed. Suppose `savin
 | `useActor(session)` without `start()`      | Finishes A (`onUnsubscribe: "finish"`), then waits for a reader before starting C. |
 | `useActor(session)` with `session.start()` | Finishes A and immediately starts C on success, even with no readers.              |
 
-The first subscriber starts work; removing the last subscriber cancels work by default without ending the current visit (so React Strict Mode remounts do not invalidate captured actions). `start()` pins work until `stop()`, which aborts even finishing tasks, clears listeners, and revokes captured methods while keeping the last state for a later restart. See [examples/auto-save-react.tsx](examples/auto-save-react.tsx) for remount text restoration.
+With React `useMachine`, work starts on the first committed subscription. Strict Mode can replay that subscription without launching a second request or invalidating actions. Server and discarded renders start no work. Unmounting or changing the machine or key stops the owner and revokes its handles. Hiding an `<Activity>` stops work if the subscription is still absent at the next microtask. Showing it again starts fresh work at the last parent state.
+
+For a shared actor, the first subscriber starts work. Removing the last subscriber cancels work by default without ending the current visit. `start()` pins work until `stop()`, which aborts even finishing tasks, clears listeners, and revokes captured methods while keeping the last state for a later restart. See [examples/auto-save-react.tsx](examples/auto-save-react.tsx) for remount text restoration.
+
+### Narrow a live view
+
+`view.is("uploading")` narrows the state, its fields, actions and children together. `view.can("cancel")` narrows to every row with a public cancel action. It checks method presence without running a guard, so the call can still return a refusal. TypeScript narrows only the method in `if (view.actions.cancel)`. Use `view.actions.cancel?.()` when absence is expected.
+
+`view.match` requires one arm for each remaining state. After a leaf, group or action guard it only requires the matching alternatives. A negative guard excludes those alternatives. Pass `view.match(arms, { otherwise: rest => … })` for a partial match. The fallback receives a live view of exactly the states without a handler. You can narrow it again with `rest.is`, `rest.can` or `rest.match`. An undefined handler leaves its state to the fallback. Returning undefined from an installed handler completes the match. Each arm gets the current visit's methods and exact state. Children remain optional before mount, on a cold server render and after completion. Use `f.match(value, arms)` for a plain tagged value.
+
+```tsx
+import * as f from "@local/fsm"
+import { useMachine } from "@local/fsm/react"
+
+const upload = f.machine("idle", {
+  idle: { start: "uploading" },
+  uploading: f.state<{ file: string }>()({
+    cancel: "idle",
+    send: f.task({ input: "file", done: "success", fail: "failed" }),
+  }),
+  failed: { retry: "uploading" },
+  success: {},
+})
+
+export function Upload({ file, send }: { file: string; send: f.TasksOf<typeof upload>["send"] }) {
+  const view = useMachine(upload, { tasks: { send } })
+  return view.match({
+    idle: ({ actions }) => <button onClick={() => actions.start({ file })}>Upload</button>,
+    uploading: ({ state, actions }) => (
+      <button onClick={() => actions.cancel()}>Cancel {state.file}</button>
+    ),
+    failed: ({ actions }) => <button onClick={() => actions.retry({ file })}>Retry</button>,
+    success: () => <output>Uploaded</output>,
+  })
+}
+```
 
 ### React, Vue, Svelte and Solid
 
-Each adapter is an optional peer entry exporting `useMachine` and `useActor`. Both return a view with `{ state, actions }` (plus `children` when `useMachine` installs [named children](#read-a-child-from-usemachine)). Pass a selector to `useActor` to subscribe to a derived value instead.
+Each adapter exports `useMachine` and `useActor`. Both expose live views of declared children at every depth. A child commit refreshes the view even when its parent's state stays unchanged. Named manual slots appear on their owning `useMachine` view. Pass a selector to `useActor` to subscribe to a derived value instead.
 
 | Import from                  | Read the view                                  | Call an action                           |
 | ---------------------------- | ---------------------------------------------- | ---------------------------------------- |
@@ -369,6 +594,57 @@ Adapter specifics:
 - Svelte: `useActor` selectors cache by state object reference.
 - Vue: connects on `onMounted` inside components (staying cold during SSR), or immediately inside a standalone `effectScope()`.
 - Solid: connects in `onSettled`.
+
+## Nest states under a group
+
+The [player](examples/player.ts) enters `active.buffering` on play. Its buffering timeout ends when playback starts. Declare a deadline, task, child or join beside `pause` to keep it alive across the group's leaves.
+
+```ts
+import * as f from "@local/fsm"
+
+const player = f.machine("paused", {
+  paused: { play: "active", resume: f.history("active") },
+  active: f.nest("buffering", {
+    buffering: { ready: "playing", timeout: f.after(4000, "failed") },
+    playing: { wait: "buffering", seek: "seeking" },
+    seeking: { ready: "playing", wait: "buffering" },
+  })({ pause: "paused", finish: "ended", error: "failed" }),
+  ended: { replay: "active" },
+  failed: { retry: "active" },
+})
+
+const paused = player.next.play().next.ready().next.pause()
+console.log(paused.next.resume().state._tag) // active.playing
+console.log(paused.next.play().state._tag) // active.buffering
+
+export function describe(view: f.ViewOf<typeof player>) {
+  if (view.is(player.groups.active)) {
+    return view.match({
+      "active.buffering": () => "Loading",
+      "active.playing": () => "Playing",
+      "active.seeking": () => "Seeking",
+    })
+  }
+  return view.match(
+    { paused: () => "Paused" },
+    {
+      otherwise: ({ state }) => state._tag, // "ended" | "failed"
+    },
+  )
+}
+```
+
+- A group can start in another group. Names resolve from the declaration's scope outward. Use the full path to target a leaf in another group. Dots separate path segments in a nested table. Flat tables still accept literal dots.
+- A leaf handles an event before its parent. A refusal consumes the event. An inherited transition uses the scope where the parent declared it. Give work a distinct name along each path so a local event cannot cancel a parent task, deadline or child.
+- Entering a leaf starts a new visit even when its tag is unchanged. The parent stays active while both leaves belong to it. Exiting the group releases its work and children. Tasks still follow their own input keys.
+- Use `player.groups.active.matches(state)` for plain data or `view.is(player.groups.active)` to narrow a whole view. Runtime tags, replay, `view.match` arms, graph edges and snapshots use full leaf paths. Inside a parent declaration the mounting path is still unknown, so a mapper sees the common fields and a string tag.
+- `f.history("active")` restores the last exited leaf and its stored fields. Before the first exit it follows the initial path. The event takes the initial leaf's usual input. History starts fresh work. It does not resume a timer or revive exited children.
+
+### Migration notes
+
+Existing group spreads keep their original tags. Moving a row into a nested group changes its tag, so migrate saved states and update match arms, workers and traces that name the leaf. Use inferred tables for nested groups. With history enabled, include the optional `_history` record in the persistence schema and validate its saved leaves by group path. For example, the player's optional `_history.active` holds a tagged buffering, playing or seeking leaf. See the [tree round-trip](tests/hierarchy.test.ts).
+
+Remove redundant task keys that select the same field as `input`. Add an explicit constant key to preserve the old lifetime when a selected input changes during a write. Audit bare transitions to trusted rows with optional fields. They now copy supplied data. Use an explicit projector to drop extra fields, and update services or add a mapper where a direct `done` now expects a record.
 
 ## Share a child across states
 
@@ -406,7 +682,7 @@ screen.stop()
 
 The draft inherits the parent clock. Switching tabs preserves its debounce deadline and pending save. Leaving the group aborts both. Reopening starts a fresh draft. Read `screen.children.draft` each time you need the current child. A borrowed handle can read, subscribe and send events. Only its parent controls when it starts and stops.
 
-`f.group` copies shared entries into each member row. A local handler always wins, even when it returns `refused`. Spread a group's `states` into another group to nest fallbacks. Target leaf states directly and use `open.matches(state)` to narrow a state to group members. Shared entries can include children and events. For a deadline spanning the group, use `watch: f.across([{ from: open.tags, run: (_, { after }) => after(60_000, "close") }])`.
+The flat form `f.group(rows, common)` copies shared entries into each member row. A local handler always wins, even when it returns `refused`. Spread a group's `states` into another group to nest fallbacks. Target leaf states directly and use `open.matches(state)` to narrow a state to group members. Shared entries can include children and events. For a deadline spanning the group, use `watch: f.across([{ from: open.tags, run: (_, { after }) => after(60_000, "close") }])`.
 
 ## Return a child result to its parent
 
@@ -441,7 +717,7 @@ The `paid` projector selects `amount` from the child's stored fields. TypeScript
 
 A child that completes inside its group stays absent until the next group visit. A single row owns a new child on every entry, including a transition back to itself.
 
-When the last subscriber leaves an unpinned parent, the actor revokes child handles and cancels work. Resubscribing starts fresh handles at the latest child states and keeps finished results, including partial joins. This also applies during React’s Strict Mode subscription check. Calling `stop()` explicitly clears child positions. The next `start()` keeps the parent state and starts its children from scratch.
+When the last subscriber leaves an unpinned parent, the actor revokes child handles and cancels work. Resubscribing starts fresh handles at the latest child states and keeps finished results, including partial joins. React's component-owned session stays active during Strict Mode subscription replay. Calling `stop()` explicitly clears child positions. The next `start()` keeps the parent state and starts its children from scratch.
 
 Bind each child's tasks and output handlers under its row name. Nest `children` at each level, just as you would read `app.children.document?.children.draft`. Actor construction checks child names and task bindings throughout the tree, even when a child starts later.
 
@@ -692,5 +968,5 @@ Restoring starts fresh visits with the saved data. Supply services again. A paus
 
 - `pnpm run check`: lint, typecheck, test, build, compile and run all README snippets against the packed tarball on TypeScript 5.9, 6.0, and 7.0, plus size, benchmark, authoring, and demo checks.
 - `pnpm run size`: [bundle and tree-shaking measurements](DESIGN.md#what-each-import-includes) with framework peers external.
-- `pnpm run benchmark --baseline` and `node scripts/authoring.mjs --baseline`: build and execute five minified consumers (`benchmarks/request.ts`, toggles, payment, autosave) across `14b14d6`, `c746100`, `e298929`, `ceb6286`, and the current checkout. The schema-free [cancellable request](benchmarks/request.ts) measures 3,556 gzip bytes (556 above the 3,000-byte target).
+- `pnpm run benchmark --baseline` and `node scripts/authoring.mjs --baseline`: build and execute five minified consumers (`benchmarks/request.ts`, toggles, payment, autosave) across `14b14d6`, `c746100`, `e298929`, `ceb6286`, and the current checkout. See [bundle costs](DESIGN.md#what-each-import-includes) for the schema-free request and React examples.
 - [CORPUS.md](CORPUS.md#reproduce-a-case): offline inspector and 725 corpus replays.

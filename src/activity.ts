@@ -1,6 +1,27 @@
+import type { Rule, Flow } from "./automatic.js"
+import { choices, type Target } from "./graph.js"
+import { manage } from "./lifetime.js"
+import type { History } from "./scope.js"
 import type { Handles } from "./tree.js"
-import { schedule, type Runner, type Launch, type Control, type Task } from "./work.js"
-import { shape, type Body, type Check, type ChoiceOf, type Route } from "./edge.js"
+import {
+  schedule,
+  type Runner,
+  type Lifetime as Owner,
+  type Launch,
+  type Control,
+  type Task,
+} from "./work.js"
+import {
+  decision,
+  shape,
+  skip,
+  type Body,
+  type Check,
+  type ChoiceOf,
+  type Route,
+  type Decisions,
+  type Reasons,
+} from "./edge.js"
 import { invalid, type Tagged, type Variant } from "./model.js"
 import type { Child, Join, Completions } from "./child.js"
 import type { Shape } from "./author.js"
@@ -8,8 +29,8 @@ import type { Shape } from "./author.js"
 type Lifetime = "cancel" | "finish"
 type Label<V> = V extends string ? V : V extends Tagged ? V["_tag"] : never
 export type Branch<S, E> = string | Route<S, E, string | null, Body>
-type Choice<S, E> = Branch<S, E> | readonly Branch<S, E>[]
-type Operation<S, V> = {
+export type Choice<S, E> = Branch<S, E> | readonly Branch<S, E>[]
+export type Operation<S, V> = {
   readonly key?: (state: S) => unknown
   readonly input?: Exclude<keyof S & string, "_tag">
   readonly fail: Choice<S, unknown>
@@ -26,6 +47,11 @@ type Operation<S, V> = {
       : never)
 )
 
+declare const service: unique symbol
+export type Provider<Spec> = { readonly [service]: Spec }
+export type ProviderOf<J> = J extends { spec: Provider<infer P> } ? P : {}
+type Failure<J> = J extends Provider<{ failure: infer E }> ? E : unknown
+
 export type Request<S, V, R = unknown> = {
   readonly expand: (context: never) => void
   readonly kind: "task"
@@ -38,10 +64,13 @@ export type Timer<C, S = never> = {
   readonly kind: "timer"
   readonly next: C
 }
-export type Declaration = { readonly kind: "task" | "timer" | "child" | "join" }
-export type Scheduled<S> = Request<S, unknown> | Timer<Choice<S, void>, S>
+export type Declaration = { readonly kind: "task" | "timer" | "child" | "join" | "when" }
+export type Scheduled<S> = Request<S, unknown> | Timer<Choice<S, void>, S> | Rule<Choice<S, void>, S>
 export type Handler<S> = string | { readonly to: string | null; map(state: S, event: unknown): Body }
-export type Local<S> = Record<string, Handler<S> | readonly Handler<S>[] | Scheduled<S> | Child | Join>
+export type Local<S> = Record<
+  string,
+  Handler<S> | readonly Handler<S>[] | Scheduled<S> | Child | Join | History
+>
 export type Table<S extends Tagged, E extends Tagged, O, R, D extends Tagged> = {
   readonly [F in S["_tag"]]: {
     readonly [T in E["_tag"]]?:
@@ -55,8 +84,8 @@ type Success<T> = T extends { match: infer M } ? M[keyof M] : T extends { done: 
 type Valid<S extends Tagged, From extends Tagged, C, V, O, R> =
   C extends ChoiceOf<S, From, V, O, R> ? Check<S, C, From["_tag"]> : never
 type Verify<S extends Tagged, From extends Tagged, J, V, O, R> = J extends { fail: infer X }
-  ? Record<Exclude<keyof J, keyof Operation<From, V>>, never> &
-      Valid<S, From, X, unknown, O, R> &
+  ? Record<Exclude<keyof J, keyof Operation<From, V> | typeof service>, never> &
+      Valid<S, From, X, Failure<J>, O, R> &
       (J extends { match: infer M }
         ? {
             match: Record<Exclude<keyof M, Label<V>>, never> & {
@@ -69,7 +98,7 @@ type Verify<S extends Tagged, From extends Tagged, J, V, O, R> = J extends { fai
 export type CheckActivity<S extends Tagged, From extends Tagged, C, O, R> =
   C extends Request<From, infer V, infer J>
     ? { spec: Verify<S, From, J, V, O, R> }
-    : C extends Timer<infer D, From>
+    : C extends Timer<infer D, From> | Rule<infer D, From>
       ? Valid<S, From, D, void, O, R>
       : never
 
@@ -82,7 +111,7 @@ export type Names<T, Kind extends string = "task"> = {
 export type Source<T, N> = {
   [F in keyof T & string]: N extends Keys<T[F], "task"> ? F : never
 }[keyof T & string]
-type Service<T, N> = T[Source<T, N>][N & keyof T[Source<T, N>]]
+export type Service<T, N> = T[Source<T, N>][N & keyof T[Source<T, N>]]
 export type TaskInput<S, T, N> =
   Service<T, N> extends { spec: { input: infer K extends keyof S } } ? S[K] : S
 type Value<J> = J extends Request<infer _S, infer V> ? V : never
@@ -90,18 +119,22 @@ type SuccessEvent<N extends string, V> = { readonly _tag: `${N}.done` } & ([V] e
   ? unknown
   : { readonly value: V })
 export type Replies<T> =
+  | { [N in Names<T, "when">]: { readonly _tag: `${N}.when` } }[Names<T, "when">]
   | { [F in keyof T]: Completions<T[F]>["event"] }[keyof T]
   | {
       [N in Names<T>]:
         | SuccessEvent<N, Value<Service<T, N>>>
-        | { readonly _tag: `${N}.fail`; readonly error: unknown }
+        | {
+            readonly _tag: `${N}.fail`
+            readonly error: Failure<Service<T, N>["spec" & keyof Service<T, N>]>
+          }
     }[Names<T>]
   | {
       [N in Names<T, "timer">]: { readonly _tag: `${N}.after` }
     }[Names<T, "timer">]
 export type Manual<E, T> = Exclude<E, { readonly _tag: Replies<T>["_tag"] }>
 export type Events<Row> = { [K in keyof Row as Row[K] extends Declaration ? never : K]: Row[K] }
-export type Rows<T> = {
+type Dispatched<T> = {
   [F in keyof T]: Events<T[F]> & {
     [C in Completions<T[F]> as C["event"]["_tag"]]: C["target"]
   } & {
@@ -110,6 +143,13 @@ export type Rows<T> = {
     [N in Keys<T[F], "task"> as `${N}.fail`]: T[F][N] extends { spec: { fail: infer X } } ? X : never
   } & {
     [N in Keys<T[F], "timer"> as `${N}.after`]: T[F][N] extends Timer<infer C> ? C : never
+  }
+}
+// A rejected rule tries the next rule. Only dispatched edges can refuse the input.
+export type Refusals<T> = Reasons<Decisions<Dispatched<T>>>
+export type Rows<T> = {
+  [F in keyof T]: Dispatched<T>[F] & {
+    [N in Keys<T[F], "when"> as `${N}.when`]?: T[F][N] extends Rule<infer C> ? C : never
   }
 }
 export type Selected<Row, N, V, Fallback> = N extends keyof Row
@@ -124,14 +164,15 @@ export type Select<Row, Event, Fallback> = Event extends {
   ? Selected<Row, N, V, Fallback>
   : Fallback
 
-type Job = {
-  readonly state: string
+type Job = Owner & {
+  readonly manage: typeof manage
   readonly bind: (options: Bindings) => Runner
   readonly name: string
   readonly key: ((state: Tagged) => unknown) | undefined
 }
 export type TaskPlan = Job & {
   readonly kind: "task"
+  readonly release?: string
   readonly input: string | undefined
   readonly done: string
   readonly fail: string
@@ -139,7 +180,8 @@ export type TaskPlan = Job & {
 }
 export type TimerPlan = Job & {
   readonly kind: "timer"
-  readonly ms: number
+  readonly ms?: number
+  readonly debounce?: true
   readonly event: string
 }
 export type ChildModel = { readonly plans: readonly Plan[]; readonly states: readonly string[] }
@@ -154,32 +196,101 @@ export type ChildPlan = {
   readonly kind: "child"
   readonly replies: readonly string[]
   readonly name: string
+  readonly manage: typeof manage
   readonly bind: (options: Bindings) => Runner
 }
 export type Plan = TaskPlan | TimerPlan | ChildPlan
 
-type Outcome = Choice<Tagged, unknown>
+export type Outcome = Choice<Tagged, unknown>
 export type Row = Record<string, Outcome | { expand: (context: Context) => void }> & {
   readonly [shape]?: Shape
 }
 type SuccessCases = { done: Outcome; match?: never } | { done?: never; match: Record<string, Outcome> }
-export type Entry = { owner?: ReadonlySet<string> } & (
+type Entry = { event: string; owner?: object } & (
   | { choice: Outcome; field?: "value" | "error" | null; match?: never }
   | { field: "value"; match: Record<string, Outcome>; choice?: never }
 )
 export type Context = {
-  children: Map<string, { name: string; owner: (context: Context) => void; from: Set<string> }>
+  flow: Flow
+  route: (
+    event: string,
+    branches: readonly Target[],
+  ) => (state: Tagged, event: Tagged) => import("./graph.js").Result
+  children: Map<string, { name: string; owner: object; from: Set<string> }>
+  scope?: ReadonlySet<string> | undefined
   state: string
   name: string
   timers: TimerPlan[]
   jobs: (TaskPlan | ChildPlan)[]
-  reply: (event: string, entry: Entry) => void
+  replies: Map<string, object>
+  states: Map<string, Row>
+  resolve?: (name: string) => string
+  source?: (state: Tagged) => Tagged
+  add: (event: string, branches: readonly Target[]) => void
+}
+
+// A declaration owns its reply names. Lower them to ordinary routes here so
+// pure machines never load service result matching or ownership checks.
+export function reply(context: Context, entry: Entry) {
+  const { replies, scope, states, resolve, source: leaf, state, add } = context
+  const { event, field, choice, match } = entry
+  const owner = entry.owner ?? scope ?? entry
+  if (replies.has(event) && replies.get(event) !== owner) invalid(`Duplicate activity "${event}"`)
+  replies.set(event, owner)
+  const cases = match ? Object.entries(match) : [[undefined, choice] as const]
+  if (!cases.length) invalid(`No targets at ${state}.${event}`)
+  add(
+    event,
+    cases.flatMap(([label, outcome]) =>
+      choices(outcome, state + "." + event).map<Target>(({ to: dest, map: reduce }) => {
+        const to = dest === null ? null : (resolve?.(dest) ?? dest)
+        const fields = states.get(to ?? state)?.[shape]
+        return {
+          to,
+          map(position, input) {
+            const event = input as Tagged & { value?: unknown; error?: unknown }
+            const arg = field === null ? undefined : field ? event[field] : event
+            if (
+              label !== undefined &&
+              (arg && typeof arg === "object" && "_tag" in arg ? arg._tag : arg) !== label
+            )
+              return skip
+            const source = leaf?.(position) ?? position
+            if (reduce) return reduce(source, arg)
+            if (!fields) return {}
+            const data = fields.project
+              ? fields.project(field === undefined ? event : source)
+              : field === "value" && typeof choice === "string"
+                ? (fields.result?.(arg) ?? arg)
+                : {}
+            // Only a mapper can make a decision. A structurally compatible
+            // result (for example a record with a reason) is always data.
+            if (data && typeof data === "object" && decision in data) {
+              const { [decision]: _, ...payload } = data
+              return payload
+            }
+            return data as Body
+          },
+        }
+      }),
+    ),
+  )
+}
+
+// Every leaf registers its replies. The first one installs the shared runner.
+function owner({ state, scope }: Context): Owner {
+  return scope ? { keep: (tag) => scope.has(tag) } : { state }
+}
+
+// Missing optional fields select undefined, never a property on the prototype.
+export function select(state: Tagged, input: string): unknown {
+  return Object.hasOwn(state, input) ? (state as Record<string, unknown>)[input] : undefined
 }
 
 type Declare<V> = <S, const R extends Operation<S, V>>(spec: R) => Request<S, V, R>
-/** Name the service with its row key. Omit the result type for a void task. */
+/** A direct done destination can infer the result from its trusted fields. */
 export function task<V>(): Declare<V>
-export function task<S, const R extends Operation<S, void>>(spec: R): Request<S, void, R>
+export function task<S, const R extends Operation<S, void>>(spec: R): Request<S, never, R>
 export function task(spec?: unknown): unknown {
   if (spec === undefined) return task
   if (
@@ -189,6 +300,10 @@ export function task(spec?: unknown): unknown {
     Object.hasOwn(spec, "done") === Object.hasOwn(spec, "match")
   )
     invalid("Task needs fail and exactly one of done or match")
+  return request(spec, { bind: bindTask })
+}
+
+export function request(spec: object, options: { bind: TaskPlan["bind"]; release?: true }) {
   const job = spec as {
     key?: (state: Tagged) => unknown
     input?: string
@@ -198,22 +313,32 @@ export function task(spec?: unknown): unknown {
   return {
     kind: "task",
     spec,
-    expand({ state, name, jobs, reply }: Context) {
+    expand(context: Context) {
+      const { name, jobs } = context
+      const {
+        input,
+        key = input === undefined ? undefined : (source: Tagged) => select(source, input),
+      } = job
       const done = name + ".done",
         fail = name + ".fail"
       reply(
-        done,
-        job.match ? { field: "value", match: job.match } : { field: "value", choice: job.done },
+        context,
+        job.match
+          ? { event: done, field: "value", match: job.match }
+          : { event: done, field: "value", choice: job.done },
       )
-      reply(fail, { choice: job.fail, field: "error" })
+      reply(context, { event: fail, choice: job.fail, field: "error" })
+      if (context.scope?.size) return
       jobs.push(
         Object.freeze({
-          state,
+          ...owner(context),
           name,
           kind: "task",
-          bind: bindTask,
-          input: job.input,
-          key: job.key,
+          manage,
+          bind: options.bind,
+          ...(options.release && { release: name + ".release" }),
+          input,
+          key,
           done,
           fail,
           onUnsubscribe: job.onUnsubscribe ?? "cancel",
@@ -236,15 +361,47 @@ export function after(
   const keyed = options && typeof options === "object" && "next" in options
   const next = keyed ? options.next : options
   const key = keyed ? options.key : undefined
+  return delay(next, { key, ms })
+}
+
+type Delay = Pick<TimerPlan, "key" | "debounce"> & { ms: number }
+function bindTimer(this: TimerPlan & Delay): Runner {
+  const { event, ms } = this
+  return {
+    ...this,
+    onUnsubscribe: "cancel",
+    run(_, { signal, parent, send }) {
+      schedule(ms, { signal, clock: parent.clock, fire: () => send({ _tag: event }) })
+    },
+  }
+}
+
+export function delay(next: Outcome, spec: Delay) {
+  const { ms } = spec
   if (!Number.isFinite(ms) || ms < 0) throw new RangeError(`Invalid delay: ${ms} ms`)
+  return timer(next, { ...spec, bind: bindTimer })
+}
+
+export function timer(next: Outcome, spec: Pick<TimerPlan, "bind" | "key" | "debounce" | "ms">) {
   if (next === undefined) invalid("Deadline needs a delay and a destination")
   return {
     kind: "timer",
     next,
-    expand({ state, name, timers, reply }: Context) {
+    expand(context: Context) {
+      const { name, timers } = context
       const event = name + ".after"
-      reply(event, { choice: next, field: null })
-      timers.push(Object.freeze({ state, name, kind: "timer", bind: bindTimer, ms, event, key }))
+      reply(context, { event, choice: next, field: null })
+      if (context.scope?.size) return
+      timers.push(
+        Object.freeze({
+          ...owner(context),
+          name,
+          kind: "timer",
+          manage,
+          ...spec,
+          event,
+        }),
+      )
     },
   }
 }
@@ -254,7 +411,7 @@ export type Services = {
   readonly onOutput?: unknown
   readonly children?: Record<string, Services>
 }
-type Bindings = {
+export type Bindings = {
   parent: Launch["parent"]
   handles: Handles
   children: Map<string, Services> | undefined
@@ -275,12 +432,7 @@ function bindTask(this: TaskPlan, { services, control }: Bindings): Runner {
   return {
     ...this,
     run(source, { signal, send, parent }) {
-      const data =
-        input === undefined
-          ? source
-          : Object.hasOwn(source, input)
-            ? (source as Record<string, unknown>)[input]
-            : undefined
+      const data = input === undefined ? source : select(source, input)
       const resolve = (value: unknown) =>
         send({ _tag: done, ...(value === undefined ? {} : { value }) })
       const reject = (error: unknown) => {
@@ -298,17 +450,6 @@ function bindTask(this: TaskPlan, { services, control }: Bindings): Runner {
         resolve(value)
       }
       void invoke().catch(parent.report)
-    },
-  }
-}
-
-function bindTimer(this: TimerPlan): Runner {
-  const { event, ms } = this
-  return {
-    ...this,
-    onUnsubscribe: "cancel",
-    run(_, { signal, parent, send }) {
-      schedule(ms, { signal, clock: parent.clock, fire: () => send({ _tag: event }) })
     },
   }
 }

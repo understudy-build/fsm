@@ -20,7 +20,7 @@ The file names below are relative to the original `understudy-build` directory. 
 | `detent-v2/src/actor.ts`, `explore.ts`, `simulate.ts`                       | Track work independently. Keep settled work spent, test time deterministically and look for states that lose every path to a goal.                       | Deriving the entire graph from samples hides unvisited branches. A child runs within an existing worker lifetime.                                                                                                       |
 | `stator/src/actor.ts`, `examples/session.ts`                                | A shared scope can own a socket across several states. Read its latest narrowed state and wait for typed destinations.                                   | Use explicit membership instead of interpreting dots in application names. Private replies stay off the public actor.                                                                                                   |
 | `latch/src/transitions.ts`, `graph.ts`, `actor.ts`                          | Inspect graph structure without executing mappers. Share a clock with tests. Release resources acquired after exit.                                      | Layered parent data and least-common-ancestor exit order solve real hierarchical problems. They add cost to every definition if included in a flat model.                                                               |
-| `latch-v2/src/actor.ts`, `clock.ts`, `tests/hostile.test.ts`                | Separate `stay` and re-entry. Serialize sends through one queue. Test exceptions and cancellation explicitly.                                            | A broad statechart API also needs history, region completion, synchronization and supervision semantics. Keep those together in a separate design.                                                                      |
+| `latch-v2/src/actor.ts`, `clock.ts`, `tests/hostile.test.ts`                | Separate `stay` and re-entry. Serialize sends through one queue. Test exceptions and cancellation explicitly.                                            | Nested groups and history add code. Keep the compiler behind an explicit import, with separate child machines for independent work.                                                                                     |
 | `openfacts/packages/machine/src/Machine.ts`, `apps/web/src/explore/drag.ts` | Check ownership again when work leaves the mailbox. Separate outputs from the stored state. Treat a stream and a one-shot result as different contracts. | Requiring every row to spell out every ignored event helps protocol audits but scales poorly for sparse UI tables. This prototype exposes ignored attempts to transition rules. It does not require the Effect runtime. |
 
 The source, tests, adapters and packaging start from the local Turn v1 revision `98964e1`. The prototype changes the transition semantics and public result types. It runs independently. No existing package or application has been migrated.
@@ -35,7 +35,7 @@ The [payment](examples/payment.ts) actor takes `tasks: { pay, confirm }` directl
 
 ### Selecting fields
 
-`state<Fields>()` supplies the source type for a direct row. TypeScript erases the fields. Supply required data with a mapper. A bare destination with only optional fields takes no payload unless a projector consumes it. The table also checks that the actual source provides every field read by an extracted task or timer selector.
+`state<Fields>()` supplies the source type for a direct row. A bare public destination infers a payload from those fields. A single bare task success infers the service result the same way. The row builder leaves a marker at runtime. TypeScript erases the field names, so both forms copy every own enumerable field and set the destination tag last. Plain rows discard the payload. Failures, timers, child results and finite result cases still need explicit mappings or projectors for required fields. The table also checks that the actual source provides every field read by an extracted task or timer selector.
 
 A projector such as `state(({ file }: { file: string }) => ({ file }))` selects fields from trusted data. For runtime checks, `schema(fields)` accepts a synchronous [Standard Schema v1](https://standardschema.dev/schema). The application chooses how to handle strings, booleans, defaults, nested fields and extra keys. The library shares the protocol with [persistence](src/persist.ts) and has no validator dependency.
 
@@ -63,7 +63,7 @@ After a build, `node scripts/authoring.mjs --baseline` counts every non-whitespa
 
 `pnpm run size` bundles the compiled ESM with esbuild 0.28.2 for ES2022 browsers, minifies it and measures gzip level 9. Framework peers stay external. Each activity declaration brings its own compiler, which the machine calls while building the row. `pnpm run check` executes the esbuild and Vite bundles with neither activity, each activity alone and both declaration orders, and verifies that observing an actor omits actor creation.
 
-Each task, timer or child supplies its own code for starting work. The session owns the queue, visits, delivery order, subscriptions and cancellation in all cases. `waitFor(app, tag)` observes commits through a private channel. Explicit imports for `on`, `across` and `keyed` add a call around each manual worker configuration. They let a request omit stream cleanup, watch membership and keyed reconciliation. Named tasks still take a plain object of services.
+Each task, timer, child and manual setup supplies its own code for starting work and a reference to the shared scheduler. A simple actor omits the scheduler. A pure table with activities includes the scheduler even if the caller only replays events. React alone imports callback forwarding. Named slots supply the factory for a view store. A session with both named slots and declared children shares one store. The session owns the queue, visits, delivery order, subscriptions and cancellation in all cases. `waitFor(app, tag)` observes commits through a private channel. Explicit imports for `on`, `across` and `keyed` add a call around each manual worker configuration. They let a request omit stream cleanup, watch membership and keyed reconciliation. Named tasks still take a plain object of services.
 
 Pure and live actions now bind the compiled row directly. A live actor uses the action table itself to reject stale clicks at send and delivery. Each send queues a fresh record in insertion order. Clearing the queue on stop discards earlier sends, even if a callback immediately restarts the actor. Timers and tasks register separately so deadlines start first without a sort.
 
@@ -75,7 +75,7 @@ Run `pnpm run benchmark --baseline` with `14b14d6`, `c746100`, `e298929` and `ce
 
 Each cell shows minified bytes followed by gzip bytes. Payment and autosave include their entire example modules and the Valibot code they use.
 
-| Consumer            | Original `14b14d6` | Reviewed `c746100` | Before schemas `e298929` | Shared overload `ceb6286` |        Current |
+| Consumer            | Original `14b14d6` | Reviewed `c746100` | Before schemas `e298929` | Shared overload `ceb6286` |      `9e00d86` |
 | ------------------- | -----------------: | -----------------: | -----------------------: | ------------------------: | -------------: |
 | Toggle              |      3,400 / 1,512 |      3,205 / 1,474 |            2,801 / 1,402 |             2,848 / 1,432 |  2,925 / 1,472 |
 | Toggle with actor   |      9,597 / 4,126 |      6,910 / 3,097 |            5,970 / 2,826 |             6,017 / 2,860 |  6,444 / 3,020 |
@@ -83,7 +83,46 @@ Each cell shows minified bytes followed by gzip bytes. Payment and autosave incl
 | Payment             |     12,432 / 5,148 |      9,871 / 4,233 |            9,241 / 4,100 |            12,397 / 5,208 | 12,988 / 5,453 |
 | Autosave            |     12,307 / 5,104 |      9,698 / 4,168 |            8,710 / 3,903 |            12,086 / 5,093 | 12,677 / 5,329 |
 
-The request is 556 gzip bytes above the 3,000-byte target. The shared graph and actor changes for child declarations add 184 gzip bytes over `30e4ff3`. The [benchmark](scripts/benchmark.mjs) checks the esbuild input list for the adapter and validator dependencies. The request uses `state<{ body: string }>()` and omits the adapter, Zod, Valibot, manual workers, timers, waits, children, verification and output delivery.
+At `9e00d86` the request was 556 gzip bytes above the 3,000-byte target. The shared graph and actor changes for child declarations add 184 gzip bytes over `30e4ff3`. The [benchmark](scripts/benchmark.mjs) checks the esbuild input list for the adapter and validator dependencies. The request uses `state<{ body: string }>()` and omits the adapter, Zod, Valibot, manual workers, timers, waits, children, verification and output delivery.
+
+The same consumers measure the combined cost of live views, hierarchy, automatic transitions and work ownership against `9e00d86`. Both columns use gzip bytes. The two React entries export only the component.
+
+| Consumer                | `9e00d86` | Candidate | Change |
+| ----------------------- | --------: | --------: | -----: |
+| Toggle                  |     1,472 |     1,525 |    +53 |
+| Toggle with actor       |     3,020 |     2,702 |   -318 |
+| Cancellable request     |     3,556 |     4,432 |   +876 |
+| Payment                 |     5,453 |     6,647 | +1,194 |
+| Autosave                |     5,329 |     6,533 | +1,204 |
+| React autosave editor   |     6,474 |     7,681 | +1,207 |
+| React editor with child |     8,411 |     9,832 | +1,421 |
+
+The actor without work drops the scheduler. Async consumers pay for the scheduler, private result handling and the new input key. Schema consumers also pay for preserving unchanged fields after validation. The [size check](scripts/size.mjs) compares players with identical graph edges and a buffering deadline. The flat spread takes 3,486 gzip bytes. The nested form takes 4,298 (+812) including path resolution and history. Flat models exclude the nested compiler even when they use `group`.
+
+Exporting `machine,actor,on` costs 4,162 gzip bytes. This is down from 4,251 at `c97e1b9` and up from 3,666 at `9e00d86`. Plain manual workers exclude React callback forwarding and child views. Separate esbuild checks verify that `when`, time, resource and batch code only enter bundles that use their respective declarations.
+
+### Upload and React bundle targets
+
+The supplied browser fixtures used identical source and exports for both packages. The four-component bundle includes upload, undo, the search race and video. Both runs used esbuild 0.28.2, minified production ES2022 ESM and gzip level 9. React, React DOM, icons and video asset bytes are excluded. The harness also executed the pure and actor upload paths through cancellation, failure, retry and success.
+
+| Consumer              | `9e00d86` | Candidate | Change | Target | Over target |
+| --------------------- | --------: | --------: | -----: | -----: | ----------: |
+| Pure upload           |     1,488 |     1,540 |    +52 |  1,228 |         312 |
+| Upload actor          |     3,034 |     2,717 |   -317 |  2,560 |         157 |
+| React upload          |     4,546 |     4,254 |   -292 |  4,096 |         158 |
+| Four React components |     7,861 |     8,808 |   +947 |  7,168 |       1,640 |
+
+The pure path includes graph validation, ordered choices, primitive argument handling, bound `next` methods and hooks for settling transitions. React pays for committed callback forwarding and the subscription lifetime. The combined workload also uses the scheduler, task and timer compilers and flat group spreads. It omits the nested compiler, child management, manual workers, automatic rules, absolute deadlines, batches and resources.
+
+### Automatic transitions and work
+
+The graph compiles `when` targets through the same mapper and schema checks as private replies. The first accepted rule wins. The next rule runs against the new state, with a bound of 1,000 automatic transitions per input. The public step contains the final state and ordered outputs. Its non-enumerable path lets verification count intermediate edges and the scheduler detect a group exit followed by immediate re-entry. No transient row starts work. The initial path has an empty input trace. A committed session delivers initial outputs once, before child completion or work.
+
+Relative timers, absolute deadlines and debounce share one timer declaration and scheduler. A timestamp serves as the deadline key. An accepted public event restarts a debounce on a stay, even when the fields compare equal. Private replies retain its due time. The virtual clock uses the same registration order as the actor.
+
+A batch owns one activation and runs one service per distinct ID. The scheduler passes the validated key to the runner. A deadline uses that timestamp directly. A dynamic batch compares ordered IDs and launches from that same list, so neither runner evaluates its selector twice. A failure cancels siblings. The controller orders successes by the original selection, keeping the reply serializable. The simulator records a unique job number for each item and keeps handles from previous visits stale.
+
+A resource owns its receipt until the activation ends. A late acquisition releases its receipt immediately. Compensation uses an independent signal so cancellation cannot prevent cleanup. A failed release reports a `ReleaseFailed` with a single-use retry function. Keep retry handles outside persisted state and replay logs.
 
 ### State-owned requests and deadlines
 
@@ -93,7 +132,7 @@ The request is 556 gzip bytes above the 3,000-byte target. The shared graph and 
 
 A task named `quote` generates `quote.done` and `quote.fail`. A timer named `deadline` generates `deadline.after`. Ordinary events can still use names such as `task`, `after` or `done`. Renaming a service changes its recorded tags. Migrate stored traces if those names change. Use state workers for streams or dynamic subscriptions.
 
-In [account](examples/account.ts), one state owns the profile, team permissions, a hint and a shared deadline. The session checks each selector against the latest committed data. A reply consumes only its own activation. A changed team replaces permissions without reloading the profile or extending the deadline. The session detaches outgoing scopes before abort listeners run and checks queued ownership again at delivery.
+In [account](examples/account.ts), one state owns the profile, team permissions, a hint and a shared deadline. A selected input field defaults to its own restart key. The actor compares keys with `Object.is`, treats an absent field as `undefined` and honors an explicit selector instead. A task without either selector lasts for the visit. A stay through a cloning schema reuses a plain field only when the mapper kept its original reference and parsing produced equivalent data. A replacement object still changes the key. A reply consumes only its own activation. A changed team replaces permissions without reloading the profile or extending the deadline. The scheduler selects keys for the next state before committing or cancelling work. The session detaches outgoing scopes before abort listeners run and checks queued ownership again at delivery.
 
 ### Updating, restarting and releasing
 
@@ -109,29 +148,35 @@ In [account](examples/account.ts), one state owns the profile, team permissions,
 
 A bound action returns its own step, `stale` if its visit has ended, or `queued` if another step is in progress. Returning a step for a nested send would require executing it before earlier listeners and outputs finish. If an earlier event ends the visit, the actor discards the queued action. A direct mapper exception leaves the state untouched. A queued exception goes to the error handler and the actor can process the next message.
 
-The distinction between pause and exit matters in React Strict Mode. A temporary unsubscribe can happen between render and a button click without a new render. A regression test captures the method during render and clicks it after that cycle. Worker replies still have their own cancellation check, independent of the public handle.
+A live view correlates one state with its action table and optional child views. `is` and `can` narrow the entire view. The latter tests for an own action key and never runs a mapper. The exhaustive `match` passes the same snapshot to a single arm. The receiver's narrowed leaf tags determine which handlers are required. A partial match subtracts the guaranteed handlers from the fallback's type. The snapshot changes when any child publishes, the state changes or the visit renews its methods.
+
+React starts a component's session on its first committed subscription. Strict Mode subscription replay replaces the listener while keeping the session and its initial request. Insertion cleanup only marks the owner as detached. Passive unsubscribe stops a detached owner immediately, so user cleanup can update React state. For a still-mounted owner, a microtask releases the session only if no subscription returned. Server and discarded renders start no work. A shared actor still follows its own subscriptions and pin.
 
 ### Groups and children
 
-A group copies shared entries into each member row. Local entries win. The graph compiler collects rows that reuse one child declaration under the same name. A single row owns one child per visit, including self-entry. Multiple rows share one child while the parent remains in the set. Different declarations under one name fail at construction. The [editor](examples/editor.ts) keeps the deadline and pending save across tab changes.
+The [player](examples/player.ts) uses `nest(initial, rows)(common)`. Only nested models import path resolution and history. The compiler first records every group's initial leaf and descendants, then resolves targets from the declaring scope outward. The resulting graph uses qualified leaf tags and ordinary events, so pure execution, replay and simulation use the same routes. Each activity declared by a group has one lifetime across its descendants. Sibling changes end leaf visits. Leaving the group cancels its activities and drops its child positions.
+
+`history(group)` adds ordinary graph edges to the remembered leaves and falls back to the initial leaf. A transition leaving a remembered group records its leaf and fields under `_history` in the new state. History starts new visits from stored schema outputs. A persistence schema must decode these fields, just as it decodes the current leaf.
+
+The flat `group(rows, common)` copies shared entries into each member row. Local entries win. The graph compiler collects rows that reuse one child declaration under the same name. A single row owns one child per visit, including self-entry. Multiple rows share one child while the parent remains in the set. Different declarations under one name fail at construction. The [editor](examples/editor.ts) keeps the deadline and pending save across tab changes.
 
 A child has its own queue, state and work. Each actor binds its own services. A row declaration (`child`) compiles to a manual worker (`slot`) with private result handlers. The two forms share startup, cancellation and completion. Actor construction checks child names and task bindings across all rows before starting any work. The actor exposes borrowed handles through `children`. Manual slots use `work`, `watch` or `each` to choose their lifetime and support a separate child per key.
 
 In [checkout](examples/checkout.ts), `approved: "paid"` compiles to a private `approval.done.approved` edge. The reply carries the child's stored fields to the ordinary destination projector. The pure parent graph can replay this edge. Live actors reject public dispatch and manual workers cannot send another activity's reply. A manual slot instead maps child states to existing parent events.
 
-The row key or a manual slot’s `as` name exposes a direct child in the `useMachine` view. Child commits replace that entry and notify the component without sending a parent event. Each render keeps its own snapshot. An `each` worker publishes a map keyed by the active IDs. The view omits inactive children, including during server rendering. React resolves child callbacks from the latest committed options, so rendering new props cannot restart a pending save.
+The row key exposes a child in `useMachine` and `useActor`. The owning component also sees any manual slots named with `as`. Child commits replace that entry and notify the component without sending a parent event. Each render keeps its own snapshot. An `each` worker publishes a map keyed by the active IDs. The view omits inactive children, including during server rendering. React resolves child callbacks from the latest committed options, so rendering new props cannot restart a pending save.
 
 A state named in `done` completes the child after the last output and before any work for that state starts. The parent queue checks the original worker's signal again at delivery. An earlier exit can therefore discard a queued result even if the parent has already returned to the same state. The session retains a completed child’s result until its owner exits. A completion targeting another group member keeps the same owner, so the child remains absent through pauses and transitions inside that group.
 
 A [join](examples/socket.ts) gives several members one worker lifetime. Each member selects a terminal state. The session counts all unfinished members before starting any of them, so a synchronous completion sees every saved result. The last result submits one private reply with fields keyed by member name. The parent commits that result after the destination projector and selectors succeed, before abort listeners run. A rejected reply leaves the child closed and prevents saving the failed visit.
 
-A pause captures the current child tree before cancelling its work. A resubscription starts new workers with those positions, including finished members. Component teardown also cancels finishing tasks and preserves child positions for a Strict Mode resubscription. Explicit stop and owner exit discard the affected positions, including when a parent changes rows while paused.
+A pause captures the current child tree before cancelling its work. A resubscription starts new workers with those positions, including finished members. A component unmount stops the parent and its children, including finishing tasks. Explicit stop and owner exit discard the affected positions, including when a parent changes rows while paused.
 
 The [tree codec](src/persist.ts) captures the active tree and completed results synchronously, then checks the serialized envelope with a schema at each node. A final member has no descendants. A completed set can remain under its owner only if its destination stays within the group. Restore seeds the first visit and its partial results. Tasks and deadlines restart, and later visits use the model's original initial state. Manual slots and live resources stay outside the envelope.
 
 ### Cost of child declarations
 
-The comparison bundles only `openEditor` and `openCheckout` as browser ESM with esbuild 0.28.2, ES2022 and production minification. Both versions use the same autosave machine, Valibot 1.6.0 and public child handles. The baseline uses `across`, `on`, manual slots and getters on `30e4ff3`. Each cell lists minified, gzip level 9 and Brotli bytes with Node 24.18.1.
+The comparison at `9e00d86` bundles only `openEditor` and `openCheckout` as browser ESM with esbuild 0.28.2, ES2022 and production minification. Both versions use the same autosave machine, Valibot 1.6.0 and public child handles. The baseline uses `across`, `on`, manual slots and getters on `30e4ff3`. Each cell lists minified, gzip level 9 and Brotli bytes with Node 24.18.1.
 
 | Workflow |    Manual on `30e4ff3` |       Row declarations |
 | -------- | ---------------------: | ---------------------: |

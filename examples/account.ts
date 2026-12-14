@@ -26,7 +26,6 @@ export const account = f.machine("idle", {
     }),
     permissions: f.task<Permissions>()({
       input: "team",
-      key: ({ team }) => team,
       done: [
         f.to("ready", ({ profile }, permissions) => (profile ? { profile, permissions } : f.skip)),
         f.stay(({ user, team, slow }, permissions) => ({ user, team, slow, permissions })),

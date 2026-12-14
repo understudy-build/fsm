@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { player } from "../examples/player.js"
 import { socket } from "../examples/socket.js"
 import { store } from "../examples/socket-store.js"
 import {
@@ -10,6 +11,8 @@ import {
   child,
   slot,
   emit,
+  after,
+  state,
   task,
   to,
   machine,
@@ -18,9 +21,9 @@ import {
 import { editor, openEditor } from "../examples/editor.js"
 import { virtualClock } from "../src/verify.js"
 import { act, fireEvent, render } from "@testing-library/react"
-import { StrictMode } from "react"
+import { Activity, StrictMode, useState } from "react"
 import { renderToString } from "react-dom/server"
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 import { useActor, useMachine } from "../src/react.js"
 import { makeLamp } from "./lamp.js"
 import { paymentMachine } from "../examples/payment.js"
@@ -60,6 +63,141 @@ it("caches an allocating selector for repeated reads of the same snapshot", () =
   fireEvent.click(screen.getByRole("button", { name: "off" }))
   expect(projections).toEqual(["off", "on"])
   screen.unmount()
+})
+
+it("matches a state named otherwise and uses the fallback for an omitted handler", () => {
+  const door = machine("closed", { closed: { open: "otherwise" }, otherwise: { close: "closed" } })
+  function Door() {
+    const view = useMachine(door)
+    const result = view.match({ closed: () => undefined }, { otherwise: () => "other" })
+    if (view.is("closed") && result !== undefined) throw new Error("fallback ran after a handler")
+    return view.match(
+      {
+        closed: ({ actions }) => <button onClick={() => actions.open()}>Open</button>,
+        otherwise: undefined,
+      },
+      {
+        otherwise: (rest) =>
+          rest.match({
+            otherwise: ({ actions }) => <button onClick={() => actions.close()}>Close</button>,
+          }),
+      },
+    )
+  }
+  const screen = render(<Door />)
+  fireEvent.click(screen.getByRole("button", { name: "Open" }))
+  fireEvent.click(screen.getByRole("button", { name: "Close" }))
+  expect(screen.getByRole("button", { name: "Open" })).toBeDefined()
+  screen.unmount()
+})
+
+it("keeps a single initial request through Strict Mode replay and revokes it on deletion", () => {
+  const model = machine("loading", {
+    loading: { load: task({ done: "ready", fail: "failed" }), cancel: "failed" },
+    ready: {},
+    failed: {},
+  })
+  const calls: AbortSignal[] = []
+  let cancel: (() => { _tag: string }) | undefined
+  function Pane() {
+    const view = useMachine(model, {
+      tasks: {
+        load(_, { signal }) {
+          calls.push(signal)
+          return new Promise<void>(() => {})
+        },
+      },
+    })
+    return (
+      <button
+        onClick={() => {
+          cancel = view.actions.cancel
+        }}
+      >
+        {view.state._tag}
+      </button>
+    )
+  }
+  const root = (
+    <StrictMode>
+      <Pane />
+    </StrictMode>
+  )
+  expect(renderToString(root)).toContain("loading")
+  expect(calls).toHaveLength(0)
+  const screen = render(root)
+  fireEvent.click(screen.getByRole("button", { name: "loading" }))
+  expect(calls.map((signal) => signal.aborted)).toEqual([false])
+  screen.unmount()
+  expect(calls[0]?.aborted).toBe(true)
+  expect(cancel?.()._tag).toBe("stale")
+})
+
+it("stops work while Activity is hidden and starts a fresh timer when shown", async () => {
+  const clock = virtualClock()
+  const page = machine("waiting", { waiting: { delay: after(10, "done") }, done: {} })
+  function Pane() {
+    const view = useMachine(page, { clock })
+    return <output>{view.state._tag}</output>
+  }
+  const display = (mode: "visible" | "hidden") => (
+    <StrictMode>
+      <Activity mode={mode}>
+        <Pane />
+      </Activity>
+    </StrictMode>
+  )
+  const screen = render(display("visible"))
+  try {
+    expect(clock.pending).toBe(1)
+    await act(async () => screen.rerender(display("hidden")))
+    expect(clock.pending).toBe(0)
+    clock.advance(15)
+    await act(async () => screen.rerender(display("visible")))
+    expect(screen.getByRole("status").textContent).toBe("waiting")
+    expect(clock.next).toBe(25)
+    act(() => clock.advance(10))
+    expect(screen.getByRole("status").textContent).toBe("done")
+  } finally {
+    screen.unmount()
+  }
+})
+
+it("lets cleanup update a parent on key changes and unmount without running in insertion effects", () => {
+  const page = machine("open", { open: {} })
+  function Pane({ id, close }: { id: number; close: () => void }) {
+    useMachine(page, { key: id, work: on({ open: () => close }) })
+    return <p>Page {id}</p>
+  }
+  function Screen() {
+    const [closed, count] = useState(0)
+    const [id, show] = useState(1)
+    return (
+      <>
+        <button onClick={() => show((n) => n + 1)}>Next</button>
+        <button onClick={() => show(0)}>Hide</button>
+        {id > 0 && <Pane id={id} close={() => count((n) => n + 1)} />}
+        <output>{closed} closed</output>
+      </>
+    )
+  }
+  const errors = vi.spyOn(console, "error")
+  const screen = render(
+    <StrictMode>
+      <Screen />
+    </StrictMode>,
+  )
+  try {
+    expect(screen.getByRole("status").textContent).toBe("0 closed")
+    fireEvent.click(screen.getByRole("button", { name: "Next" }))
+    expect(screen.getByRole("status").textContent).toBe("1 closed")
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }))
+    expect(screen.getByRole("status").textContent).toBe("2 closed")
+    expect(errors.mock.calls.flat().join(" ")).not.toContain("useInsertionEffect")
+  } finally {
+    errors.mockRestore()
+    screen.unmount()
+  }
 })
 
 it("shares work across readers in Strict Mode and releases it after the last unmount", () => {
@@ -159,6 +297,32 @@ it("renders an initial task without running it on the server and revokes its act
   screen.unmount()
   expect(calls[0]!.aborted).toBe(true)
   expect(cancel?.()._tag).toBe("stale")
+})
+
+it("reports a changed machine key requirement when a later render removes a task", async () => {
+  const load = machine("idle", {
+    idle: { start: "busy" },
+    busy: {
+      fetch: task({
+        done: "idle",
+        fail: to("failed", (_, cause) => ({ message: String(cause) })),
+      }),
+    },
+    failed: state<{ message: string }>()({}),
+  })
+  function Screen({ enabled }: { enabled: boolean }) {
+    const tasks = { fetch: async () => {} }
+    // Simulate an untyped consumer changing the worker layout under the same key.
+    if (!enabled) Reflect.deleteProperty(tasks, "fetch")
+    const view = useMachine(load, { tasks })
+    if (view.is("failed")) return <output>{view.state.message}</output>
+    return <button onClick={() => view.actions.start?.()}>Start</button>
+  }
+  const screen = render(<Screen enabled />)
+  screen.rerender(<Screen enabled={false} />)
+  fireEvent.click(screen.getByRole("button", { name: "Start" }))
+  expect((await screen.findByRole("status")).textContent).toContain("requires a new machine key")
+  screen.unmount()
 })
 
 it("releases game subscriptions on unmount even if the last render omitted their handlers", () => {
@@ -426,4 +590,90 @@ it("delivers an immediately completed group child once in Strict Mode", () => {
   expect(view.getByRole("status").textContent).toBe("shown")
   expect(steps).toEqual(["probe.done.ready"])
   view.unmount()
+})
+
+it("matches the current visit and keeps captured actions stale after re-entry", () => {
+  const { lamp } = makeLamp()
+  let previous: (() => unknown) | undefined
+  function Switch() {
+    const view = useActor(lamp)
+    if (view.is("off") && view.can("toggle")) previous ??= view.actions.toggle
+    return view.match({
+      off: ({ actions }) => <button onClick={() => actions.toggle()}>Light</button>,
+      on: ({ actions }) => <button onClick={() => actions.toggle()}>Darken</button>,
+    })
+  }
+  const screen = render(<Switch />)
+  fireEvent.click(screen.getByRole("button", { name: "Light" }))
+  fireEvent.click(screen.getByRole("button", { name: "Darken" }))
+  expect(previous!()).toEqual({ _tag: "stale" })
+  expect(screen.getByRole("button", { name: "Light" })).toBeDefined()
+  screen.unmount()
+})
+
+it("matches optional child views on the server and follows their own commits on mount", () => {
+  const door = machine("closed", { closed: { open: "opened" }, opened: { close: "closed" } })
+  const home = machine("inside", { inside: { door: child(door), leave: "outside" }, outside: {} })
+  function Home() {
+    const view = useMachine(home)
+    return view.match({
+      inside: ({ children, actions }) => (
+        <>
+          {children.door?.match({
+            closed: ({ actions }) => <button onClick={() => actions.open()}>Open</button>,
+            opened: () => <button onClick={() => actions.leave()}>Leave</button>,
+          }) ?? "Mounting"}
+        </>
+      ),
+      outside: () => <p>Outside</p>,
+    })
+  }
+  expect(renderToString(<Home />)).toContain("Mounting")
+  const screen = render(<Home />)
+  fireEvent.click(screen.getByRole("button", { name: "Open" }))
+  fireEvent.click(screen.getByRole("button", { name: "Leave" }))
+  expect(screen.getByText("Outside")).toBeDefined()
+  screen.unmount()
+})
+
+it("observes a shared actor and the declared children of its children", () => {
+  const lamp = machine("off", { off: { light: "on" }, on: {} })
+  const room = machine("inside", { inside: { lamp: child(lamp) } })
+  const house = machine("home", { home: { room: child(room), leave: "away" }, away: {} })
+  const app = actor(house)
+  function House() {
+    const view = useActor(app)
+    return view.match({
+      home: ({ children, actions }) => {
+        const light = children.room?.children.lamp
+        if (!light) return <p>Loading</p>
+        if (light.can("light")) return <button onClick={() => light.actions.light()}>Dim</button>
+        return <button onClick={() => actions.leave()}>Lit</button>
+      },
+      away: () => <p>Away</p>,
+    })
+  }
+  expect(renderToString(<House />)).toContain("Loading")
+  const screen = render(<House />)
+  fireEvent.click(screen.getByRole("button", { name: "Dim" }))
+  fireEvent.click(screen.getByRole("button", { name: "Lit" }))
+  expect(screen.getByText("Away")).toBeDefined()
+  screen.unmount()
+})
+
+it("renders only the active group's arms and leaves through a shared action", () => {
+  function Player() {
+    const view = useMachine(player)
+    if (view.is(player.groups.active))
+      return view.match({
+        "active.buffering": ({ actions }) => <button onClick={() => actions.ready()}>Ready</button>,
+        "active.playing": ({ actions }) => <button onClick={() => actions.pause()}>Pause</button>,
+        "active.seeking": ({ actions }) => <button onClick={() => actions.wait()}>Wait</button>,
+      })
+    return <button onClick={() => view.actions.play?.()}>Play</button>
+  }
+  const screen = render(<Player />)
+  for (const name of ["Play", "Ready", "Pause"]) fireEvent.click(screen.getByRole("button", { name }))
+  expect(screen.getByRole("button", { name: "Play" })).toBeDefined()
+  screen.unmount()
 })

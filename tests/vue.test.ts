@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { openEditor } from "../examples/editor.js"
 import { fireEvent, within } from "@testing-library/dom"
 import { createApp, createSSRApp, effectScope, h, nextTick } from "vue"
 import { renderToString } from "vue/server-renderer"
@@ -96,4 +97,20 @@ it("keeps the initial deadline cold during server rendering", async () => {
   })
   expect(await renderToString(app)).toContain("editing")
   expect(options.clock.pending).toBe(0)
+})
+
+it("observes a shared child without taking ownership of its actor", () => {
+  const { options } = documentWork()
+  const app = openEditor(options.tasks.save, options.clock)
+  const scope = effectScope()
+  const editor = scope.run(() => useActor(app))!
+  const child = app.children.draft!
+  editor.value.children.draft!.actions.edit({ draft: "A" })
+  expect(editor.value.children.draft!.state).toEqual(child.get())
+  const previous = editor.value.children.draft!.state
+  scope.stop()
+  child.send({ _tag: "edit", draft: "B" })
+  expect(child.get()).not.toEqual(previous)
+  expect(editor.value.children.draft!.state).toEqual(previous)
+  app.stop()
 })

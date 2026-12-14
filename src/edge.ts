@@ -35,7 +35,8 @@ export type Emission<D, O> = {
 }
 
 type Data = { readonly [key: string]: unknown; readonly [decision]?: never }
-export type Body = Data | Refusal<unknown> | Emission<Data, Tagged> | typeof skip
+type Restored = { readonly [decision]: () => Accepted<Tagged, never> }
+export type Body = Data | Refusal<unknown> | Emission<Data, Tagged> | Restored | typeof skip
 
 /** Refuse a handled event, retaining the domain reason for UI, logs and tests. */
 export function refuse<const R>(reason: R): Refusal<R> {

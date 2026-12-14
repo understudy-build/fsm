@@ -1,7 +1,10 @@
+import { manage } from "./lifetime.js"
+import { snapshot, views, descendants } from "./view.js"
 import { capture, tree, type Branch, type Node } from "./tree.js"
 import { open, stale, type ActorRef, type Key, type Options } from "./actor.js"
 import {
   takeTask,
+  reply,
   type Context,
   type ChildPlan,
   type ChildModel,
@@ -197,11 +200,15 @@ export function slot<
     const current = () => active.get(key) === handle
     const app = open(model, { opts, control, child: { current, complete } })
     const name = options?.as
+    const nested = descendants(app)
     let shown: object | undefined
     function show(state?: S) {
-      if (name === undefined || !parent.publish || (!state && !shown)) return
-      const next = state && { state, actions: app.at(state._tag) }
-      parent.publish(name, (previous) => {
+      if (name === undefined || !parent.store || (!state && !shown)) return
+      const next = state && snapshot(state, { actions: app.at(state._tag)!, children: nested?.get() })
+      // The parent publishes its commit after every departing child has closed.
+      // An intermediate notification would expose siblings from the old visit.
+      const notify = signal.aborted ? undefined : parent.notify
+      parent.store.publish({ name, notify }, (previous) => {
         // Only the child that published a view can replace or remove it.
         const entry = key !== undefined && previous instanceof Map ? previous.get(key) : previous
         if (entry !== shown) throw new TypeError(`Child "${name}" is already active`)
@@ -218,6 +225,7 @@ export function slot<
       active.delete(key)
       if (!active.size) parents.delete(parent.get)
       signal.removeEventListener("abort", close)
+      unlisten?.()
       app.stop()
       show()
     }
@@ -237,12 +245,12 @@ export function slot<
       send: (event) => (current() ? app.send(event) : stale),
       subscribe: (listener) => (current() ? app.subscribe(listener) : () => {}),
     }
+    const unlisten = nested?.listen(() => show(app.get()))
     parents.set(parent.get, active)
     active.set(key, handle)
     signal.addEventListener("abort", close, { once: true })
     try {
-      complete(app.get())
-      if (current()) app.start()
+      app.start()
     } catch (error) {
       close()
       throw error
@@ -250,7 +258,7 @@ export function slot<
   }
 
   return Object.assign(bind(settings), {
-    [configure]: { settings, bind },
+    [configure]: { settings, bind, views: settings?.as === undefined ? undefined : views },
     as: settings?.as as Name,
     get: (parent: Pick<Readable<Tagged>, "get">, key?: Key) => parents.get(parent.get)?.get(key),
   })
@@ -261,7 +269,10 @@ function validate(model: ChildModel, services: Bound | undefined) {
   const tasks = new Map<string, unknown>(Object.entries(services?.tasks ?? {}))
   const children = new Map(Object.entries(services?.children ?? {}))
   for (const plan of model.plans) {
-    if (plan.kind === "task") takeTask(tasks, plan.name)
+    if (plan.kind === "task") {
+      takeTask(tasks, plan.name)
+      if (plan.release) takeTask(tasks, plan.release)
+    }
     if (plan.kind === "child") {
       for (const { model, name } of plan.members) {
         validate(model, children.get(name))
@@ -310,14 +321,14 @@ function install(member: ChildMember, bindings: Parameters<ChildPlan["bind"]>[0]
 function track({ handles, parent }: Parameters<ChildPlan["bind"]>[0]): Branch {
   const saved: Branch["saved"] = Object.assign(Object.create(null), parent.restore)
   const branch: Branch = {
+    views: (parent.store ??= views()),
     saved,
-    release(kind, next) {
-      // Component teardown stops all work even on a temporary unsubscribe in Strict Mode.
-      const pause = kind === "pause" || (kind === "stop" && parent.publish)
+    release(kind, stays) {
+      if (kind === "stop") branch.views.clear()
       for (const plan of parent.plans) {
-        if (plan.kind !== "child" || (kind === "enter" && plan.keeps(next))) continue
+        if (plan.kind !== "child" || (kind === "enter" && stays(plan.keeps))) continue
         for (const { name } of plan.members) {
-          if (pause) {
+          if (kind === "pause") {
             const child = handles[name]
             if (child) saved[name] = capture(child)
           } else delete saved[name]
@@ -337,7 +348,9 @@ type Shape = {
 
 // A group expands once per row. Register each edge there, and bind one runner per owner.
 function declare(build: (name: string) => Shape) {
-  function expand({ name, state, children, jobs, reply }: Context) {
+  function expand(context: Context) {
+    const { name, state, children, jobs, scope, resolve } = context
+    const owner = scope ?? expand
     const { members, targets, finish } = build(name)
     const shared = children.get(members[0]!.name)
     const from = shared?.from ?? new Set<string>()
@@ -345,25 +358,34 @@ function declare(build: (name: string) => Shape) {
       const other = children.get(member.name)
       if (
         other &&
-        (other.owner !== expand || other.name !== name || other.from !== from || from.has(state))
+        (other.owner !== owner || other.name !== name || other.from !== from || from.has(state))
       )
         invalid("Conflicting child " + member.name)
       for (const exit of Object.keys(member.done))
         if (!member.model.states.includes(exit)) invalid("Unknown child state " + exit)
-      children.set(member.name, { owner: expand, name, from })
+      children.set(member.name, { owner, name, from })
     }
     for (const [event, target] of Object.entries(targets)) {
       if (typeof target !== "string") invalid("Expected a parent destination")
-      reply(event, { choice: target, owner: from })
+      reply(context, { event, choice: target, owner: from })
     }
     from.add(state)
     if (shared) return
-    const keeps = (tag: string) => from.size > 1 && from.has(tag)
+    const keeps = (tag: string) => (scope !== undefined || from.size > 1) && from.has(tag)
     jobs.push(
       Object.freeze({
         kind: "child",
+        manage,
         name,
-        members,
+        // A saved completion must refer to the same destination as its private edge.
+        members: resolve
+          ? members.map((member) => ({
+              ...member,
+              done: Object.fromEntries(
+                Object.entries(member.done).map(([exit, target]) => [exit, resolve(target)]),
+              ),
+            }))
+          : members,
         from,
         keeps,
         replies: Object.freeze(Object.keys(targets)),

@@ -1,6 +1,9 @@
+import type { views } from "./view.js"
+import { manage } from "./lifetime.js"
 import { tagged, type Tagged } from "./model.js"
 import type { Key } from "./actor.js"
 import {
+  configure,
   host,
   schedule,
   type Activity,
@@ -20,6 +23,14 @@ import {
 } from "./work.js"
 
 type Worker = Work<Tagged, Tagged> | Activity<Tagged, Tagged>
+type Run = ((...args: never[]) => unknown) & { [configure]?: { views: typeof views | undefined } }
+
+// Only a named slot supplies a view store. Ordinary workers need no view runtime.
+function named(job: Run | { run: Run }) {
+  const run = typeof job === "function" ? job : job?.run
+  return run?.[configure]?.views
+}
+
 function run(job: Worker, scope: Lifetime): Runner {
   const { run, key } = typeof job === "function" ? { run: job, key: undefined } : job
   return {
@@ -86,6 +97,8 @@ export function on(spec: Record<string, Worker>): Setup<Record<string, Worker>> 
   return {
     kind: "on",
     spec,
+    manage,
+    views: Object.values(spec).map(named).find(Boolean),
     install(model) {
       return Object.entries(this.spec).map(([state, job]) => {
         if (!model.states.includes(state)) throw new TypeError(`Unknown work state "${state}"`)
@@ -99,11 +112,13 @@ type WatchesList = readonly (Activity<Tagged, Tagged> & { from: string[] })[]
 /** Keep a scope across transitions within the supplied states. */
 export function across<S extends Tagged, E extends Tagged, const G extends Groups<S>, const W>(
   spec: Watches<S, E, G> & W,
-): Watch<S, E, G> & Setup<W, "across">
+): Watch<S, E, G, W>
 export function across(spec: WatchesList): Setup<WatchesList, "across"> {
   return {
     kind: "across",
     spec,
+    manage,
+    views: spec.map(named).find(Boolean),
     install(model) {
       return this.spec.map((job) => {
         const tags = new Set(job.from)
@@ -122,6 +137,8 @@ export function keyed<S, E extends Tagged, const K extends Key, const W>(
 export function keyed(spec: Family<Tagged, Tagged, Key>): Keyed<typeof spec> {
   return {
     spec,
+    manage,
+    views: named(spec.run),
     install(): Reconcile {
       const family = this.spec
       const members = new Map<Key, Runner>()

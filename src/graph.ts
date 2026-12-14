@@ -1,100 +1,125 @@
+import type { Flow } from "./automatic.js"
 import { decision, shape, skip, type Body } from "./edge.js"
-import type { TimerPlan, Context, Branch, Entry, Row } from "./activity.js"
-import { bind, invalid, names, tagged, type Edge, type Step, type Tagged } from "./model.js"
+import type { TimerPlan, Context, Branch, Outcome, Row } from "./activity.js"
+import { bind, invalid, names, startup, tagged, type Edge, type Step, type Tagged } from "./model.js"
 
-const ignored = Object.freeze({ _tag: "ignored" } as const)
-const noOutputs = Object.freeze([])
+const freeze = Object.freeze
+const ignored = freeze({ _tag: "ignored" } as const)
+const noOutputs = freeze([])
 
-type Reply = Tagged & Partial<Record<"value" | "error", unknown>>
-type Result = Step<Tagged, Tagged, unknown>
-type Dispatch<T = Result> = (state: Tagged, event: Reply) => T
+export type Result = Step<Tagged, Tagged, unknown>
+type Dispatch<T = Result> = (state: Tagged, event: Tagged) => T
 
+export const compound = Symbol("group")
 export type Definition = {
   initial: Tagged | string
   states: Record<string, Row>
   internal?: readonly string[]
 }
 
-export function build({ initial: entry, states: definitions, internal = [] }: Definition) {
+export function build(definition: Definition) {
+  for (const row of Object.values(definition.states)) {
+    const nest = (row as Partial<Compound>)?.[compound]
+    if (nest) return nest(definition)
+  }
+  return compile(definition)
+}
+
+type Compound = { [compound]: (definition: Definition) => ReturnType<typeof compile> }
+
+export type Target = {
+  to: string | null
+  automatic?: true
+  map?: (state: Tagged, event: unknown) => Body
+}
+
+// Public transitions and private outcomes share the same ordered-choice checks.
+export function choices(choice: Outcome, location: string) {
+  const list: readonly Branch<Tagged, unknown>[] = Array.isArray(choice) ? choice : [choice]
+  if (!list.length) invalid(`No targets at ${location}`)
+  return Array.from(list, (branch, index): Target => {
+    if (typeof branch === "string") {
+      if (index + 1 !== list.length) invalid(`Early fallback at ${location}`)
+      return { to: branch }
+    }
+    if (typeof branch?.map !== "function") invalid(`Missing mapper at ${location}`)
+    return branch
+  })
+}
+
+export function checkRow(row: object, name: string) {
+  if (!row || typeof row !== "object" || Array.isArray(row))
+    invalid(`Expected an event table for "${name}"`)
+}
+
+export function compile(
+  { initial: entry, states: definitions, internal = [] }: Definition,
+  record?: (from: Tagged, step: Result) => void,
+) {
   const jobs: Context["jobs"] = []
   const children: Context["children"] = new Map()
   const timers: TimerPlan[] = []
-  const initial = tagged<Tagged>(entry)
+  const flow: Flow = { record }
+  const start = tagged<Tagged>(entry)
   const states = new Map(Object.entries(definitions))
   const events = new Set<string>()
-  const replies = new Map<string, Entry["owner"]>()
+  const replies = new Map<string, object>()
   const edges: Edge<Tagged, Tagged>[] = []
   const rows = new Map<string, Map<string, Dispatch>>()
   for (const [from, row] of states) {
-    if (!row || typeof row !== "object" || Array.isArray(row))
-      invalid(`Expected an event table for "${from}"`)
+    checkRow(row, from)
     const routes = new Map<string, Dispatch>()
     rows.set(from, routes)
-    const add = (event: string, { choice: fallback, field, match, owner }: Entry) => {
-      if (field === undefined && !owner) events.add(event)
-      else {
-        if (replies.has(event) && (!owner || replies.get(event) !== owner))
-          invalid(`Duplicate activity "${event}"`)
-        replies.set(event, owner)
-      }
+    const route = (event: string, branches: readonly Target[]): Dispatch => {
       const location = from + "." + event
       const targets = new Set<string | null>()
-      const compiled: Dispatch<Result | undefined>[] = []
-      const entries = match ? Object.entries(match) : [[undefined, fallback] as const]
-      for (const [label, choice] of entries) {
-        const choices: readonly Branch<Tagged, unknown>[] = Array.isArray(choice) ? choice : [choice]
-        if (!choices.length) invalid(`No targets at ${location}`)
-        for (const [index, branch] of choices.entries()) {
-          const bare = typeof branch === "string"
-          const map = bare ? undefined : branch?.map
-          if (bare ? index + 1 !== choices.length : typeof map !== "function")
-            invalid(`${bare ? "Early fallback" : "Missing mapper"} at ${location}`)
-          const dest = bare ? branch : branch?.to
-          const to = dest === null ? from : dest
-          const kind = dest === null ? "stay" : "enter"
-          const target = states.get(to)
-          if (!target) invalid(`Unknown target "${to}" at ${location}`)
-          if (!targets.has(dest)) edges.push(Object.freeze({ from, event, to, kind }))
-          targets.add(dest)
-          const { project, parse } = target[shape] ?? {}
-          const enter = (fields: object) => ({ ...(parse ? parse(fields) : fields), _tag: to })
-          compiled.push((state, event) => {
-            const arg = field === null ? undefined : field ? event[field] : event
-            if (
-              label !== undefined &&
-              (arg && typeof arg === "object" && "_tag" in arg ? arg._tag : arg) !== label
-            )
-              return
-            const body: Body = map
-              ? map(state, arg)
-              : (project?.(field === undefined ? event : state) ?? {})
-            if (body === skip) return
-            if (!body || typeof body !== "object" || body instanceof Promise)
-              invalid(`Invalid decision at ${location}`)
-            return (
-              body[decision]?.({ kind, enter }) ?? {
-                _tag: "accepted",
-                kind,
-                state: enter(body),
-                outputs: noOutputs,
-              }
-            )
+      const compiled = branches.map<Dispatch<Result | undefined>>(({ to: dest, map, automatic }) => {
+        const to = dest === null ? from : dest
+        const kind = dest === null ? "stay" : "enter"
+        const target = states.get(to)
+        if (!target) invalid(`Unknown target "${to}" at ${location}`)
+        if (!targets.has(dest))
+          edges.push(freeze({ from, event, to, kind, ...(automatic && { automatic }) }))
+        targets.add(dest)
+        const fields = target[shape]
+        return (state, event) => {
+          const enter = (body: object) => ({
+            ...(fields?.parse?.(body, dest === null ? state : undefined) ?? body),
+            _tag: to,
           })
+          const body: Body = map
+            ? map(state, event)
+            : (fields?.project?.(event) ?? (fields ? event : {}))
+          if (body === skip) return
+          if (!body || typeof body !== "object" || body instanceof Promise)
+            invalid(`Invalid decision at ${location}`)
+          return (
+            (map && body[decision]?.({ kind, enter })) ?? {
+              _tag: "accepted",
+              kind,
+              state: enter(body),
+              outputs: noOutputs,
+            }
+          )
         }
-      }
-      if (!compiled.length) invalid(`No targets at ${location}`)
-      routes.set(event, (state, input) => {
+      })
+      return (state, input) => {
         for (const choose of compiled) {
           const step = choose(state, input)
           if (step) return step
         }
         invalid(`No matching edge at ${location}`)
-      })
+      }
     }
+    const add = (event: string, branches: readonly Target[]) =>
+      routes.set(event, route(event, branches))
     for (const [name, value] of Object.entries(row)) {
       if (value && typeof value === "object" && "expand" in value)
-        value.expand({ state: from, name, jobs, timers, children, reply: add })
-      else add(name, { choice: value })
+        value.expand({ state: from, name, jobs, timers, children, replies, states, add, route, flow })
+      else {
+        events.add(name)
+        add(name, choices(value, from + "." + name))
+      }
     }
   }
   for (const name of replies.keys())
@@ -102,18 +127,23 @@ export function build({ initial: entry, states: definitions, internal = [] }: De
   for (const name of internal) if (!events.has(name)) invalid(`Unknown internal event "${name}"`)
 
   function rowFor(state: Tagged) {
-    const row = rows.get(state._tag)
-    if (!row) invalid(`Unknown state "${state._tag}"`)
-    return row
+    return rows.get(state._tag) ?? invalid(`Unknown state "${state._tag}"`)
   }
-  rowFor(initial)
+  rowFor(start)
+  function settle(state: Tagged) {
+    return flow.start?.(state) ?? { state }
+  }
+  const first = settle(start)
+  const finish = flow.finish ?? record
   function attempt(source: Tagged | string, input: Tagged | string): Result {
     const state = tagged<Tagged>(source)
     const event = tagged<Tagged>(input)
-    return rowFor(state).get(event._tag)?.(state, event) ?? ignored
+    const step = rowFor(state).get(event._tag)?.(state, event) ?? ignored
+    return finish?.(state, step) ?? step
   }
+  const keys = (state: Tagged) => rowFor(state).keys()
   function next(state: Tagged): ReturnType<typeof bind> {
-    return bind(rowFor(state).keys(), {
+    return bind(keys(state), {
       send(event) {
         const step = attempt(state, event)
         if (step._tag !== "accepted") return step
@@ -126,17 +156,18 @@ export function build({ initial: entry, states: definitions, internal = [] }: De
       },
     })
   }
-  return Object.freeze({
-    initial,
-    [names]: (state: Tagged) => rowFor(state).keys(),
+  return freeze({
+    initial: first.state,
+    [startup]: (state?: Tagged) => (state ? settle(state) : first),
+    [names]: keys,
     get next() {
-      return next(initial)
+      return next(first.state)
     },
-    internal: Object.freeze([...internal, ...replies.keys()]),
+    internal: freeze([...internal, ...replies.keys()]),
     // Arm deadlines before calling a service, preserving registration order within each kind.
-    plans: Object.freeze([...timers, ...jobs]),
-    states: Object.freeze([...rows.keys()]),
-    edges: Object.freeze(edges),
+    plans: freeze([...timers, ...jobs]),
+    states: freeze([...rows.keys()]),
+    edges: freeze(edges),
     attempt,
     step(source: Tagged | string, input: Tagged | string) {
       const step = attempt(source, input)

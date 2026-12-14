@@ -25,6 +25,37 @@ const checkout = f.machine("idle", {
 
 const purchase = { amount: "42", lines: [{ sku: "abc" }] }
 
+test("the default input key keeps a request through schema clones and replaces it on a new query", () => {
+  const search = f.machine("idle", {
+    idle: { search: "busy" },
+    busy: f.schema(z.object({ query: z.object({ city: z.string() }), progress: z.number() }))({
+      tick: f.stay(({ query, progress }) => ({ query, progress: progress + 1 })),
+      change: f.stay((_, { city }: { city: string }) => ({ query: { city }, progress: 0 })),
+      lookup: f.task({
+        input: "query",
+        done: "ready",
+        fail: "idle",
+      }),
+    }),
+    ready: {},
+  })
+  const sim = simulate(search)
+  sim.send({ _tag: "search", query: { city: "Paris" }, progress: 0 })
+  const first = sim.job("lookup")
+  sim.send("tick")
+  sim.send("tick")
+  expect(sim.get()).toEqual({ _tag: "busy", query: { city: "Paris" }, progress: 2 })
+  expect(first.signal.aborted).toBe(false)
+  sim.send({ _tag: "change", city: "Paris" })
+  expect(first.resolve()).toBe(false)
+  const repeated = sim.job("lookup")
+  sim.send({ _tag: "change", city: "Lyon" })
+  expect(repeated.resolve()).toBe(false)
+  expect(sim.job("lookup").input).toEqual({ city: "Lyon" })
+  expect(sim.job("lookup").resolve()).toBe(true)
+  expect(sim.get()).toEqual({ _tag: "ready" })
+})
+
 test("typed inputs become parsed fields for pure steps, actors, timers and pending tasks", () => {
   const submitted = checkout.next.submit(purchase)
   expectTypeOf(submitted.state._tag).toEqualTypeOf<"review">()
@@ -295,4 +326,27 @@ test("only plain field records can enter state, even for an untyped caller", () 
   expect(model.next.load({ id: "1" }).state).toEqual({ _tag: "loaded", id: "1" })
   expect(() => model.next.create({ id: "1" })).toThrow(/plain state fields/)
   expect(() => model.next.import()).toThrow(/without _tag/)
+})
+
+test("a schema transform can change a retained input and replace its request", () => {
+  const search = f.machine("idle", {
+    idle: { search: "busy" },
+    busy: f.schema(
+      z
+        .object({ query: z.object({ city: z.string() }), progress: z.number() })
+        .transform(({ query, progress }) => ({
+          query: { city: progress ? "Lyon" : query.city },
+          progress,
+        })),
+    )({
+      tick: f.stay(({ query, progress }) => ({ query, progress: progress + 1 })),
+      lookup: f.task({ input: "query", done: "idle", fail: "idle" }),
+    }),
+  })
+  const sim = simulate(search)
+  sim.send({ _tag: "search", query: { city: "Paris" }, progress: 0 })
+  const first = sim.job("lookup")
+  sim.send("tick")
+  expect(first.resolve()).toBe(false)
+  expect(sim.job("lookup").input).toEqual({ city: "Lyon" })
 })

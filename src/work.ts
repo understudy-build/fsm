@@ -1,18 +1,26 @@
+import type { views } from "./view.js"
+import type { manage } from "./lifetime.js"
 import type { Node } from "./tree.js"
 import type { Machine } from "./machine.js"
-import type { Plan, Names, Source, TaskInput, Events } from "./activity.js"
+import type { Plan, Names, Source, TaskInput, Events, ProviderOf, Service } from "./activity.js"
 import type { Input, Tagged, Variant, Edge, Transition } from "./model.js"
 
 // Keep ownership and inherited services private to the session and its children.
 export const host = Symbol("host")
 export const configure = Symbol("configure")
-export type Publish = (name: string, change: (previous: unknown) => unknown) => void
+export type Notify = <A>(listener: (value: A) => void, value: A) => void
+export type Store = ReturnType<typeof views>
+export type Publish = (
+  owner: { name: string; notify: Notify | undefined },
+  change: (previous: unknown) => unknown,
+) => void
 export interface Scope<S, E extends Tagged> {
   readonly [host]: {
     readonly get: () => Tagged
     readonly clock: Clock | undefined
     readonly report: (cause: unknown) => void
-    readonly publish: Publish | undefined
+    readonly notify: Notify
+    store: Store | undefined
     readonly plans: readonly Plan[]
     readonly restore: Node["children"] | undefined
   }
@@ -40,7 +48,13 @@ type Job<S, E extends Tagged> = Work<S, E> | Activity<S, E>
 type Value<E extends Tagged, K extends string> =
   Variant<E, `${K}.done`> extends { readonly value: infer V } ? V : void
 export type Tasks<S extends Tagged, E extends Tagged, T> = {
-  readonly [N in Names<T>]: Task<TaskInput<Variant<S, Source<T, N>>, T, N>, Value<E, N>>
+  readonly [N in Names<T>]: ProviderOf<Service<T, N>> extends { item: infer K; result: infer R }
+    ? (item: K, scope: { readonly id: K; readonly signal: AbortSignal }) => PromiseLike<R>
+    : Task<TaskInput<Variant<S, Source<T, N>>, T, N>, Value<E, N>>
+} & {
+  readonly [
+    N in Names<T> as ProviderOf<Service<T, N>> extends { release: unknown } ? `${N}.release` : never
+  ]: Task<Value<E, N>, void>
 }
 export type TasksOf<M> =
   M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer _P>
@@ -84,6 +98,7 @@ export type Watches<S extends Tagged, E extends Tagged, G extends Groups<S>> = {
 }
 
 export interface Launch {
+  readonly key: unknown
   readonly signal: AbortSignal
   readonly send: (event: Tagged, commit?: () => void) => void
   readonly current: () => boolean
@@ -96,6 +111,8 @@ export type Lifetime =
       readonly keep: (tag: string) => boolean
     }
 export type Runner = Lifetime & {
+  readonly same?: (before: unknown, after: unknown) => boolean
+  readonly debounce?: true
   readonly run: (state: Tagged, launch: Launch) => void
   readonly key?: ((state: Tagged) => unknown) | undefined
   readonly onUnsubscribe?: "finish" | "cancel"
@@ -103,6 +120,8 @@ export type Runner = Lifetime & {
 export type Setup<W, Kind extends "on" | "across" = "on"> = {
   readonly kind: Kind
   readonly spec: W
+  readonly manage: typeof manage
+  readonly views: typeof views | undefined
   readonly install: (model: { states: readonly string[] }) => Runner[]
 }
 // Capture the surrounding machine's unions for contextual inference through a setup call.
@@ -112,14 +131,19 @@ export type Family<S, E extends Tagged, K> = {
   readonly keys: (state: S) => Iterable<K>
   readonly run: (key: K, scope: Scope<S, E>) => NoInfer<Reply<E> | PromiseLike<Reply<E>>>
 }
-export type Watch<S extends Tagged, E extends Tagged, G extends Groups<S>> = Setup<
-  Watches<S, E, G>,
+export type Watch<S extends Tagged, E extends Tagged, G extends Groups<S>, W = unknown> = Setup<
+  Watches<S, E, G> & W,
   "across"
 > & {
   readonly [context]?: [S, E, G]
 }
 export type Reconcile = (state: Tagged | undefined, leaving?: Runner[]) => Iterable<Runner>
-export type Keyed<W> = { readonly spec: W; readonly install: () => Reconcile }
+export type Keyed<W> = {
+  readonly manage: typeof manage
+  readonly views: typeof views | undefined
+  readonly spec: W
+  readonly install: () => Reconcile
+}
 
 export interface Control {
   child(
@@ -134,6 +158,8 @@ export interface Control {
   task(operation: {
     name: string
     input: unknown
+    item?: string | number
+    detached?: true
     signal: AbortSignal
     resolve: (value: unknown) => void
     reject: (error: unknown) => void
@@ -142,6 +168,7 @@ export interface Control {
 
 const maxDelay = 2_147_483_647
 export interface Clock {
+  readonly now?: number
   readonly schedule: (ms: number, fire: () => void) => () => void
 }
 

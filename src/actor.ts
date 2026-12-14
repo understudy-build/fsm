@@ -1,10 +1,11 @@
-import { tree, type Handles, type Position } from "./tree.js"
+import type { Handles, Position } from "./tree.js"
 import {
   bind,
   invalid,
   names,
   tagged,
-  type Accepted,
+  startup,
+  type Entry,
   type Args,
   type Input,
   type Readable,
@@ -22,8 +23,7 @@ import type {
   Watch,
   WorkOptions,
   Installed,
-  Runner,
-  Publish,
+  Store,
   Control,
   Family,
   Keyed,
@@ -71,10 +71,10 @@ export const observers = Symbol("observers")
 const queued = Object.freeze({ _tag: "queued" } as const)
 export const stale = Object.freeze({ _tag: "stale" } as const)
 
-export type Actions<S extends Tagged, E extends Tagged, K extends string, Row> = {
+export type Actions<S extends Tagged, E extends Tagged, K extends string, Row, T = {}> = {
   readonly [J in RequiredEvents<Row> & E["_tag"]]: (
     ...args: Args<Variant<E, J>>
-  ) => Strict<S, K, Row[J]> | typeof queued | typeof stale
+  ) => Strict<S, K, Row[J], T> | typeof queued | typeof stale
 }
 
 /** A borrowed actor can receive events but only its owner controls its lifetime. */
@@ -86,7 +86,7 @@ export interface ActorRef<
   R,
 > extends Readable<S> {
   /** Bind public event methods to the current visit. A late call cannot target another visit. */
-  readonly at: <K extends S["_tag"]>(tag: K) => Actions<S, E, K, T[K & keyof T]> | undefined
+  readonly at: <K extends S["_tag"]>(tag: K) => Actions<S, E, K, T[K & keyof T], T> | undefined
   readonly send: (event: Input<E>) => Step<S, O, R> | typeof queued | typeof stale
   readonly can: (event: Input<E>) => boolean
 }
@@ -112,14 +112,9 @@ export type ActorOf<M> =
     ? Actor<S, Exclude<E, { _tag: P }>, T, O, R>
     : never
 
-type Visit = {
-  key: unknown
-  controller: AbortController
-  status: NonNullable<Runner["onUnsubscribe"]> | "spent" | "stream"
-}
 type Mail<E> = {
   readonly event: E
-  readonly visit?: Visit
+  readonly accept?: () => boolean
   readonly actions?: object
   readonly commit?: (() => void) | undefined
 }
@@ -214,17 +209,18 @@ export function session<
   {
     opts,
     control,
-    publish,
+    store,
     child,
   }: {
     opts: Options<S, E, O, R, T, G, K> | undefined
     control?: Control | undefined
-    publish?: Publish
+    store?: Store | undefined
     child?: { current: () => boolean; complete: (state: S) => void }
   },
 ) {
   type Public = Exclude<E, { _tag: P }>
-  let state: S = opts?.restore?.state ?? opts?.initial ?? model.initial
+  const entry = model[startup](opts?.restore?.state ?? opts?.initial)
+  let state = entry.state
   const get = () => state
   // Validate an initial override before installing any work.
   model[names](state)
@@ -233,7 +229,6 @@ export function session<
   const listeners = new Set<(state: S) => void>()
   // Each send wraps the event once. Set iteration visits new sends in order, even after stop clears it.
   const queue = new Set<Mail<E>>()
-  const live = new Map<Runner, Visit>()
   const maxSteps = opts?.maxSteps ?? 10_000
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 1)
     throw new RangeError(`Invalid maxSteps: ${maxSteps}`)
@@ -241,54 +236,29 @@ export function session<
   let actions: object | undefined
   // The pin keeps work active between subscriptions.
   const pin = () => {}
+  let activated = false
   let draining = false
-  const watches = opts?.watch?.install(model) ?? []
-  const reconcile = opts?.each?.install()
-  const parent = {
-    get,
-    clock: opts?.clock,
-    report,
-    publish,
-    plans: model.plans,
-    restore: opts?.restore?.children,
-  }
-  const services = new Map<string, unknown>(Object.entries(opts?.tasks ?? {}))
   const handles: Children<T> & Handles = Object.create(null)
-  const children = opts?.children && new Map(Object.entries<object>(opts.children))
-  const jobs = model.plans.map((plan) => plan.bind({ parent, services, control, handles, children }))
-  if (children?.size) invalid("Unknown child binding")
-  if (services.size) invalid("Unknown task binding")
-  jobs.push(...(opts?.work?.install(model) ?? []))
-  // Detach every outgoing scope before firing any abort listener. A listener may resubscribe.
-  function release(
-    { kind, state: next }: { kind: Accepted<S, O>["kind"] | "pause" | "stop"; state: S },
-    commit?: () => void,
-  ) {
-    const leaving: Runner[] = []
-    for (const [job, visit] of live) {
-      if (kind === "pause") {
-        if (visit.status === "stream" || visit.status === "cancel") leaving.push(job)
-      } else if (
-        kind === "stop" ||
-        (job.keep ? !job.keep(next._tag) : kind === "enter") ||
-        !Object.is(visit.key, job.key?.(next))
-      ) {
-        leaving.push(job)
-      }
-    }
-    // Finish evaluating all other selectors before changing membership.
-    reconcile?.(listeners.size ? next : undefined, leaving)
-    // Dropping the last subscription can pause work without ending the visit (React Strict Mode).
-    if (kind === "stop" || kind === "enter") actions = undefined
-    commit?.()
-    if (kind !== "stay") handles[tree]?.release(kind, next._tag)
-    state = next
-    const controllers = leaving.map((job) => {
-      const visit = live.get(job)
-      live.delete(job)
-      return visit?.controller
-    })
-    for (const controller of controllers) controller?.abort()
+  const provider = model.plans[0] ?? opts?.work ?? opts?.watch ?? opts?.each
+  const work = provider?.manage(model, {
+    opts,
+    handles,
+    store,
+    control,
+    report,
+    notify,
+    get,
+    listeners,
+    queue,
+    send: (reply) => drain(reply as Mail<E>),
+  })
+  if (!work && Object.keys({ ...opts?.children, ...opts?.tasks }).length) invalid("Unknown binding")
+
+  function release(exit: { kind: "stay" | "enter" | "pause" | "stop"; state: S }, mail?: Mail<E>) {
+    const abort = work?.release(exit, mail)
+    if (exit.kind === "stop" || exit.kind === "enter") actions = undefined
+    state = exit.state
+    abort?.()
   }
 
   function report(cause: unknown) {
@@ -309,45 +279,20 @@ export function session<
     }
   }
 
-  function begin(job: Runner) {
-    if (live.has(job) || !listeners.size || queue.size) return
-    const controller = new AbortController()
-    const visit: Visit = {
-      controller,
-      status: job.onUnsubscribe ?? "stream",
-      key: job.key?.(state),
-    }
-    live.set(job, visit)
-    const current = () => live.get(job) === visit
-    try {
-      job.run(state, {
-        signal: controller.signal,
-        parent,
-        current,
-        send(event, commit) {
-          if (!current()) return
-          drain({ event: event as E, visit, commit })
-        },
-      })
-    } catch (cause) {
-      if (current()) report(cause)
-    }
+  function output(delivery: Entry<S> & Batch<O>, batch: number) {
+    delivery[deliver]?.({ output: opts?.onOutput, notify, current: () => batch === lifetime })
   }
 
-  function process({ event, visit, actions: owner, commit }: Mail<E>) {
-    if (owner && owner !== actions) return
-    if (visit) {
-      if (visit.controller.signal.aborted || visit.status === "spent") return
-      // Streams can send repeatedly. Only a task or timer consumes its activation.
-      if (visit.status !== "stream") visit.status = "spent"
-    }
+  function process(mail: Mail<E>) {
+    const { event, accept, actions: owner } = mail
+    if ((owner && owner !== actions) || (accept && !accept())) return
     // A callback can stop and restart synchronously. An old batch must never resume.
     const batch = lifetime
     const prev = state
     const step = model.attempt(state, event)
     const accepted = step._tag === "accepted"
     if (accepted) {
-      release(step, commit)
+      release(step, mail)
       for (const visit of waiters) visit(state)
     }
     if (opts?.onStep) notify(opts.onStep, { prev, event, step })
@@ -355,8 +300,7 @@ export function session<
       // New subscriptions start with the next commit.
       const current = [...listeners]
       for (const listener of current) if (listeners.has(listener)) notify(listener, state)
-      const delivery: Accepted<S, O> & Batch<O> = step
-      delivery[deliver]?.({ output: opts?.onOutput, notify, current: () => batch === lifetime })
+      output(step, batch)
       if (child && batch === lifetime) notify(child.complete, state)
     }
     return step
@@ -369,6 +313,13 @@ export function session<
     let steps = 0
     let first: Step<S, O, R> | undefined
     try {
+      if (!activated) {
+        activated = true
+        output(entry, lifetime)
+        // Initial completion follows any automatic outputs and can close a
+        // child before the terminal row has a chance to start work.
+        child?.complete(state)
+      }
       do {
         for (const mail of queue) {
           if (++steps > maxSteps) throw new FeedbackLoop(maxSteps)
@@ -377,18 +328,12 @@ export function session<
             if (steps === 1) first = step
           } catch (cause) {
             // Only a direct caller can catch a reducer error. A nested sender already got "queued".
-            if (steps === 1 && !mail.visit) throw cause
+            if (steps === 1 && !mail.accept) throw cause
             report(cause)
           }
         }
         queue.clear()
-        if (listeners.size) {
-          const members = reconcile?.(state) ?? []
-          for (const job of watches) if (job.keep!(state._tag)) begin(job)
-          for (const job of members) begin(job)
-          for (const job of jobs)
-            if (job.keep ? job.keep(state._tag) : job.state === state._tag) begin(job)
-        }
+        if (listeners.size) work?.start(state)
       } while (queue.size)
       return first ?? queued
     } finally {
@@ -427,7 +372,7 @@ export function session<
 
   return {
     [observers]: waiters,
-    children: Object.freeze(handles),
+    children: Object.freeze<Children<T>>(handles),
     internal,
     enqueue: drain,
     start() {
@@ -438,7 +383,7 @@ export function session<
       if (state._tag !== tag) return undefined
       // The compiled row determines both the method keys and their event tags.
       actions ??= bindVisit()
-      return actions as Actions<S, Public, K, T[K & keyof T]>
+      return actions as Actions<S, Public, K, T[K & keyof T], T>
     },
     subscribe(listener: (state: S) => void) {
       // Each subscription to the same callback has an independent lifetime.

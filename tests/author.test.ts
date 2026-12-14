@@ -156,10 +156,10 @@ test("a public event can share its name with a task without exposing it on that 
   expect(() => app.send({ _tag: "pay.done", value: "paid" })).toThrow(/Internal event/)
 })
 
-test("a type-only row takes no payload and a projector can select optional fields", () => {
+test("trusted rows copy optional fields and a projector can select a subset", () => {
   type Caption = { caption?: string }
   const blank = machine("idle", { idle: { edit: "draft" }, draft: state<Caption>()({}) })
-  expectTypeOf(blank.next.edit).parameters.toEqualTypeOf<[]>()
+  expect(blank.next.edit({ caption: "draft" }).state).toEqual({ _tag: "draft", caption: "draft" })
   expect(blank.next.edit().state).toEqual({ _tag: "draft" })
   const app = actor(blank)
   app.at("idle")!.edit()

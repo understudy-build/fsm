@@ -5,7 +5,7 @@ import type { Machine } from "./machine.js"
 import { tagged, type Input, type Tagged, type Transition } from "./model.js"
 import type { Control, Task, Tasks } from "./work.js"
 
-type Jobs = Record<string, Task<never, unknown>>
+type Jobs = Record<string, (...args: never[]) => PromiseLike<unknown>>
 type Name<J> = keyof J & string
 type Value<J extends Jobs, K extends Name<J>> = Awaited<ReturnType<J[K]>>
 type Answer<V> =
@@ -43,6 +43,7 @@ type Pending<J extends Jobs, K extends Name<J> = Name<J>> =
     ? {
         readonly name: K
         readonly id: number
+        readonly item?: string | number
         readonly input: Parameters<J[K]>[0]
         readonly signal: AbortSignal
       }
@@ -71,6 +72,7 @@ type ChildView<M, Inspect extends boolean> =
     ? Branch<S, E, O, R, P, Tasks<S, E, T>, T, Inspect>
     : never
 
+type Selection<Task extends Jobs[string]> = Parameters<Task>[1] extends { id: infer I } ? [item: I] : []
 type Branch<
   S extends Tagged,
   E extends Tagged,
@@ -89,7 +91,11 @@ type Branch<
   ? { readonly pending: readonly Pending<J>[] }
   : {
       readonly pending: readonly Operation<J>[]
-      readonly job: <K extends Name<J>>(name: K) => Extract<Operation<J>, { name: K }>
+      readonly job: <K extends Name<J>, const A extends Selection<J[K]>>(
+        name: K,
+        ...args: A
+      ) => Extract<Operation<J>, { name: K }> &
+        (A extends [infer I] ? { readonly input: I; readonly item: I } : {})
       readonly send: (event: Input<Exclude<E, { _tag: P }>>) => void
     })
 
@@ -133,7 +139,7 @@ function branch(
     step: () => void
   },
 ) {
-  const pending = new Map<string, Operation<Record<string, Task<unknown, unknown>>>>()
+  const pending = new Map<number, Operation<Record<string, Task<unknown, unknown>>>>()
   const children = new Map<string, { id: number; node: ReturnType<typeof branch> }>()
   const outputs: Tagged[] = []
   const steps: Transition<Tagged, Tagged, Tagged, unknown>[] = []
@@ -157,17 +163,17 @@ function branch(
       children.set(name, { id, node })
       return node.control
     },
-    task({ name, input, signal, resolve, reject }) {
+    task({ name, input, signal, resolve, reject, item, detached }) {
       const id = session.serial()
       function settle(answer: Answer<unknown>) {
-        if (pending.get(name)?.id !== id) return false
-        pending.delete(name)
+        if (!pending.delete(id)) return false
         session.record(settlement<Jobs>({ name, id }, answer))
         if ("error" in answer) reject(answer.error)
         else resolve(answer.value)
         return true
       }
-      pending.set(name, {
+      pending.set(id, {
+        ...(item === undefined ? {} : { item }),
         name,
         id,
         signal,
@@ -175,13 +181,7 @@ function branch(
         resolve: (value) => settle({ value }),
         reject: (error) => settle({ error }),
       })
-      signal.addEventListener(
-        "abort",
-        () => {
-          if (pending.get(name)?.id === id) pending.delete(name)
-        },
-        { once: true },
-      )
+      if (!detached) signal.addEventListener("abort", () => pending.delete(id), { once: true })
     },
   }
   function run(action: Action): void {
@@ -192,16 +192,17 @@ function branch(
       return child.node.run(action.command)
     }
     if (action.kind === "settle") {
-      const job = pending.get(action.name)
-      if (!job || job.id !== action.id) throw new RangeError(`No pending ${action.name} #${action.id}`)
+      const job = pending.get(action.id)
+      if (!job || job.name !== action.name)
+        throw new RangeError(`No pending ${action.name} #${action.id}`)
       if ("error" in action) job.reject(action.error)
       else job.resolve(action.value)
       return
     }
     const app = source.read()
     if (!app) throw new RangeError("Inactive child")
-    session.record(action)
     app.send(tagged<Tagged>(action.event))
+    session.record(action)
   }
   function choices(samples: SamplesTree, add: (action: Action) => void): void {
     const app = source.read()
@@ -236,8 +237,8 @@ function branch(
     get pending() {
       return [...pending.values()]
     },
-    job(name: string) {
-      const job = pending.get(name)
+    job(name: string, item?: string | number) {
+      const job = [...pending.values()].findLast((job) => job.name === name && job.item === item)
       if (!job) throw new RangeError(`No pending task "${name}"`)
       return job
     },
