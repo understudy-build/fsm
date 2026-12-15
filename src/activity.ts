@@ -16,14 +16,16 @@ import {
   shape,
   skip,
   type Body,
-  type Check,
   type ChoiceOf,
+  type ChoiceOk,
+  type Keys as UnionKeys,
+  type Mapped,
+  type One,
   type Route,
-  type Decisions,
   type Reasons,
 } from "./edge.js"
-import { invalid, type Tagged, type Variant } from "./model.js"
-import type { Child, Join, Completions } from "./child.js"
+import { invalid, type StateOf, type Tagged, type Untagged, type Variant } from "./model.js"
+import type { Child, Join, Completions, Results } from "./child.js"
 import type { Shape } from "./author.js"
 
 type Lifetime = "cancel" | "finish"
@@ -81,77 +83,135 @@ export type Table<S extends Tagged, E extends Tagged, O, R, D extends Tagged> = 
 }
 
 type Success<T> = T extends { match: infer M } ? M[keyof M] : T extends { done: infer D } ? D : never
-type Valid<S extends Tagged, From extends Tagged, C, V, O, R> =
-  C extends ChoiceOf<S, From, V, O, R> ? Check<S, C, From["_tag"]> : never
-type Verify<S extends Tagged, From extends Tagged, J, V, O, R> = J extends { fail: infer X }
-  ? Record<Exclude<keyof J, keyof Operation<From, V> | typeof service>, never> &
-      Valid<S, From, X, Failure<J>, O, R> &
-      (J extends { match: infer M }
-        ? {
-            match: Record<Exclude<keyof M, Label<V>>, never> & {
-              [K in keyof M]: Valid<S, From, M[K], Extract<V, K | { _tag: K }>, O, R>
-            }
-          }
-        : Valid<S, From, Success<J>, V, O, R>)
+type OperationKeys = UnionKeys<Operation<never, never>> | typeof service
+type Valid<Map, F extends string, From extends Tagged, C, V, O, R> =
+  ChoiceOk<Map, F, From, V, O, R, C> extends true ? unknown : never
+type Verify<Map, F extends string, From extends Tagged, J, V, O, R> = J extends { fail: infer X }
+  ? [Exclude<keyof J, OperationKeys>] extends [never]
+    ? ChoiceOk<Map, F, From, Failure<J>, O, R, X> extends true
+      ? J extends { match: infer M }
+        ? [Exclude<keyof M, Label<V>>] extends [never]
+          ? [
+              {
+                [K in keyof M]: ChoiceOk<Map, F, From, Extract<V, K | { _tag: K }>, O, R, M[K]>
+              }[keyof M],
+            ] extends [true]
+            ? unknown
+            : {
+                match: {
+                  [K in keyof M]: Valid<Map, F, From, M[K], Extract<V, K | { _tag: K }>, O, R>
+                }
+              }
+          : { match: Record<Exclude<keyof M, Label<V>>, never> }
+        : Valid<Map, F, From, Success<J>, V, O, R>
+      : never
+    : Record<Exclude<keyof J, OperationKeys>, never>
   : never
-
-export type CheckActivity<S extends Tagged, From extends Tagged, C, O, R> =
+export type CheckActivity<Map, F extends string, From extends Tagged, C, O, R> =
   C extends Request<From, infer V, infer J>
-    ? { spec: Verify<S, From, J, V, O, R> }
+    ? Verify<Map, F, From, J, V, O, R> extends infer E
+      ? unknown extends E
+        ? unknown
+        : { spec: E }
+      : never
     : C extends Timer<infer D, From> | Rule<infer D, From>
-      ? Valid<S, From, D, void, O, R>
+      ? Valid<Map, F, From, D, void, O, R>
       : never
 
-export type Keys<Row, Kind extends string> = {
-  [K in keyof Row & string]: Row[K] extends { kind: Kind } ? K : never
-}[keyof Row & string]
-export type Names<T, Kind extends string = "task"> = {
-  [F in keyof T]: Keys<T[F], Kind>
-}[keyof T]
+export type CellValues<T> = T[keyof T] extends infer R
+  ? R extends unknown
+    ? R[keyof R & string]
+    : never
+  : never
+type HasDecl<Row> = Row extends unknown ? Extract<Row[keyof Row & string], Declaration> : never
+
+export type Keys<Row, Kind extends string> = [
+  Extract<Row[keyof Row & string], { readonly kind: Kind }>,
+] extends [never]
+  ? never
+  : {
+      [K in keyof Row & string]: Row[K] extends { readonly kind: Kind } ? K : never
+    }[keyof Row & string]
+export type RowEventKeys<Row> = [HasDecl<Row>] extends [never]
+  ? keyof Row & string
+  : { [K in keyof Row & string]: Row[K] extends Declaration ? never : K }[keyof Row & string]
+export type Names<T, Kind extends string = "task"> = [
+  Extract<CellValues<T>, { readonly kind: Kind }>,
+] extends [never]
+  ? never
+  : { [F in keyof T]: Keys<T[F], Kind> }[keyof T]
 export type Source<T, N> = {
   [F in keyof T & string]: N extends Keys<T[F], "task"> ? F : never
 }[keyof T & string]
 export type Service<T, N> = T[Source<T, N>][N & keyof T[Source<T, N>]]
-export type TaskInput<S, T, N> =
-  Service<T, N> extends { spec: { input: infer K extends keyof S } } ? S[K] : S
-type Value<J> = J extends Request<infer _S, infer V> ? V : never
 type SuccessEvent<N extends string, V> = { readonly _tag: `${N}.done` } & ([V] extends [void]
   ? unknown
   : { readonly value: V })
-export type Replies<T> =
-  | { [N in Names<T, "when">]: { readonly _tag: `${N}.when` } }[Names<T, "when">]
-  | { [F in keyof T]: Completions<T[F]>["event"] }[keyof T]
-  | {
-      [N in Names<T>]:
-        | SuccessEvent<N, Value<Service<T, N>>>
-        | {
-            readonly _tag: `${N}.fail`
-            readonly error: Failure<Service<T, N>["spec" & keyof Service<T, N>]>
-          }
-    }[Names<T>]
-  | {
-      [N in Names<T, "timer">]: { readonly _tag: `${N}.after` }
-    }[Names<T, "timer">]
+export type RowReplies<Row> = [Extract<Row[keyof Row & string], Declaration>] extends [never]
+  ? never
+  : {
+      [K in keyof Row & string]: Row[K] extends Declaration
+        ? Row[K] extends { readonly kind: "when" }
+          ? { readonly _tag: `${K}.when` }
+          : Row[K] extends { readonly kind: "timer" }
+            ? { readonly _tag: `${K}.after` }
+            : Row[K] extends Request<infer _S, infer V, infer J>
+              ? SuccessEvent<K, V> | { readonly _tag: `${K}.fail`; readonly error: Failure<J> }
+              : Row[K] extends Child<infer M, infer D>
+                ? {
+                    [L in keyof D & string]: {
+                      readonly _tag: `${K}.done.${L}`
+                    } & Untagged<Extract<StateOf<M>, { _tag: L }>>
+                  }[keyof D & string]
+                : Row[K] extends Join<infer P, infer _D>
+                  ? { readonly _tag: `${K}.done` } & Results<P>
+                  : never
+        : never
+    }[keyof Row & string]
+export type Replies<T> = [Extract<CellValues<T>, Declaration>] extends [never]
+  ? never
+  : { [F in keyof T]: RowReplies<T[F]> }[keyof T]
 export type Manual<E, T> = Exclude<E, { readonly _tag: Replies<T>["_tag"] }>
-export type Events<Row> = { [K in keyof Row as Row[K] extends Declaration ? never : K]: Row[K] }
-type Dispatched<T> = {
-  [F in keyof T]: Events<T[F]> & {
-    [C in Completions<T[F]> as C["event"]["_tag"]]: C["target"]
-  } & {
-    [N in Keys<T[F], "task"> as `${N}.done`]: T[F][N] extends { spec: infer J } ? Success<J> : never
-  } & {
-    [N in Keys<T[F], "task"> as `${N}.fail`]: T[F][N] extends { spec: { fail: infer X } } ? X : never
-  } & {
-    [N in Keys<T[F], "timer"> as `${N}.after`]: T[F][N] extends Timer<infer C> ? C : never
-  }
-}
+type PublicRow<Row> = { [K in keyof Row as Row[K] extends Declaration ? never : K]: Row[K] }
+type TaskReplies<R, N extends string = Keys<R, "task">> = [N] extends [never]
+  ? unknown
+  : {
+      [K in N as `${K}.done`]: R[K & keyof R] extends { spec: infer J } ? Success<J> : never
+    } & {
+      [K in N as `${K}.fail`]: R[K & keyof R] extends { spec: { fail: infer X } } ? X : never
+    }
+type TimerReplies<R, N extends string = Keys<R, "timer">> = [N] extends [never]
+  ? unknown
+  : { [K in N as `${K}.after`]: R[K & keyof R] extends Timer<infer C> ? C : never }
+type ChildReplies<R, C extends { event: Tagged; target: unknown } = Completions<R>> = [C] extends [
+  never,
+]
+  ? unknown
+  : { [E in C as E["event"]["_tag"]]: E["target"] }
+type WhenReplies<R, N extends string = Keys<R, "when">> = [N] extends [never]
+  ? unknown
+  : { [K in N as `${K}.when`]?: R[K & keyof R] extends Rule<infer C> ? C : never }
+export type RowOf<R> = [HasDecl<R>] extends [never]
+  ? R
+  : PublicRow<R> & ChildReplies<R> & TaskReplies<R> & TimerReplies<R> & WhenReplies<R>
+export type RowAt<T, F> = F extends keyof T ? RowOf<T[F]> : never
+type CellDecisions<C, IncludeWhen extends boolean> = C extends string
+  ? never
+  : C extends {
+        readonly kind: "task"
+        readonly spec: infer J
+      }
+    ? Mapped<One<Success<J> | (J extends { fail: infer X } ? X : never)>>
+    : C extends { readonly kind: "timer"; readonly next: infer D }
+      ? Mapped<One<D>>
+      : C extends { readonly kind: "when"; readonly next: infer D }
+        ? IncludeWhen extends true
+          ? Mapped<One<D>>
+          : never
+        : Mapped<One<C>>
+export type AllDecisions<T, IncludeWhen extends boolean> = CellDecisions<CellValues<T>, IncludeWhen>
 // A rejected rule tries the next rule. Only dispatched edges can refuse the input.
-export type Refusals<T> = Reasons<Decisions<Dispatched<T>>>
-export type Rows<T> = {
-  [F in keyof T]: Dispatched<T>[F] & {
-    [N in Keys<T[F], "when"> as `${N}.when`]?: T[F][N] extends Rule<infer C> ? C : never
-  }
-}
+export type Refusals<T> = Reasons<AllDecisions<T, false>>
 export type Selected<Row, N, V, Fallback> = N extends keyof Row
   ? Row[N] extends { kind: "task"; spec: { match: infer M } }
     ? M[Label<V> & keyof M]
@@ -216,7 +276,6 @@ export type Context = {
     event: string,
     branches: readonly Target[],
   ) => (state: Tagged, event: Tagged) => import("./graph.js").Result
-  children: Map<string, { name: string; owner: object; from: Set<string> }>
   scope?: ReadonlySet<string> | undefined
   state: string
   name: string
@@ -235,7 +294,8 @@ export function reply(context: Context, entry: Entry) {
   const { replies, scope, states, resolve, source: leaf, state, add } = context
   const { event, field, choice, match } = entry
   const owner = entry.owner ?? scope ?? entry
-  if (replies.has(event) && replies.get(event) !== owner) invalid(`Duplicate activity "${event}"`)
+  const prev = replies.get(event)
+  if (prev && prev !== owner) invalid(`Duplicate activity "${event}"`)
   replies.set(event, owner)
   const cases = match ? Object.entries(match) : [[undefined, choice] as const]
   if (!cases.length) invalid(`No targets at ${state}.${event}`)
@@ -321,12 +381,11 @@ export function request(spec: object, options: { bind: TaskPlan["bind"]; release
       } = job
       const done = name + ".done",
         fail = name + ".fail"
-      reply(
-        context,
-        job.match
-          ? { event: done, field: "value", match: job.match }
-          : { event: done, field: "value", choice: job.done },
-      )
+      reply(context, {
+        event: done,
+        field: "value",
+        ...(job.match ? { match: job.match } : { choice: job.done }),
+      })
       reply(context, { event: fail, choice: job.fail, field: "error" })
       if (context.scope?.size) return
       jobs.push(
@@ -359,9 +418,10 @@ export function after(
   options: Choice<Tagged, unknown> | { key: (state: Tagged) => unknown; next: Choice<Tagged, unknown> },
 ): unknown {
   const keyed = options && typeof options === "object" && "next" in options
-  const next = keyed ? options.next : options
-  const key = keyed ? options.key : undefined
-  return delay(next, { key, ms })
+  return delay(keyed ? options.next : options, {
+    key: keyed ? options.key : undefined,
+    ms,
+  })
 }
 
 type Delay = Pick<TimerPlan, "key" | "debounce"> & { ms: number }
@@ -426,6 +486,20 @@ export function takeTask(services: Map<string, unknown>, name: string) {
   return service
 }
 
+export async function invoke(
+  call: () => unknown,
+  resolve: (value: unknown) => void,
+  reject: (error: unknown) => void,
+) {
+  let value: unknown
+  try {
+    value = await call()
+  } catch (error) {
+    return reject(error)
+  }
+  resolve(value)
+}
+
 function bindTask(this: TaskPlan, { services, control }: Bindings): Runner {
   const { name, input, done, fail } = this
   const service = control ? undefined : takeTask(services, name)
@@ -433,23 +507,12 @@ function bindTask(this: TaskPlan, { services, control }: Bindings): Runner {
     ...this,
     run(source, { signal, send, parent }) {
       const data = input === undefined ? source : select(source, input)
-      const resolve = (value: unknown) =>
-        send({ _tag: done, ...(value === undefined ? {} : { value }) })
-      const reject = (error: unknown) => {
-        const event = { _tag: fail, error }
-        send(event)
-      }
+      const resolve = (value: unknown) => send({ _tag: done, ...(value !== undefined && { value }) })
+      const reject = (error: unknown) => send({ _tag: fail, error } as Tagged)
       if (control) return control.task({ name, input: data, signal, resolve, reject })
-      async function invoke() {
-        let value: unknown
-        try {
-          value = await (service as Task<unknown, unknown>)(data, { signal })
-        } catch (error) {
-          return reject(error)
-        }
-        resolve(value)
-      }
-      void invoke().catch(parent.report)
+      void invoke(() => (service as Task<unknown, unknown>)(data, { signal }), resolve, reject).catch(
+        parent.report,
+      )
     },
   }
 }

@@ -11,6 +11,7 @@ export type Rule<C, S = never> = {
 type Success = Accepted<Tagged, Tagged> & Batch<Tagged>
 type Test = { test: (state: Tagged) => boolean; run: (state: Tagged) => Result; event: string }
 export type Flow = {
+  children?: Map<string, { name: string; owner: object; from: Set<string> }>
   rules?: Map<string, Test[]>
   start?: (state: Tagged) => Success
   finish?: (state: Tagged, step: Result) => Result

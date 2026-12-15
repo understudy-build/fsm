@@ -50,8 +50,12 @@ function activity(run: (context: Context) => void, { resolve, shared, source }: 
   }
 }
 
-function declared(value: Leaf[string]) {
-  return value != null && typeof value === "object" && "expand" in value
+function declared(value: Leaf[string]): value is { expand: (context: Context) => void } {
+  return !!value && typeof value === "object" && "expand" in value
+}
+
+function saved(value: Leaf[string]): value is History<string> {
+  return !!value && typeof value === "object" && resume in value
 }
 
 function scope(row: Leaf, options: Scope) {
@@ -61,14 +65,14 @@ function scope(row: Leaf, options: Scope) {
     const inherited = result[name]
     if (inherited !== undefined && (declared(inherited) || declared(value)))
       invalid("Conflicting activity " + name)
-    result[name] =
-      value != null && typeof value === "object" && resume in value
-        ? history(options.lookup(value[resume]))
-        : declared(value)
-          ? activity(value.expand, options)
-          : qualify(value, options)
+    result[name] = saved(value)
+      ? history(options.lookup(value[resume]))
+      : declared(value)
+        ? activity(value.expand, options)
+        : qualify(value, options)
   }
-  return row[shape] ? { ...result, [shape]: row[shape] } : result
+  if (row[shape]) (result as Record<PropertyKey, unknown>)[shape] = row[shape]
+  return result
 }
 
 export function hierarchy(definition: Definition): ReturnType<typeof compile> {
@@ -102,15 +106,22 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
   }
   function record(from: Position, step: Result) {
     if (step._tag !== "accepted") return
-    const { _history, ...leaf } = from
-    let saved = _history
+    let saved = from._history
+    let leaf: Tagged | undefined
     for (const path of remembered) {
       const group = groups[path]!
-      if (group.matches(from) && !group.matches(step.state)) saved = { ...saved, [path]: leaf }
+      if (group.matches(from) && !group.matches(step.state)) {
+        if (!leaf) {
+          const { _history: _, ...rest } = from
+          leaf = rest
+        }
+        saved = { ...saved, [path]: leaf }
+      }
     }
     // Every accepted decision creates a fresh destination before observers see it.
-    if (saved) Object.assign(step.state, { _history: saved })
-    else Reflect.deleteProperty(step.state, "_history")
+    if (saved) (step.state as Record<string, unknown>)._history = saved
+    else if (Object.hasOwn(step.state, "_history"))
+      delete (step.state as Record<string, unknown>)._history
   }
   function restore(path: string): Outcome {
     const group = groups[path]
@@ -137,10 +148,10 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
   function leaf(row: Leaf): Row {
     const result: Row = Object.create(null)
     for (const [name, value] of Object.entries(row)) {
-      result[name] =
-        value != null && typeof value === "object" && resume in value ? restore(value[resume]) : value
+      result[name] = saved(value) ? restore(value[resume]) : value
     }
-    return row[shape] ? { ...result, [shape]: row[shape] } : result
+    if (row[shape]) (result as Record<PropertyKey, unknown>)[shape] = row[shape]
+    return result
   }
   function visit(
     rows: Layout,

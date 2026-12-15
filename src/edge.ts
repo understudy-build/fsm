@@ -65,14 +65,12 @@ export function emit<const D extends object, const O extends Tagged>(
     data,
     outputs,
     [decision]({ kind, enter }) {
-      const step: Accepted<Tagged, O> = {
-        _tag: "accepted",
-        kind,
-        state: enter(data),
-        outputs,
-      }
       // Keep plain, serializable steps. Only emit imports the delivery loop.
-      return Object.defineProperty(step, deliver, { value: send })
+      return Object.defineProperty(
+        { _tag: "accepted" as const, kind, state: enter(data), outputs },
+        deliver,
+        { value: send },
+      )
     },
   }
 }
@@ -94,6 +92,71 @@ export function to<const K extends string, S, E, const D>(
 export function stay<S, E, const D>(map: (state: S, event: E) => D): Route<S, E, null, D> {
   return { to: null, map }
 }
+
+type Keys<T> = T extends unknown ? keyof T : never
+type RouteFields<D> = D extends void
+  ? { readonly _tag?: never; readonly [decision]?: never }
+  : D extends unknown
+    ? Readonly<D> & { readonly _tag?: never; readonly [decision]?: never }
+    : never
+type BareData<D> = [D] extends [never] ? false : [D] extends [void] ? true : {} extends D ? true : false
+type FieldsOk<D, Fields> = [Fields] extends [RouteFields<D>]
+  ? [Exclude<Keys<Fields>, D extends void ? never : Exclude<Keys<D>, "_tag">>] extends [never]
+    ? true
+    : false
+  : false
+export type DecisionOk<D, O, R, Pass, Res> = Res extends typeof skip
+  ? [Pass] extends [never]
+    ? false
+    : true
+  : Res extends Refusal<infer Reason>
+    ? [Reason] extends [R]
+      ? true
+      : false
+    : Res extends Emission<infer Fields, infer Out>
+      ? [Out] extends [O]
+        ? FieldsOk<D, Fields>
+        : false
+      : FieldsOk<D, Res>
+
+type BranchOk<Map, F extends string, From extends Tagged, Event, O, R, C, Pass> = C extends unknown
+  ? C extends string
+    ? [Pass] extends [never]
+      ? C extends keyof Map
+        ? BareData<Map[C]>
+        : false
+      : false
+    : C extends Route<From, Event, infer K extends string | null, infer Res>
+      ? [
+          K extends null
+            ? F extends keyof Map
+              ? [Map[F]] extends [never]
+                ? false
+                : DecisionOk<Map[F], O, R, Pass, Res>
+              : false
+            : K extends keyof Map
+              ? [Map[K]] extends [never]
+                ? false
+                : DecisionOk<Map[K], O, R, Pass, Res>
+              : false,
+        ] extends [true]
+        ? true
+        : false
+      : false
+  : never
+
+export type ChoiceOk<Map, F extends string, From extends Tagged, Event, O, R, C> = [
+  C extends unknown
+    ? C extends string | { readonly to: string | null }
+      ? BranchOk<Map, F, From, Event, O, R, C, never>
+      : C extends readonly [...infer Init, infer Last]
+        ? | BranchOk<Map, F, From, Event, O, R, Init[number], typeof skip>
+          | BranchOk<Map, F, From, Event, O, R, Last, never>
+        : false
+    : never,
+] extends [true]
+  ? true
+  : false
 
 type Fields<U> = U extends Tagged
   ? Untagged<U> & { readonly _tag?: never; readonly [decision]?: never }
@@ -122,7 +185,7 @@ export type ChoiceOf<S extends Tagged, From extends Tagged, Event, O, R> =
   | Choice<S, From, Event, O, R>
   | readonly [...Choice<S, From, Event, O, R, typeof skip>[], Choice<S, From, Event, O, R>]
 
-type One<C> = C extends readonly (infer A)[] ? A : C
+type One<C> = C extends readonly unknown[] ? C[number] : C
 type Target<C, F> = C extends string
   ? C
   : C extends { to: null }
@@ -131,25 +194,8 @@ type Target<C, F> = C extends string
       ? K
       : never
 export type Destinations<C, F extends string> = Target<One<C>, F>
-type Mapped<C> = C extends { map: (...args: never[]) => infer D } ? D : never
-type Values<T> = T extends unknown ? T[keyof T] : never
-export type Decisions<T> = Mapped<One<Values<Values<T>>>>
+export type Mapped<C> = C extends { map: (...args: never[]) => infer D } ? D : never
 export type Outputs<D> = D extends Emission<unknown, infer O extends Tagged> ? O : never
 export type Reasons<D> = D extends Refusal<infer R> ? R : never
 export type Result<C> = Mapped<One<C>>
-
-// A generic callback return type evades TypeScript's excess-property check.
-// Check the inferred fields against the selected tag, including branches that emit.
-type Payload<D> =
-  D extends Emission<infer Fields, unknown>
-    ? Fields
-    : D extends Refusal<unknown> | typeof skip
-      ? never
-      : D
-type Extra<S extends Tagged, C, F extends string> = C extends { to: string | null }
-  ? Exclude<Keys<Payload<Mapped<C>>>, Exclude<Keys<Variant<S, Target<C, F>>>, "_tag">>
-  : never
-type Keys<T> = T extends unknown ? keyof T : never
-export type Check<S extends Tagged, C, F extends string> = [Extra<S, One<C>, F>] extends [never]
-  ? unknown
-  : { readonly unexpectedFields: Extra<S, One<C>, F> }
+export type { BareData, Keys, One }

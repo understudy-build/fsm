@@ -194,3 +194,23 @@ test("an initially completed child delivers its automatic output before replying
   expect(log).toEqual(["loaded", "done"])
   app.stop()
 })
+
+test("stop() during initial output delivery drops the triggering first send", () => {
+  const boot = f.machine("start", {
+    start: {
+      init: f.when(
+        () => true,
+        f.to("ready", () => f.emit({}, { _tag: "loaded" })),
+      ),
+    },
+    ready: { go: "sent" },
+    sent: {},
+  })
+  const app = f.actor(boot, {
+    onOutput: () => {
+      app.stop()
+    },
+  })
+  expect(app.send("go")).toEqual({ _tag: "queued" })
+  expect(app.get()).toEqual({ _tag: "ready" })
+})

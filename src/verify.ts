@@ -128,7 +128,7 @@ function structuralKey(state: unknown): string {
     throw new TypeError("Unsupported state value. Supply a key function.")
   }
   function encode(value: unknown, depth: number): unknown {
-    if (depth > 512) return unsupported()
+    if (depth > 512) unsupported()
     switch (typeof value) {
       case "string":
       case "boolean":
@@ -142,7 +142,7 @@ function structuralKey(state: unknown): string {
       case "object":
         break
       default:
-        return unsupported()
+        unsupported()
     }
     if (value === null) return null
     const seen = nodes.get(value)
@@ -150,7 +150,7 @@ function structuralKey(state: unknown): string {
     const node: unknown[] = []
     nodes.set(value, node)
     const prototype = Object.getPrototypeOf(value)
-    if (Object.getOwnPropertySymbols(value).length) return unsupported()
+    if (Object.getOwnPropertySymbols(value).length) unsupported()
     const own = Object.getOwnPropertyNames(value)
     const child = (item: unknown) => encode(item, depth + 1)
     if (!own.length && prototype === Date.prototype && value instanceof Date)
@@ -181,9 +181,9 @@ function structuralKey(state: unknown): string {
         kind,
         fields.sort().map((key) => {
           let owner: object | null = value
-          while (owner && !Object.hasOwn(owner, key)) owner = Object.getPrototypeOf(owner)
+          if (error) while (owner && !Object.hasOwn(owner, key)) owner = Object.getPrototypeOf(owner)
           const field = owner && Object.getOwnPropertyDescriptor(owner, key)
-          if (field && !("value" in field)) return unsupported()
+          if (field && !("value" in field)) unsupported()
           return [key, child(field?.value)]
         }),
       )

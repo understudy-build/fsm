@@ -188,3 +188,13 @@ test("both quote models agree on the receipt across deadline races, including a 
   expect(checkout.can(checkout.initial, "checkout")).toBe(false)
   expect(desk.can(desk.initial, "checkout")).toBe(true)
 })
+
+test("large after sequences within maxSteps do not exceed the argument limit", () => {
+  const m = machine({ initial: "ready", states: { ready: { tick: "ready" } } })
+  const after = Array<"tick">(160_000).fill("tick")
+  expect(interleave(m, { lanes: [], after, maxSteps: 160_000 })).toMatchObject({
+    _tag: "same",
+    schedules: 1,
+    steps: 160_000,
+  })
+})

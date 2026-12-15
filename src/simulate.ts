@@ -2,7 +2,7 @@ import type { ChildNames, Member } from "./child.js"
 import { open, type Options } from "./actor.js"
 import { virtualClock } from "./clock.js"
 import type { Machine } from "./machine.js"
-import { tagged, type Input, type Tagged, type Transition } from "./model.js"
+import { invalid, tagged, type Input, type Tagged, type Transition } from "./model.js"
 import type { Control, Task, Tasks } from "./work.js"
 
 type Jobs = Record<string, (...args: never[]) => PromiseLike<unknown>>
@@ -184,6 +184,11 @@ function branch(
       if (!detached) signal.addEventListener("abort", () => pending.delete(id), { once: true })
     },
   }
+  function active() {
+    const app = source.read()
+    if (!app) throw new RangeError("Inactive child")
+    return app
+  }
   function run(action: Action): void {
     if (action.kind === "child") {
       const child = children.get(action.name)
@@ -199,17 +204,16 @@ function branch(
       else job.resolve(action.value)
       return
     }
-    const app = source.read()
-    if (!app) throw new RangeError("Inactive child")
-    app.send(tagged<Tagged>(action.event))
+    active().send(tagged<Tagged>(action.event))
     session.record(action)
   }
   function choices(samples: SamplesTree, add: (action: Action) => void): void {
     const app = source.read()
     if (!app) return
+    const current = app.get()._tag
     for (const event of samples.events) {
-      const tag = tagged<Tagged>(event)._tag
-      if (source.edges.some((edge) => edge.from === app.get()._tag && edge.event === tag))
+      const tag = typeof event === "string" ? event : event._tag
+      if (source.edges.some((edge) => edge.from === current && edge.event === tag))
         add({ kind: "send", event })
     }
     for (const job of pending.values())
@@ -217,16 +221,12 @@ function branch(
     for (const [name, { id, node }] of children)
       if (node.read()) {
         const child = samples.children?.[name]
-        if (!child) throw new TypeError("Missing samples for child " + name)
+        if (!child) invalid("Missing samples for child " + name)
         node.choices(child, (command) => add({ kind: "child", name, id, command }))
       }
   }
   const view = {
-    get() {
-      const current = source.read()
-      if (!current) throw new RangeError("Inactive child")
-      return current.get()
-    },
+    get: () => active().get(),
     steps,
     outputs,
     get children(): Record<string, unknown> {
@@ -238,9 +238,10 @@ function branch(
       return [...pending.values()]
     },
     job(name: string, item?: string | number) {
-      const job = [...pending.values()].findLast((job) => job.name === name && job.item === item)
-      if (!job) throw new RangeError(`No pending task "${name}"`)
-      return job
+      let found: Operation<Record<string, Task<unknown, unknown>>> | undefined
+      for (const job of pending.values()) if (job.name === name && job.item === item) found = job
+      if (!found) throw new RangeError(`No pending task "${name}"`)
+      return found
     },
     send: (event: Tagged | string) => run({ kind: "send", event }),
   }
@@ -260,30 +261,36 @@ export function simulate<
   model: Machine<S, E, O, R, T, I, P>,
   history: NoInfer<Simulation<S, E, O, R, P, Tasks<S, E, T>, T>["trace"]> = [],
 ): Simulation<S, E, O, R, P, Tasks<S, E, T>, T> {
-  return play(model, { history }).view as unknown as Simulation<S, E, O, R, P, Tasks<S, E, T>, T>
+  return play(model, { history: history as readonly StepCommand[] }).view as unknown as Simulation<
+    S,
+    E,
+    O,
+    R,
+    P,
+    Tasks<S, E, T>,
+    T
+  >
 }
 
+type StepCommand = Action | Advance | { kind: Lifecycle }
 function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P extends E["_tag"]>(
   model: Machine<S, E, O, R, T, I, P>,
   {
     history,
     until,
   }: {
-    history: Simulation<S, E, O, R, P, Tasks<S, E, T>, T>["trace"]
+    history: readonly StepCommand[]
     until?: (view: Runtime, cut: Advance) => boolean
   },
 ) {
-  const trace: (Action | Advance | { kind: Lifecycle })[] = []
+  const trace: StepCommand[] = []
   const clock = virtualClock()
   let serial = 0
   let count = 0
   const root = branch(
     {
       edges: model.edges,
-      read: () => ({
-        get: app.get,
-        send: (event) => app.send(event as Input<Exclude<E, { _tag: P }>>),
-      }),
+      read: () => app as unknown as { get: () => Tagged; send: (event: Tagged) => unknown },
     },
     {
       serial: () => ++serial,
@@ -304,7 +311,7 @@ function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P e
     opts: opts as unknown as Options<S, E, O, R, T, [], never>,
   })
   let leave: (() => void) | undefined = app.subscribe(() => {})
-  function run(action: Action | Advance | { kind: Lifecycle }, inspect?: (cut: Advance) => boolean) {
+  function run(action: StepCommand, inspect?: (cut: Advance) => boolean) {
     if (action.kind === "advance") {
       const { through } = action
       // An advance can cover several commits, even at the same millisecond.
@@ -333,30 +340,24 @@ function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P e
     if (action.kind === "send" || action.kind === "settle" || action.kind === "child")
       return root.run(action)
     trace.push(action)
-    switch (action.kind) {
-      case "start":
-        app.start()
-        break
-      case "stop":
-        app.stop()
-        leave = undefined
-        break
-      case "pause":
-        leave?.()
-        leave = undefined
-        break
-      case "resume":
-        leave ??= app.subscribe(() => {})
-        break
+    if (action.kind === "start") app.start()
+    else if (action.kind === "resume") leave ??= app.subscribe(() => {})
+    else if (action.kind === "stop") {
+      app.stop()
+      leave = undefined
+    } else if (action.kind === "pause") {
+      leave?.()
+      leave = undefined
     }
   }
+  const sendKind = (kind: Lifecycle) => () => run({ kind })
   const view = Object.assign(root.view, {
     trace,
     advance: (ms: number) => run({ kind: "advance", ms }),
-    pause: () => run({ kind: "pause" }),
-    resume: () => run({ kind: "resume" }),
-    start: () => run({ kind: "start" }),
-    stop: () => run({ kind: "stop" }),
+    pause: sendKind("pause"),
+    resume: sendKind("resume"),
+    start: sendKind("start"),
+    stop: sendKind("stop"),
   })
   Object.defineProperties(view, { now: { get: () => clock.now }, next: { get: () => clock.next } })
   const runtime = {
@@ -375,7 +376,20 @@ function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P e
   return runtime
 }
 
-type Runtime = ReturnType<typeof play>
+type Runtime = {
+  readonly view: ReturnType<typeof branch>["view"] & {
+    readonly trace: StepCommand[]
+    readonly advance: (ms: number) => void
+    readonly pause: () => void
+    readonly resume: () => void
+    readonly start: () => void
+    readonly stop: () => void
+  }
+  readonly trace: StepCommand[]
+  readonly choices: ReturnType<typeof branch>["choices"]
+  readonly count: number
+  readonly clock: ReturnType<typeof virtualClock>
+}
 
 type Samples<J extends Jobs> = {
   [K in Name<J>]: readonly [Answer<Value<J, K>>, ...Answer<Value<J, K>>[]]
@@ -452,7 +466,7 @@ export function explore<
         // While the clock is advancing, view.trace ends just before this command.
         // Each alternative replaces that advance with its replayable prefix.
         const prefix = cut ? [...view.trace, cut] : view.trace
-        function add(action: Action | Advance | { kind: Lifecycle }) {
+        function add(action: StepCommand) {
           if (prefix.length === depth) limit ??= "depth"
           else if (queue.length === maxSchedules) limit = "maxSchedules"
           else queue.push([...prefix, action] as Sample[])
@@ -467,19 +481,19 @@ export function explore<
         for (const kind of options.lifecycle ?? []) add({ kind })
         return false
       }
-      const view = play(model, { history: trace, until: visit })
+      const view = play(model, { history: trace as readonly StepCommand[], until: visit })
       if (failure === undefined) visit(view)
       if (failure !== undefined)
         return {
           _tag: "broken",
           invariant: failure,
-          trace: view.trace as Sample[],
+          trace: view.trace as unknown as readonly Sample[],
           schedules,
           now: view.clock.now,
           step: view.count,
         }
     } catch (cause) {
-      return { _tag: "crashed", cause, trace, schedules }
+      return { _tag: "crashed", cause, trace: trace as readonly Sample[], schedules }
     }
   }
   return limit ? { _tag: "limited", reason: limit, schedules } : { _tag: "checked", schedules }

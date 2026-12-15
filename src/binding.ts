@@ -1,7 +1,7 @@
 import type { PathOf, LeavesOf } from "./derive.js"
 import { session, type Actor, type ActorRef, type Key, type Options } from "./actor.js"
 import type { ChildRef, ChildNames, Member, RequiredBindings } from "./child.js"
-import type { Events } from "./activity.js"
+import type { Declaration } from "./activity.js"
 import type { Machine } from "./machine.js"
 import type { Readable, Tagged } from "./model.js"
 import type { Groups } from "./work.js"
@@ -12,11 +12,13 @@ import { snapshot, descendants, type View } from "./view.js"
 type PublicRows<T, E extends Tagged> = {
   [K in keyof T]: {
     [
-      J in keyof T[K] as T[K][J] extends { kind: "when" }
+      J in keyof T[K] as T[K][J] extends { readonly kind: "when" }
         ? J
-        : J extends keyof Events<T[K]> & E["_tag"]
-          ? J
-          : never
+        : T[K][J] extends Declaration
+          ? never
+          : J extends E["_tag"]
+            ? J
+            : never
     ]: T[K][J]
   }
 }

@@ -2,7 +2,16 @@ import type { views } from "./view.js"
 import type { manage } from "./lifetime.js"
 import type { Node } from "./tree.js"
 import type { Machine } from "./machine.js"
-import type { Plan, Names, Source, TaskInput, Events, ProviderOf, Service } from "./activity.js"
+import type {
+  CellValues,
+  Plan,
+  Names,
+  Source,
+  RowEventKeys,
+  Provider,
+  ProviderOf,
+  Service,
+} from "./activity.js"
 import type { Input, Tagged, Variant, Edge, Transition } from "./model.js"
 
 // Keep ownership and inherited services private to the session and its children.
@@ -43,26 +52,48 @@ export type Activity<S, E extends Tagged> = {
   readonly run: Work<S, E>
 }
 export type Task<S, V> = (state: S, scope: { readonly signal: AbortSignal }) => PromiseLike<V>
-type Local<E extends Tagged, T, K> = K extends keyof T ? Variant<E, keyof Events<T[K]> & string> : never
+type Local<E extends Tagged, T, K> = K extends keyof T ? Variant<E, RowEventKeys<T[K]>> : never
 type Job<S, E extends Tagged> = Work<S, E> | Activity<S, E>
 type Value<E extends Tagged, K extends string> =
   Variant<E, `${K}.done`> extends { readonly value: infer V } ? V : void
-export type Tasks<S extends Tagged, E extends Tagged, T> = {
-  readonly [N in Names<T>]: ProviderOf<Service<T, N>> extends { item: infer K; result: infer R }
+type TaskFn<
+  S extends Tagged,
+  E extends Tagged,
+  T,
+  N extends string,
+  F extends string = Source<T, N>,
+> = T[F & keyof T][N & keyof T[F & keyof T]] extends infer J
+  ? ProviderOf<J> extends { item: infer K; result: infer R }
     ? (item: K, scope: { readonly id: K; readonly signal: AbortSignal }) => PromiseLike<R>
-    : Task<TaskInput<Variant<S, Source<T, N>>, T, N>, Value<E, N>>
-} & {
-  readonly [
-    N in Names<T> as ProviderOf<Service<T, N>> extends { release: unknown } ? `${N}.release` : never
-  ]: Task<Value<E, N>, void>
-}
+    : Task<
+        J extends { spec: { input: infer Field extends keyof Variant<S, F> } }
+          ? Variant<S, F>[Field]
+          : Variant<S, F>,
+        Value<E, N>
+      >
+  : never
+type ReleaseNames<T, N extends string> = [
+  Extract<CellValues<T>, { readonly spec: Provider<{ release: unknown }> }>,
+] extends [never]
+  ? never
+  : {
+      [K in N]: ProviderOf<Service<T, K>> extends { release: unknown } ? K : never
+    }[N]
+type TasksFor<S extends Tagged, E extends Tagged, T, N extends string> = [N] extends [never]
+  ? {}
+  : { readonly [K in N]: TaskFn<S, E, T, K> } & ([ReleaseNames<T, N>] extends [never]
+      ? {}
+      : { readonly [K in ReleaseNames<T, N> as `${K}.release`]: Task<Value<E, K>, void> })
+export type Tasks<S extends Tagged, E extends Tagged, T> = TasksFor<S, E, T, Names<T>>
 export type TasksOf<M> =
   M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer _P>
     ? Tasks<S, E, T>
     : never
 // Infer the installed workers alongside their contextual types. An unconstrained
 // intersection here would silently accept misspelled options.
-type KnownKeys<T, Shape> = Record<Exclude<keyof T, keyof Shape>, never>
+type KnownKeys<T, Shape> = [Exclude<keyof T, keyof Shape>] extends [never]
+  ? unknown
+  : Record<Exclude<keyof T, keyof Shape>, never>
 type Callback = (...args: never[]) => unknown
 type OutputKeys<C, Shape> = C extends Callback ? unknown : KnownKeys<C, Exclude<Shape, Callback>>
 type ChildBindings<C, Settings> = KnownKeys<C, Settings> & {
@@ -74,23 +105,28 @@ type ChildBindings<C, Settings> = KnownKeys<C, Settings> & {
         : OutputKeys<C[N][K], Settings[N][K]>
   }
 }
-export type Installed<Settings, C> = Settings &
-  C &
-  KnownKeys<C, Settings> & {
-    [K in keyof C & keyof Settings & ("work" | "tasks" | "children" | "onOutput")]: K extends "children"
-      ? NoInfer<ChildBindings<C[K], NonNullable<Settings[K]>>>
-      : K extends "onOutput"
-        ? NoInfer<OutputKeys<C[K], Settings[K]>>
-        : C[K] extends Setup<infer W>
-          ? NonNullable<Settings[K]> extends Setup<infer J>
-            ? { spec: KnownKeys<W, J> }
-            : never
-          : KnownKeys<C[K], NonNullable<Settings[K]>>
-  }
+export type Installed<Settings, C> = [keyof C] extends [never]
+  ? Settings
+  : Settings &
+      C &
+      KnownKeys<C, Settings> & {
+        [
+          K in keyof C & keyof Settings & ("work" | "tasks" | "children" | "onOutput")
+        ]: K extends "children"
+          ? NoInfer<ChildBindings<C[K], NonNullable<Settings[K]>>>
+          : K extends "onOutput"
+            ? NoInfer<OutputKeys<C[K], Settings[K]>>
+            : C[K] extends Setup<infer W>
+              ? NonNullable<Settings[K]> extends Setup<infer J>
+                ? { spec: KnownKeys<W, J> }
+                : never
+              : KnownKeys<C[K], NonNullable<Settings[K]>>
+      }
 
-export type WorkOptions<S extends Tagged, E extends Tagged, T> = {
+type WorkOptionsFor<S extends Tagged, E extends Tagged, T, N extends string> = {
   readonly work?: Setup<{ readonly [K in S["_tag"]]?: Job<Variant<S, K>, Local<E, T, K>> }>
-} & ([Names<T>] extends [never] ? { readonly tasks?: never } : { readonly tasks: Tasks<S, E, T> })
+} & ([N] extends [never] ? { readonly tasks?: never } : { readonly tasks: TasksFor<S, E, T, N> })
+export type WorkOptions<S extends Tagged, E extends Tagged, T> = WorkOptionsFor<S, E, T, Names<T>>
 
 export type Groups<S extends Tagged> = readonly (readonly [S["_tag"], ...S["_tag"][]])[]
 export type Watches<S extends Tagged, E extends Tagged, G extends Groups<S>> = {

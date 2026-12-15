@@ -2,6 +2,7 @@ import type { GroupCheck } from "./hierarchy.js"
 import type { Publish } from "./work.js"
 import { tree, type Branch } from "./tree.js"
 import type { Actions } from "./actor.js"
+import type { AutoTable } from "./machine.js"
 import type { Tagged, Variant } from "./model.js"
 
 type Child = { name: string; from: string; view: unknown }
@@ -17,13 +18,15 @@ type Family<C extends Child, K extends string> = [C] extends [never]
     }
 
 type Present<R> = { [K in keyof R]-?: Exclude<R[K], undefined> }
-type Methods<S extends Tagged, E extends Tagged, K extends string, R, T> = Actions<S, E, K, R, T> &
-  Partial<Actions<S, E, K, Present<R>, T>>
+type Methods<S extends Tagged, E extends Tagged, K extends string, R, A> =
+  R extends Present<R>
+    ? Actions<S, E, K, R, A>
+    : Actions<S, E, K, R, A> & Partial<Actions<S, E, K, Present<R>, A>>
 
-type Cases<S extends Tagged, E extends Tagged, T, C extends Child> = {
+type Cases<S extends Tagged, E extends Tagged, T, C extends Child, A = AutoTable<T>> = {
   [K in S["_tag"]]: {
     readonly state: Variant<S, K>
-    readonly actions: Methods<S, E, K, T[K & keyof T], T>
+    readonly actions: Methods<S, E, K, T[K & keyof T], A>
   } & Family<C, K>
 }
 
@@ -64,9 +67,11 @@ export interface ViewMethods<V, E extends string> {
 // Optional never keeps tolerant access available until the caller selects a row.
 type Live<V extends Record<keyof V, { actions: object }>, E extends string> = ViewMethods<V, E> &
   {
-    [K in keyof V]: V[K] & {
-      readonly actions: Partial<Record<Exclude<E, keyof V[K]["actions"]>, never>>
-    }
+    [K in keyof V]: [Exclude<E, keyof V[K]["actions"]>] extends [never]
+      ? V[K]
+      : V[K] & {
+          readonly actions: Partial<Record<Exclude<E, keyof V[K]["actions"]>, never>>
+        }
   }[keyof V]
 export type View<S extends Tagged, E extends Tagged, T, C extends Child = never> =
   Cases<S, E, T, C> extends infer V extends Record<keyof V, { actions: object }>
@@ -111,9 +116,10 @@ export function views() {
     children = { __proto__: null, ...children }
     if (next === undefined) delete children[name]
     else children[name] = next
-    if (!notify) return
-    const current = [...listeners]
-    for (const listener of current) if (listeners.has(listener)) notify(listener, undefined)
+    if (notify && listeners.size) {
+      const current = [...listeners]
+      for (const listener of current) if (listeners.has(listener)) notify(listener, undefined)
+    }
   }
   return {
     publish,

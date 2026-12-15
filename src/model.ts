@@ -5,9 +5,12 @@ export function invalid(message: string): never {
 
 export type Tagged = { readonly _tag: string }
 export type Variant<U extends Tagged, K extends string> = Extract<U, { readonly _tag: K }>
-export type Bare<U extends Tagged> = {
-  [K in U["_tag"]]: { readonly _tag: K } extends Variant<U, K> ? K : never
-}[U["_tag"]]
+type SingleTag<K extends string, All = K> = K extends string ? ([All] extends [K] ? K : never) : never
+export type Bare<U extends Tagged> = U extends Tagged
+  ? { readonly _tag: U["_tag"] } extends U
+    ? SingleTag<U["_tag"]>
+    : never
+  : never
 export type Input<U extends Tagged> = U | Bare<U>
 
 export type Accepted<S, O> = {
@@ -65,14 +68,16 @@ export function bind(
   for (const _tag of keys)
     if (!internal?.has(_tag))
       methods[_tag] = (fields = {}) =>
-        send({
-          ...(fields && typeof fields === "object" ? fields : { value: fields }),
-          _tag,
-        })
+        send({ ...(fields && typeof fields === "object" ? fields : { value: fields }), _tag })
   return Object.freeze(methods)
 }
 
-export interface Model<S extends Tagged, E extends Tagged, O extends Tagged = never, R = never> {
+export interface Model<
+  S extends Tagged,
+  E extends Tagged,
+  out O extends Tagged = never,
+  out R = never,
+> {
   readonly initial: S
   readonly [startup]?: () => Entry<S>
   readonly states: readonly S["_tag"][]
@@ -80,7 +85,7 @@ export interface Model<S extends Tagged, E extends Tagged, O extends Tagged = ne
   readonly attempt: (state: Input<S>, event: Input<E>) => Step<S, O, R>
 }
 
-export interface Readable<S extends Tagged> {
+export interface Readable<out S extends Tagged> {
   readonly get: () => S
   readonly subscribe: (listener: (state: S) => void) => () => void
 }

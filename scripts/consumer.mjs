@@ -84,6 +84,7 @@ try {
   )
   write("request.ts", read("benchmarks/request.ts"))
   write("contracts.ts", consumerSource("tests/contracts.ts"))
+  write("compatibility.ts", consumerSource("tests/compatibility.ts"))
   write("adapter-contracts.ts", consumerSource("tests/adapter-contracts.ts"))
   write("work-contracts.ts", consumerSource("tests/work-contracts.ts"))
   write(
@@ -260,6 +261,67 @@ try {
     const row=state(({id}:{id:string})=>({id}))
     const m=machine("idle",{idle:{start:"s0"},${rows.join(",")}})
     const next:"s1"=m.next.start({id:"a"}).next.run({id:"b"}).state._tag
+    import {
+      explicitBareChild,
+      explicitDataChild,
+      explicitTask,
+      explicitAuto,
+      exportedNext,
+      exportedStep,
+      exportedDataStep,
+      exportedJoin,
+      exportedHistory,
+      exportedHistoryStep,
+      exportedTaskStep,
+    } from "../lib/compatibility.js"
+    const backTag: "a" = exportedNext.back().next.go().state._tag
+    // @ts-expect-error recursive cursor stays typed across declaration emit
+    exportedStep.next.back().next.go().next.missing()
+    const startedId: number = exportedDataStep.state.id
+    // @ts-expect-error data step cursor stays typed across declaration emit
+    exportedDataStep.next.missing()
+    const taskValue: number = exportedTaskStep.next["run.done"]({ value: 42 }).state.value
+    // @ts-expect-error task cursor enforces result type across declaration emit
+    exportedTaskStep.next["run.done"]({ value: "bad" })
+    if (exportedHistoryStep.state._tag === "open.draft") exportedHistoryStep.state.text.trim()
+    void [
+      explicitBareChild,
+      explicitDataChild,
+      explicitTask,
+      explicitAuto,
+      exportedJoin,
+      exportedHistory,
+      backTag,
+      startedId,
+      taskValue,
+    ]
+  `,
+  )
+  mkdirSync(join(dir, "loose"))
+  write(
+    "loose/tsconfig.json",
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        strictFunctionTypes: false,
+        target: "ES2022",
+        module: "NodeNext",
+        noEmit: true,
+        types: [],
+      },
+    }),
+  )
+  write(
+    "loose/check.ts",
+    `
+    import type * as f from "@local/fsm"
+    type A = { readonly _tag: "a" }
+    type B = { readonly _tag: "b" }
+    declare const narrowSource: f.Slot<A, A, "a", "n">
+    const widerSource: f.Slot<A, A, "a" | "b", "n"> = narrowSource
+    declare const wideEvent: f.Slot<A, A | B, "a", "n">
+    const narrowEvent: f.Slot<A, A, "a", "n"> = wideEvent
+    void [widerSource, narrowEvent]
   `,
   )
   mkdirSync(join(dir, "diagnostics"))
@@ -286,7 +348,12 @@ try {
     const tsc = resolve("node_modules", compiler, "bin/tsc")
     run(process.execPath, [tsc, "--version"])
     run(process.execPath, [tsc, "--project", "."])
+    const emitted = read(join(dir, "lib/compatibility.d.ts"))
+    if (/\/\*elided\*\/|\bany\b/.test(emitted)) {
+      throw Error("Unexpected elided/any in compatibility.d.ts:\n" + emitted)
+    }
     run(process.execPath, [tsc, "--project", "downstream"])
+    run(process.execPath, [tsc, "--project", "loose"])
     const bad = spawnSync(process.execPath, [tsc, "--project", "diagnostics", "--pretty", "false"], {
       cwd: dir,
       encoding: "utf8",

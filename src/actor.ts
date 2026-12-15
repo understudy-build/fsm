@@ -40,15 +40,16 @@ export type Options<
   G extends Groups<S>,
   K extends Key,
   Initial = NoInfer<S>,
+  M extends Tagged = Manual<E, T>,
 > = {
   readonly clock?: Clock
   /** Maximum synchronous steps in one send, including feedback from observers and work. */
   readonly maxSteps?: number
   readonly onStep?: (record: NoInfer<Transition<S, E, O, R>>) => void
   readonly onError?: (cause: unknown) => void
-  readonly watch?: Watch<S, Manual<E, T>, G>
+  readonly watch?: Watch<S, M, G>
   /** One independent lifetime per distinct key. A removed key revokes its own replies immediately. */
-  readonly each?: Keyed<Family<S, Manual<E, T>, K>>
+  readonly each?: Keyed<Family<S, M, K>>
 } & (
   | { readonly initial?: Initial; readonly restore?: never }
   | { readonly restore: NoInfer<Position<S, T>>; readonly initial?: never }
@@ -59,7 +60,7 @@ export type Options<
 export class FeedbackLoop extends Error {
   readonly _tag = "FeedbackLoop"
   override readonly name = "FeedbackLoop"
-  readonly limit: number
+  declare readonly limit: number
   constructor(limit: number) {
     super(`Actor exceeded ${limit} synchronous steps`)
     this.limit = limit
@@ -82,8 +83,8 @@ export interface ActorRef<
   S extends Tagged,
   E extends Tagged,
   T,
-  O extends Tagged,
-  R,
+  out O extends Tagged,
+  out R,
 > extends Readable<S> {
   /** Bind public event methods to the current visit. A late call cannot target another visit. */
   readonly at: <K extends S["_tag"]>(tag: K) => Actions<S, E, K, T[K & keyof T], T> | undefined
@@ -91,13 +92,13 @@ export interface ActorRef<
   readonly can: (event: Input<E>) => boolean
 }
 
-export interface Actor<S extends Tagged, E extends Tagged, T, O extends Tagged, R> extends ActorRef<
-  S,
-  E,
+export interface Actor<
+  S extends Tagged,
+  E extends Tagged,
   T,
-  O,
-  R
-> {
+  out O extends Tagged,
+  out R,
+> extends ActorRef<S, E, T, O, R> {
   readonly send: (event: Input<E>) => Step<S, O, R> | typeof queued
   readonly children: Children<T>
   /** Keep work alive independently of subscribers. Idempotent. */
@@ -248,6 +249,7 @@ export function session<
     report,
     notify,
     get,
+    internal,
     listeners,
     queue,
     send: (reply) => drain(reply as Mail<E>),
@@ -298,8 +300,10 @@ export function session<
     if (opts?.onStep) notify(opts.onStep, { prev, event, step })
     if (accepted) {
       // New subscriptions start with the next commit.
-      const current = [...listeners]
-      for (const listener of current) if (listeners.has(listener)) notify(listener, state)
+      if (listeners.size) {
+        const current = [...listeners]
+        for (const listener of current) if (listeners.has(listener)) notify(listener, state)
+      }
       output(step, batch)
       if (child && batch === lifetime) notify(child.complete, state)
     }
@@ -342,19 +346,6 @@ export function session<
     }
   }
 
-  function bindVisit() {
-    // The frozen action table identifies the visit, including when a click waits in the queue.
-    const owner = bind(model[names](state), {
-      internal,
-      send(event) {
-        // A view can still read a child's last snapshot after its owner has closed.
-        if (owner !== actions || (child && !child.current())) return stale
-        return drain({ event: event as Public, actions: owner })
-      },
-    })
-    return owner
-  }
-
   function attach(entry: (state: S) => void) {
     listeners.add(entry)
     function remove() {
@@ -381,8 +372,15 @@ export function session<
     get,
     at<K extends S["_tag"]>(tag: K) {
       if (state._tag !== tag) return undefined
-      // The compiled row determines both the method keys and their event tags.
-      actions ??= bindVisit()
+      if (!actions) {
+        const owner: object = (actions = bind(model[names](state), {
+          internal,
+          send: (event): Step<S, O, R> | typeof queued | typeof stale =>
+            owner !== actions || (child && !child.current())
+              ? stale
+              : drain({ event: event as Public, actions: owner }),
+        }))
+      }
       return actions as Actions<S, Public, K, T[K & keyof T], T>
     },
     subscribe(listener: (state: S) => void) {

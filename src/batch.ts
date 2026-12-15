@@ -1,4 +1,5 @@
 import {
+  invoke,
   request,
   select,
   takeTask,
@@ -82,10 +83,7 @@ export function batch(ids?: string | Items<Tagged>, options?: object): unknown {
         let remaining = items.length
         const group = new AbortController()
         const current = AbortSignal.any([signal, group.signal])
-        const finish = () => {
-          const event = { _tag: done, value: results }
-          send(event)
-        }
+        const finish = () => send({ _tag: done, value: results } as Tagged)
         if (!remaining) return finish()
         for (const [index, id] of items.entries()) {
           if (current.aborted) break
@@ -97,22 +95,13 @@ export function batch(ids?: string | Items<Tagged>, options?: object): unknown {
           function reject(cause: unknown) {
             if (current.aborted) return
             group.abort()
-            const event = { _tag: fail, error: { id, cause } }
-            send(event)
+            send({ _tag: fail, error: { id, cause } } as Tagged)
           }
           if (control) control.task({ name, item: id, input: id, signal: current, resolve, reject })
-          else {
-            async function invoke() {
-              let value: unknown
-              try {
-                value = await service!(id, { id, signal: current })
-              } catch (cause) {
-                return reject(cause)
-              }
-              resolve(value)
-            }
-            void invoke().catch(parent.report)
-          }
+          else
+            void invoke(() => service!(id, { id, signal: current }), resolve, reject).catch(
+              parent.report,
+            )
         }
       },
     }

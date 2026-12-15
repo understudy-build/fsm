@@ -1,6 +1,6 @@
 import type { views } from "./view.js"
 import { manage } from "./lifetime.js"
-import { tagged, type Tagged } from "./model.js"
+import { invalid, tagged, type Tagged } from "./model.js"
 import type { Key } from "./actor.js"
 import {
   configure,
@@ -49,7 +49,7 @@ function run(job: Worker, scope: Lifetime): Runner {
                 : plan.replies.includes(event._tag),
           )
         )
-          throw new TypeError(`"${event._tag}" belongs to another activity`)
+          invalid(`"${event._tag}" belongs to another activity`)
         send(event)
       }
       const context: Scope<Tagged, Tagged> = {
@@ -66,14 +66,7 @@ function run(job: Worker, scope: Lifetime): Runner {
       function settle(reply: Reply<Tagged>) {
         if (reply == null) return
         if (typeof reply === "function") {
-          const cleanup = () => {
-            try {
-              const result: unknown = reply()
-              if (result instanceof Promise) void result.catch(parent.report)
-            } catch (cause) {
-              parent.report(cause)
-            }
-          }
+          const cleanup = () => parent.notify(() => reply(), undefined)
           if (signal.aborted) cleanup()
           else signal.addEventListener("abort", cleanup, { once: true })
         } else if (typeof reply === "string" || typeof reply._tag === "string") publish(reply)
@@ -101,7 +94,7 @@ export function on(spec: Record<string, Worker>): Setup<Record<string, Worker>> 
     views: Object.values(spec).map(named).find(Boolean),
     install(model) {
       return Object.entries(this.spec).map(([state, job]) => {
-        if (!model.states.includes(state)) throw new TypeError(`Unknown work state "${state}"`)
+        if (!model.states.includes(state)) invalid(`Unknown work state "${state}"`)
         return run(job, { state })
       })
     },
@@ -123,7 +116,7 @@ export function across(spec: WatchesList): Setup<WatchesList, "across"> {
       return this.spec.map((job) => {
         const tags = new Set(job.from)
         if (!tags.size || [...tags].some((tag) => !model.states.includes(tag)))
-          throw new TypeError("A watch needs a nonempty group of known states")
+          invalid("A watch needs a nonempty group of known states")
         return run(job, { keep: (tag) => tags.has(tag) })
       })
     },
@@ -148,7 +141,7 @@ export function keyed(spec: Family<Tagged, Tagged, Key>): Keyed<typeof spec> {
           const ids = new Set(state && family.keys(state))
           for (const key of ids)
             if (typeof key !== "string" && typeof key !== "bigint" && !Number.isFinite(key))
-              throw new TypeError("Work keys must be strings, finite numbers or bigints")
+              invalid("Work keys must be strings, finite numbers or bigints")
           reconciled = state
           for (const [key, job] of members)
             if (!ids.has(key)) {

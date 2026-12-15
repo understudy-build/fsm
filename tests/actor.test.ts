@@ -1,6 +1,8 @@
 import { afterEach, expect, expectTypeOf, test, vi } from "vitest"
 import {
   across,
+  after,
+  keyed,
   on,
   waitFor,
   actor,
@@ -599,5 +601,108 @@ test("a cleanup cannot read the next state through an outgoing sibling's narrowe
   expect(read()).toBe("loading")
   app.send("close")
   expect(outcomes).toMatchObject([{ name: "AbortError" }])
+  app.stop()
+})
+
+test("keyed membership validation throws before watches start", () => {
+  const started: string[] = []
+  const app = actor(reader, {
+    watch: across([
+      {
+        from: ["off"],
+        run: () => {
+          started.push("watch")
+        },
+      },
+    ]),
+    each: keyed({
+      keys: () => [NaN],
+      run: () => {
+        started.push("each")
+      },
+    }),
+  })
+  expect(() => app.start()).toThrow(/Work keys/)
+  expect(started).toEqual([])
+})
+
+test("a throwing custom clock cancellation does not interrupt sibling cleanup, onStep or entry work", async () => {
+  const m = machine("a", {
+    a: { go: "b", timeout: after(100, "b") },
+    b: {},
+  })
+  const events: string[] = []
+  const reported = Promise.withResolvers<unknown>()
+  const previous = process.listeners("uncaughtException")
+  process.removeAllListeners("uncaughtException")
+  const capture = (cause: unknown) => {
+    reported.resolve(cause)
+  }
+  process.on("uncaughtException", capture)
+  try {
+    const app = actor(m, {
+      clock: {
+        now: 0,
+        schedule() {
+          return () => {
+            events.push("cancel")
+            throw new Error("clock cancel failed")
+          }
+        },
+      },
+      work: on({
+        a: (_, { signal }) => {
+          signal.addEventListener("abort", () => events.push("worker-abort"))
+        },
+        b: () => {
+          events.push("b-start")
+        },
+      }),
+      onStep: ({ step }) => {
+        if (step._tag === "accepted") events.push(`step:${step.state._tag}`)
+      },
+    }).start()
+    app.send("go")
+    expect(events).toEqual(["cancel", "worker-abort", "step:b", "b-start"])
+    expect(await reported.promise).toMatchObject({ message: "clock cancel failed" })
+    app.stop()
+  } finally {
+    process.removeListener("uncaughtException", capture)
+    for (const listener of previous) process.on("uncaughtException", listener)
+  }
+})
+
+test("actor lifetime reads an opts.work getter only once", () => {
+  const m = machine("a", { a: { go: "b", wait: after(100, "b") }, b: {} })
+  let reads = 0
+  const setup = on({ a: () => {} })
+  const opts = {
+    get work() {
+      reads++
+      return setup
+    },
+  }
+  const app = actor(m, opts).start()
+  expect(reads).toBe(1)
+  app.stop()
+})
+
+test("work scope.after preserves non-negative delay validation for NaN, negative, and undefined", () => {
+  vi.useFakeTimers()
+  const m = machine("a", { a: { go: "b" }, b: {} })
+  const errors: unknown[] = []
+  const app = actor(m, {
+    onError: (cause) => errors.push(cause),
+    work: on({
+      a: (_, scope) => {
+        expect(() => scope.after(-1, "go")).toThrow(RangeError)
+        expect(() => scope.after(Number.NaN, "go")).toThrow(RangeError)
+        scope.after(undefined as unknown as number, "go")
+      },
+    }),
+  }).start()
+  vi.advanceTimersByTime(1)
+  expect(errors).toEqual([])
+  expect(app.get()._tag).toBe("b")
   app.stop()
 })

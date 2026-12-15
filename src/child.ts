@@ -5,6 +5,7 @@ import { open, stale, type ActorRef, type Key, type Options } from "./actor.js"
 import {
   takeTask,
   reply,
+  type CellValues,
   type Context,
   type ChildPlan,
   type ChildModel,
@@ -40,13 +41,13 @@ type Parent<E> = Pick<Scope<unknown, never>, typeof host | "signal"> & {
 }
 
 /** Borrowed handles expose declared children at every depth. */
-export interface ChildRef<S extends Tagged, E extends Tagged, T, O extends Tagged, R> extends ActorRef<
-  S,
-  E,
+export interface ChildRef<
+  S extends Tagged,
+  E extends Tagged,
   T,
-  O,
-  R
-> {
+  out O extends Tagged,
+  out R,
+> extends ActorRef<S, E, T, O, R> {
   readonly children: Children<T>
 }
 export type ChildOf<M> =
@@ -78,26 +79,38 @@ type Joined<Row> = {
       }
     : never
 }[Keys<Row, "join">]
-export type Completions<Row> =
-  | Joined<Row>
-  | {
-      [N in Keys<Row, "child">]: Row[N] extends Child<infer M, infer D>
-        ? {
-            [K in keyof D & string]: {
-              event: { readonly _tag: `${N}.done.${K}` } & Untagged<Extract<StateOf<M>, { _tag: K }>>
-              target: D[K]
-            }
-          }[keyof D & string]
-        : never
-    }[Keys<Row, "child">]
+export type Completions<Row> = [
+  Row extends unknown ? Extract<Row[keyof Row & string], { readonly kind: "child" | "join" }> : never,
+] extends [never]
+  ? never
+  : | Joined<Row>
+    | {
+        [N in Keys<Row, "child">]: Row[N] extends Child<infer M, infer D>
+          ? {
+              [K in keyof D & string]: {
+                event: { readonly _tag: `${N}.done.${K}` } & Untagged<Extract<StateOf<M>, { _tag: K }>>
+                target: D[K]
+              }
+            }[keyof D & string]
+          : never
+      }[Keys<Row, "child">]
 export type DeclarationOf<T, N, Kind = Child> = {
   [F in keyof T]: N extends keyof T[F] ? Extract<T[F][N], Kind> : never
 }[keyof T]
-type Joins<T, Except = never> = {
-  [F in keyof T]: DeclarationOf<Pick<T, F>, Exclude<Keys<T[F], "join">, Except>, Join>["members"]
-}[keyof T]
+type RowJoins<Row, Except> = [Extract<Row[keyof Row & string], { readonly kind: "join" }>] extends [
+  never,
+]
+  ? never
+  : {
+      [K in Exclude<keyof Row & string, Except>]: Row[K] extends Join<infer P, infer _D> ? P : never
+    }[Exclude<keyof Row & string, Except>]
+type Joins<T, Except = never> = { [F in keyof T]: RowJoins<T[F], Except> }[keyof T]
 type JoinedNames<P> = P extends unknown ? keyof P & string : never
-export type ChildNames<T, Except = never> = Names<T, "child"> | JoinedNames<Joins<T, Except>>
+export type ChildNames<T, Except = never> = [
+  Extract<CellValues<T>, { readonly kind: "child" | "join" }>,
+] extends [never]
+  ? never
+  : Names<T, "child"> | JoinedNames<Joins<T, Except>>
 type JoinedModel<P, N> = P extends Members ? (N extends keyof P ? P[N][0] : never) : never
 export type Member<T, N> = DeclarationOf<T, N>["model"] | JoinedModel<Joins<T>, N>
 export type Children<T> = {
@@ -108,9 +121,11 @@ export type RowsOf<M> =
 type Services<M, O = OutputOf<M>> = M extends unknown
   ? (keyof TasksOf<M> extends never ? {} : { readonly tasks: TasksOf<M> }) &
       ([O] extends [never] ? {} : { readonly onOutput: Delivery<Extract<O, Tagged>> }) &
-      (keyof RequiredChildren<RowsOf<M>> extends never
-        ? {}
-        : { readonly children: RequiredChildren<RowsOf<M>> })
+      (RequiredChildren<RowsOf<M>> extends infer RC
+        ? keyof RC extends never
+          ? {}
+          : { readonly children: RC }
+        : never)
   : never
 type RequiredChildren<T> = {
   readonly [N in ChildNames<T> as keyof Services<Member<T, N>> extends never ? never : N]: Services<
@@ -118,19 +133,14 @@ type RequiredChildren<T> = {
   >
 }
 export type RequiredBindings<T> = Names<T> | keyof RequiredChildren<T>
-export type Bindings<T> = keyof RequiredChildren<T> extends never
-  ? { readonly children?: never }
-  : { readonly children: RequiredChildren<T> }
-
-function keyOf(source: object | Key) {
-  return typeof source === "object" ? undefined : source
-}
+type BindingsFor<R> = keyof R extends never ? { readonly children?: never } : { readonly children: R }
+export type Bindings<T> = BindingsFor<RequiredChildren<T>>
 
 export interface Slot<
-  A,
+  out A,
   E,
   Source extends object | Key = Tagged | Key,
-  Name extends string | undefined = string | undefined,
+  out Name extends string | undefined = string | undefined,
 > {
   readonly as: Name
   (source: Source, scope: Parent<E>): void
@@ -175,9 +185,9 @@ export function slot<
   const bind = (options: typeof settings) => (source: Source, scope: Parent<Message>) => {
     const { [host]: parent, signal, control } = scope
     // All views of one session share its get function, including borrowed parents.
-    const key = keyOf(source)
+    const key: Key | undefined = typeof source === "object" ? undefined : source
     const active = parents.get(parent.get) ?? new Map<Key | undefined, Ref>()
-    if (active.has(key)) throw new TypeError("This child is already active. Use a separate child slot.")
+    if (active.has(key)) invalid("This child is already active. Use a separate child slot.")
     const initial = options?.initial
     // Resolve the per-visit initializer before entering the ordinary session. Required
     // services and output handlers are checked at the slot() call site.
@@ -210,11 +220,12 @@ export function slot<
       const notify = signal.aborted ? undefined : parent.notify
       parent.store.publish({ name, notify }, (previous) => {
         // Only the child that published a view can replace or remove it.
-        const entry = key !== undefined && previous instanceof Map ? previous.get(key) : previous
-        if (entry !== shown) throw new TypeError(`Child "${name}" is already active`)
+        const map = previous instanceof Map ? previous : undefined
+        const entry = key !== undefined && map ? map.get(key) : previous
+        if (entry !== shown) invalid(`Child "${name}" is already active`)
         shown = next
         if (key === undefined) return next
-        const members = new Map(previous instanceof Map ? previous : [])
+        const members = new Map(map)
         if (next) members.set(key, next)
         else members.delete(key)
         return members.size ? members : undefined
@@ -272,8 +283,7 @@ function validate(model: ChildModel, services: Bound | undefined) {
     if (plan.kind === "task") {
       takeTask(tasks, plan.name)
       if (plan.release) takeTask(tasks, plan.release)
-    }
-    if (plan.kind === "child") {
+    } else if (plan.kind === "child") {
       for (const { model, name } of plan.members) {
         validate(model, children.get(name))
         children.delete(name)
@@ -286,6 +296,7 @@ function validate(model: ChildModel, services: Bound | undefined) {
 
 type RuntimeModel = Machine<Tagged, Tagged, Tagged, unknown, {}, unknown, never>
 type ChildMember = { name: string; model: RuntimeModel; done: Record<string, string> }
+const identity = (state: Tagged) => state
 
 function install(member: ChildMember, bindings: Parameters<ChildPlan["bind"]>[0]) {
   const { name, model } = member
@@ -294,7 +305,7 @@ function install(member: ChildMember, bindings: Parameters<ChildPlan["bind"]>[0]
   children?.delete(name)
   if (!control) validate(model, services)
   const done: Record<string, (state: Tagged) => Tagged> = Object.fromEntries(
-    Object.keys(member.done).map((exit) => [exit, (state: Tagged) => state]),
+    Object.keys(member.done).map((exit) => [exit, identity]),
   )
   const run = slot(model, {
     ...(services as object),
@@ -349,7 +360,8 @@ type Shape = {
 // A group expands once per row. Register each edge there, and bind one runner per owner.
 function declare(build: (name: string) => Shape) {
   function expand(context: Context) {
-    const { name, state, children, jobs, scope, resolve } = context
+    const { name, state, flow, jobs, scope, resolve } = context
+    const children = (flow.children ??= new Map())
     const owner = scope ?? expand
     const { members, targets, finish } = build(name)
     const shared = children.get(members[0]!.name)
@@ -411,15 +423,14 @@ function declare(build: (name: string) => Shape) {
                   send(state) {
                     if (signal.aborted) return
                     const result = { state, children: {} }
-                    if (--remaining) {
-                      saved[name] = result
-                      return
+                    if (--remaining) saved[name] = result
+                    else {
+                      // A queued reply can still fail in the parent's destination projector.
+                      saved[name] = { ...result, pending: true }
+                      send(finish(saved), () => {
+                        saved[name] = result
+                      })
                     }
-                    // A queued reply can still fail in the parent's destination projector.
-                    saved[name] = { ...result, pending: true }
-                    send(finish(saved), () => {
-                      saved[name] = result
-                    })
                   },
                 })
               }
@@ -490,20 +501,22 @@ export function join<const P extends Members, const D extends string>(
   done: D,
 ): Join<P, D>
 export function join(members: Record<string, readonly [RuntimeModel, string]>, done: string): unknown {
-  const entries = Object.entries(members).map(([name, [model, exit]]) => ({
+  const items = Object.entries(members).map(([name, [model, exit]]) => ({
     name,
     model,
     done: { [exit]: done },
   }))
-  if (!entries.length || Object.hasOwn(members, "_tag")) invalid("Expected named join members")
+  if (!items.length || Object.hasOwn(members, "_tag")) invalid("Expected named join members")
   const expand = declare((name) => {
     const event = name + ".done"
     return {
-      members: entries,
+      members: items,
       targets: { [event]: done },
       finish(results) {
-        const fields = Object.fromEntries(entries.map(({ name }) => [name, results[name]!.state]))
-        return { _tag: event, ...fields }
+        return Object.fromEntries([
+          ["_tag", event],
+          ...items.map(({ name }) => [name, results[name]!.state]),
+        ]) as Tagged
       },
     }
   })

@@ -1,11 +1,12 @@
 import type { ActorOf } from "./actor.js"
 import type { ChildModel } from "./activity.js"
 import type { ChildNames, Member, RowsOf } from "./child.js"
-import type { StateOf } from "./model.js"
+import { invalid, type StateOf, type Tagged } from "./model.js"
 import { capture, type Live, type Node, type Position } from "./tree.js"
-import type { Tagged } from "./model.js"
 import type { Issue, Schema } from "./schema.js"
 export type { Issue } from "./schema.js"
+
+let encoder: TextEncoder | undefined
 
 type Ok<A> = { readonly _tag: "ok"; readonly value: A }
 type Invalid =
@@ -65,28 +66,27 @@ export interface Snapshot<S> {
 }
 
 function isVersion(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+  return Number.isSafeInteger(value) && (value as number) >= 0
+}
+
+function pair(value: unknown, first: string, second: string): value is Record<string, unknown> {
+  return (
+    record(value) &&
+    Object.keys(value).length === 2 &&
+    Object.hasOwn(value, first) &&
+    Object.hasOwn(value, second)
+  )
 }
 
 function isEnvelope(value: unknown): value is { readonly version: number; readonly state: unknown } {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.keys(value).length === 2 &&
-    Object.hasOwn(value, "state") &&
-    Object.hasOwn(value, "version") &&
-    "version" in value &&
-    isVersion(value.version)
-  )
+  return pair(value, "state", "version") && isVersion(value.version)
 }
 
 // Reject values JSON.stringify silently drops or changes. Rich states can supply an encoder.
 function jsonField(this: object, key: string, value: unknown): unknown {
   const field = Object.getOwnPropertyDescriptor(this, key)
-  if (!field?.enumerable || !("value" in field) || !Object.is(field.value, value)) {
-    throw new TypeError(`Field "${key}" must be a plain data property. Supply an encode function.`)
-  }
+  if (!field?.enumerable || !("value" in field) || !Object.is(field.value, value))
+    invalid(`Field "${key}" must be a plain data property. Supply an encode function.`)
   if (value === null || typeof value === "string" || typeof value === "boolean") return value
   if (typeof value === "number" && Number.isFinite(value) && !Object.is(value, -0)) return value
   if (typeof value === "object") {
@@ -101,15 +101,19 @@ function jsonField(this: object, key: string, value: unknown): unknown {
     )
       return value
   }
-  throw new TypeError(`Cannot save field "${key}" as JSON. Supply an encode function.`)
+  invalid(`Cannot save field "${key}" as JSON. Supply an encode function.`)
 }
 
 /** Construct a storage-independent, versioned JSON codec. Creation rejects invalid configuration. */
 export function snapshot<S extends Tagged, I>(
   schema: Schema<S, I>,
   ...args: SnapshotArgs<NoInfer<S>, NoInfer<I>>
+): Snapshot<S>
+export function snapshot<S extends Tagged, I>(
+  schema: Schema<S, I>,
+  options?: Options<I> & Partial<Encoder<S, I>>,
 ): Snapshot<S> {
-  return codec(schema, args[0] ?? {})
+  return codec(schema, options ?? {})
 }
 
 function codec<S, I>(schema: Schema<S, I>, options: Options<I> & Partial<Encoder<S, I>>): Snapshot<S> {
@@ -120,16 +124,15 @@ function codec<S, I>(schema: Schema<S, I>, options: Options<I> & Partial<Encoder
   const migrations = new Map<number, Schema<I>>()
   for (const [key, migration] of Object.entries(migrate)) {
     const from = Number(key)
-    if (!isVersion(from) || from >= version || String(from) !== key) {
+    if (!isVersion(from) || from >= version || String(from) !== key)
       throw new RangeError(`Migration version "${key}" must be an integer between 0 and ${version - 1}`)
-    }
     migrations.set(from, migration)
   }
 
   const tooLarge: TooLarge = { _tag: "tooLarge", maxBytes }
   const exceedsLimit = (text: string) =>
     text.length > maxBytes ||
-    (text.length * 3 > maxBytes && new TextEncoder().encode(text).length > maxBytes)
+    (text.length * 3 > maxBytes && (encoder ??= new TextEncoder()).encode(text).length > maxBytes)
 
   return {
     async save(state) {
@@ -138,7 +141,7 @@ function codec<S, I>(schema: Schema<S, I>, options: Options<I> & Partial<Encoder
         if (exceedsLimit(text)) return tooLarge
         // Check the bytes we will actually write, before committing them to storage.
         const wire: unknown = JSON.parse(text)
-        if (!isEnvelope(wire)) throw new TypeError("Invalid snapshot envelope")
+        if (!isEnvelope(wire)) invalid("Invalid snapshot envelope")
         const checked = await decode(schema, wire.state)
         return checked._tag === "ok" ? { _tag: "ok", value: text } : checked
       } catch (cause) {
@@ -189,48 +192,42 @@ function parser(
   const { state: schema, children } = schemas
   const standard = schema?.["~standard"]
   if (standard?.version !== 1 || typeof standard.validate !== "function")
-    throw new TypeError("Expected Standard Schema v1")
+    invalid("Expected Standard Schema v1")
   const available = new Map(Object.entries(children ?? {}))
   const plans = model.plans
     .filter((plan) => plan.kind === "child")
     .map((plan) => ({
-      from: plan.from,
-      keeps: plan.keeps,
+      ...plan,
       members: plan.members.map(({ name, model, done }) => {
         const child = available.get(name)
-        if (!child) throw new TypeError(`Missing child schema "${name}"`)
+        if (!child) invalid(`Missing child schema "${name}"`)
         available.delete(name)
         return { name, done, parse: parser(model, { schemas: child, done }) }
       }),
     }))
-  for (const name of available.keys()) throw new TypeError(`Unknown child schema "${name}"`)
+  for (const name of available.keys()) invalid(`Unknown child schema "${name}"`)
 
   return async (input, path) => {
-    const invalid = (message: string, field: string[] = []): Invalid => ({
+    const fail = (message: string, field: string[] = []): Invalid => ({
       _tag: "invalid",
       issues: [{ path: [...path, ...field], message }],
     })
-    if (!record(input)) return invalid("Expected state and children")
-    if (input.pending === true) return invalid("Parent did not accept child completion")
-    if (
-      Object.keys(input).length !== 2 ||
-      !Object.hasOwn(input, "state") ||
-      !Object.hasOwn(input, "children") ||
-      !record(input.children)
-    )
-      return invalid("Expected state and children")
+    if (record(input) && input.pending === true) return fail("Parent did not accept child completion")
+    if (!pair(input, "state", "children") || !record(input.children))
+      return fail("Expected state and children")
     const checked = await decode(schema, input.state)
-    if (checked._tag === "schemaError") return checked
-    if (checked._tag === "invalid")
-      return {
-        _tag: "invalid",
-        issues: checked.issues.map((issue) => ({
-          ...issue,
-          path: [...path, "state", ...(issue.path ?? [])],
-        })),
-      }
+    if (checked._tag !== "ok")
+      return checked._tag === "schemaError"
+        ? checked
+        : {
+            _tag: "invalid",
+            issues: checked.issues.map((issue) => ({
+              ...issue,
+              path: [...path, "state", ...(issue.path ?? [])],
+            })),
+          }
     const state = checked.value
-    if (!model.states.includes(state._tag)) return invalid("Unknown state", ["state", "_tag"])
+    if (!model.states.includes(state._tag)) return fail("Unknown state", ["state", "_tag"])
     const children: Record<string, Node> = Object.create(null)
     const names = new Set(Object.keys(input.children))
     if (!done || !Object.hasOwn(done, state._tag))
@@ -238,7 +235,7 @@ function parser(
         if (!plan.from.has(state._tag)) continue
         let completed = 0
         for (const { name, done, parse } of plan.members) {
-          if (!names.delete(name)) return invalid("Missing child", ["children", name])
+          if (!names.delete(name)) return fail("Missing child", ["children", name])
           const result = await parse(input.children[name], [...path, "children", name])
           if (result._tag !== "ok") return result
           children[name] = result.value
@@ -248,10 +245,10 @@ function parser(
           const first = plan.members[0]!
           const target = first.done[children[first.name]!.state._tag]!
           if (!plan.keeps(target))
-            return invalid("Completion already left this visit", ["children", first.name])
+            return fail("Completion already left this visit", ["children", first.name])
         }
       }
-    for (const name of names) return invalid("Inactive child", ["children", name])
+    for (const name of names) return fail("Inactive child", ["children", name])
     return { _tag: "ok", value: { state, children } }
   }
 }

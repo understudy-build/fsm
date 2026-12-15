@@ -7,6 +7,7 @@ import {
   machine,
   refuse,
   skip,
+  state,
   stay,
   to,
   type Cases,
@@ -212,4 +213,100 @@ test("the compiler rejects collisions with generated replies across rows, and in
       states: { waiting: { waiting: after(-1, "done") }, done: {} },
     }),
   ).toThrow(RangeError)
+})
+
+test("compilation ignores inherited enumerable getters and own enumerable symbol getters", () => {
+  const proto = Object.defineProperty({}, "inherited", {
+    enumerable: true,
+    get() {
+      throw new Error("inherited getter invoked")
+    },
+  })
+  const sym = Symbol("extra")
+  const states = Object.create(proto) as Record<PropertyKey, Record<string, string>>
+  states.idle = { go: "done" }
+  states.done = {}
+  Object.defineProperty(states, sym, {
+    enumerable: true,
+    get() {
+      throw new Error("symbol getter invoked")
+    },
+  })
+  const m = machine({ initial: "idle", states: states as { idle: { go: "done" }; done: {} } })
+  expect(m.states).toEqual(["idle", "done"])
+  expect(m.step("idle", "go").state).toEqual({ _tag: "done" })
+})
+
+test("non-string event tags cannot bypass private reply ownership via object-key coercion", () => {
+  const timed = machine("waiting", {
+    waiting: { timeout: after(100, "done") },
+    done: {},
+  })
+  const app = actor(timed)
+  const forged = JSON.parse('{"_tag":["timeout.after"]}') as never
+  expect(app.can(forged)).toBe(false)
+  expect(app.send(forged)).toEqual({ _tag: "ignored" })
+  expect(app.get()).toEqual({ _tag: "waiting" })
+  expect(timed.can("waiting", forged)).toBe(false)
+  expect(timed.attempt("waiting", forged)).toEqual({ _tag: "ignored" })
+})
+
+test("large choice lists deduplicate edges linearly", () => {
+  const count = 2000
+  const states: Record<string, Record<string, unknown>> = {}
+  const branches = []
+  for (let i = 0; i < count; i++) {
+    const name = `s${i}`
+    states[name] = {}
+    branches.push(to(name, () => skip))
+  }
+  branches.push("s0")
+  states.start = { go: branches }
+  const m = machine({ initial: "start", states } as never)
+  expect(m.edges).toHaveLength(count)
+})
+
+test("malformed routes without to and sparse choice arrays fail at construction", () => {
+  expect(() =>
+    machine({
+      initial: "a",
+      states: { a: { go: { map: () => ({}) } }, b: {} },
+    } as never),
+  ).toThrow('Unknown target "undefined"')
+  const sparse: unknown[] = []
+  sparse[1] = "b"
+  expect(() =>
+    machine({
+      initial: "a",
+      states: { a: { go: sparse }, b: {} },
+    } as never),
+  ).toThrow("Missing mapper")
+})
+
+test("spread-copied refuse and emit decisions retain captured values", () => {
+  const m = machine("a", {
+    a: {
+      deny: to(
+        "b",
+        () => ({ ...refuse("old"), reason: "new" }) as unknown as ReturnType<typeof refuse<"old">>,
+      ),
+      send: to(
+        "b",
+        () =>
+          ({
+            ...emit({ x: 1 }, { _tag: "ping" }),
+            data: { x: 2 },
+            outputs: [{ _tag: "pong" }],
+          }) as unknown as ReturnType<typeof emit<{ x: number }, { _tag: "ping" }>>,
+      ),
+    },
+    b: state<{ x: number }>()({}),
+  })
+  expect(m.attempt("a", "deny")).toEqual({ _tag: "refused", reason: "old" })
+  expect(m.attempt("a", "send")).toEqual({
+    _tag: "accepted",
+    kind: "enter",
+    state: { _tag: "b", x: 1 },
+    outputs: [{ _tag: "ping" }],
+  })
 })

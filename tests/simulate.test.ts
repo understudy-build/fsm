@@ -400,3 +400,10 @@ test.each([5, 8])(
     expect(simulate(deadlines, replayed.trace).get()).toEqual(seen[1])
   },
 )
+
+test("unknown replay commands do not pause active timers", () => {
+  const timed = machine("a", { a: { wait: after(5, "b") }, b: {} })
+  const sim = simulate(timed, [{ kind: "typo" } as never])
+  sim.advance(8)
+  expect(sim.get()).toEqual({ _tag: "b" })
+})

@@ -51,12 +51,12 @@ type Entries<T> = { [G in Groups<T> as G["path"]]: G }
 type Resolve<K, Aliases> = K extends keyof Aliases ? Aliases[K] : K
 type Enter<K, G> = K extends keyof G ? (G[K] extends { entry: infer I } ? I : never) : K
 type Target<K, Aliases, Groups> = Enter<Resolve<K, Aliases>, Groups>
-type Branch<B, A, G> = B extends readonly unknown[]
-  ? { [K in keyof B]: Branch<B[K], A, G> }
-  : B extends string
-    ? Target<B, A, G>
-    : B extends Route<infer S, infer E, infer K, infer D>
-      ? Route<S, E, Target<K, A, G> & (string | null), D>
+type Branch<B, A, G> = B extends string
+  ? Target<B, A, G>
+  : B extends Route<infer S, infer E, infer K, infer D>
+    ? Route<S, E, Target<K, A, G> & (string | null), D>
+    : B extends readonly unknown[]
+      ? { [K in keyof B]: Branch<B[K], A, G> }
       : B
 type Spec<J, A, G> = {
   [K in keyof J]: K extends "match"
@@ -71,15 +71,22 @@ type Resume<P, G> = P extends keyof G
     ? I | { [L in K]: Route<unknown, unknown, L, never> & History<P & string> }[K]
     : never
   : { readonly unknownGroup: P }
-type Cell<B, A, G> =
-  B extends History<infer K>
+type Cell<B, A, G> = B extends string
+  ? Target<B, A, G>
+  : B extends History<infer K>
     ? Resume<Resolve<K, A>, G>
-    : B extends Request<infer S, infer V, infer J>
-      ? Request<S, V, Spec<J, A, G>>
-      : B extends Rule<infer C, infer S>
-        ? Rule<Branch<C, A, G>, S>
-        : B extends Timer<infer C, infer S>
-          ? Timer<Branch<C, A, G>, S>
+    : B extends { readonly kind: "task" }
+      ? B extends Request<infer S, infer V, infer J>
+        ? Request<S, V, Spec<J, A, G>>
+        : B
+      : B extends { readonly kind: "when" }
+        ? B extends Rule<infer C, infer S>
+          ? Rule<Branch<C, A, G>, S>
+          : B
+        : B extends { readonly kind: "timer" }
+          ? B extends Timer<infer C, infer S>
+            ? Timer<Branch<C, A, G>, S>
+            : B
           : B extends Child<infer M, infer D>
             ? Child<M, { [K in keyof D]: Target<D[K], A, G> }>
             : B extends Join<infer M, infer D>
@@ -117,13 +124,12 @@ type Leaves<T, G, P extends string = "", Outer = {}, Common = {}, A = Aliases<T,
 type Flat<T> = { [L in Leaves<T, Entries<T>> as L["tag"]]: L["row"] }
 type Nested<T> = Extract<T[keyof T], Compound>
 type Table<T> = [Nested<T>] extends [never] ? T : Flat<T>
-export type InitialState<T, R = Table<T>> =
+type InitialOf<R, E> =
   | Start<R>
-  | ([Nested<T>] extends [never]
-      ? never
-      : {
-          [P in keyof Entries<T>]: Enter<P, Entries<T>> extends Bare<States<R>> ? P : never
-        }[keyof Entries<T>])
+  | {
+      [P in keyof E]: Enter<P, E> extends Bare<States<R>> ? P : never
+    }[keyof E]
+export type InitialState<T> = [Nested<T>] extends [never] ? Start<T> : InitialOf<Flat<T>, Entries<T>>
 export type Names<T> = EventNames<Table<T>>
 type Conflicts<Row, Parent> = {
   [K in keyof Row & keyof Parent & string]: Extract<Row[K] | Parent[K], Declaration> extends never
@@ -137,40 +143,39 @@ type InvalidNames<T, Parent = {}> = {
       ? Conflicts<Common, Parent> | InvalidNames<Children, Inherit<Common, Parent>>
       : Conflicts<T[K], Parent>
 }[keyof T & string]
-type CheckLayout<T, R = Flat<T>> = [InvalidNames<T>] extends [never]
-  ? unknown extends Valid<R>
-    ? [HistoryNames<R>] extends [never]
+type CheckLayoutWith<R, V> = unknown extends V
+  ? [HistoryNames<R>] extends [never]
+    ? unknown
+    : Extract<States<R>, { _history?: unknown }> extends never
       ? unknown
-      : Extract<States<R>, { _history?: unknown }> extends never
-        ? unknown
-        : { readonly reservedHistory: never }
-    : { readonly invalidHierarchy: Valid<R> }
+      : { readonly reservedHistory: never }
+  : { readonly invalidHierarchy: V }
+type CheckLayout<T, R = Flat<T>> = [InvalidNames<T>] extends [never]
+  ? CheckLayoutWith<R, Valid<R>>
   : { readonly invalidStateOrActivityName: InvalidNames<T> }
 export type CheckTree<T> = [Nested<T>] extends [never] ? Valid<T> : CheckLayout<T>
 type Saved<C> = C extends History<infer P> ? P : never
 type HistoryNames<R> = { [K in keyof R]: Saved<R[K][keyof R[K]]> }[keyof R]
-type Remembered<R, S = States<R>, N extends string = HistoryNames<R>> = [N] extends [never]
+type Remembered<R, S extends Tagged = States<R>, N extends string = HistoryNames<R>> = [N] extends [
+  never,
+]
   ? S
   : S & {
-      readonly _history?: { readonly [G in N]?: Variant<States<R>, `${G}.${string}`> }
+      readonly _history?: { readonly [G in N]?: Variant<S, `${G}.${string}`> }
     }
 declare const domain: unique symbol
 export type Domain<M> = M extends { readonly [domain]: infer S extends Tagged } ? S : StateOf<M>
 declare const entry: unique symbol
 export type Entry<G> = G extends { readonly [entry]: infer K } ? K : never
-export interface Chart<T, I, P extends string> extends Inferred<
-  Flat<T>,
-  Enter<I, Entries<T>>,
-  P,
-  Remembered<Flat<T>>
-> {
-  readonly [domain]: States<Flat<T>>
+interface ChartFrom<F, E, I, P extends string> extends Inferred<F, Enter<I, E>, P, Remembered<F>> {
+  readonly [domain]: States<F>
   readonly groups: {
-    readonly [G in keyof Entries<T> & string]: Membership<Extract<keyof Flat<T>, `${G}.${string}`>> & {
-      readonly [entry]: Enter<G, Entries<T>>
+    readonly [G in keyof E & string]: Membership<Extract<keyof F, `${G}.${string}`>> & {
+      readonly [entry]: Enter<G, E>
     }
   }
 }
+export interface Chart<T, I, P extends string> extends ChartFrom<Flat<T>, Entries<T>, I, P> {}
 export type Built<T, I, P extends string = never> = [Nested<T>] extends [never]
   ? Inferred<T, I, P>
   : Chart<T, I, P>

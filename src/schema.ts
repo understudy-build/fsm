@@ -1,4 +1,5 @@
 import { row, type State } from "./author.js"
+import { invalid } from "./model.js"
 
 /** Standard Schema validation issue, including the path supplied by the validator. */
 export type Issue = {
@@ -22,7 +23,7 @@ export type Schema<A, I = unknown> = {
 export class ValidationError extends TypeError {
   readonly _tag = "ValidationError"
   override readonly name = "ValidationError"
-  readonly issues: readonly Issue[]
+  declare readonly issues: readonly Issue[]
 
   constructor(issues: readonly Issue[]) {
     super(issues[0]?.message ?? "Invalid state fields")
@@ -87,7 +88,7 @@ export function schema<I extends object, S extends object>(
   fields: Schema<S, I> & FieldsOnly<SchemaFields<I> | SchemaFields<S>>,
 ): State<SchemaFields<S>, SchemaFields<I>>
 export function schema({ "~standard": standard }: Schema<object>): unknown {
-  if (standard.version !== 1) throw new TypeError("Expected Standard Schema v1")
+  if (standard.version !== 1) invalid("Expected Standard Schema v1")
   return row({
     project: ({ _tag, ...payload }) => payload,
     parse(fields, previous) {
@@ -95,9 +96,7 @@ export function schema({ "~standard": standard }: Schema<object>): unknown {
       if ("then" in result) {
         // The running validator may reject after the synchronous caller has already failed.
         void Promise.resolve(result).catch(() => {})
-        throw new TypeError(
-          "State schemas must validate synchronously. Use decode for async validation.",
-        )
+        invalid("State schemas must validate synchronously. Use decode for async validation.")
       }
       if (result.issues) throw new ValidationError(result.issues)
       const value = result.value
@@ -105,24 +104,25 @@ export function schema({ "~standard": standard }: Schema<object>): unknown {
       // Plain records can come from another realm with its own Object.prototype.
       const prototype = value && Object.getPrototypeOf(value)
       if (!value || (prototype && Object.getPrototypeOf(prototype)) || "_tag" in value)
-        throw new TypeError("Expected plain state fields without _tag")
+        invalid("Expected plain state fields without _tag")
       // Object spread copies only enumerable own keys, including symbols.
       let shared: Record<PropertyKey, unknown> | undefined
       for (const key of Reflect.ownKeys(value)) {
-        if (!Object.prototype.propertyIsEnumerable.call(value, key))
+        const afterDesc = Object.getOwnPropertyDescriptor(value, key)
+        if (!afterDesc?.enumerable)
           throw new ValidationError([{ message: "State fields must be enumerable", path: [key] }])
         if (previous) {
           const before = Object.getOwnPropertyDescriptor(previous, key)?.value
-          const after = Object.getOwnPropertyDescriptor(value, key)?.value
-          if (
-            before &&
-            typeof before === "object" &&
-            before !== after &&
-            before === Object.getOwnPropertyDescriptor(fields, key)?.value &&
-            cloned(before, after)
-          ) {
-            shared ??= { ...value }
-            shared[key] = before
+          if (before && typeof before === "object") {
+            const after = afterDesc.value
+            if (
+              before !== after &&
+              before === Object.getOwnPropertyDescriptor(fields, key)?.value &&
+              cloned(before, after)
+            ) {
+              shared ??= { ...value }
+              shared[key] = before
+            }
           }
         }
       }

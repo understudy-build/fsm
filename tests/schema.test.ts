@@ -350,3 +350,25 @@ test("a schema transform can change a retained input and replace its request", (
   expect(first.resolve()).toBe(false)
   expect(sim.job("lookup").input).toEqual({ city: "Lyon" })
 })
+
+test("a proxy reporting an absent ownKey fails with ValidationError instead of TypeError", () => {
+  const proxySchema = {
+    "~standard": {
+      version: 1 as const,
+      vendor: "test",
+      validate: () => ({
+        value: new Proxy({}, { ownKeys: () => ["ghost"] }),
+      }),
+    },
+  }
+  const model = f.machine("idle", {
+    idle: { load: "ready" },
+    ready: f.schema(proxySchema)({}),
+  })
+  expect(() => model.next.load()).toThrow(
+    expect.objectContaining({
+      _tag: "ValidationError",
+      issues: [expect.objectContaining({ path: ["ghost"] })],
+    }),
+  )
+})

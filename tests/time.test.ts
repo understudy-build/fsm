@@ -187,3 +187,26 @@ test("a live debounce starts a full delay when the last subscriber returns", () 
   expect(app.get()._tag).toBe("saved")
   app.stop()
 })
+
+test("repeated timer fires deliver distinct event objects", () => {
+  const m = f.machine("a", {
+    a: { tick: f.after(10, "b") },
+    b: { back: "a" },
+  })
+  const clock = virtualClock()
+  const fires: unknown[] = []
+  const app = f
+    .actor(m, {
+      clock,
+      onStep: ({ event }) => {
+        if (event._tag === "tick.after") fires.push(event)
+      },
+    })
+    .start()
+  clock.advance(10)
+  app.send("back")
+  clock.advance(10)
+  expect(fires).toHaveLength(2)
+  expect(fires[0]).not.toBe(fires[1])
+  app.stop()
+})

@@ -39,7 +39,7 @@ export function choices(choice: Outcome, location: string) {
   if (!list.length) invalid(`No targets at ${location}`)
   return Array.from(list, (branch, index): Target => {
     if (typeof branch === "string") {
-      if (index + 1 !== list.length) invalid(`Early fallback at ${location}`)
+      if (index + 1 < list.length) invalid(`Early fallback at ${location}`)
       return { to: branch }
     }
     if (typeof branch?.map !== "function") invalid(`Missing mapper at ${location}`)
@@ -47,7 +47,7 @@ export function choices(choice: Outcome, location: string) {
   })
 }
 
-export function checkRow(row: object, name: string) {
+export function checkRow(row: unknown, name: string) {
   if (!row || typeof row !== "object" || Array.isArray(row))
     invalid(`Expected an event table for "${name}"`)
 }
@@ -57,7 +57,6 @@ export function compile(
   record?: (from: Tagged, step: Result) => void,
 ) {
   const jobs: Context["jobs"] = []
-  const children: Context["children"] = new Map()
   const timers: TimerPlan[] = []
   const flow: Flow = { record }
   const start = tagged<Tagged>(entry)
@@ -74,22 +73,24 @@ export function compile(
       const location = from + "." + event
       const targets = new Set<string | null>()
       const compiled = branches.map<Dispatch<Result | undefined>>(({ to: dest, map, automatic }) => {
-        const to = dest === null ? from : dest
-        const kind = dest === null ? "stay" : "enter"
+        const stay = dest === null
+        const to = stay ? from : dest
+        const kind = stay ? "stay" : "enter"
         const target = states.get(to)
         if (!target) invalid(`Unknown target "${to}" at ${location}`)
-        if (!targets.has(dest))
+        if (!targets.has(dest)) {
+          targets.add(dest)
           edges.push(freeze({ from, event, to, kind, ...(automatic && { automatic }) }))
-        targets.add(dest)
+        }
         const fields = target[shape]
+        if (!map && !fields)
+          return () => ({ _tag: "accepted", kind, state: { _tag: to }, outputs: noOutputs })
         return (state, event) => {
           const enter = (body: object) => ({
-            ...(fields?.parse?.(body, dest === null ? state : undefined) ?? body),
+            ...(fields?.parse?.(body, stay ? state : undefined) ?? body),
             _tag: to,
           })
-          const body: Body = map
-            ? map(state, event)
-            : (fields?.project?.(event) ?? (fields ? event : {}))
+          const body: Body = map ? map(state, event) : (fields?.project?.(event) ?? event)
           if (body === skip) return
           if (!body || typeof body !== "object" || body instanceof Promise)
             invalid(`Invalid decision at ${location}`)
@@ -115,7 +116,7 @@ export function compile(
       routes.set(event, route(event, branches))
     for (const [name, value] of Object.entries(row)) {
       if (value && typeof value === "object" && "expand" in value)
-        value.expand({ state: from, name, jobs, timers, children, replies, states, add, route, flow })
+        value.expand({ state: from, name, jobs, timers, replies, states, add, route, flow })
       else {
         events.add(name)
         add(name, choices(value, from + "." + name))
@@ -130,9 +131,7 @@ export function compile(
     return rows.get(state._tag) ?? invalid(`Unknown state "${state._tag}"`)
   }
   rowFor(start)
-  function settle(state: Tagged) {
-    return flow.start?.(state) ?? { state }
-  }
+  const settle = (state: Tagged) => flow.start?.(state) ?? { state }
   const first = settle(start)
   const finish = flow.finish ?? record
   function attempt(source: Tagged | string, input: Tagged | string): Result {
@@ -146,13 +145,14 @@ export function compile(
     return bind(keys(state), {
       send(event) {
         const step = attempt(state, event)
-        if (step._tag !== "accepted") return step
-        return {
-          ...step,
-          get next() {
-            return next(step.state)
-          },
-        }
+        return step._tag === "accepted"
+          ? {
+              ...step,
+              get next() {
+                return next(step.state)
+              },
+            }
+          : step
       },
     })
   }
@@ -171,11 +171,8 @@ export function compile(
     attempt,
     step(source: Tagged | string, input: Tagged | string) {
       const step = attempt(source, input)
-      if (step._tag === "ignored") {
-        const from = tagged<Tagged>(source)._tag
-        const event = tagged<Tagged>(input)._tag
-        invalid(`"${from}" cannot handle "${event}". Use attempt instead.`)
-      }
+      if (step._tag === "ignored")
+        invalid(`"${tagged(source)._tag}" cannot handle "${tagged(input)._tag}". Use attempt instead.`)
       return step
     },
     can: (state: Tagged | string, event: Tagged | string) => attempt(state, event)._tag === "accepted",

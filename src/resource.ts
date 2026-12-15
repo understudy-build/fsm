@@ -1,4 +1,5 @@
 import {
+  invoke,
   request,
   takeTask,
   select,
@@ -8,6 +9,7 @@ import {
   type Request,
   type TaskPlan,
 } from "./activity.js"
+import type { Tagged } from "./model.js"
 import type { Runner } from "./work.js"
 
 type Settings<S, R> = {
@@ -24,9 +26,9 @@ type Declare<R> = <S, const C extends Settings<S, R>>(
 export class ReleaseFailed extends Error {
   readonly _tag = "ReleaseFailed"
   override readonly name = "ReleaseFailed"
-  readonly receipt: unknown
-  readonly resource: string
-  readonly retry: () => void
+  declare readonly receipt: unknown
+  declare readonly resource: string
+  declare readonly retry: () => void
   constructor(resource: string, details: { receipt: unknown; cause: unknown; retry: () => void }) {
     super("Could not release " + resource, { cause: details.cause })
     this.receipt = details.receipt
@@ -74,39 +76,23 @@ export function resource(): unknown {
                 resolve: () => {},
                 reject,
               })
-            else {
-              async function compensate() {
-                try {
-                  await refund!(receipt, { signal: independent })
-                } catch (cause) {
-                  reject(cause)
-                }
-              }
-              void compensate()
-            }
+            else
+              void invoke(
+                () => refund!(receipt, { signal: independent }),
+                () => {},
+                reject,
+              )
           }
           if (signal.aborted) return releaseReceipt()
           signal.addEventListener("abort", releaseReceipt, { once: true })
-          const event = { _tag: done, value: receipt }
-          send(event)
+          send({ _tag: done, value: receipt } as Tagged)
         }
         function reject(error: unknown) {
-          if (signal.aborted) return
-          const event = { _tag: fail, error }
-          send(event)
+          if (!signal.aborted) send({ _tag: fail, error } as Tagged)
         }
         if (control)
           return control.task({ name, input: arg, signal, resolve: acquired, reject, detached: true })
-        async function invoke() {
-          let receipt: unknown
-          try {
-            receipt = await acquire!(arg, { signal })
-          } catch (error) {
-            return reject(error)
-          }
-          acquired(receipt)
-        }
-        void invoke().catch(parent.report)
+        void invoke(() => acquire!(arg, { signal }), acquired, reject).catch(parent.report)
       },
     }
   }

@@ -29,6 +29,7 @@ type Host = {
   notify: Notify
   get: () => Tagged
   send: (reply: Reply) => void
+  internal: ReadonlySet<string>
   queue: ReadonlySet<unknown>
   listeners: ReadonlySet<unknown>
 }
@@ -40,7 +41,7 @@ export function manage(
   model: { states: readonly string[]; plans: readonly Plan[]; internal: readonly string[] },
   host: Host,
 ) {
-  const { opts, handles, store, control, report, get, listeners, queue } = host
+  const { opts, handles, store, control, report, notify, get, internal, listeners, queue } = host
   const services = new Map<string, unknown>(Object.entries(opts?.tasks ?? {}))
   const children = opts?.children && new Map(Object.entries(opts.children))
   const live = new Map<Runner, Visit>()
@@ -50,7 +51,7 @@ export function manage(
     get,
     clock: opts?.clock,
     report,
-    notify: host.notify,
+    notify,
     store,
     plans: model.plans,
     restore: opts?.restore?.children,
@@ -58,13 +59,13 @@ export function manage(
   const jobs = model.plans.map((plan) => plan.bind({ parent, services, control, handles, children }))
   if (children?.size) invalid("Unknown child binding")
   if (services.size) invalid("Unknown task binding")
-  jobs.push(...(opts?.work?.install(model) ?? []))
+  const work = opts?.work
+  if (work) jobs.push(...work.install(model))
 
   const keyed = [...watches, ...jobs].filter((job) => job.key)
   let keys: Map<Runner, unknown> | undefined
-  function owns(job: Runner, state: Tagged) {
-    return job.keep ? job.keep(state._tag) : job.state === state._tag
-  }
+  const owns = (job: Runner, state: Tagged) =>
+    job.keep ? job.keep(state._tag) : job.state === state._tag
   // Check all entering and retained keys together, before cancelling the old
   // visit or publishing the new one. Startup reuses that selection.
   function select(state: Tagged) {
@@ -126,16 +127,15 @@ export function manage(
       const selected = mail && select(next)
       const leaving: Runner[] = []
       for (const [job, visit] of live) {
-        if (kind === "pause") {
-          if (visit.status === "stream" || visit.status === "cancel") leaving.push(job)
-        } else if (
-          kind === "stop" ||
-          (job.keep ? !stays(job.keep) : kind === "enter") ||
-          (job.debounce && mail && !model.internal.includes(mail.event._tag)) ||
-          !(job.same ?? Object.is)(visit.key, selected?.get(job))
-        ) {
+        if (
+          kind === "pause"
+            ? visit.status === "stream" || visit.status === "cancel"
+            : kind === "stop" ||
+              (job.keep ? !stays(job.keep) : kind === "enter") ||
+              (job.debounce && mail && !internal.has(mail.event._tag)) ||
+              !(job.same ?? Object.is)(visit.key, selected?.get(job))
+        )
           leaving.push(job)
-        }
       }
       reconcile?.(listeners.size ? next : undefined, leaving)
       keys = selected

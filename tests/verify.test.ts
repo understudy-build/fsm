@@ -458,3 +458,16 @@ it("preserves the error and the shortest event sequence to a crashing handler", 
   expect(report.trace).toEqual([{ _tag: "pay" }, { _tag: "print" }])
   expect(() => replay(checkout, report.trace)).toThrow(bug)
 })
+
+it("handles large unordered sets without hitting the call-stack argument limit", () => {
+  const big = new Set<number>()
+  for (let i = 0; i < 160_000; i++) big.add(i)
+  const bag = machine<{
+    state: { readonly _tag: "hold"; readonly items: Set<number> }
+    event: never
+  }>()({
+    initial: { _tag: "hold", items: big },
+    states: { hold: {} },
+  })
+  expect(verify(bag, { events: [] })).toMatchObject({ _tag: "checked", states: 1 })
+})

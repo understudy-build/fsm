@@ -226,3 +226,9 @@ it("rejects impossible codec settings at construction", () => {
   expect(() => snapshot(State, { version: NaN })).toThrow(RangeError)
   expect(() => snapshot(State, { version: 1, migrate: { 1: State } })).toThrow(RangeError)
 })
+
+it("accepts null options as default codec settings", async () => {
+  const codec = snapshot(State, null as never)
+  const saved = await codec.save(draft())
+  expect(saved._tag).toBe("ok")
+})
