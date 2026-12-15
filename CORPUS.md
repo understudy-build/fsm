@@ -62,4 +62,4 @@ The [test harness](corpus/suite.ts) maps each step in the 198 imperative fixture
 
 The library leaves copying to each transition. Immutable updates can share unchanged data. Keyed work scans its key set on each active commit. Interleaving grows combinatorially, so model only the independent callbacks under investigation.
 
-The corpus demonstrates application-level models for history, supervision, compensation and recovery. The runtime has no durable job store, distributed lock manager, automatic compensation or general hierarchical statechart scheduler. Those decisions stay visible in the examples.
+The corpus demonstrates application-level models for history, supervision, compensation, and recovery. While the core runtime supports nested states with history (`f.nest`, `f.history`) and in-memory resource cleanup (`f.resource`), it has no durable job store, distributed lock manager, crash-safe compensation across restarts, or parallel statechart regions. Those decisions stay visible in the examples.

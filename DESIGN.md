@@ -29,7 +29,7 @@ The source, tests, adapters and packaging start from the local Turn v1 revision 
 
 ### One table from a toggle to a payment
 
-Use `machine(initial, rows)`. A string names a destination, `to` maps its fields and `stay` keeps the visit. A row key names an event unless its value is a `task`, `after`, `child` or `join` declaration. The same row syntax works in `machine<Contract>()({ initial, states, internal })` when an existing application owns the unions. The object form also lets inferred machines mark worker events private.
+Use `machine(initial, rows)`. A string names a destination, `to` maps its fields and `stay` keeps the visit. A row key names an event unless its value is a `task`, `after`, `deadline`, `debounce`, `batch`, `resource`, `when`, `child`, or `join` declaration. The same row syntax works in `machine<Contract>()({ initial, states, internal })` when an existing application owns the unions. The object form also lets inferred machines mark worker events private.
 
 The [payment](examples/payment.ts) actor takes `tasks: { pay, confirm }` directly. The state names describe what the user sees. Service names describe what the application supplies. A public `pay` in idle and a service called `pay` in paying can coexist. Each declared task needs one binding. The compiler reserves its generated outcome tags and checks every branch of a finite result. A recorded `pay.done` carrying `"challenged"` selects only the confirming state, including through emitted declarations.
 
@@ -85,27 +85,27 @@ Each cell shows minified bytes followed by gzip bytes. Payment and autosave incl
 
 At `9e00d86` the request was 556 gzip bytes above the 3,000-byte target. The shared graph and actor changes for child declarations add 184 gzip bytes over `30e4ff3`. The [benchmark](scripts/benchmark.mjs) checks the esbuild input list for the adapter and validator dependencies. The request uses `state<{ body: string }>()` and omits the adapter, Zod, Valibot, manual workers, timers, waits, children, verification and output delivery.
 
-The same consumers measure the combined cost of live views, hierarchy, automatic transitions and work ownership against `9e00d86`. Both columns use gzip bytes. The two React entries export only the component.
+The same consumers measure the combined cost of live views, hierarchy, automatic transitions, and work ownership against `9e00d86` at `b6c3bd8`. Both columns use gzip bytes. The two React entries export only the component.
 
-| Consumer                | `9e00d86` | Candidate | Change |
+| Consumer                | `9e00d86` | `b6c3bd8` | Change |
 | ----------------------- | --------: | --------: | -----: |
-| Toggle                  |     1,472 |     1,525 |    +53 |
-| Toggle with actor       |     3,020 |     2,702 |   -318 |
-| Cancellable request     |     3,556 |     4,432 |   +876 |
-| Payment                 |     5,453 |     6,647 | +1,194 |
-| Autosave                |     5,329 |     6,533 | +1,204 |
-| React autosave editor   |     6,474 |     7,681 | +1,207 |
-| React editor with child |     8,411 |     9,832 | +1,421 |
+| Toggle                  |     1,472 |     1,516 |    +44 |
+| Toggle with actor       |     3,020 |     2,686 |   -334 |
+| Cancellable request     |     3,556 |     4,420 |   +864 |
+| Payment                 |     5,453 |     6,613 | +1,160 |
+| Autosave                |     5,329 |     6,499 | +1,170 |
+| React autosave editor   |     6,474 |     7,653 | +1,179 |
+| React editor with child |     8,411 |     9,830 | +1,419 |
 
-The actor without work drops the scheduler. Async consumers pay for the scheduler, private result handling and the new input key. Schema consumers also pay for preserving unchanged fields after validation. The [size check](scripts/size.mjs) compares players with identical graph edges and a buffering deadline. The flat spread takes 3,486 gzip bytes. The nested form takes 4,298 (+812) including path resolution and history. Flat models exclude the nested compiler even when they use `group`.
+The actor without work drops the scheduler. Async consumers pay for the scheduler, private result handling, and the input restart key. Schema consumers also pay for preserving unchanged fields after validation. The [size check](scripts/size.mjs) compares players with identical graph edges and a buffering deadline: the flat spread takes 3,476 gzip bytes, and the nested form takes 4,287 (+811) including path resolution and history. Flat models exclude the nested compiler even when they use `group`.
 
-Exporting `machine,actor,on` costs 4,162 gzip bytes. This is down from 4,251 at `c97e1b9` and up from 3,666 at `9e00d86`. Plain manual workers exclude React callback forwarding and child views. Separate esbuild checks verify that `when`, time, resource and batch code only enter bundles that use their respective declarations.
+Exporting `machine,actor,on` costs 4,117 gzip bytes (down from 4,251 at `c97e1b9` and up from 3,666 at `9e00d86`). Plain manual workers exclude React callback forwarding and child views. Separate esbuild checks verify that `when`, time, resource, and batch code only enter bundles that use their respective declarations.
 
 ### Upload and React bundle targets
 
-The supplied browser fixtures used identical source and exports for both packages. The four-component bundle includes upload, undo, the search race and video. Both runs used esbuild 0.28.2, minified production ES2022 ESM and gzip level 9. React, React DOM, icons and video asset bytes are excluded. The harness also executed the pure and actor upload paths through cancellation, failure, retry and success.
+The supplied browser fixtures used identical source and exports for both packages at `1414534`. The four-component bundle includes upload, undo, the search race, and video. Both runs used esbuild 0.28.2, minified production ES2022 ESM, and gzip level 9. React, React DOM, icons, and video asset bytes are excluded. The harness also executed the pure and actor upload paths through cancellation, failure, retry, and success.
 
-| Consumer              | `9e00d86` | Candidate | Change | Target | Over target |
+| Consumer              | `9e00d86` | `1414534` | Change | Target | Over target |
 | --------------------- | --------: | --------: | -----: | -----: | ----------: |
 | Pure upload           |     1,488 |     1,540 |    +52 |  1,228 |         312 |
 | Upload actor          |     3,034 |     2,717 |   -317 |  2,560 |         157 |
