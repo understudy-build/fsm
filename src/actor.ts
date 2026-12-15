@@ -92,6 +92,15 @@ export interface ActorRef<
   readonly can: (event: Input<E>) => boolean
 }
 
+interface Waiters<S> {
+  add: (visit: Waiter<S>) => void
+  delete: (visit: Waiter<S>) => void
+}
+export interface Observable<S> {
+  readonly get: () => S
+  readonly [observers]: Waiters<S> | undefined
+}
+
 export interface Actor<
   S extends Tagged,
   E extends Tagged,
@@ -105,7 +114,7 @@ export interface Actor<
   readonly start: () => Actor<S, E, T, O, R>
   /** Cancel work, drop subscriptions and pending events. The last state survives. */
   readonly stop: () => void
-  readonly [observers]: Set<Waiter<S>>
+  readonly [observers]: Waiters<S>
 }
 
 export type ActorOf<M> =
@@ -264,11 +273,14 @@ export function session<
   }
 
   function report(cause: unknown) {
-    if (opts?.onError) opts.onError(cause)
-    else
-      queueMicrotask(() => {
-        throw cause
-      })
+    try {
+      if (opts?.onError) return opts.onError(cause)
+    } catch (error) {
+      cause = error
+    }
+    queueMicrotask(() => {
+      throw cause
+    })
   }
 
   // An observer defect cannot suppress another observer, an output or the next state's work.

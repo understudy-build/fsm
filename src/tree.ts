@@ -15,10 +15,6 @@ export const tree = Symbol("tree")
 export type Branch = {
   readonly views: ReturnType<typeof views>
   readonly saved: Record<string, Node & { pending?: true }>
-  readonly release: (
-    kind: "pause" | "stop" | "enter",
-    stays: (keep: (tag: string) => boolean) => boolean,
-  ) => void
 }
 export type Handles = { readonly [tree]?: Branch } & Record<string, Live | undefined>
 export type Live = { get: () => Tagged; children: Handles }

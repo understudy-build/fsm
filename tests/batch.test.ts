@@ -139,3 +139,29 @@ test("duplicate IDs cannot replace a live batch, even on re-entry", () => {
   expect(sim.get()._tag).toBe("done")
   expect(simulate(checks, sim.trace).get()).toEqual(sim.get())
 })
+
+test("leaving a batch cancels every item on hosts without AbortSignal.any", () => {
+  const signals: AbortSignal[] = []
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any")
+  const errors: unknown[] = []
+  try {
+    Reflect.deleteProperty(AbortSignal, "any")
+    const app = f
+      .actor(build, {
+        onError: (cause) => errors.push(cause),
+        tasks: {
+          check: (_, { signal }) => {
+            signals.push(signal)
+            return new Promise<number>(() => {})
+          },
+        },
+      })
+      .start()
+    app.send("cancel")
+    app.stop()
+  } finally {
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor)
+  }
+  expect(errors).toEqual([])
+  expect(signals.map((signal) => signal.aborted)).toEqual([true, true, true])
+})

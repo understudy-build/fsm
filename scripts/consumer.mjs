@@ -216,6 +216,9 @@ try {
     // @ts-expect-error a codec only captures its own model
     store.save(openCheckout())
     const order = openCheckout()
+    const approved: Promise<{amount:number}> = f.waitFor(order.children.approval!, "approved")
+    // @ts-expect-error a child cannot wait for a parent state
+    f.waitFor(order.children.approval!, "paid")
     order.children.approval?.at("asking")?.approve({amount:42})
     // @ts-expect-error a child approval needs a number across declaration emit
     order.children.approval?.at("asking")?.approve({amount:"42"})
@@ -329,8 +332,11 @@ try {
   write(
     "diagnostics/wrong.ts",
     `
-    import { machine } from "@local/fsm"
+    import { machine, type Cases } from "@local/fsm"
     machine("idle",{idle:{pay:"pyaing"},paying:{}})
+    machine<{state:Cases<{idle:void;paid:{amount:number}}>;event:Cases<{charge:void}>}>()({
+      initial:"idle", states:{idle:{charge:"paid"},paid:{}}
+    })
   `,
   )
   const snippets = []
@@ -358,7 +364,11 @@ try {
       cwd: dir,
       encoding: "utf8",
     })
-    if (bad.status === 0 || !/Unknown destination.*pyaing.*at idle.pay/.test(bad.stdout)) {
+    if (
+      bad.status === 0 ||
+      !/Unknown destination.*pyaing.*at idle.pay/.test(bad.stdout) ||
+      !bad.stdout.includes("Check input and destination fields at idle.charge")
+    ) {
       throw Error("Missing edge diagnostic: " + bad.stdout + bad.stderr)
     }
     console.log("Downstream declarations, 320-state workflow and targeted diagnostic passed")

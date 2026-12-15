@@ -214,3 +214,77 @@ test("stop() during initial output delivery drops the triggering first send", ()
   expect(app.send("go")).toEqual({ _tag: "queued" })
   expect(app.get()).toEqual({ _tag: "ready" })
 })
+
+test("history metadata does not hide a bare cycle", () => {
+  const book = f.machine("open", {
+    open: f.nest("page", { page: { close: "closed" } })(),
+    closed: { resume: f.history("open"), retry: f.when(() => true, "waiting") },
+    waiting: { done: f.when(() => true, "closed") },
+  })
+  expect(() => book.next.close()).toThrow(/^Automatic transition cycle$/)
+})
+
+test("a user field named _history still counts as data for automatic transitions", () => {
+  const countdown = f.machine(
+    { _tag: "idle", _history: 3 },
+    {
+      idle: f.state<{ _history: number }>()({
+        tick: f.when(
+          ({ _history }) => _history > 0,
+          f.stay(({ _history }) => ({ _history: _history - 1 })),
+        ),
+      }),
+    },
+  )
+  expect(countdown.initial._history).toBe(0)
+})
+
+test("revisiting a tag with symbol data can make progress", () => {
+  const remaining = Symbol("remaining")
+  const countdown = f.machine(
+    { _tag: "active", [remaining]: 3 },
+    {
+      active: f.state<{ [remaining]: number }>()({
+        tick: f.when(
+          (state) => state[remaining] > 0,
+          f.stay((state) => ({ [remaining]: state[remaining] - 1 })),
+        ),
+      }),
+    },
+  )
+  expect(countdown.initial[remaining]).toBe(0)
+})
+
+test("a tag can lose its fields and regain them during one automatic chain", () => {
+  const model = f.machine(
+    { _tag: "editing", draft: "old" },
+    {
+      editing: f.state<{ draft?: string }>()({
+        clear: f.when(
+          ({ draft }) => draft === "old",
+          f.stay(() => ({})),
+        ),
+        fill: f.when(
+          ({ draft }) => draft === undefined,
+          f.stay(() => ({ draft: "new" })),
+        ),
+        finish: f.when(() => true, "saved"),
+      }),
+      saved: {},
+    },
+  )
+  expect(model.initial).toEqual({ _tag: "saved" })
+})
+
+test("an intervening visit with data does not erase a bare cycle", () => {
+  const model = f.machine("idle", {
+    idle: { start: "editing" },
+    editing: f.state<{ draft?: string }>()({
+      toggle: f.when(
+        () => true,
+        f.stay(({ draft }) => (draft === undefined ? { draft: "retry" } : {})),
+      ),
+    }),
+  })
+  expect(() => model.next.start()).toThrow(/^Automatic transition cycle$/)
+})

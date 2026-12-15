@@ -43,7 +43,7 @@ test("the draft survives preview, uses the editor clock and is revoked when the 
   screen.send("reopen")
   expect(draft()).not.toBe(first)
   expect(first.send({ _tag: "edit", draft: "late" })).toEqual({ _tag: "stale" })
-  expect(first.at("saving")!.edit({ draft: "later" })).toEqual({ _tag: "stale" })
+  expect(first.at("saving")).toBeUndefined()
   expect(first.can({ _tag: "edit", draft: "late" })).toBe(false)
   expect(late({ draft: "old" })).toEqual({ _tag: "stale" })
   draft()!.at("idle")!.edit({ draft: "B" })

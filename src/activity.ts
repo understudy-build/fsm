@@ -1,5 +1,5 @@
 import type { Rule, Flow } from "./automatic.js"
-import { choices, type Target } from "./graph.js"
+import { expand, choices, type Target } from "./graph.js"
 import { manage } from "./lifetime.js"
 import type { History } from "./scope.js"
 import type { Handles } from "./tree.js"
@@ -54,14 +54,14 @@ export type Provider<Spec> = { readonly [service]: Spec }
 export type ProviderOf<J> = J extends { spec: Provider<infer P> } ? P : {}
 type Failure<J> = J extends Provider<{ failure: infer E }> ? E : unknown
 
-export type Request<S, V, R = unknown> = {
-  readonly expand: (context: never) => void
+export interface Request<S, V, R = unknown> {
+  readonly [expand]: (context: never) => void
   readonly kind: "task"
   readonly spec: R
   readonly result?: (source: S) => V
 }
-export type Timer<C, S = never> = {
-  readonly expand: (context: never) => void
+export interface Timer<C, S = never> {
+  readonly [expand]: (context: never) => void
   readonly source?: (state: S) => void
   readonly kind: "timer"
   readonly next: C
@@ -262,7 +262,7 @@ export type ChildPlan = {
 export type Plan = TaskPlan | TimerPlan | ChildPlan
 
 export type Outcome = Choice<Tagged, unknown>
-export type Row = Record<string, Outcome | { expand: (context: Context) => void }> & {
+export type Row = Record<string, Outcome | { [expand]: (context: Context) => void }> & {
   readonly [shape]?: Shape
 }
 type SuccessCases = { done: Outcome; match?: never } | { done?: never; match: Record<string, Outcome> }
@@ -373,7 +373,7 @@ export function request(spec: object, options: { bind: TaskPlan["bind"]; release
   return {
     kind: "task",
     spec,
-    expand(context: Context) {
+    [expand](context: Context) {
       const { name, jobs } = context
       const {
         input,
@@ -447,7 +447,7 @@ export function timer(next: Outcome, spec: Pick<TimerPlan, "bind" | "key" | "deb
   return {
     kind: "timer",
     next,
-    expand(context: Context) {
+    [expand](context: Context) {
       const { name, timers } = context
       const event = name + ".after"
       reply(context, { event, choice: next, field: null })
@@ -473,6 +473,10 @@ export type Services = {
 }
 export type Bindings = {
   parent: Launch["parent"]
+  release?: (
+    kind: "pause" | "stop" | "enter",
+    stays: (keep: (tag: string) => boolean) => boolean,
+  ) => void
   handles: Handles
   children: Map<string, Services> | undefined
   services: Map<string, unknown>

@@ -82,7 +82,12 @@ export function batch(ids?: string | Items<Tagged>, options?: object): unknown {
         const results: Item<Id, unknown>[] = []
         let remaining = items.length
         const group = new AbortController()
-        const current = AbortSignal.any([signal, group.signal])
+        const current = group.signal
+        // A fresh activation owns the group. Failure cancels siblings independently of the visit.
+        signal.addEventListener("abort", () => group.abort(signal.reason), {
+          once: true,
+          signal: current,
+        })
         const finish = () => send({ _tag: done, value: results } as Tagged)
         if (!remaining) return finish()
         for (const [index, id] of items.entries()) {

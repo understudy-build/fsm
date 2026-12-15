@@ -706,3 +706,24 @@ test("work scope.after preserves non-negative delay validation for NaN, negative
   expect(app.get()._tag).toBe("b")
   app.stop()
 })
+
+test("a broken error reporter cannot interrupt a commit or suppress entry work", () => {
+  vi.useFakeTimers({ toFake: ["queueMicrotask"] })
+  const seen: string[] = []
+  const failure = Error("reporter failed")
+  const app = actor(search, {
+    onError() {
+      throw failure
+    },
+    onOutput: (item) => seen.push(item.query),
+    work: on({ loading: () => ({ _tag: "found", hits: ["river"] }) }),
+  })
+  app.subscribe((state) => {
+    if (state._tag === "loading") throw Error("observer")
+  })
+  app.subscribe((state) => seen.push(state._tag))
+  app.send(query("water"))
+  expect(seen).toEqual(["loading", "ready", "water"])
+  expect(() => vi.runAllTicks()).toThrow(failure)
+  app.stop()
+})

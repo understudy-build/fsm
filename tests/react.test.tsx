@@ -677,3 +677,60 @@ it("renders only the active group's arms and leaves through a shared action", ()
   expect(screen.getByRole("button", { name: "Play" })).toBeDefined()
   screen.unmount()
 })
+
+it("a retained child view can render its last state but cannot affect its replacement", () => {
+  const light = machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
+  const panel = machine("open", { open: { lamp: child(light), reset: "open" } })
+  const app = actor(panel).start()
+  const lamp = app.children.lamp!
+  function Lamp() {
+    const { state, actions } = useActor(lamp)
+    const [status, setStatus] = useState("")
+    return (
+      <>
+        <button onClick={() => setStatus(actions.toggle()._tag)}>{state._tag}</button>
+        <output>{status}</output>
+      </>
+    )
+  }
+  app.send("reset")
+  const screen = render(<Lamp />)
+  fireEvent.click(screen.getByRole("button", { name: "off" }))
+  expect(screen.getByRole("status").textContent).toBe("stale")
+  expect(app.children.lamp!.get()._tag).toBe("off")
+  screen.unmount()
+  app.stop()
+})
+
+it("a keyed watch follows committed props while a keyless watch stays active", () => {
+  const panel = machine("open", { open: { refresh: "open" } })
+  const starts: string[] = []
+  function Panel({ room }: { room: string }) {
+    const { actions } = useMachine(panel, {
+      watch: across([
+        {
+          from: ["open"],
+          run: () => {
+            starts.push("panel")
+          },
+        },
+        {
+          from: ["open"],
+          key: () => room,
+          run: () => {
+            starts.push(room)
+          },
+        },
+      ]),
+    })
+    return <button onClick={() => actions.refresh()}>Refresh</button>
+  }
+  const screen = render(<Panel room="A" />)
+  const refresh = screen.getByRole("button", { name: "Refresh" })
+  fireEvent.click(refresh)
+  expect(starts).toEqual(["panel", "A"])
+  screen.rerender(<Panel room="B" />)
+  fireEvent.click(refresh)
+  expect(starts).toEqual(["panel", "A", "B"])
+  screen.unmount()
+})

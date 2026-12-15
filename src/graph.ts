@@ -10,6 +10,7 @@ const noOutputs = freeze([])
 export type Result = Step<Tagged, Tagged, unknown>
 type Dispatch<T = Result> = (state: Tagged, event: Tagged) => T
 
+export const expand = Symbol("expand")
 export const compound = Symbol("group")
 export type Definition = {
   initial: Tagged | string
@@ -115,8 +116,8 @@ export function compile(
     const add = (event: string, branches: readonly Target[]) =>
       routes.set(event, route(event, branches))
     for (const [name, value] of Object.entries(row)) {
-      if (value && typeof value === "object" && "expand" in value)
-        value.expand({ state: from, name, jobs, timers, replies, states, add, route, flow })
+      if (value && typeof value === "object" && expand in value)
+        value[expand]({ state: from, name, jobs, timers, replies, states, add, route, flow })
       else {
         events.add(name)
         add(name, choices(value, from + "." + name))

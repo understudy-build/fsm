@@ -131,7 +131,7 @@ async function measure({ root, revision = "current" } = {}) {
       assert.equal(modules.includes("schema.js"), validated, name)
     }
     if (!root && name === "request") {
-      for (const id of ["workers", "wait", "work", "child", "binding", "simulate", "verify"])
+      for (const id of ["workers", "wait", "work", "child", "tree", "binding", "simulate", "verify"])
         assert(!modules.includes(id + ".js"), id + " included in request")
       assert.doesNotMatch(
         code,

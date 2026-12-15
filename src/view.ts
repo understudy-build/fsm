@@ -5,6 +5,9 @@ import type { Actions } from "./actor.js"
 import type { AutoTable } from "./machine.js"
 import type { Tagged, Variant } from "./model.js"
 
+// Adapters can re-read the final snapshot of a revoked child. Its actions always return stale.
+export const lastActions = Symbol("lastActions")
+
 type Child = { name: string; from: string; view: unknown }
 type ChildAt<C extends Child, K extends string> = C extends Child
   ? K extends C["from"]

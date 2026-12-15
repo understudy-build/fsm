@@ -6,7 +6,7 @@ import type { Machine } from "./machine.js"
 import type { Readable, Tagged } from "./model.js"
 import type { Groups } from "./work.js"
 
-import { snapshot, descendants, type View } from "./view.js"
+import { lastActions, snapshot, descendants, type View } from "./view.js"
 
 // Export only the public handlers, even when a service shares an event name.
 type PublicRows<T, E extends Tagged> = {
@@ -118,13 +118,15 @@ export function observe<S extends Tagged, E extends Tagged, T, O extends Tagged,
 }
 
 function reader<S extends Tagged, E extends Tagged, T>(
-  app: Pick<ActorRef<S, E, T, never, never>, "get" | "at">,
+  app: Pick<ActorRef<S, E, T, never, never>, "get" | "at"> & {
+    [lastActions]?: ActorRef<S, E, T, never, never>["at"]
+  },
 ) {
   let previous: ReturnType<typeof snapshot> | undefined
   return (children?: object) => {
     const state = app.get()
-    // The tag comes from this actor synchronously, so exactly this row is available.
-    const actions = app.at(state._tag)!
+    // A closed child still has a renderable snapshot with revoked actions.
+    const actions = (app.at(state._tag) ?? app[lastActions]?.(state._tag))!
     if (previous?.state !== state || previous.actions !== actions || previous.children !== children)
       previous = snapshot(state, { actions, children })
     return previous

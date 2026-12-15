@@ -4,14 +4,14 @@ type Callback = (...args: never[]) => unknown
 type Run = Callback & {
   readonly [configure]?: { settings?: Settings; bind: (settings: Settings) => Callback }
 }
-type Job = Run | { readonly run: Run; readonly key?: Callback }
+type Job = Run | { readonly run: Run; readonly key?: Callback | undefined }
 export type Settings = {
   readonly children?: Record<string, Settings> | undefined
   readonly initial?: unknown
   readonly tasks?: Record<string, Callback>
-  readonly work?: { readonly spec: Partial<Record<string, Job>> }
-  readonly watch?: { readonly spec: readonly Job[] }
-  readonly each?: { readonly spec: { readonly keys: Callback; readonly run: Run } }
+  readonly work?: { readonly spec: Partial<Record<string, Job>> } | undefined
+  readonly watch?: { readonly spec: readonly Job[] } | undefined
+  readonly each?: { readonly spec: { readonly keys: Callback; readonly run: Run } } | undefined
   readonly onStep?: unknown
   readonly onOutput?: unknown
   readonly onError?: unknown
@@ -36,10 +36,12 @@ export function callbacks(read: () => Settings | undefined): Settings {
     return {
       ...job,
       run,
-      key: (...args: never[]) => {
-        const next = read()
-        return typeof next === "object" ? next.key?.(...args) : undefined
-      },
+      key:
+        job.key &&
+        ((...args: never[]) => {
+          const next = read()
+          return typeof next === "object" ? next.key?.(...args) : undefined
+        }),
     }
   }
 
@@ -51,15 +53,19 @@ export function callbacks(read: () => Settings | undefined): Settings {
     ) as T
   }
   const options = read()
-  const { work, watch, each } = options ?? {}
+  function setup<K extends "work" | "each">(name: K) {
+    const group = options?.[name]
+    return group && { ...group, spec: table(group.spec, () => read()?.[name]?.spec) }
+  }
+  const watch = options?.watch
   return {
     ...options,
-    ...(work && { work: { ...work, spec: table(work.spec, () => read()?.work?.spec) } }),
-    ...(watch && {
-      watch: { ...watch, spec: watch.spec.map((job, i) => forward(job, () => read()?.watch?.spec[i])) },
-    }),
-    ...(each && { each: { ...each, spec: table(each.spec, () => read()?.each?.spec) } }),
-
+    work: setup("work"),
+    each: setup("each"),
+    watch: watch && {
+      ...watch,
+      spec: watch.spec.map((job, i) => forward(job, () => read()?.watch?.spec[i])),
+    },
     children:
       options?.children &&
       Object.fromEntries(

@@ -1,7 +1,16 @@
+import { expand } from "./graph.js"
 import { manage } from "./lifetime.js"
-import { snapshot, views, descendants } from "./view.js"
+import { lastActions, snapshot, views, descendants } from "./view.js"
 import { capture, tree, type Branch, type Node } from "./tree.js"
-import { open, stale, type ActorRef, type Key, type Options } from "./actor.js"
+import {
+  observers,
+  type Observable,
+  open,
+  stale,
+  type ActorRef,
+  type Key,
+  type Options,
+} from "./actor.js"
 import {
   takeTask,
   reply,
@@ -41,13 +50,8 @@ type Parent<E> = Pick<Scope<unknown, never>, typeof host | "signal"> & {
 }
 
 /** Borrowed handles expose declared children at every depth. */
-export interface ChildRef<
-  S extends Tagged,
-  E extends Tagged,
-  T,
-  out O extends Tagged,
-  out R,
-> extends ActorRef<S, E, T, O, R> {
+export interface ChildRef<S extends Tagged, E extends Tagged, T, out O extends Tagged, out R>
+  extends ActorRef<S, E, T, O, R>, Observable<S> {
   readonly children: Children<T>
 }
 export type ChildOf<M> =
@@ -55,16 +59,16 @@ export type ChildOf<M> =
     ? ChildRef<S, Exclude<E, { _tag: P }>, T, O, R>
     : never
 
-export type Child<M = unknown, D = unknown> = {
+export interface Child<M = unknown, D = unknown> {
   readonly kind: "child"
-  readonly expand: (context: never) => void
+  readonly [expand]: (context: never) => void
   readonly model: M
   readonly done: D
 }
 type Members = Record<string, readonly [unknown, string]>
-export type Join<P extends Members = Members, D extends string = string> = {
+export interface Join<P extends Members = Members, D extends string = string> {
   readonly kind: "join"
-  readonly expand: (context: never) => void
+  readonly [expand]: (context: never) => void
   readonly members: P
   readonly done: D
 }
@@ -248,10 +252,14 @@ export function slot<
       close()
       scope.send(typeof done === "function" ? done(state) : done)
     }
-    const handle: Ref = {
+    const handle: Ref & { [lastActions]: typeof app.at } = {
       children: app.children,
       get: app.get,
-      at: app.at,
+      get [observers]() {
+        return current() ? app[observers] : undefined
+      },
+      [lastActions]: app.at,
+      at: (tag) => (current() ? app.at(tag) : undefined),
       can: (event) => current() && app.can(event),
       send: (event) => (current() ? app.send(event) : stale),
       subscribe: (listener) => (current() ? app.subscribe(listener) : () => {}),
@@ -329,23 +337,24 @@ function install(member: ChildMember, bindings: Parameters<ChildPlan["bind"]>[0]
   }
 }
 
-function track({ handles, parent }: Parameters<ChildPlan["bind"]>[0]): Branch {
+function track(bindings: Parameters<ChildPlan["bind"]>[0]): Branch {
+  const { handles, parent } = bindings
   const saved: Branch["saved"] = Object.assign(Object.create(null), parent.restore)
   const branch: Branch = {
     views: (parent.store ??= views()),
     saved,
-    release(kind, stays) {
-      if (kind === "stop") branch.views.clear()
-      for (const plan of parent.plans) {
-        if (plan.kind !== "child" || (kind === "enter" && stays(plan.keeps))) continue
-        for (const { name } of plan.members) {
-          if (kind === "pause") {
-            const child = handles[name]
-            if (child) saved[name] = capture(child)
-          } else delete saved[name]
-        }
+  }
+  bindings.release = (kind, stays) => {
+    if (kind === "stop") branch.views.clear()
+    for (const plan of parent.plans) {
+      if (plan.kind !== "child" || (kind === "enter" && stays(plan.keeps))) continue
+      for (const { name } of plan.members) {
+        if (kind === "pause") {
+          const child = handles[name]
+          if (child) saved[name] = capture(child)
+        } else delete saved[name]
       }
-    },
+    }
   }
   Object.defineProperty(handles, tree, { value: branch })
   return branch
@@ -359,10 +368,10 @@ type Shape = {
 
 // A group expands once per row. Register each edge there, and bind one runner per owner.
 function declare(build: (name: string) => Shape) {
-  function expand(context: Context) {
+  function register(context: Context) {
     const { name, state, flow, jobs, scope, resolve } = context
     const children = (flow.children ??= new Map())
-    const owner = scope ?? expand
+    const owner = scope ?? register
     const { members, targets, finish } = build(name)
     const shared = children.get(members[0]!.name)
     const from = shared?.from ?? new Set<string>()
@@ -440,7 +449,7 @@ function declare(build: (name: string) => Shape) {
       }),
     )
   }
-  return expand
+  return register
 }
 
 /** In a row, done maps child states to parent destinations. Bind services on the parent. */
@@ -463,7 +472,7 @@ export function child(
   options?: { readonly done: Record<string, string> },
 ): unknown {
   const done = Object.freeze({ ...options?.done })
-  const expand = declare((name) => {
+  const register = declare((name) => {
     const prefix = name + ".done."
     return {
       members: [{ name, model, done }],
@@ -476,7 +485,7 @@ export function child(
       },
     }
   })
-  return { kind: "child", model, done, expand }
+  return { kind: "child", model, done, [expand]: register }
 }
 
 type CheckMembers<P extends Members> = {
@@ -507,7 +516,7 @@ export function join(members: Record<string, readonly [RuntimeModel, string]>, d
     done: { [exit]: done },
   }))
   if (!items.length || Object.hasOwn(members, "_tag")) invalid("Expected named join members")
-  const expand = declare((name) => {
+  const register = declare((name) => {
     const event = name + ".done"
     return {
       members: items,
@@ -520,5 +529,5 @@ export function join(members: Record<string, readonly [RuntimeModel, string]>, d
       },
     }
   })
-  return { kind: "join", members, done, expand }
+  return { kind: "join", members, done, [expand]: register }
 }

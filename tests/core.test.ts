@@ -310,3 +310,9 @@ test("spread-copied refuse and emit decisions retain captured values", () => {
     outputs: [{ _tag: "ping" }],
   })
 })
+
+test("user metadata on a mapped transition cannot turn it into a declaration", () => {
+  const close = { ...to("closed", () => ({})), expand: "details" }
+  const door = machine("open", { open: { close }, closed: {} })
+  expect(door.next.close().state).toEqual({ _tag: "closed" })
+})

@@ -23,6 +23,7 @@ import {
   to,
   type BareData,
   type ChoiceOk,
+  type Destinations,
   type Outputs,
   type Reasons,
   type Route,
@@ -198,13 +199,6 @@ type OutcomeStates<T> = [Extract<CellValues<T>, Declaration>] extends [never] ? 
 export type Outcomes<T> = {
   [F in OutcomeStates<T>]: RowReplies<Normal<T>[F]>
 }[OutcomeStates<T>]
-type Targets<C> = C extends string
-  ? C
-  : C extends { to: infer K extends string }
-    ? K
-    : C extends readonly (infer B)[]
-      ? Targets<B>
-      : never
 // Every mapper reads the stored output of its source and supplies the input of its destination.
 type EntryFields<R> = [Incoming<R>] extends [never] ? Fields<R> : Incoming<R>
 type OtherNames<T, Except, Kind extends string> = {
@@ -268,6 +262,22 @@ type CheckJoin<T, Map, N, C> =
         : { readonly done: Destination<T, Map, D, Results<P>> }
       : Problem<"Conflicting child declaration">
     : never
+// Both authoring forms share declaration ownership and destination checks.
+type CheckDeclaration<
+  T,
+  Map,
+  F extends keyof T & string,
+  K extends string,
+  C extends Declaration,
+  From extends Tagged,
+  O,
+  R,
+> = C extends Child
+  ? CheckChild<T, Map, K, C>
+  : C extends Join
+    ? CheckJoin<T, Map, K, C>
+    : CheckName<T, F, K, C> & CheckActivity<Map, F, From, C, O, R>
+
 type CellOk<
   T,
   Map,
@@ -284,19 +294,9 @@ type CellOk<
       ? BareData<Map[C]>
       : false
     : C extends Declaration
-      ? C extends Child
-        ? unknown extends CheckChild<T, Map, K, C>
-          ? true
-          : false
-        : C extends Join
-          ? unknown extends CheckJoin<T, Map, K, C>
-            ? true
-            : false
-          : unknown extends CheckName<T, F, K, C>
-            ? unknown extends CheckActivity<Map, F, From, C, Tagged, unknown>
-              ? true
-              : false
-            : false
+      ? unknown extends CheckDeclaration<T, Map, F, K, C, From, Tagged, unknown>
+        ? true
+        : false
       : K extends keyof Pub
         ? ChoiceOk<Map, F, From, Pub[K], Tagged, unknown, C>
         : false
@@ -314,9 +314,13 @@ type RowInvalid<
 type TableInvalid<T, Map, N, Pub, Rep extends string> = {
   [F in keyof T & keyof N & string]: RowInvalid<T, Map, N, Pub, Rep, F>
 }[keyof T & keyof N & string]
-type Explain<T, F extends string, J extends string, C, Missing = Exclude<Targets<C>, keyof T>> = [
-  Missing,
-] extends [never]
+type Explain<
+  T,
+  F extends string,
+  J extends string,
+  C,
+  Missing = Exclude<Destinations<C, never>, keyof T>,
+> = [Missing] extends [never]
   ? Problem<`Check input and destination fields at ${F}.${J}`>
   : Problem<`Unknown destination "${Missing & string}" at ${F}.${J}`>
 type Diagnose<T, Map, N, Pub, Rep extends string> = {
@@ -403,31 +407,21 @@ export type Exact<
     ? string extends keyof T[F]
       ? unknown
       : Matches<T[F], Variant<S, F>> & {
-          [J in keyof N[F] & string]?: N[F][J] extends string
-            ? J extends E["_tag"]
-              ? ChoiceOk<Map, F, Variant<S, F>, Variant<E, J>, O, R, N[F][J]> extends true
+          [J in keyof N[F] & string]?: N[F][J] extends Declaration
+            ? CheckDeclaration<T, Map, F, J, N[F][J], Variant<S, F>, O, R>
+            : J extends E["_tag"]
+              ? ChoiceOk<
+                  Map,
+                  F,
+                  Variant<S, F>,
+                  Variant<E, J>,
+                  O,
+                  R,
+                  Exclude<N[F][J], undefined>
+                > extends true
                 ? unknown
-                : never
-              : never
-            : N[F][J] extends Child
-              ? CheckChild<T, Map, J, N[F][J]>
-              : N[F][J] extends Join
-                ? CheckJoin<T, Map, J, N[F][J]>
-                : N[F][J] extends Declaration
-                  ? CheckName<T, F, J, N[F][J]> & CheckActivity<Map, F, Variant<S, F>, N[F][J], O, R>
-                  : J extends E["_tag"]
-                    ? ChoiceOk<
-                        Map,
-                        F,
-                        Variant<S, F>,
-                        Variant<E, J>,
-                        O,
-                        R,
-                        Exclude<N[F][J], undefined>
-                      > extends true
-                      ? unknown
-                      : never
-                    : never
+                : Explain<T, F, J, N[F][J]>
+              : Problem<`Unknown event at ${F}.${J}`>
         }
     : never
 }

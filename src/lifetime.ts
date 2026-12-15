@@ -1,7 +1,7 @@
-import type { Plan, Services } from "./activity.js"
+import type { Bindings, Plan, Services } from "./activity.js"
 import type { Clock, Control, Keyed, Notify, Store, Runner, Setup } from "./work.js"
 import { invalid, trail, type Path, type Tagged } from "./model.js"
-import { tree, type Handles, type Node } from "./tree.js"
+import type { Handles, Node } from "./tree.js"
 
 type Visit = {
   key: unknown
@@ -56,7 +56,8 @@ export function manage(
     plans: model.plans,
     restore: opts?.restore?.children,
   }
-  const jobs = model.plans.map((plan) => plan.bind({ parent, services, control, handles, children }))
+  const bindings: Bindings = { parent, services, control, handles, children }
+  const jobs = model.plans.map((plan) => plan.bind(bindings))
   if (children?.size) invalid("Unknown child binding")
   if (services.size) invalid("Unknown task binding")
   const work = opts?.work
@@ -140,7 +141,7 @@ export function manage(
       reconcile?.(listeners.size ? next : undefined, leaving)
       keys = selected
       mail?.commit?.()
-      if (kind !== "stay") handles[tree]?.release(kind, stays)
+      if (kind !== "stay") bindings.release?.(kind, stays)
       // Detach every outgoing scope before firing any abort listener. A listener may resubscribe.
       const controllers = leaving.map((job) => {
         const visit = live.get(job)

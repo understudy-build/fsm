@@ -1,4 +1,4 @@
-import { checkRow, compile, compound, type Definition, type Result } from "./graph.js"
+import { expand, checkRow, compile, compound, type Definition, type Result } from "./graph.js"
 import { membership, invalid, type Tagged } from "./model.js"
 import { decision, shape, skip, type Body } from "./edge.js"
 import type { Context, Outcome, Row } from "./activity.js"
@@ -43,15 +43,15 @@ function qualify(choice: Outcome, { resolve, source }: Scope): Outcome {
 function activity(run: (context: Context) => void, { resolve, shared, source }: Scope) {
   const scope = shared ? new Set<string>() : undefined
   return {
-    expand(context: Context) {
+    [expand](context: Context) {
       run({ ...context, resolve, source, scope })
       scope?.add(context.state)
     },
   }
 }
 
-function declared(value: Leaf[string]): value is { expand: (context: Context) => void } {
-  return !!value && typeof value === "object" && "expand" in value
+function declared(value: Leaf[string]): value is { [expand]: (context: Context) => void } {
+  return !!value && typeof value === "object" && expand in value
 }
 
 function saved(value: Leaf[string]): value is History<string> {
@@ -68,7 +68,7 @@ function scope(row: Leaf, options: Scope) {
     result[name] = saved(value)
       ? history(options.lookup(value[resume]))
       : declared(value)
-        ? activity(value.expand, options)
+        ? activity(value[expand], options)
         : qualify(value, options)
   }
   if (row[shape]) (result as Record<PropertyKey, unknown>)[shape] = row[shape]

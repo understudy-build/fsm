@@ -1,5 +1,5 @@
 import { reply, type Context, type Outcome, type Branch } from "./activity.js"
-import type { Result } from "./graph.js"
+import { expand, type Result } from "./graph.js"
 import { deliver, type Batch } from "./edge.js"
 import { trail, type Accepted, type Tagged, type Edge } from "./model.js"
 
@@ -18,9 +18,17 @@ export type Flow = {
   record?: ((from: Tagged, step: Result) => void) | undefined
 }
 
+function bare(state: Tagged, flow: Flow) {
+  return (
+    Object.getOwnPropertyNames(state).every(
+      (key) => key === "_tag" || (flow.record && key === "_history"),
+    ) && Object.getOwnPropertySymbols(state).length === 0
+  )
+}
+
 function settle(flow: Flow, step: Success): Success {
   let current: Success = step
-  const bare = new Set<string>()
+  const seen = new Map<string, Tagged>()
   const path: Edge<Tagged, Tagged>[] = []
   for (;;) {
     const source = current.state
@@ -29,9 +37,11 @@ function settle(flow: Flow, step: Success): Success {
       if (!rule.test(source)) continue
       const result = rule.run(source)
       if (result._tag !== "accepted") continue
-      if (Object.keys(source).length === 1) {
-        if (bare.has(source._tag)) throw new RangeError("Automatic transition cycle")
-        bare.add(source._tag)
+      // Only a repeated tag can cycle. Keep the first bare visit across later visits with data.
+      const previous = seen.get(source._tag)
+      if (!previous || bare(source, flow)) {
+        if (previous && bare(previous, flow)) throw new RangeError("Automatic transition cycle")
+        seen.set(source._tag, source)
       }
       if (path.length >= 1000) throw new RangeError("Automatic transition cycle or step limit")
       flow.record?.(source, result)
@@ -65,7 +75,7 @@ export function when(test: (state: Tagged) => boolean, next: Outcome): unknown {
     kind: "when",
     test,
     next,
-    expand(context: Context) {
+    [expand](context: Context) {
       const { flow, state, name, source } = context
       if (!flow.rules) {
         flow.rules = new Map()

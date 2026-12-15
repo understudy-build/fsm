@@ -392,3 +392,25 @@ test("only children can share a group's activity lifetime", () => {
   // @ts-expect-error a task belongs to a row
   expect(() => f.group({ open: {} }, { load })).toThrow("Shared work")
 })
+
+test("a child wait observes completion before closure and never follows a replacement", async () => {
+  const app = openCheckout()
+  const first = app.children.approval!
+  const pending = f.waitFor(first, "approved")
+  app.send("cancel")
+  await expect(pending).rejects.toBeInstanceOf(f.Stopped)
+  await expect(f.waitFor(first, "asking")).rejects.toBeInstanceOf(f.Stopped)
+  expect(first.at("asking")).toBeUndefined()
+  app.send("retry")
+  const second = app.children.approval!
+  const approved = f.waitFor(second, "approved")
+  const denied = f.waitFor(second, "denied")
+  second.at("asking")!.approve({ amount: 42 })
+  const result = await approved
+  expectTypeOf(result.amount).toEqualTypeOf<number>()
+  expect(result).toEqual({ _tag: "approved", amount: 42 })
+  await expect(denied).rejects.toBeInstanceOf(f.Stopped)
+  expect(second.at("approved")).toBeUndefined()
+  expect(app.get()).toEqual({ _tag: "paid", amount: 42 })
+  app.stop()
+})
