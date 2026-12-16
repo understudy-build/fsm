@@ -1,6 +1,6 @@
 import * as f from "../src/index.js"
 
-const price = f.state(({ amount }: { amount: number }) => ({ amount }))
+const price = f.state<{ amount: number }>()
 const approval = f.machine("asking", {
   asking: { approve: "approved", reject: "denied" },
   approved: price({}),

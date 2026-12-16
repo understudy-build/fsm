@@ -230,7 +230,7 @@ type ExactInitial<I, S extends Tagged> = [I] extends [string]
     ? unknown
     : { readonly unexpectedFields: ExtraInitial<I, S> }
 type RowStateAt<F, K extends string> = K extends keyof F
-  ? { readonly _tag: K } & (F[K] extends StateRow<infer S, unknown, boolean> ? Readonly<S> : unknown)
+  ? { readonly _tag: K } & (F[K] extends StateRow<infer S, unknown> ? Readonly<S> : unknown)
   : never
 type ExtraRowInitial<F, I> = I extends Tagged
   ? RowStateAt<F, I["_tag"]> extends infer S extends Tagged

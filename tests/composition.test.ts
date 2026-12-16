@@ -101,15 +101,17 @@ test("only the child can send its private completion to a live actor", () => {
 
 const approve = f.machine("asking", {
   asking: { accept: "approved" },
-  approved: f.state(({ amount, id }: { amount: number; id: string }) => ({ amount, id }))({}),
+  approved: f.state<{ amount: number; id: string }>()({}),
 })
-const price = f.state(({ amount }: { amount: number }) => ({ amount: amount * 100 }))
+const price = f.state<{ amount: number }>()
 
-test("a shared completion uses the current row and applies the destination projector once", () => {
+test("a shared completion uses the current row and maps child fields once", () => {
   const group = f.group(
     { review: { next: "confirm" }, confirm: {} },
     {
-      check: f.child(approve, { done: { approved: "paid" } }),
+      check: f.child(approve, {
+        done: { approved: f.to("paid", (_, { amount }) => ({ amount: amount * 100 })) },
+      }),
     },
   )
   const order = f.machine("review", { ...group.states, paid: price({}) })
@@ -279,7 +281,7 @@ test("only an explicit group shares a keyed child across rows", () => {
   expect(step.position.next.go().position.children.items.get("key")?.state._tag).toBe("changed")
 })
 
-test("bound child outputs precede completion and a rejected projector reports to the parent", () => {
+test("bound child outputs precede completion and a throwing completion mapper reports to the parent", () => {
   const events: unknown[] = []
   const receipt = f.machine("waiting", {
     waiting: { issue: f.to("issued", () => f.emit({ amount: -1 }, { _tag: "print", copies: 2 })) },
@@ -287,11 +289,17 @@ test("bound child outputs precede completion and a rejected projector reports to
   })
   const invalid = new RangeError("Negative total")
   const flow = f.machine("review", {
-    review: { receipt: f.child(receipt, { done: { issued: "paid" } }) },
-    paid: f.state(({ amount }: { amount: number }) => {
-      if (amount < 0) throw invalid
-      return { amount }
-    })({}),
+    review: {
+      receipt: f.child(receipt, {
+        done: {
+          issued: f.to("paid", (_, { amount }) => {
+            if (amount < 0) throw invalid
+            return { amount }
+          }),
+        },
+      }),
+    },
+    paid: price({}),
   })
   const app = f
     .actor(flow, {

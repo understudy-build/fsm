@@ -79,7 +79,7 @@ test("a write can fail in preview and retry on the same draft after returning", 
   screen.stop()
 })
 
-const price = state(({ amount }: { amount: number }) => ({ amount }))
+const price = state<{ amount: number }>()
 const approval = machine("asking", {
   asking: { approve: "approved", reject: "denied" },
   approved: price({}),
@@ -207,7 +207,7 @@ test("stopping an ancestor aborts a pending grandchild and suppresses late repli
 })
 
 test("each key seeds one child and only removed games lose their visit", () => {
-  const match = state(({ game, points }: { game: string; points: number }) => ({ game, points }))
+  const match = state<{ game: string; points: number }>()
   const game = machine("off", {
     off: { play: "live" },
     live: match({
@@ -420,10 +420,10 @@ test("the entire outgoing tree is stale before the first sibling cleanup", () =>
   app.stop()
 })
 
-test("keyed child done passes { id, value } to projectors and restricts .each to unconfigured builders", () => {
+test("keyed child done passes { id, value } to trusted destinations and restricts .each to unconfigured builders", () => {
   const worker = machine("running", {
     running: { finish: "finished" },
-    finished: state<{ score: number }>().pick(["score"])({}),
+    finished: state<{ score: number }>()({}),
   })
   const parent = machine(
     { _tag: "open", ids: ["A"] as readonly string[] },
@@ -431,18 +431,9 @@ test("keyed child done passes { id, value } to projectors and restricts .each to
       open: state<{ ids: readonly string[] }>()({
         workers: child(worker).each("ids", { done: { finished: "recorded" } }),
       }),
-      recorded: state(
-        ({
-          id,
-          value,
-        }: {
-          id: string
-          value: { readonly _tag: "finished"; readonly score: number }
-        }) => ({
-          id,
-          value,
-        }),
-      )({}),
+      recorded: state<{ id: string; value: { readonly _tag: "finished"; readonly score: number } }>()(
+        {},
+      ),
     },
   )
   const app = actor(parent).start()

@@ -131,10 +131,10 @@ for (const [feature, file] of Object.entries(optional)) {
   assert.equal(modules.includes("lifetime.js"), feature !== "when", names)
 }
 
-// Exercise the compiled public package with both forms of trusted state.
+// Exercise the compiled public package with direct and mapped trusted transitions.
 const trusted = `
   import * as f from "@local/fsm"
-  const selection = f.state(({ id }: { id: string }) => ({ id }))
+  const selection = f.state<{ id: string }>()
   export const model = f.machine("idle", {
     idle: { select: "selected" },
     selected: selection({ accept: f.to("accepted", ({ id }) => ({ id })) }),
@@ -150,7 +150,7 @@ for (const source of [plain.code, await roll(trusted)]) {
     "data:text/javascript;base64," + Buffer.from(source).toString("base64")
   )
   const selected = model.next.select({ id: "1", extra: true })
-  assert.deepEqual(selected.state, { _tag: "selected", id: "1" })
+  assert.deepEqual(selected.state, { _tag: "selected", id: "1", extra: true })
   assert.deepEqual(selected.next.accept().state, { _tag: "accepted", id: "1" })
 }
 

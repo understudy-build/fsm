@@ -4,7 +4,7 @@ import { simulate, virtualClock } from "../src/verify.js"
 
 const offer = f.machine("idle", {
   idle: { open: "live" },
-  live: f.state<{ expires: number }>().pick(["expires"])({
+  live: f.state<{ expires: number }>()({
     amend: f.stay((_, fields: { expires: number }) => fields),
     cutoff: f.deadline(({ expires }) => expires, "closed"),
     cancel: "idle",
@@ -38,7 +38,7 @@ test("absolute cutoff follows a changed timestamp and handles an overdue entry o
 test("repeated identical edits reset debounce and private updates retain the latest public due time", () => {
   const m = f.machine("idle", {
     idle: { edit: "writing" },
-    writing: f.state<{ text: string; progress: number }>().pick(["text", "progress"])({
+    writing: f.state<{ text: string; progress: number }>()({
       edit: f.stay((_, e: { text: string; progress: number }) => e),
       report: f.task<number>()({
         done: f.stay(({ text }, progress) => ({ text, progress })),
@@ -98,7 +98,7 @@ test("an invalid deadline rejects entry before publishing or replacing the curre
   const starts: AbortSignal[] = []
   const trackedOffer = f.machine("idle", {
     idle: { open: "live" },
-    live: f.state<{ expires: number }>().pick(["expires"])({
+    live: f.state<{ expires: number }>()({
       amend: f.stay((_, { expires }: { expires: number }) => ({ expires })),
       expire: f.deadline(({ expires }) => expires, "closed"),
       track: f.watch({}),
@@ -159,7 +159,7 @@ test("a timer reports an invalid destination key and leaves the previous visit u
         f.to("live", () => ({ expires: -1 })),
       ),
     },
-    live: f.state<{ expires: number }>().pick(["expires"])({
+    live: f.state<{ expires: number }>()({
       cutoff: f.deadline(({ expires }) => expires, "closed"),
     }),
     closed: {},

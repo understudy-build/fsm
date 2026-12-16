@@ -135,7 +135,7 @@ export function useDocument() {
   return app
 }
 
-const file = f.state(({ file }: { file: string }) => ({ file }))
+const file = f.state<{ file: string }>()
 export const upload = f.machine("idle", {
   idle: { start: "uploading" },
   uploading: file({ cancel: "idle", sent: "confirming", fail: "failed", dialog: f.child(door) }),

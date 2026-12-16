@@ -1,7 +1,6 @@
 export { schema, ValidationError, type Issue } from "./schema.js"
 export {
   state,
-  value,
   type ValueField,
   type Inferred,
   type StateRow,

@@ -1,10 +1,10 @@
 # Schemas and persistence
 
-Validate untrusted inputs on state entry with `f.schema`, and version, validate, and size-bound persisted snapshots and child trees with `@local/fsm/persist`.
+Use `f.schema` to parse data entering a state. Use `@local/fsm/persist` to validate stored snapshots before restoring an actor. A snapshot contains the fields **after** any entry transforms.
 
 ## Validate state fields
 
-Use `f.schema` with any synchronous [Standard Schema v1](https://standardschema.dev/schema) validator (this example uses Zod 4 via `pnpm add zod@4`).
+Choose a synchronous [Standard Schema v1](https://standardschema.dev/schema) validator. This example uses Zod 4 (`pnpm add zod@4`). Its strict object rejects extra keys. [`f.state<T>()`](api.md#choose-what-enters-state) would keep them.
 
 ```ts
 import * as f from "@local/fsm"
@@ -33,7 +33,7 @@ try {
 console.log(basket.get()) // { _tag: "empty" }
 ```
 
-Callers pass schema input; state readers, guards, and tasks receive parsed output. The validator must return a plain record with enumerable own properties and no `_tag`.
+Callers pass a string for `units`. Readers, guards and tasks receive a number. The validator must return a plain record with enumerable own properties and no `_tag`. To parse a [task result](work.md#choose-where-the-result-goes), supply it through a mapper.
 
 - Bare public transitions strip `_tag` before parsing; mappers supply schema input directly. Refused and skipped branches skip parsing.
 - Failed direct sends throw `f.ValidationError` without changing state or notifying subscribers. [Queued errors](api.md#diagnose-a-missing-update) route to `onError`.
@@ -75,7 +75,7 @@ Defaults: `version: 1`, `maxBytes: 1_048_576` (1 MiB UTF-8 for the full envelope
 
 ## Save a child tree and resume a partial join
 
-Use `persist.tree(model, { state, children })` with a Standard Schema per node ([`examples/socket-store.ts`](../examples/socket-store.ts)). Construction validates schema names for every descendant, including inactive rows.
+Use `persist.tree(model, { state, children })` with one schema per node. Construction checks child names even on inactive rows. This example uses [`socket.ts`](../examples/socket.ts) and [`socket-store.ts`](../examples/socket-store.ts) with Valibot (`pnpm add valibot`). Follow the [local import instructions](development.md#run-guide-examples-in-a-sibling-app) for a separate app.
 
 ```ts
 import * as f from "@local/fsm"
@@ -102,4 +102,4 @@ next.stop()
 - `restore` and `initial` are mutually exclusive. Resupply services on restore: relative timers restart with full delay, absolute deadlines use saved timestamps, active tasks restart, and completed join members reuse saved results without re-running or re-emitting outputs ([`tests/tree-persist.test.ts`](../tests/tree-persist.test.ts)).
 - Startup runs automatic transitions before starting children. A saved child survives a move between rows only when its group owns every row on the path.
 - When a parent refuses a completion, the child node records `completion: "refused"` alongside `state` and `children`. Restore keeps the child closed without replaying the mapper or its outputs. The refusal reason stays out of the snapshot.
-- If a parent projector throws on child completion, `onError` receives the error, the child stays closed, and `save` returns `invalid` at that child path until the parent leaves the visit.
+- If a parent mapper throws on child completion, `onError` receives the error, the child stays closed, and `save` returns `invalid` at that child path until the parent leaves the visit.

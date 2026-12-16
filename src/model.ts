@@ -8,8 +8,9 @@ export function plain(value: unknown): value is Record<PropertyKey, unknown> {
   return !!value && typeof value === "object" && !(proto(value) && proto(proto(value)))
 }
 
-/** A bound action must not lose fields when it adds the event tag. */
-export function fields(value: unknown) {
+/** Bound actions and direct task results carry the same record or single value. */
+export function payload(value: unknown): Record<PropertyKey, unknown> {
+  if (value === null || typeof value !== "object") return { value }
   return plain(value) && Reflect.ownKeys(value).every({}.propertyIsEnumerable, value)
     ? value
     : invalid("Expected plain fields with enumerable keys")

@@ -121,7 +121,7 @@ const approveBare = machine("asking", {
 })
 const approveData = machine("asking", {
   asking: { approve: "approved", deny: "denied" },
-  approved: state(({ amount }: { amount: number }) => ({ amount }))({}),
+  approved: state<{ amount: number }>()({}),
   denied: {},
 })
 export const explicitBareChild = machine<{ state: ExplicitS; event: ExplicitE }>()({
@@ -161,7 +161,7 @@ export const exportedNext = loop.next.go().next
 export const exportedStep = loop.next.go()
 const keyed = machine("idle", {
   idle: { start: "running" },
-  running: state(({ id }: { id: number }) => ({ id }))({ stop: "idle" }),
+  running: state<{ id: number }>()({ stop: "idle" }),
 })
 export const exportedDataStep = keyed.next.start({ id: 1 })
 export const exportedJoin = machine("idle", {
@@ -170,7 +170,7 @@ export const exportedJoin = machine("idle", {
   done: {},
 })
 const nestedGroup = nest("draft", {
-  draft: state(({ text }: { text: string }) => ({ text }))({ finish: "done" }),
+  draft: state<{ text: string }>()({ finish: "done" }),
   done: {},
 })({ close: "closed" })
 export const exportedHistory = machine("closed", {
@@ -181,7 +181,7 @@ export const exportedHistoryStep = exportedHistory.next.resume({ text: "hi" })
 const taskCursorModel = machine("idle", {
   idle: { start: "busy" },
   busy: { run: task<number>()({ done: to("done", (_, value) => ({ value })), fail: "idle" }) },
-  done: state(({ value }: { value: number }) => ({ value }))({}),
+  done: state<{ value: number }>()({}),
 })
 export const exportedTaskStep = taskCursorModel.next.start()
 

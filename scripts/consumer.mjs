@@ -271,7 +271,7 @@ try {
     saving.next.edit({draft:42})
     // @ts-expect-error retry reads the draft from the failed state
     saving.next["save.fail"]({error:"offline"}).next.retry({draft:"late"})
-    const row=state(({id}:{id:string})=>({id}))
+    const row=state<{id:string}>()
     const m=machine("idle",{idle:{start:"s0"},${rows.join(",")}})
     const next:"s1"=m.next.start({id:"a"}).next.run({id:"b"}).state._tag
     import {

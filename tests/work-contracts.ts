@@ -3,8 +3,8 @@ import { simulate } from "../src/verify.js"
 
 export const count = f.machine("idle", {
   idle: { search: "loading" },
-  loading: f.value<string>()({ lookup: f.task({ input: "value", done: "ready", fail: "idle" }) }),
-  ready: f.value<number>()({}),
+  loading: f.state<string>()({ lookup: f.task({ input: "value", done: "ready", fail: "idle" }) }),
+  ready: f.state<number>()({}),
 })
 const city: f.InputOf<typeof count, "loading"> = "Paris"
 const size: f.DataOf<typeof count, "ready"> = 5
@@ -19,8 +19,8 @@ export function scalarChecks(view: f.ViewOf<typeof count, "idle">) {
   f.actor(count, { tasks: { lookup: async () => city } })
   count.next.search(city).next["lookup.done"]({ value: size })
 }
-// @ts-expect-error objects use state
-f.value<{ name: string }>()
+// @ts-expect-error undefined denotes an absent payload
+f.state<undefined>()
 
 export const build = f.machine("checking", {
   checking: {
@@ -52,7 +52,7 @@ export function batchChecks() {
 }
 export const booking = f.machine("idle", {
   idle: { book: "reserving" },
-  reserving: f.state<{ expires: number; receipt?: string }>().pick(["expires", "receipt"])({
+  reserving: f.state<{ expires: number; receipt?: string }>()({
     timeout: f.deadline(({ expires }) => expires, "idle"),
     room: f.resource<string>()({
       done: f.stay(({ expires }, receipt) => ({ expires, receipt })),
@@ -120,13 +120,13 @@ export const completed: f.OutputOf<typeof pipeline> = { _tag: "finished" }
 type Suite = "lint" | "types"
 export const selected = f.machine("idle", {
   idle: { run: "testing", sample: "sampling" },
-  testing: f.state<{ ids: readonly Suite[] }>().pick(["ids"])({
+  testing: f.state<{ ids: readonly Suite[] }>()({
     check: f.batch<number>()("ids", {
       done: f.to("done", (_, items) => ({ counts: items.map((item) => item.value) })),
       fail: f.to("failed", (_, error) => ({ id: error.id })),
     }),
   }),
-  sampling: f.state<{ cases: readonly { label: Suite }[]; ids: number[] }>().pick(["cases", "ids"])({
+  sampling: f.state<{ cases: readonly { label: Suite }[]; ids: number[] }>()({
     sample: f.batch(
       ({ cases }) => cases.map(({ label }) => label),
       ({ to }) => ({

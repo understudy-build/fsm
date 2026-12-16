@@ -254,7 +254,7 @@ test("position settles join completions, keyed children, and automatic when chai
   })
 
   // Keyed child completion
-  const match = state(({ points }: { points: number }) => ({ points }))
+  const match = state<{ points: number }>()
   const game = machine("live", {
     live: { report: to("final", (_, { points }: { points: number }) => ({ points })) },
     final: match({}),
@@ -492,7 +492,7 @@ test("position startup and flat dotted-tag narrowing stay type-sound", () => {
 
   // Flat machine with both "a" and "a.b" narrows is("a") to "a" | "a.b".
   const dotted = machine("a.b", {
-    a: state<{ onlyA: number }>().pick(["onlyA"])({}),
+    a: state<{ onlyA: number }>()({}),
     "a.b": { go: "c" },
     c: {},
   })

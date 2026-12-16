@@ -118,7 +118,7 @@ test("changing ordered IDs replaces the batch, an equal selection keeps each pen
 test("duplicate IDs cannot replace a live batch, even on re-entry", () => {
   const checks = f.machine("idle", {
     idle: { run: "busy" },
-    busy: f.state<{ ids: string[] }>().pick(["ids"])({
+    busy: f.state<{ ids: string[] }>()({
       run: "busy",
       check: f.batch<number>()("ids", {
         done: "done",

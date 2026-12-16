@@ -1,13 +1,14 @@
 # Testing and verification
 
-`@local/fsm/verify` keeps static graph checks, breadth-first invariant search, callback interleaving, virtual clocks, and deterministic actor simulation out of production bundles.
+Use `@local/fsm/verify` in tests to find a sequence of events that breaks a rule, then replay it without real services or timers.
 
 | Question                                                    | Tool                                                                      |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------- |
 | Are any declared states unreachable or terminal?            | `analyze`, `mermaid`                                                      |
 | Can a sampled sequence violate an invariant or lose a goal? | [`verify`, `replay`](#verify-reachability-and-invariants)                 |
 | Can concurrent callback orders change the outcome?          | [`interleave`](#compare-callback-orders)                                  |
-| Does cancellation, timeout, or late delivery behave right?  | [`simulate`, `explore`, `virtualClock`](#simulate-timing-and-child-trees) |
+| Can a late reply affect a new request?                      | [`simulate`](#reproduce-a-race)                                           |
+| Which deadlines and child schedules can break a rule?       | [`simulate`, `explore`, `virtualClock`](#simulate-timing-and-child-trees) |
 
 ## Verify reachability and invariants
 
@@ -40,15 +41,34 @@ if (result._tag === "stranded") {
 
 `check.interleave` tests every valid merge of independent ordered event lanes (with optional fixed `before` and `after` sequences) and stops at the first differing outcome, returning two replayable witness traces on `_tag: "different"` (defaults: `maxSchedules: 10_000`, `maxSteps: 100_000`). See [`corpus.md`](corpus.md#callback-order-needs-a-witness) and [`tests/interleave.test.ts`](../tests/interleave.test.ts).
 
-## Simulate timing and child trees
+## Reproduce a race
 
-Pure `verify` and `replay` test transition tables and can apply both `fail` and `done` in one visit. Use `simulate` and `explore` when cancellation, deadlines, and single-settlement semantics matter ([`examples/quote.ts`](../examples/quote.ts)).
+Switching teams should replace the permissions request and keep the loaded profile. Use [the account example](../examples/account.ts) as `account.ts` beside this snippet. Follow the [setup for local imports](development.md#run-guide-examples-in-a-sibling-app) if you installed the archive.
 
 ```ts
-import { simulate, explore } from "@local/fsm/verify"
+import * as check from "@local/fsm/verify"
+import { account } from "./account.js"
+
+const page = check.simulate(account)
+page.send({ _tag: "load", user: "Ada", team: "A" })
+const old = page.job("permissions")
+page.job("profile").resolve({ name: "Ada" })
+page.advance(500)
+page.send({ _tag: "switchTeam", team: "B" })
+console.log(old.resolve(["write"])) // false
+page.job("permissions").resolve(["read"])
+console.log(page.get()) // ready with Ada's profile and read access
+```
+
+## Simulate timing and child trees
+
+Pure `verify` and `replay` can apply both `fail` and `done` in one visit. Use `simulate` and `explore` when the first reply should settle the task. This example uses [`quote.ts`](../examples/quote.ts). The deadline supplies a fallback price if the carrier goes offline.
+
+```ts
+import * as check from "@local/fsm/verify"
 import { checkout } from "./quote.js"
 
-const order = simulate(checkout)
+const order = check.simulate(checkout)
 const quote = order.job("quote")
 order.advance(1999)
 quote.reject("offline")
@@ -57,7 +77,7 @@ console.log(order.pending.length, order.next) // 0 2000
 order.advance(1)
 console.log(order.get()) // { price: 12, _tag: "priced" }
 
-const result = explore(checkout, {
+const result = check.explore(checkout, {
   events: ["checkout"],
   tasks: { quote: [{ value: 0 }, { error: "offline" }] },
   invariants: {
@@ -67,24 +87,25 @@ const result = explore(checkout, {
     },
   },
 })
-if (result._tag === "broken") console.log(simulate(checkout, result.trace).steps)
+if (result._tag === "broken") console.log(check.simulate(checkout, result.trace).steps)
 ```
 
 - `simulate` starts with one subscriber (`pause()` removes it, `resume()` restores it, `start()` pins work until `stop()`). Drive progress tasks with `job.push(...)`, declared watches with `sim.watch(name, item?)`, and replay any trace with `simulate(model, trace)`; activation IDs prevent old settlements from hitting replacement visits.
 - `explore` searches handled public events, sampled task outcomes, task progress samples (`progress: { ... }` for tasks declaring `each`), declared `watch` stream samples (`watch: { ... }`), and jumps to `next` (optionally adding `advances` or `lifecycle` actions). Defaults: `depth: 8`, `maxSchedules: 10_000`.
 - When one `advance` triggers multiple timers, `explore` checks invariants and branches between deliveries; tied deadlines otherwise fire in registration order. A `broken` trace can end with `{ advance, through }` to stop mid-instant (call `advance(0)` after replay to fire remaining timers due at that timestamp).
-- Use live actor tests for real I/O and wall-clock Promise scheduling.
+- A `crashed` result includes the thrown `cause` and the trace that triggered it. A `limited` result means the search reached its depth or schedule budget.
+- Use live actor tests for real I/O and promise scheduling.
 
 ### Explore a child tree
 
 Supply recursive `children` samples for declared single, conditional, joined, or keyed child machines ([`examples/socket.ts`](../examples/socket.ts)). Each child exposes its own `get`, `send`, `job`, `watch`, `pending`, `streams`, `steps`, `outputs`, and `children` (keyed children as `ReadonlyMap`), while the root owns time, lifecycle, and the trace.
 
 ```ts
-import { explore, simulate } from "@local/fsm/verify"
+import * as check from "@local/fsm/verify"
 import { socket } from "./socket.js"
 
 const side = { events: [{ _tag: "finish", bytes: 3 }], tasks: {} } as const
-const result = explore(socket, {
+const result = check.explore(socket, {
   events: [],
   tasks: {},
   children: { reader: side, writer: side },
@@ -94,7 +115,7 @@ const result = explore(socket, {
   },
 })
 if (result._tag === "broken") {
-  const replay = simulate(socket, result.trace)
+  const replay = check.simulate(socket, result.trace)
   console.log(replay.children.reader?.get(), replay.children.writer?.get())
 }
 ```

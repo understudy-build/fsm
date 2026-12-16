@@ -373,8 +373,8 @@ ordinary.next.task().next.after().next["idle.done"]({ value: 3, source: "user" }
 // @ts-expect-error a domain event with a .done suffix still requires all of its own fields
 ordinary.next["idle.done"]({ value: 3 })
 
-const name = state(({ name }: { name: string }) => ({ name }))
-const id = state(({ id }: { id: number }) => ({ id }))
+const name = state<{ name: string }>()
+const id = state<{ id: number }>()
 const names = machine("idle", { idle: { select: "chosen" }, chosen: name({ reset: "idle" }) })
 names.next.select({ name: "A" }).next.reset()
 // @ts-expect-error input follows its destination
@@ -399,7 +399,7 @@ machine("idle", { idle: { expire: after(5, "idle"), "expire.after": "idle" } })
 state<{ _tag: string }>()
 machine("idle", {
   idle: { select: "chosen" },
-  chosen: state<{ id: number }>().pick(["id"])({}),
+  chosen: state<{ id: number }>()({}),
 }).next.select({
   id: 1,
 })
@@ -428,7 +428,7 @@ machine("idle", { idle: { run: task({ done: "idle", fail: "idle", typo: "idle" }
 // @ts-expect-error duplicate service names would make ownership ambiguous
 machine("a", { a: { run: task({ done: "b", fail: "a" }) }, b: { run: task({ done: "b", fail: "a" }) } })
 type Draft = { draft: string }
-const draft = state(({ draft }: Draft) => ({ draft }))
+const draft = state<Draft>()
 const writing = state<{ current: string; queued?: string }>()
 const save = draft.to("saving", ({ draft }) => ({ current: draft.trim() }))
 const editor = machine("idle", {
@@ -469,7 +469,7 @@ group({ first: {}, second: {} }, { deadline: after(5, "first") })
 // @ts-expect-error empty groups have no lifetime
 group({})
 
-const answer = state(({ amount }: { amount: number }) => ({ amount }))
+const answer = state<{ amount: number }>()
 const dialog = machine("asking", {
   asking: { yes: "accepted", no: "declined" },
   accepted: answer({}),
@@ -529,30 +529,21 @@ actor(invoice, {
   },
 })
 
-// @ts-expect-error a projector cannot override a state's discriminant
-state((input: { _tag: string }) => input)
 // @ts-expect-error an actor must reject a misspelled watch alongside a valid watch
 actor(watchedSearch, { watch: { feed() {}, missing() {} } })
 
 type Caption = { caption?: string }
 const blank = machine("idle", {
   idle: { edit: "draft" },
-  draft: state<Caption>().pick(["caption"])({}),
+  draft: state<Caption>()({}),
 })
 blank.next.edit()
 actor(blank).at("idle")?.edit()
 blank.next.edit({ caption: "draft" })
 actor(blank).at("idle")?.edit({ caption: "draft" })
 actor(blank).attempt({ _tag: "edit", caption: "draft" })
-const caption = state((fields: Caption) =>
-  fields.caption === undefined ? {} : { caption: fields.caption },
-)
-const projected = machine("idle", { idle: { edit: "draft" }, draft: caption({}) })
-projected.next.edit()
-projected.next.edit({ caption: "keep me" }).state.caption?.trim()
-actor(projected).at("idle")?.edit({ caption: "keep me" })
-// @ts-expect-error a projected caption still has to be text
-projected.next.edit({ caption: 42 })
+// @ts-expect-error an optional caption still has to be text
+blank.next.edit({ caption: 42 })
 const annotated = machine<{
   state: Cases<{ idle: void; draft: Caption }>
   event: Cases<{ edit: Caption }>
@@ -677,14 +668,13 @@ machine("review", {
   paid: answer({}),
 })
 machine("review", {
-  // @ts-expect-error fields cannot enter a required destination without a projector
   review: { check: child(checkout, { done: { paid: "paid" } }) },
   paid: state<{ amount: number }>()({}),
 })
 machine("review", {
   // @ts-expect-error the child supplies a number, not a string
   review: { check: child(checkout, { done: { paid: "paid" } }) },
-  paid: state(({ amount }: { amount: string }) => ({ amount }))({}),
+  paid: state<{ amount: string }>()({}),
 })
 const paymentParent = machine("open", { open: { payment: child(paymentMachine) } })
 actor(paymentParent, {
@@ -725,7 +715,7 @@ machine("review", {
   // @ts-expect-error every possible destination must accept the completed state
   review: { check: child(checkout, { done: { paid: destination } }) },
   paid: answer({}),
-  receipt: state(({ id }: { id: string }) => ({ id }))({}),
+  receipt: state<{ id: string }>()({}),
 })
 
 const nestedEditor = machine("open", { open: { editor: child(composed) } })
@@ -845,9 +835,9 @@ machine("busy", {
   busy: { wait: join({ lamp: [light, "on"] }, "missing") },
 })
 machine("busy", {
-  // @ts-expect-error the projector needs a number but lamp returns a tagged state
+  // @ts-expect-error the destination needs a number but lamp returns a tagged state
   busy: { wait: join({ lamp: [light, "on"] }, "ready") },
-  ready: state(({ lamp }: { lamp: number }) => ({ lamp }))({}),
+  ready: state<{ lamp: number }>()({}),
 })
 
 async function restoreSocket(text: string) {
@@ -917,17 +907,17 @@ paris.next["lookup.done"]({ value: { city: "Paris" } })
 machine("idle", {
   // @ts-expect-error an explicit result must agree with the direct destination
   idle: { load: task<number>()({ done: "loaded", fail: "idle" }) },
-  loaded: state<{ place: string }>().pick(["place"])({}),
+  loaded: state<{ place: string }>()({}),
 })
 machine("idle", {
   // @ts-expect-error timers have no result
   idle: { timer: after(2, "loaded") },
-  loaded: state<{ place: string }>().pick(["place"])({}),
+  loaded: state<{ place: string }>()({}),
 })
 machine("idle", {
   // @ts-expect-error failures still require an explicit mapping
   idle: { load: task({ done: "idle", fail: "loaded" }) },
-  loaded: state<{ place: string }>().pick(["place"])({}),
+  loaded: state<{ place: string }>()({}),
 })
 // @ts-expect-error a trusted result cannot supply a state tag
 actor(city, { tasks: { lookup: async (place) => ({ place, _tag: "forged" }) } })
@@ -935,8 +925,6 @@ actor(city, { tasks: { lookup: async (place) => ({ place, _tag: "forged" }) } })
 state<{ city: string } | { _tag: "x" }>()
 // @ts-expect-error built-in Date instances lose prototype methods when spread into state
 state<Date>()
-// @ts-expect-error projector state also rejects built-in Date instances
-state((d: Date) => d)
 // @ts-expect-error RegExp instances cannot be state records
 state<RegExp>()
 // @ts-expect-error Map instances cannot be state records
@@ -1003,7 +991,7 @@ machine("open", {
 })
 export const workspace = machine("closed", {
   closed: { resume: history("open") },
-  open: nest("new", { new: { edit: "draft" }, draft: state<{ text: string }>().pick(["text"])({}) })({
+  open: nest("new", { new: { edit: "draft" }, draft: state<{ text: string }>()({}) })({
     close: "closed",
     deadline: after(1000, "closed"),
     sync: task({ done: "closed", fail: "closed" }),
@@ -1059,9 +1047,7 @@ void validUnion
 const extraInitial = { _tag: "loaded" as const, id: 1, leaked: true }
 // @ts-expect-error non-fresh initial state with extra field is rejected
 machine(extraInitial, { loaded: state<{ id: number }>()({}) })
-// @ts-expect-error key list must cover every field of S
-state<{ a: string; b?: number }>().pick(["a"])
-// @ts-expect-error key list rejects unknown keys
-state<{ a: string }>().pick(["a", "typo"])
-// @ts-expect-error bare state<S>() without keys or projector rejects bare event passthrough
-machine("idle", { idle: { load: "loaded" }, loaded: state<{ id: number }>()({}) })
+// @ts-expect-error primitive and record action arguments cannot be mixed
+state<string | { name: string }>()
+// @ts-expect-error symbols are not supported primitive payloads
+state<symbol>()

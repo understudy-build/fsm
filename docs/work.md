@@ -1,10 +1,11 @@
 # Background work
 
-Declare tasks, timers, watches, batches, resources, and automatic rules directly on state rows or shared groups so their lifetimes, types, verification, and simulation share one static contract.
+Declare work on the state that owns it. If work should survive a switch between sibling states, declare it on their [shared group](composition.md#share-a-child-across-states).
 
 | Need                                        | Primitive                                                         |
 | ------------------------------------------- | ----------------------------------------------------------------- |
-| One-shot async request (with progress)      | [`f.task`](#run-a-request-and-wait-for-a-state)                   |
+| One-shot async request                      | [`f.task`](#run-a-request-and-wait-for-a-state)                   |
+| Store a result or validate it               | [Task destinations](#choose-where-the-result-goes)                |
 | Finite union result + relative timer        | [`match` and `f.after`](#match-finite-results-and-set-a-deadline) |
 | Debounced save with queued edits            | [Auto-save pattern](#auto-save-while-the-user-keeps-typing)       |
 | Absolute timestamp or quiet period          | [`f.deadline`, `f.debounce`](#absolute-deadlines-and-debounce)    |
@@ -17,42 +18,84 @@ Declare tasks, timers, watches, batches, resources, and automatic rules directly
 
 See [the opening search](../README.md#run-a-search) for a runnable `f.task` actor. Re-entering a state aborts the previous request and drops late replies even if the service ignores `signal`.
 
+`f.waitFor(app, "ready")` resolves immediately if `app` is already in `"ready"`. Otherwise it watches every commit, including transient states immediately left by a queued event.
+
+- Call `start()` or subscribe to start work. A pending wait alone leaves the actor idle.
+- Pass `{ tag: "ready", signal }` to cancel the wait (rejects with `signal.reason`).
+- Stopping the actor rejects pending waits with `f.Stopped`. Waits on a [child](composition.md#return-a-child-result-to-its-parent) reject when that child closes.
+
+### Choose when work restarts
+
+Entering a state starts its eligible tasks. During `f.stay`, a running task keeps its original input until its key changes or its `when` condition becomes false.
+
 | Task option                   | Service input       | Restarts on `f.stay` when    |
 | ----------------------------- | ------------------- | ---------------------------- |
 | Neither `input` nor `key`     | Full state at entry | Never                        |
 | `input: "city"`               | Selected field      | Field changes by `Object.is` |
 | `input` and an explicit `key` | Selected field      | Key changes by `Object.is`   |
 
-- With `done: "ready"` targeting `f.state<Fields>().pick([...])` or `f.value<T>()`, the service resolves directly to `Fields` (or `T`); plain rows expect `void`. Bare `f.state<Fields>()` requires an explicit mapper (`f.task<string>()({ done: f.to("ready", (_, place) => ({ place })), fail: "failed" })`). Bare projector (`f.state((s) => ...)`) or `f.schema` destinations on a task or timer read the latest source state, not the task result.
 - Pass `when: (state) => boolean` to activate a task (or `f.after`) only while the guard holds; when `when` turns `false`, active work aborts. Pass `each` on `f.task<Result, Progress>()` to report intermediate progress through `push(value)` on the service scope before settling.
-- Thrown errors and rejected promises reach `fail` as `unknown`.
 - Pass `key: () => 0` to keep a keyed write alive across `stay` edits. A settled task stays spent until its key changes, its owner exits, or the actor stops.
 - Object keys compare by reference after schema parsing (plain data cloned identically by a schema reuses the prior reference on `stay`). Pass an explicit selector such as `key: ({ query }) => query.city` when only a nested field should trigger restarts.
 
-`f.waitFor(app, "ready")` resolves immediately if `app` is already in `"ready"`. Otherwise it watches every commit, including transient states immediately left by a queued event.
+### Choose where the result goes
 
-- Waiting does not start work; call `start()` or subscribe first.
-- Pass `{ tag: "ready", signal }` to cancel the wait (rejects with `signal.reason`).
-- Stopping the actor rejects pending waits with `f.Stopped`. Waits on a [child](composition.md#return-a-child-result-to-its-parent) reject when that child closes.
+With `f.task({ done: "ready", fail: "offline" })`, TypeScript infers the service result from `ready`.
+
+| Declaration of `ready`                    | Service resolves to | Data stored on success                              |
+| ----------------------------------------- | ------------------- | --------------------------------------------------- |
+| `ready: {}`                               | `void`              | Only `_tag`                                         |
+| `ready: f.state<{ place: string }>()({})` | `{ place: string }` | The result's enumerable fields                      |
+| `ready: f.state<number>()({})`            | A number            | `{ _tag: "ready", value: number }`                  |
+| `ready: f.schema(validator)({})`          | `void` by default   | The validator's output for the latest source fields |
+
+To validate the **task result** on entry, map it to the schema input. This example uses Zod 4 (`pnpm add zod@4`).
+
+```ts
+import * as f from "@local/fsm"
+import { z } from "zod"
+
+const meter = f.machine("reading", {
+  reading: {
+    poll: f.task<string>()({
+      done: f.to("ready", (_, reading) => ({ reading })),
+      fail: "offline",
+    }),
+  },
+  ready: f.schema(z.strictObject({ reading: z.string().regex(/^\d+$/).transform(Number) }))({}),
+  offline: {},
+})
+
+const app = f.actor(meter, { tasks: { poll: async () => "42" } }).start()
+try {
+  console.log(await f.waitFor(app, { tag: "ready", signal: AbortSignal.timeout(1_000) }))
+  // { reading: 42, _tag: "ready" }
+} finally {
+  app.stop()
+}
+```
+
+A thrown service error or rejected promise reaches `fail` as `unknown`. A schema error while applying a successful reply goes to the actor's `onError` and leaves the current state unchanged. If bad data should trigger `fail`, decode it inside the service and throw on invalid input.
 
 ## Match finite results and set a deadline
 
-Use `match` for exhaustive branching on a string or tagged task result union, and `f.after` for a visit-scoped relative timer.
+Use `match` to cover every string or tagged result. With `match`, failures, progress and timers, use `f.to` to supply required trusted fields. Here the invoice comes from the current state because the payment service returns only a status.
 
 ```ts
 import * as f from "@local/fsm"
 
-const invoice = f.state(({ invoice }: { invoice: string }) => ({ invoice }))
+const invoice = f.state<{ invoice: string }>()
+const keep = ({ invoice }: { invoice: string }) => ({ invoice })
 const charge = f.task<"paid" | "challenged">()
 const payment = f.machine("idle", {
   idle: { pay: "paying" },
   paying: invoice({
     cancel: "idle",
-    deadline: f.after(10_000, "expired"),
+    deadline: f.after(10_000, f.to("expired", keep)),
     pay: charge({
       input: "invoice",
-      match: { paid: "paid", challenged: "confirming" },
-      fail: "failed",
+      match: { paid: f.to("paid", keep), challenged: f.to("confirming", keep) },
+      fail: f.to("failed", keep),
     }),
   }),
   confirming: invoice({ cancel: "idle" }),
@@ -170,11 +213,11 @@ export function draftWork(id: string): f.TasksOf<typeof drafts> {
 
 ```ts
 import * as f from "@local/fsm"
-import { simulate } from "@local/fsm/verify"
+import * as check from "@local/fsm/verify"
 
 const quote = f.machine("idle", {
   idle: { open: "editing" },
-  editing: f.state<{ expires: number; text: string }>().pick(["expires", "text"])({
+  editing: f.state<{ expires: number; text: string }>()({
     edit: f.stay(({ expires }, { text }: { text: string }) => ({ expires, text })),
     expire: f.deadline(({ expires }) => expires, "closed"),
     submit: f.debounce(300, "sent"),
@@ -182,7 +225,7 @@ const quote = f.machine("idle", {
   closed: {},
   sent: {},
 })
-const page = simulate(quote)
+const page = check.simulate(quote)
 page.send({ _tag: "open", expires: 400, text: "A" })
 page.advance(250)
 page.send({ _tag: "edit", text: "A" })
@@ -200,7 +243,7 @@ Use `f.batch` to run one task per distinct ID concurrently (collecting results i
 
 ```ts
 import * as f from "@local/fsm"
-import { simulate } from "@local/fsm/verify"
+import * as check from "@local/fsm/verify"
 
 const build = f.machine("testing", {
   testing: {
@@ -216,7 +259,7 @@ const build = f.machine("testing", {
   failed: f.state<{ id: string }>()({ retry: "testing" }),
   passed: {},
 })
-const run = simulate(build)
+const run = check.simulate(build)
 run.job("check", "api").resolve(0)
 run.job("check", "unit").resolve(0)
 console.log(run.get()._tag) // passed
@@ -232,7 +275,7 @@ import * as f from "@local/fsm"
 type Job = { id: "unit" | "api"; enabled: boolean }
 const checks = f.machine("idle", {
   idle: { run: "testing" },
-  testing: f.state<{ jobs: readonly Job[] }>().pick(["jobs"])({
+  testing: f.state<{ jobs: readonly Job[] }>()({
     check: f.batch<number>()(
       ({ jobs }) => jobs.filter((job) => job.enabled).map((job) => job.id),
       ({ to }) => ({
@@ -255,11 +298,11 @@ Use `f.resource<Receipt>()` when an acquired receipt must be released on exit, k
 
 ```ts
 import * as f from "@local/fsm"
-import { simulate } from "@local/fsm/verify"
+import * as check from "@local/fsm/verify"
 
 const booking = f.machine("idle", {
   idle: { book: "open" },
-  open: f.state<{ room: string; receipt?: string }>().pick(["room", "receipt"])({
+  open: f.state<{ room: string; receipt?: string }>()({
     close: "idle",
     reserve: f.resource<string>()({
       input: "room",
@@ -268,7 +311,7 @@ const booking = f.machine("idle", {
     }),
   }),
 })
-const visit = simulate(booking)
+const visit = check.simulate(booking)
 visit.send({ _tag: "book", room: "A" })
 const pending = visit.job("reserve")
 visit.send("close")

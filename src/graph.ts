@@ -4,7 +4,7 @@ import type { TimerPlan, Context, Branch, Outcome, Row } from "./activity.js"
 import {
   bind,
   invalid,
-  fields,
+  payload,
   type Bind,
   plain,
   startup,
@@ -102,9 +102,7 @@ export function compile(
             if (!plain(data)) invalid(`Invalid decision at ${location}`)
             return { ...data, _tag: to }
           }
-          const body: Body = map
-            ? map(state, event)
-            : (fields?.project?.(event) ?? fields?.pick?.(event) ?? {})
+          const body: Body = map ? map(state, event) : fields!.project(event)
           if (body === skip) return
           if (!plain(body)) invalid(`Invalid decision at ${location}`)
           return (
@@ -160,15 +158,7 @@ export function compile(
     const methods: Record<string, (value?: unknown) => unknown> = Object.create(null)
     for (const _tag of rowFor(state).keys())
       if (!internal?.has(_tag))
-        methods[_tag] = (value) =>
-          send({
-            ...(value === undefined
-              ? {}
-              : value && typeof value === "object"
-                ? fields(value)
-                : { value }),
-            _tag,
-          })
+        methods[_tag] = (value) => send({ ...(value === undefined ? {} : payload(value)), _tag })
     return freeze(methods)
   }
   function next(state: Tagged): object {

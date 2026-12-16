@@ -251,7 +251,8 @@ function declare(build: (name: string) => Shape) {
       reply(context, {
         event,
         choice: target,
-        ...(keys ? { field: "value" as const, fromArg: true as const } : {}),
+        data: "child",
+        ...(keys && { field: "value" as const }),
         owner: from,
       })
     }

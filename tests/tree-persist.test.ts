@@ -49,7 +49,7 @@ test.each([
 
 const upload = f.machine("idle", {
   idle: { edit: "typing" },
-  typing: f.state(({ text }: { text: string }) => ({ text }))({
+  typing: f.state<{ text: string }>()({
     delay: f.after(
       5,
       f.to("saving", ({ text }) => ({ text })),
@@ -369,11 +369,18 @@ test("a thrown completion cannot be saved as a finished member, even inside a gr
   const states = f.group(
     {
       connected: {},
-      released: f.state((): {} => {
-        throw failure
-      })({}),
+      released: {},
     },
-    { reader: f.child(side, { done: { closed: "released" } }), leave: "away" },
+    {
+      reader: f.child(side, {
+        done: {
+          closed: f.to("released", () => {
+            throw failure
+          }),
+        },
+      }),
+      leave: "away",
+    },
   )
   const flow = f.machine("connected", { ...states.states, away: { retry: "connected" } })
   const codec = persist.tree(flow, { state: schemas.state, children: { reader: sideSchema } })

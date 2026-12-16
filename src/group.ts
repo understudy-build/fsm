@@ -9,7 +9,7 @@ import { hierarchy } from "./scope.js"
 type Fields<R> =
   R extends Compound<string, infer T, unknown>
     ? Fields<T[keyof T]>
-    : R extends StateRow<infer S, unknown, boolean>
+    : R extends StateRow<infer S, unknown>
       ? S
       : {}
 type Parent<T> = Local<Fields<T[keyof T]> & { readonly _tag: string }>

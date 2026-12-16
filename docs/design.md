@@ -19,11 +19,11 @@ Each activity reserves deterministic private outcome tags (`<name>.done`, `<name
 
 ### Field propagation and schema boundaries
 
-Bare `state<Fields>()` declares stored fields for mapped transitions (`to`, `stay`) and rejects bare string targets at compile time so untyped extra keys from incoming events cannot leak into state. Call `state<Fields>().pick(keys)` to enable bare passthrough by verifying plain objects at runtime and copying only the listed own keys (compile-time checked for completeness). Use `state((input) => ...)` for trusted projection, `value<T>()` for single primitives (including `bigint`, copying only own `value`), and `schema(validator)` for untrusted input via synchronous [Standard Schema v1](https://standardschema.dev/schema) (shared with [persist.ts](../src/persist.ts)).
+`state<T>()` trusts the caller. Direct transitions copy the supplied record, including extra enumerable fields, or wrap a primitive in `{ value }`. A mapper selects or transforms fields explicitly. `schema(validator)` validates input through synchronous [Standard Schema v1](https://standardschema.dev/schema) and stores the parsed output. The schema controls unknown keys.
 
 - `state` and `schema` reject non-plain built-ins (`Date`, `Map`, `Set`, `Error`), arrays, functions, and objects with methods at compile time, and guard bound actions and compiled transitions with `plain()` at runtime so object spread cannot silently strip prototype methods.
 - `to`, `stay`, `emit`, and `initial` enforce per-arm excess-property checks at compile time, including on non-fresh variables.
-- Bare public transitions strip `_tag` before schema validation; mappers pass schema input directly. Tasks and timers feed the latest source state into bare destination projectors or schemas; children feed final fields; joins feed `{ [member]: finalState }`.
+- Direct public transitions strip the event tag. A direct task success supplies its result to a trusted row. Other private outcomes need a mapper for required trusted fields. Bare schema destinations on tasks and timers parse the latest source fields. Child completions supply final fields and joins supply `{ [member]: finalState }`.
 - Validation runs once per accepted transition before commit or output delivery. Initial states and restored snapshots must already hold parsed output.
 - Top-level non-enumerable fields are rejected because object spread drops them (genuine `_history` metadata is tracked via an internal `WeakSet` so it stays non-enumerable without leaking into user keys or allowing forged non-enumerable properties). On `stay`, if a validator clones plain data identically (same prototype, own keys, descriptors, and values), the runtime reuses the prior reference so keyed tasks do not spuriously restart.
 - Schema failures throw `ValidationError` on direct sends and route to `onError` on queued or private deliveries. Refusals carry typed business reasons and bypass destination parsing.
@@ -105,34 +105,34 @@ All sizes are browser ES2022 ESM in bytes (`esbuild` 0.28.2, minified, gzip leve
 
 | Import or workload                      | Minified |     Gzip |   Brotli |
 | --------------------------------------- | -------: | -------: | -------: |
-| `machine`                               |  3,045 B |  1,522 B |  1,356 B |
-| `machine`, `actor`                      |  5,641 B |  2,692 B |  2,437 B |
-| `machine`, `actor`, `task`              |  9,945 B |  4,507 B |  4,094 B |
-| `machine`, `actor`, `task`, `after`     | 11,198 B |  4,998 B |  4,526 B |
-| `machine`, `actor`, `watch`             | 12,508 B |  5,475 B |  4,980 B |
-| `benchmarks/request.ts`                 | 10,473 B |  4,726 B |  4,294 B |
-| Review child via `position`             | 14,453 B |  6,031 B |  5,507 B |
-| Review child via `actor`                | 14,097 B |  6,089 B |  5,527 B |
-| Review child via both APIs              | 16,825 B |  7,029 B |  6,404 B |
+| `machine`                               |  3,031 B |  1,510 B |  1,345 B |
+| `machine`, `actor`                      |  5,627 B |  2,683 B |  2,419 B |
+| `machine`, `actor`, `task`              |  9,815 B |  4,447 B |  4,031 B |
+| `machine`, `actor`, `task`, `after`     | 11,067 B |  4,934 B |  4,456 B |
+| `machine`, `actor`, `watch`             | 12,344 B |  5,398 B |  4,889 B |
+| `benchmarks/request.ts`                 | 10,199 B |  4,615 B |  4,186 B |
+| Review child via `position`             | 14,289 B |  5,943 B |  5,416 B |
+| Review child via `actor`                | 13,933 B |  6,011 B |  5,444 B |
+| Review child via both APIs              | 16,658 B |  6,945 B |  6,305 B |
 | React `useActor`                        |  1,144 B |    625 B |    550 B |
 | Solid `useActor`                        |  1,152 B |    624 B |    550 B |
 | Svelte `useActor`                       |  1,272 B |    667 B |    600 B |
 | Vue `useActor`                          |  1,254 B |    680 B |    614 B |
-| Solid `machine` + `useMachine`          |  6,456 B |  3,031 B |  2,748 B |
-| Svelte `machine` + `useMachine`         |  6,492 B |  3,035 B |  2,756 B |
-| Vue `machine` + `useMachine`            |  6,561 B |  3,077 B |  2,791 B |
-| React `machine` + `useMachine`          |  7,142 B |  3,293 B |  2,986 B |
-| `examples/auto-save.ts` (incl. Valibot) | 16,120 B |  6,746 B |  6,125 B |
-| `examples/payment.ts` (incl. Valibot)   | 16,424 B |  6,868 B |  6,251 B |
-| React autosave editor (incl. Valibot)   | 18,601 B |  7,766 B |  7,030 B |
-| React editor with child (incl. Valibot) | 26,499 B | 10,719 B |  9,739 B |
-| All `@local/fsm` core exports           | 36,402 B | 13,855 B | 12,597 B |
-| All `@local/fsm/verify` exports         | 17,100 B |  6,735 B |  6,074 B |
-| All `@local/fsm/persist` exports        |  6,376 B |  2,471 B |  2,240 B |
+| Solid `machine` + `useMachine`          |  6,442 B |  3,019 B |  2,726 B |
+| Svelte `machine` + `useMachine`         |  6,478 B |  3,024 B |  2,733 B |
+| Vue `machine` + `useMachine`            |  6,547 B |  3,065 B |  2,778 B |
+| React `machine` + `useMachine`          |  7,128 B |  3,280 B |  2,969 B |
+| `examples/auto-save.ts` (incl. Valibot) | 16,043 B |  6,693 B |  6,127 B |
+| `examples/payment.ts` (incl. Valibot)   | 16,346 B |  6,826 B |  6,198 B |
+| React autosave editor (incl. Valibot)   | 18,520 B |  7,721 B |  7,011 B |
+| React editor with child (incl. Valibot) | 26,421 B | 10,671 B |  9,678 B |
+| All `@local/fsm` core exports           | 36,041 B | 13,706 B | 12,421 B |
+| All `@local/fsm/verify` exports         | 17,100 B |  6,735 B |  6,075 B |
+| All `@local/fsm/persist` exports        |  6,376 B |  2,473 B |  2,240 B |
 
 The [review child fixture](../scripts/size.mjs) finishes one child and reads the resulting parent state. The size check enforces a 6 KiB gzip limit for either API alone and 7 KiB for both. It also checks the previous gzip sizes of the flat machine, actor, task and timer bundles as upper bounds.
 
-The flat player weighs 3,655 B gzip. The nested player adds 1,001 B for `nest` and `history`. A flat `group` excludes `scope.js`.
+The flat player weighs 3,584 B gzip. The nested player adds 994 B for `nest` and `history`. A flat `group` excludes `scope.js`.
 
 ### Historical measurements
 
@@ -140,11 +140,11 @@ Run `pnpm run benchmark --baseline` to rebuild `14b14d6`, `c746100`, `e298929`, 
 
 | Consumer            | `14b14d6` (original) | `c746100` (reviewed) | `e298929` (pre-schema) | `ceb6286` (shared overload) | `9e00d86` (children) |      `0bbdc27` |        Current |
 | ------------------- | -------------------: | -------------------: | ---------------------: | --------------------------: | -------------------: | -------------: | -------------: |
-| Toggle              |        3,400 / 1,512 |        3,205 / 1,474 |          2,801 / 1,402 |               2,848 / 1,432 |        2,925 / 1,472 |  2,976 / 1,524 |  3,152 / 1,574 |
-| Toggle with actor   |        9,606 / 4,129 |        6,921 / 3,101 |          5,979 / 2,829 |               6,026 / 2,863 |        6,444 / 3,020 |  5,530 / 2,698 |  5,763 / 2,752 |
-| Cancellable request |       11,526 / 4,850 |        8,231 / 3,626 |          7,203 / 3,330 |               7,963 / 3,627 |        7,765 / 3,556 |  9,597 / 4,430 | 10,473 / 4,726 |
-| Payment (Valibot)   |       12,432 / 5,148 |        9,871 / 4,233 |          9,241 / 4,100 |              12,397 / 5,208 |       12,988 / 5,453 | 15,677 / 6,626 | 16,424 / 6,868 |
-| Auto-save (Valibot) |       12,307 / 5,104 |        9,698 / 4,168 |          8,710 / 3,903 |              12,086 / 5,093 |       12,677 / 5,329 | 15,374 / 6,508 | 16,120 / 6,746 |
+| Toggle              |        3,400 / 1,512 |        3,205 / 1,474 |          2,801 / 1,402 |               2,848 / 1,432 |        2,925 / 1,472 |  2,976 / 1,524 |  3,138 / 1,565 |
+| Toggle with actor   |        9,606 / 4,129 |        6,921 / 3,101 |          5,979 / 2,829 |               6,026 / 2,863 |        6,444 / 3,020 |  5,530 / 2,698 |  5,749 / 2,744 |
+| Cancellable request |       11,526 / 4,850 |        8,231 / 3,626 |          7,203 / 3,330 |               7,963 / 3,627 |        7,765 / 3,556 |  9,597 / 4,430 | 10,199 / 4,615 |
+| Payment (Valibot)   |       12,432 / 5,148 |        9,871 / 4,233 |          9,241 / 4,100 |              12,397 / 5,208 |       12,988 / 5,453 | 15,677 / 6,626 | 16,346 / 6,826 |
+| Auto-save (Valibot) |       12,307 / 5,104 |        9,698 / 4,168 |          8,710 / 3,903 |              12,086 / 5,093 |       12,677 / 5,329 | 15,374 / 6,508 | 16,043 / 6,693 |
 
 The synchronous actor excludes the scheduler. Keyed watches use `family.js`, while keyed children share the selection and completion logic in `branches.js` with ordinary children and joins.
 
@@ -152,7 +152,7 @@ The synchronous actor excludes the scheduler. Keyed watches use `family.js`, whi
 
 ### Authoring cost
 
-`node scripts/authoring.mjs --baseline` counts non-whitespace characters across the complete `payment` and `auto-save` modules (imports, services, and outputs included). Inferred tables (`examples/`) take 2,142 combined characters (1,190 payment + 952 auto-save; 7,143 combined gzip bytes) versus 2,299 characters for explicit contract tables (`benchmarks/table-*`; 5,611 combined gzip bytes).
+`node scripts/authoring.mjs --baseline` counts non-whitespace characters across the complete `payment` and `auto-save` modules (imports, services, and outputs included). Inferred tables (`examples/`) take 2,142 combined characters (1,190 payment + 952 auto-save; 7,100 combined gzip bytes) versus 2,299 characters for explicit contract tables (`benchmarks/table-*`; 5,553 combined gzip bytes).
 
 | Field declaration style           | Payment | Auto-save | Combined |
 | --------------------------------- | ------: | --------: | -------: |

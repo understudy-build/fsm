@@ -4,7 +4,7 @@ import { analyze, verify, simulate, replay } from "../src/verify.js"
 
 const model = f.machine("idle", {
   idle: { start: "checking" },
-  checking: f.state<{ amount: number }>().pick(["amount"])({
+  checking: f.state<{ amount: number }>()({
     discard: f.when(({ amount }) => amount < 0, "failed"),
     accept: f.when(
       ({ amount }) => amount > 0,

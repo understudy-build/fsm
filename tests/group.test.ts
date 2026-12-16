@@ -40,7 +40,7 @@ test("Escape unwinds the nearest handler. A refusal consumes the event", () => {
 })
 
 test("shared mappers and matches narrow to the member states with their fields", () => {
-  const doc = state(({ id }: { id: number }) => ({ id }))
+  const doc = state<{ id: number }>()
   const open = group(
     { writing: doc({}), preview: doc({}) },
     {
@@ -85,7 +85,7 @@ test("a shared deadline survives navigation and starts fresh on return", () => {
 })
 
 test("grouped rows share a typed event", () => {
-  const draft = state(({ draft }: { draft: string }) => ({ draft }))
+  const draft = state<{ draft: string }>()
   const open = group(
     {
       writing: draft({ edit: "writing", preview: "preview" }),

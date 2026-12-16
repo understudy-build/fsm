@@ -18,7 +18,7 @@ To compare dispatch throughput, build both revisions with the same compiler, the
 
 ## Run guide examples in a sibling app
 
-The packed archive omits `examples/` and `tests/`. For guide snippets that import relative modules such as `./auto-save.js` or `./quote.js`, copy the matching file from `examples/` (and any local module it imports) alongside your snippet, keep `.js` import suffixes for compiled output, and rewrite repository imports:
+The [README examples](../README.md#run-a-search) import the installed package directly. Some guides also import local files. For an import such as `./quote.js`, copy [`examples/quote.ts`](../examples/quote.ts) beside the snippet and keep the `.js` suffix for the compiled output. Copy any other local modules it imports. Replace repository paths in the copied files using the table below.
 
 | Repository import   | Package import       |
 | ------------------- | -------------------- |

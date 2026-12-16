@@ -4,7 +4,7 @@ import { simulate } from "../src/verify.js"
 
 const rooms = f.machine("idle", {
   idle: { book: "open" },
-  open: f.state<{ room: string; receipt?: string }>().pick(["room", "receipt"])({
+  open: f.state<{ room: string; receipt?: string }>()({
     close: "idle",
     move: f.stay((_, { room }: { room: string }) => ({ room })),
     reserve: f.resource<string>()({

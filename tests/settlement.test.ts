@@ -67,7 +67,7 @@ test("a keyed completion removes later keys before their startup outputs", () =>
   })
   const parent = f.machine("idle", {
     idle: { open: "open" },
-    open: f.state<{ ids: readonly number[] }>().pick(["ids"])({
+    open: f.state<{ ids: readonly number[] }>()({
       jobs: f.child(jobs).each("ids", {
         done: { done: f.stay(() => ({ ids: [] })) },
       }),

@@ -14,7 +14,6 @@ import {
   type Task,
 } from "./work.js"
 import {
-  decision,
   shape,
   skip,
   type Body,
@@ -25,7 +24,7 @@ import {
   type Route,
   type Reasons,
 } from "./edge.js"
-import { invalid, plain, type StateOf, type Tagged, type Variant } from "./model.js"
+import { invalid, type StateOf, type Tagged, type Variant } from "./model.js"
 import type { Child, Join, Completions, Results } from "./child.js"
 import type { Shape } from "./author.js"
 
@@ -419,7 +418,7 @@ export type Row = Record<
   readonly [shape]?: Shape
 }
 type SuccessCases = { done: Outcome; match?: never } | { done?: never; match: Record<string, Outcome> }
-type Entry = { event: string; owner?: object; direct?: true; fromArg?: true } & (
+type Entry = { event: string; owner?: object; data?: "child" | "result" } & (
   | { choice: Outcome; field?: "value" | "error" | null; match?: never }
   | { field: "value"; match: Record<string, Outcome>; choice?: never }
 )
@@ -476,19 +475,10 @@ export function reply(context: Context, entry: Entry) {
             const source = leaf?.(position) ?? position
             if (reduce) return reduce(source, arg)
             if (!fields) return {}
-            const data = fields.project
-              ? fields.project(entry.fromArg ? (arg as Tagged) : field === undefined ? event : source)
-              : entry.direct && typeof choice === "string"
-                ? (fields.result?.(arg) ??
-                  (fields.pick && plain(arg) ? fields.pick(arg as Tagged) : arg))
-                : {}
-            // Only a mapper can make a decision. A structurally compatible
-            // result (for example a record with a reason) is always data.
-            if (data && typeof data === "object" && decision in data) {
-              const { [decision]: _, ...payload } = data
-              return payload
-            }
-            return data as Body
+            // Child exits carry fields for both row kinds. A bare schema on other
+            // activities parses the latest source, even when a task has a result.
+            if (fields.parse && entry.data !== "child") return fields.project(source)
+            return entry.data ? fields.project(arg) : {}
           },
         }
       }),
@@ -542,7 +532,7 @@ export function request(spec: object, options: { bind: TaskPlan["bind"]; release
       reply(context, {
         event: done,
         field: "value",
-        direct: true,
+        ...(typeof job.done === "string" && { data: "result" as const }),
         ...(job.match ? { match: job.match } : { choice: job.done }),
       })
       reply(context, { event: fail, choice: job.fail, field: "error" })

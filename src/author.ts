@@ -20,6 +20,7 @@ import type {
 } from "./activity.js"
 import type { Stream } from "./watch.js"
 import {
+  decision,
   shape,
   to,
   type BareData,
@@ -31,16 +32,7 @@ import {
 } from "./edge.js"
 import type { Child, ChildNames, DeclarationOf, Join, Results } from "./child.js"
 import type { Machine } from "./machine.js"
-import {
-  invalid,
-  fields,
-  type Single,
-  type Tagged,
-  type Input,
-  type StateOf,
-  type Untagged,
-  type Variant,
-} from "./model.js"
+import { payload, type Tagged, type Input, type StateOf, type Untagged, type Variant } from "./model.js"
 
 type Problem<M extends string> = { readonly [K in M]: never }
 declare const scalar: unique symbol
@@ -52,57 +44,20 @@ export type Scalar<T> = typeof scalar extends keyof T
   : never
 export type Unwrap<T> = typeof scalar extends keyof T ? Scalar<T> : T
 
-/** Use one primitive argument at the action boundary. The wire record still has a named value. */
-export function value<V extends string | number | boolean | bigint | null>(): State<
-  ValueField<V>,
-  never,
-  true
->
-export function value(): unknown {
-  return row({
-    pick(input) {
-      if (!Object.hasOwn(input, "value")) invalid("Expected value")
-      return { value: (input as Tagged & { value: unknown }).value }
-    },
-    result: (value) => ({ value }),
-  })
-}
-
-type Project = (input: Tagged) => Record<string, unknown>
 export type Shape = {
-  pick?: Project | undefined
-  result?: (value: unknown) => object
-  project?: Project | undefined
+  project: (input: unknown) => Record<string, unknown>
   parse?: (fields: object, previous?: Tagged) => object
 }
-export type StateRow<S, I = never, P extends boolean = true> = {
-  readonly [shape]: { fields: S; input: I; passthrough: P }
+export type StateRow<S, I = never> = {
+  readonly [shape]: { fields: S; input: I }
 }
-type MissingKeys<S, K extends PropertyKey> = S extends object ? Exclude<keyof S, K> : never
-type PickMissing<S, K> = K extends readonly string[] ? MissingKeys<S, K[number]> : never
-type HasOpenTuple<K> = K extends readonly string[] ? (number extends K["length"] ? true : never) : never
-type ExactPickTuple<K extends readonly string[]> = [HasOpenTuple<K>] extends [never]
-  ? { readonly [I in keyof K]: I extends `${number}` ? Single<K[I]> : K[I] }
-  : { readonly exactTupleRequired: true }
-export type State<S, I = never, P extends boolean = true> = {
-  <const R extends Local<S>>(row: R): R & StateRow<S, I, P>
+export type State<S, I = never> = {
+  <const R extends Local<S>>(row: R): R & StateRow<S, I>
   readonly to: <const K extends string, const D>(
     target: K,
     map: (state: S) => D,
   ) => Route<S, unknown, K, D>
-} & ([I] extends [never]
-  ? P extends false
-    ? {
-        readonly pick: <const K extends readonly (keyof S & string)[]>(
-          keys: K &
-            ExactPickTuple<K> &
-            ([PickMissing<S, K>] extends [never]
-              ? unknown
-              : { readonly missingKeys: PickMissing<S, K> }),
-        ) => State<S, never, true>
-      }
-    : {}
-  : {})
+}
 
 export type Named<T> = { [K in keyof T as string extends K ? never : K]: T[K] }
 type IsFunction<T> = 0 extends 1 & T ? false : T extends (...args: never[]) => unknown ? true : false
@@ -139,27 +94,20 @@ export type InvalidFields<S> = S extends object
               ? CheckError<S>
               : S
   : S
-function pickKeys(keys: readonly string[]): Project {
-  const list = [...keys]
-  return (input) => {
-    const source = fields(input)
-    const out: Record<string, unknown> = Object.create(null)
-    for (const key of list) if (Object.hasOwn(source, key)) out[key] = source[key]
-    return out
-  }
-}
-/** Declare state fields for mapped transitions. Call .pick(keys) or pass a projector for bare event passthrough. */
+
+/** Trusted records keep their enumerable fields. Primitive actions and results use { value }. */
 export function state<S extends object>(
   ...args: [InvalidFields<S>] extends [never] ? [] : [never]
-): State<S, never, false>
-export function state<S extends object>(
-  project: ((input: S) => S) & ([InvalidFields<S>] extends [never] ? unknown : never),
-): State<S, S, true>
-export function state(project?: Project): unknown {
-  const builder = row({ project }) as Record<string, unknown>
-  return project
-    ? builder
-    : Object.assign(builder, { pick: (keys: readonly string[]) => row({ pick: pickKeys(keys) }) })
+): State<S>
+export function state<V extends string | number | boolean | bigint | null>(): State<ValueField<V>>
+export function state(): unknown {
+  return row({
+    project(input) {
+      // A payload is data, even when it came from a tagged record or a decision.
+      const { _tag, [decision]: _, ...data } = payload(input)
+      return data
+    },
+  })
 }
 
 export function row(fields: Shape): unknown {
@@ -167,14 +115,10 @@ export function row(fields: Shape): unknown {
 }
 
 export type Definition = Record<string, object>
-type Fields<R> = R extends StateRow<infer S, unknown, boolean> ? S : void
-type Incoming<R> = R extends StateRow<unknown, infer I, boolean> ? I : never
-type InputOf<R> = R extends StateRow<infer S, infer I, true> ? ([I] extends [never] ? S : I) : never
-type StateAt<R, F extends string> = { readonly _tag: F } & (R extends StateRow<
-  infer S,
-  unknown,
-  boolean
->
+type Fields<R> = R extends StateRow<infer S, unknown> ? S : void
+type Incoming<R> = R extends StateRow<unknown, infer I> ? I : never
+type InputOf<R> = R extends StateRow<infer S, infer I> ? ([I] extends [never] ? S : I) : never
+type StateAt<R, F extends string> = { readonly _tag: F } & (R extends StateRow<infer S, unknown>
   ? Readonly<S>
   : unknown)
 type States<T> = { [K in keyof T & string]: StateAt<T[K], K> }[keyof T & string]
@@ -222,10 +166,9 @@ type Edge<T, C, Private extends boolean = false> = C extends string
     ? { [K in keyof C]: Edge<T, C[K], Private> }
     : C
 
-// Only a single bare success with a picker/value marker can supply its result directly.
-// Projectors and schemas still receive the latest source state on all private outcomes.
+// A single bare task success supplies trusted fields. Schemas read the current source state.
 type Direct<T, J> = J extends { done: infer K extends keyof T & string }
-  ? T[K] extends StateRow<unknown, never, true>
+  ? T[K] extends StateRow<unknown, never>
     ? K
     : never
   : never
@@ -260,29 +203,21 @@ type Routes<T, J, V> = {
 } & (J extends Provider<infer P> ? Provider<P> : {})
 type Cell<T, C> = C extends { readonly to: string | null }
   ? C
-  : C extends string
-    ? C extends keyof T
-      ? InputOf<T[C]> extends infer In
-        ? [In] extends [never]
-          ? C
-          : Route<unknown, In, C, In>
+  : C extends Declaration
+    ? C extends Request<infer S, infer V, infer J, infer P>
+      ? Value<T, J, V> extends infer Val
+        ? Request<S, Reply<T, J, Val>, Routes<T, J, Val>, P>
         : never
-      : C
-    : C extends Declaration
-      ? C extends Request<infer S, infer V, infer J, infer P>
-        ? Value<T, J, V> extends infer Val
-          ? Request<S, Reply<T, J, Val>, Routes<T, J, Val>, P>
-          : never
-        : C extends Stream<infer S, infer V, infer J>
-          ? Stream<S, V, Routes<T, J, V>>
-          : C extends Rule<infer D, infer S>
-            ? Rule<Edge<T, D, true>, S>
-            : C extends Timer<infer D, infer S>
-              ? Timer<Edge<T, D, true>, S>
-              : C
-      : Edge<T, C>
+      : C extends Stream<infer S, infer V, infer J>
+        ? Stream<S, V, Routes<T, J, V>>
+        : C extends Rule<infer D, infer S>
+          ? Rule<Edge<T, D, true>, S>
+          : C extends Timer<infer D, infer S>
+            ? Timer<Edge<T, D, true>, S>
+            : C
+    : Edge<T, C>
 type NeedsNormal<T> =
-  | Extract<T[keyof T], StateRow<unknown, unknown, true>>
+  | Extract<T[keyof T], StateRow<unknown, unknown>>
   | Extract<CellValues<T>, { readonly kind: "task" }>
 type NormalRow<T, R> = [
   Extract<
@@ -328,13 +263,13 @@ type ExplicitMap<T, S extends Tagged> = {
       : Incoming<T[K]>
     : UntaggedEach<Variant<S, K>>
 }
-// Only a projector or schema can select fields from a child or join.
+// A child or join supplies its completion fields to a declared destination.
 type DestinationOk<T, Map, K, Data> = K extends keyof T & keyof Map
-  ? [Incoming<T[K]>] extends [never]
-    ? BareData<Map[K]>
-    : [Data] extends [Incoming<T[K]>]
+  ? T[K] extends StateRow<unknown, unknown>
+    ? [Data] extends [Map[K]]
       ? true
       : false
+    : BareData<Map[K]>
   : false
 type Destination<T, Map, K, Data> = DestinationOk<T, Map, K, Data> extends true ? K : never
 type ChildExitPayload<M, K extends string, KBox> = [KBox] extends [never]
@@ -498,7 +433,7 @@ export type InvalidRows<T> = {
 type ValidWith<T, Map, N, Pub, Rep extends string> = [TableInvalid<T, Map, N, Pub, Rep>] extends [never]
   ? unknown
   : Diagnose<T, Map, N, Pub, Rep>
-type FastEntryMap<T> = [Extract<T[keyof T], StateRow<unknown, unknown, boolean>>] extends [never]
+type FastEntryMap<T> = [Extract<T[keyof T], StateRow<unknown, unknown>>] extends [never]
   ? Record<keyof T, void>
   : EntryMap<T>
 export type Valid<T> = [
@@ -511,8 +446,8 @@ export type Valid<T> = [
 type WithShapes<T, N> = [NeedsNormal<T>] extends [never]
   ? T
   : {
-      [F in keyof T]: T[F] extends StateRow<infer Fields, infer Input, infer P>
-        ? N[F & keyof N] & StateRow<Fields, Input, P>
+      [F in keyof T]: T[F] extends StateRow<infer Fields, infer Input>
+        ? N[F & keyof N] & StateRow<Fields, Input>
         : N[F & keyof N]
     }
 type InferredFrom<
@@ -552,7 +487,7 @@ export type Entries<T, S extends Tagged> = S extends Tagged
     : S
   : never
 type Matches<Row, S extends Tagged> =
-  Row extends StateRow<infer Fields, unknown, boolean>
+  Row extends StateRow<infer Fields, unknown>
     ? [Fields] extends [Untagged<S>]
       ? [Untagged<S>] extends [Fields]
         ? unknown

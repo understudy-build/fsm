@@ -1,3 +1,4 @@
+import * as v from "valibot"
 import { expect, expectTypeOf, test } from "vitest"
 import {
   ValidationError,
@@ -8,6 +9,7 @@ import {
   machine,
   position,
   refuse,
+  schema,
   skip,
   state,
   stay,
@@ -46,16 +48,25 @@ test("the two authoring forms produce the same graph, effects and decisions", ()
   )
 })
 
-test("a projector owns input checks, optional fields and the fields allowed through a deadline", () => {
-  type Customer = { id: number; vip?: boolean; contacts: readonly string[] }
-  const customer = state(({ id, vip, contacts }: Customer) => {
-    if (typeof id !== "number") throw new TypeError("Expected id")
-    return { id, ...(vip === undefined ? {} : { vip }), contacts }
-  })
+test("a schema selects customer fields and a deadline mapper keeps only the id", () => {
+  const customer = schema(
+    v.object({
+      id: v.number(),
+      vip: v.optional(v.boolean()),
+      contacts: v.array(v.string()),
+    }),
+  )
   const m = machine("empty", {
     empty: { choose: "selected" },
-    selected: customer({ choose: "selected", reset: "empty", expiry: after(10, "expired") }),
-    expired: state(({ id }: { id: number }) => ({ id }))({}),
+    selected: customer({
+      choose: "selected",
+      reset: "empty",
+      expiry: after(
+        10,
+        to("expired", ({ id }) => ({ id })),
+      ),
+    }),
+    expired: state<{ id: number }>()({}),
   })
   const input = { id: 0, vip: false, contacts: ["email"], secret: "should not leak" }
   const selected = m.next.choose(input)
@@ -63,26 +74,31 @@ test("a projector owns input checks, optional fields and the fields allowed thro
   const next = selected.next.choose({ id: 1, contacts: [] })
   expect(next.state).toEqual({ _tag: "selected", id: 1, contacts: [] })
   expect(next.next["expiry.after"]().state).toEqual({ _tag: "expired", id: 1 })
-  expectTypeOf(next.state.contacts).toEqualTypeOf<readonly string[]>()
+  expectTypeOf(next.state.contacts).toEqualTypeOf<string[]>()
   expectTypeOf<EventOf<typeof m>["_tag"]>().toEqualTypeOf<"choose" | "reset" | "expiry.after">()
   expectTypeOf<StateOf<typeof m>["_tag"]>().toEqualTypeOf<"empty" | "selected" | "expired">()
   // @ts-expect-error a JavaScript caller skipped the required values
-  expect(() => m.next.choose({})).toThrow(/Expected id/)
+  expect(() => m.next.choose({})).toThrow(ValidationError)
 })
 
 test("a named task selects its input and carries source fields even when a result has the same keys", async () => {
-  const entry = state(({ id, secret }: { id: number; secret: string }) => ({ id, secret }))
-  const priced = state(({ id }: { id: number }) => ({ id }))
+  const entry = state<{ id: number; secret: string }>()
+  const priced = state<{ id: number }>()
   const checkout = machine("idle", {
     idle: { open: "waiting" },
     waiting: entry({
       quote: task<{ _tag: "ok"; id: number }>()({
         input: "id",
-        match: { ok: "approved" },
+        match: { ok: to("approved", ({ id }) => ({ id })) },
         fail: "idle",
       }),
     }),
-    approved: priced({ expiry: after(5, "expired") }),
+    approved: priced({
+      expiry: after(
+        5,
+        to("expired", ({ id }) => ({ id })),
+      ),
+    }),
     expired: priced({}),
   })
   const clock = virtualClock()
@@ -128,7 +144,7 @@ test("reducer annotations define an input and preserve branch-specific domain er
 })
 
 test("ordered choices can fall through to a field-bearing destination", () => {
-  const waiting = state(({ id }: { id: number }) => ({ id }))
+  const waiting = state<{ id: number }>()
   const m = machine("idle", {
     idle: { start: [to("idle", (_, e: { id: number }) => (e.id < 0 ? {} : skip)), "waiting"] },
     waiting: waiting({}),
@@ -158,30 +174,22 @@ test("a public event can share its name with a task without exposing it on that 
   expect(() => app.attempt({ _tag: "pay.done", value: "paid" })).toThrow(/Internal event/)
 })
 
-test("key-picked rows copy only declared optional fields and a projector can select a subset", () => {
+test("trusted optional fields survive direct entry while a mapper can select a subset", () => {
   type Caption = { caption?: string }
-  const blank = machine("idle", {
-    idle: { edit: "draft" },
-    draft: state<Caption>().pick(["caption"])({}),
+  const m = machine("idle", {
+    idle: {
+      edit: "draft",
+      select: to("draft", (_, { caption }: Caption) => (caption === undefined ? {} : { caption })),
+    },
+    draft: state<Caption>()({}),
   })
-  const withExtra = { caption: "draft", leaked: true }
-  expect(blank.next.edit(withExtra).state).toEqual({ _tag: "draft", caption: "draft" })
-  expect(blank.next.edit().state).toEqual({ _tag: "draft" })
-  const app = actor(blank)
-  app.at("idle")!.edit()
-  expect(app.get()).toEqual({ _tag: "draft" })
-
-  const caption = state((fields: Caption) =>
-    fields.caption === undefined ? {} : { caption: fields.caption },
-  )
-  const projected = machine("idle", { idle: { edit: "draft" }, draft: caption({}) })
-  const input = { caption: "keep this", private: true }
-  expect(projected.next.edit().state).toEqual({ _tag: "draft" })
-  const edited = projected.next.edit(input)
-  expect(edited.state).toEqual({ _tag: "draft", caption: "keep this" })
-  const editor = actor(projected)
+  const input = { caption: "draft", extra: true }
+  expect(m.next.edit().state).toEqual({ _tag: "draft" })
+  expect(m.next.edit(input).state).toEqual({ _tag: "draft", ...input })
+  expect(m.next.select(input).state).toEqual({ _tag: "draft", caption: "draft" })
+  const editor = actor(m)
   editor.at("idle")!.edit(input)
-  expect(editor.get()).toEqual(edited.state)
+  expect(editor.get()).toEqual(m.next.edit(input).state)
 })
 
 test("payment and autosave select only checked text and keep empty drafts", () => {
@@ -207,14 +215,8 @@ test("non-plain built-ins and class instances are rejected at compile time and r
       return this.value
     }
   }
-  const dates = machine("idle", {
-    // @ts-expect-error bare state<Date>() is rejected
-    idle: { load: "loaded" },
-    // @ts-expect-error Date has prototype methods that object spread would erase
-    loaded: state<Date>()({ reset: "idle" }),
-  })
-  // @ts-expect-error non-plain Date passed dynamically
-  expect(() => dates.next.load(new Date())).toThrow(/plain fields/)
+  // @ts-expect-error Date has prototype methods that object spread would erase
+  state<Date>()
 
   const record = machine("idle", {
     idle: {
@@ -222,7 +224,7 @@ test("non-plain built-ins and class instances are rejected at compile time and r
       mapped: to("loaded", () => new Date() as unknown as { id: string }),
       emitted: to("loaded", () => emit(new Map() as unknown as { id: string }, { _tag: "sent" })),
     },
-    loaded: state<{ id: string }>().pick(["id"])({ reset: "idle" }),
+    loaded: state<{ id: string }>()({ reset: "idle" }),
   })
   // @ts-expect-error non-plain built-in passed dynamically through bound action
   expect(() => record.next.load(new Date())).toThrow(/plain fields/)
@@ -232,15 +234,6 @@ test("non-plain built-ins and class instances are rejected at compile time and r
   expect(() => record.next.emitted()).toThrow(/Invalid decision at idle\.emitted/)
   // @ts-expect-error non-plain class instance passed dynamically through bound action
   expect(() => record.next.load(new Boxed())).toThrow(/plain fields/)
-  // Bare state<S>() without a key list never copies untyped extra keys from incoming events at runtime.
-  const bare = machine("idle", {
-    // @ts-expect-error bare state<S>() without keys/projector requires a mapper
-    idle: { load: "loaded" },
-    loaded: state<{ id: string }>()({}),
-  })
-  expect(bare.step("idle", { _tag: "load", id: "1", secret: "nope" } as never).state).toEqual({
-    _tag: "loaded",
-  })
   // @ts-expect-error Map cannot be a top-level state record
   state<Map<string, number>>()
   // @ts-expect-error Set cannot be a top-level state record
@@ -255,11 +248,7 @@ test("non-plain built-ins and class instances are rejected at compile time and r
   // Wrapping built-ins as fields of a plain record works cleanly.
   const wrapped = machine("idle", {
     idle: { load: "loaded" },
-    loaded: state<{ at: Date; seen: Set<string>; meta: Map<string, number> }>().pick([
-      "at",
-      "seen",
-      "meta",
-    ])({
+    loaded: state<{ at: Date; seen: Set<string>; meta: Map<string, number> }>()({
       reset: "idle",
     }),
   })
@@ -312,7 +301,7 @@ test("reused activity declarations under distinct names run independently and sa
   ).toThrow(/Duplicate activity/)
 })
 
-test("task progress does not inherit match destination type, watch does not leak raw args, and pick/initial enforce exactness", () => {
+test("task progress does not inherit match destination type, watch does not leak raw args, and initial fields are exact", () => {
   const matched = machine("busy", {
     busy: {
       work: task<"success", "success">()({
@@ -329,28 +318,14 @@ test("task progress does not inherit match destination type, watch does not leak
   expect(progressStep.state._tag).toBe("active")
   expectTypeOf(progressStep.state._tag).toEqualTypeOf<"active">()
 
-  // watch.each must not bypass projector/mapper into a bare optional-field pick row.
+  // A watch update is not a task result.
   const watched = machine("a", {
     a: {
       feed: watch<number>()({ each: "b" }),
     },
-    b: state<{ note?: string }>().pick(["note"])({}),
+    b: state<{ note?: string }>()({}),
   })
   expect(watched.step("a", { _tag: "feed.each", value: 42 }).state).toEqual({ _tag: "b" })
-
-  // .pick() requires a statically complete tuple of single literals, clones input array, and handles __proto__.
-  const badArr: ("x" | "y")[] = ["x"]
-  // @ts-expect-error non-tuple array cannot satisfy .pick() completeness
-  state<{ x: number; y: number }>().pick(badArr)
-  const unionTuple = ["x" as "x" | "y"] as const
-  // @ts-expect-error union element cannot satisfy .pick()
-  state<{ x: number; y: number }>().pick(unionTuple)
-
-  const mutableKeys: ["x"] = ["x"]
-  const picked = state<{ x: number }>().pick(mutableKeys)
-  mutableKeys.pop()
-  const pickMachine = machine("idle", { idle: { go: "ready" }, ready: picked({}) })
-  expect(pickMachine.next.go({ x: 7 }).state).toEqual({ _tag: "ready", x: 7 })
 
   // Mixed-arm initial states and explicit extra undefined keys are rejected.
   type Split =
@@ -453,17 +428,12 @@ test("task progress does not inherit match destination type, watch does not leak
   }
   // @ts-expect-error Error subclass with any property is still rejected
   state<CustomAnyError>()
-
-  // .pick() checks completeness per union tuple arm.
-  const incompleteUnion = ["x"] as readonly ["x"] | readonly ["y"]
-  // @ts-expect-error each tuple arm in a union must cover all required fields
-  state<{ x: number; y: number }>().pick(incompleteUnion)
 })
 
-test("picked fields cannot disappear through bound actions or tagged dispatch", () => {
+test("trusted fields cannot disappear through bound actions or tagged dispatch", () => {
   const model = machine("idle", {
     idle: { load: "loaded" },
-    loaded: state<{ id: string }>().pick(["id"])({}),
+    loaded: state<{ id: string }>()({}),
   })
   const fields = Object.defineProperty({ id: "x" }, "id", { enumerable: false })
   const event = Object.defineProperty({ _tag: "load" as const, id: "x" }, "id", { enumerable: false })

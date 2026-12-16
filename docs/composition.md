@@ -1,6 +1,6 @@
 # Composition
 
-Share transitions and work across sibling states with `f.nest` or `f.group`, run independent workflows as children with `f.child` and `f.join`, or step child trees purely with `f.position`.
+Use `f.group` or `f.nest` when several states share work. Choose `f.group` for flat state names and `f.nest` for dotted paths and history. Use `f.child` when a workflow needs its own current state and actions.
 
 ## Nest states and restore history
 
@@ -49,7 +49,7 @@ export function describe(view: f.ViewOf<typeof player>) {
 
 ## Share a child across states
 
-Declare `f.child` (or shared `f.task`, `f.after`, `f.watch`, `f.join`) on a row or flat `f.group` so its lifetime matches the parent's phase ([`examples/editor.ts`](../examples/editor.ts)).
+The editor keeps its draft across writing and preview, then discards it on close. Save the [draft machine](work.md#auto-save-while-the-user-keeps-typing) as `auto-save.ts` beside this snippet.
 
 ```ts
 import * as f from "@local/fsm"
@@ -59,7 +59,7 @@ const open = f.group(
   { writing: { preview: "preview" }, preview: { resume: "writing" } },
   { draft: f.child(drafts), close: "closed" },
 )
-const editor = f.machine("writing", {
+export const editor = f.machine("writing", {
   ...open.states,
   closed: { reopen: "writing" },
 })
@@ -90,7 +90,7 @@ Map terminal child states to parent destinations with `done` ([`examples/checkou
 ```ts
 import * as f from "@local/fsm"
 
-const price = f.state(({ amount }: { amount: number }) => ({ amount }))
+const price = f.state<{ amount: number }>()
 const approval = f.machine("asking", {
   asking: { approve: "approved", reject: "denied" },
   approved: price({}),
@@ -115,7 +115,7 @@ console.log(order.get()) // { amount: 42, _tag: "paid" }
 order.stop()
 ```
 
-On completion, the child delivers its final outputs, closes before starting work for that terminal state, and queues `approval.done.approved` for the parent. Unmatched or subsequent waits on the closed handle reject with `f.Stopped`. Each `done` arm accepts a bare target tag or a full choice (`f.to`, `f.stay`, or branch array). Use a projector or `f.schema` on the parent destination (or a mapped `done` route) to retain child fields; bare exits into plain rows or `.pick` do not copy child fields.
+On completion, the child delivers its final outputs, closes before starting work for that terminal state, and queues `approval.done.approved` for the parent. Unmatched or subsequent waits on the closed handle reject with `f.Stopped`. Each `done` arm accepts a bare target tag or a full choice (`f.to`, `f.stay`, or branch array). A direct exit into `f.state<T>()` copies the child’s final fields. A schema parses those fields and a plain row discards them. Use `f.to` to select a subset.
 
 If a `done` mapper returns `f.refuse(reason)`, the parent stays in its current state. Its `onStep` receives the refusal. The child stays closed, and its final outputs have already been delivered.
 
@@ -143,7 +143,7 @@ import * as f from "@local/fsm"
 
 const side = f.machine("open", {
   open: { finish: "closed" },
-  closed: f.state(({ bytes }: { bytes: number }) => ({ bytes }))({}),
+  closed: f.state<{ bytes: number }>()({}),
 })
 const socket = f.machine("connected", {
   connected: {
@@ -169,7 +169,7 @@ The final member queues one private `io.done` reply carrying the final tagged st
 Pass `when: (state) => boolean` to `f.child(model, { when, done })` to mount a child only while a condition holds, or call `.each(keys, { when?, done? })` on an unconfigured `f.child(model)` to run one child per distinct `string`, finite `number`, or `bigint` key. Both live inside the machine table so `persist.tree`, `simulate`, `explore`, and `f.position` cover them directly.
 
 - Conditional children narrow soundly with `view.hasChild(name)` without excluding declaring states in the `else` branch.
-- Keyed children appear as `ReadonlyMap<Key, ChildRef>` on `actor.children.<name>` and `ReadonlyMap<Key, View>` on live views; `done` mappers and bare destination projectors receive `{ id, value }` (where `value` is the child's exit state).
+- Keyed children appear as `ReadonlyMap<Key, ChildRef>` on `actor.children.<name>` and `ReadonlyMap<Key, View>` on live views; `done` mappers and data-bearing destinations receive `{ id, value }` (where `value` is the child's exit state).
 - Static child bindings (`tasks`, `watch`, `onOutput`, `onStep`, `onError`, `children`) are configured under `children.<name>`, while `initial` also accepts a function `(parentState) => initial` (or `(id) => initial` for keyed children; see [`tests/child.test.ts`](../tests/child.test.ts)).
 
 ## Step a child tree without an actor

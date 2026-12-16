@@ -136,7 +136,7 @@ const book = f.machine("closed", {
   open: f.nest("cover", {
     cover: { read: "reading" },
     reading: f.nest("page", {
-      page: f.state<{ page: number }>().pick(["page"])({ turn: "page" }),
+      page: f.state<{ page: number }>()({ turn: "page" }),
     })(),
   })({ close: "closed" }),
 })
@@ -157,7 +157,7 @@ test("deep history belongs to the plain state and preserves the exact leaf and f
 })
 
 test("parent requests use the entry fields once and route their result from the latest sibling", () => {
-  const doc = f.state<{ id: string }>().pick(["id"])
+  const doc = f.state<{ id: string }>()
   const model = f.machine("closed", {
     closed: { open: "editor" },
     editor: f.nest("writing", {
@@ -166,7 +166,7 @@ test("parent requests use the entry fields once and route their result from the 
     })({
       lookup: f.task({ input: "id", done: "ready", fail: "closed" }),
     }),
-    ready: f.state<{ title: string }>().pick(["title"])({}),
+    ready: f.state<{ title: string }>()({}),
   })
   const sim = simulate(model)
   sim.send({ _tag: "open", id: "42" })
@@ -326,9 +326,9 @@ test("nested work leaves the inner scope independently and rekeys on sibling inp
     closed: { open: "account" },
     account: f.nest("details", {
       details: f.nest("info", {
-        info: f.state<{ team: string }>().pick(["team"])({ back: "home" }),
+        info: f.state<{ team: string }>()({ back: "home" }),
       })({ detail: f.task({ done: "closed", fail: "closed" }) }),
-      home: f.state<{ team: string }>().pick(["team"])({ edit: "details" }),
+      home: f.state<{ team: string }>()({ edit: "details" }),
     })({ close: "closed", profile: f.task({ input: "team", done: "closed", fail: "closed" }) }),
   })
   const profiles: [string, AbortSignal][] = []

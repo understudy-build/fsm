@@ -1,6 +1,8 @@
 # UI frameworks
 
-Install only the framework you use alongside `@local/fsm`. Each adapter exports `useMachine` (component-owned actor) and `useActor` (externally owned actor), exposes declared child views at every depth, and accepts an optional selector in `useActor`. Outside a UI framework, use `f.observe(actor)` for the same live view shape.
+Use `useMachine` if closing the screen should stop the work. Use `useActor` if another part of the app owns the workflow. For a self-contained React component, start with [the upload example](../README.md#connect-a-ui).
+
+Install the framework you use alongside `@local/fsm`. Outside a framework, [`f.observe(actor).get()`](api.md#narrow-a-live-view) returns the same view shape.
 
 | Import                       | Read view                                     | Call action                                          | Connects on                                  |
 | ---------------------------- | --------------------------------------------- | ---------------------------------------------------- | -------------------------------------------- |
@@ -13,7 +15,9 @@ Use `view.send` inside narrowed branches (`view.match`, `view.is`) where only le
 
 ## Choose who owns the work
 
-Use `useMachine` when a component owns the workflow and its work should stop on unmount. Define the machine outside the component so its identity stays stable across renders.
+The React examples use [the two auto-save modules](work.md#auto-save-while-the-user-keeps-typing). Save them next to the components as `auto-save.ts` and `auto-save-http.ts`.
+
+Define the machine outside the component so its identity stays stable across renders. Here each document gets its own editing session.
 
 ```tsx
 import { useMachine } from "@local/fsm/react"
@@ -41,7 +45,7 @@ export function DraftEditor({ id }: { id: string }) {
 }
 ```
 
-Changing the machine or `options.key` stops the previous actor. Keep child names fixed for a given key; updated task, watch, and output callbacks take effect without restarting active work.
+Changing the hook's `key` stops the previous actor. Changing the textarea's React `key` clears the uncontrolled input. Keep the same task, watch and child names within a session. React uses new callbacks after commit without restarting active work.
 
 Use `useActor` when a document or store owns the actor across component mounts, and call `session.stop()` when that owner closes.
 
@@ -63,7 +67,7 @@ export function SaveStatus({ session }: { session: Session }) {
 }
 ```
 
-Ownership decides what happens when the last reader unmounts while write A is in flight and C is queued:
+Suppose write A is in flight and the latest edit C is queued when the last reader unmounts. This draft machine sets `onUnsubscribe: "finish"` on its save task.
 
 | Owner                                      | After the last reader leaves                                                      |
 | ------------------------------------------ | --------------------------------------------------------------------------------- |
@@ -82,7 +86,9 @@ Ownership decides what happens when the last reader unmounts while write A is in
 
 ## Read a child from `useMachine`
 
-Declared children appear under `children.<name>` with `{ state, send, actions, children }` across all four adapters (see [`examples/editor-react.tsx`](../examples/editor-react.tsx)). Keyed children appear as `ReadonlyMap` views under `children.<name>`, and conditional children narrow with `view.hasChild(name)`.
+Save the [shared editor definition](composition.md#share-a-child-across-states) in `editor.ts` alongside the auto-save modules. Copy the imports, `open` and `editor`, stopping before `const screen`. Its shared group keeps the draft alive when you switch to preview.
+
+All four adapters expose a child view at `children.<name>`. Keyed children use a `ReadonlyMap`. Check `view.hasChild(name)` before accessing a conditional child.
 
 ```tsx
 import { useMachine } from "@local/fsm/react"

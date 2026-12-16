@@ -4,11 +4,11 @@ import { simulate, replay } from "../src/verify.js"
 
 const search = f.machine("idle", {
   idle: { search: "loading" },
-  loading: f.value<string>()({
+  loading: f.state<string>()({
     search: "loading",
     lookup: f.task({ input: "value", done: "ready", fail: "idle" }),
   }),
-  ready: f.value<number>()({ search: "loading" }),
+  ready: f.state<number>()({ search: "loading" }),
 })
 
 test("primitive actions and task replies preserve plain tagged wire records", async () => {
@@ -34,19 +34,35 @@ test("primitive actions and task replies preserve plain tagged wire records", as
 test("false, zero and null are payloads and object rows keep their named arguments", () => {
   const choice = f.machine("idle", {
     idle: { check: "flag", clear: "empty", count: "count" },
-    flag: f.value<boolean>()({}),
-    empty: f.value<null>()({}),
-    count: f.state<{ value: number }>().pick(["value"])({}),
+    flag: f.state<boolean>()({}),
+    empty: f.state<null>()({}),
+    count: f.state<{ value: number }>()({}),
   })
   expect(choice.next.check(false).state.value).toBe(false)
   expect(choice.next.clear(null).state.value).toBeNull()
   expect(choice.next.count({ value: 0 }).state.value).toBe(0)
-  // Extra keys on wire events are dropped for value() rows, and missing values fail fast.
-  expect(search.step("idle", { _tag: "search", value: "Paris", extra: true } as never).state).toEqual({
-    _tag: "loading",
-    value: "Paris",
-  })
-  expect(() => search.next.search(undefined as never)).toThrow(/Expected value/)
-  const big = f.machine("idle", { idle: { set: "held" }, held: f.value<bigint>()({}) })
+  const event = { _tag: "search" as const, value: "Paris", extra: true }
+  expect(search.step("idle", event).state).toEqual({ _tag: "loading", value: "Paris", extra: true })
+  const big = f.machine("idle", { idle: { set: "held" }, held: f.state<bigint>()({}) })
   expect(big.next.set(42n).state).toEqual({ _tag: "held", value: 42n })
+})
+
+test("a primitive child exit keeps its value through pure and live parent completion", () => {
+  const vote = f.machine("open", {
+    open: { choose: "chosen" },
+    chosen: f.state<"yes" | "no">()({}),
+  })
+  const model = f.machine("voting", {
+    voting: { ballot: f.child(vote, { done: { chosen: "result" } }) },
+    result: f.state<string>()({}),
+  })
+  const step = f.position(model).advance("ballot", (child) => {
+    if (!child.is("open")) throw Error("Expected an open ballot")
+    return child.next.choose("yes")
+  })
+  expect(step.state).toEqual({ _tag: "result", value: "yes" })
+  const app = f.actor(model).start()
+  app.children.ballot!.at("open")!.choose("yes")
+  expect(app.get()).toEqual(step.state)
+  app.stop()
 })

@@ -80,7 +80,11 @@ export function schema<I extends object, S extends object>(
 export function schema({ "~standard": standard }: Schema<object>): unknown {
   if (standard.version !== 1) invalid("Expected Standard Schema v1")
   return row({
-    project: ({ _tag, ...payload }) => payload,
+    project(input) {
+      if (!plain(input)) invalid("Expected plain state fields")
+      const { _tag, ...payload } = input
+      return payload
+    },
     parse(fields, previous) {
       const result = standard.validate(fields)
       if ("then" in result) {
