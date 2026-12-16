@@ -1,5 +1,5 @@
-import { row, type State } from "./author.js"
-import { invalid } from "./model.js"
+import { row, type InvalidFields, type Named, type State } from "./author.js"
+import { invalid, plain } from "./model.js"
 
 /** Standard Schema validation issue, including the path supplied by the validator. */
 export type Issue = {
@@ -33,17 +33,7 @@ export class ValidationError extends TypeError {
 
 // Some validators describe an empty object as Record<string, never>. Adding
 // a machine tag to that index signature would make the state impossible.
-type Named<T> = { [K in keyof T as string extends K ? never : K]: T[K] }
 type SchemaFields<T> = T extends Record<string, never> ? Named<T> : T
-type InvalidFields<T> = T extends readonly unknown[] | ((...args: never[]) => unknown)
-  ? T
-  : "_tag" extends keyof Named<T>
-    ? T
-    : string extends keyof T
-      ? unknown extends T[string]
-        ? never
-        : T
-      : never
 type FieldsOnly<T> = [InvalidFields<T>] extends [never] ? unknown : never
 
 // A schema can clone nested records on every parse. Only share an unchanged
@@ -102,9 +92,7 @@ export function schema({ "~standard": standard }: Schema<object>): unknown {
       const value = result.value
       // State is built by spreading fields. Spreading a class instance would silently lose its methods.
       // Plain records can come from another realm with its own Object.prototype.
-      const prototype = value && Object.getPrototypeOf(value)
-      if (!value || (prototype && Object.getPrototypeOf(prototype)) || "_tag" in value)
-        invalid("Expected plain state fields without _tag")
+      if (!plain(value) || "_tag" in value) invalid("Expected plain state fields without _tag")
       // Object spread copies only enumerable own keys, including symbols.
       let shared: Record<PropertyKey, unknown> | undefined
       for (const key of Reflect.ownKeys(value)) {

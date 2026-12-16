@@ -5,9 +5,35 @@ import { version } from "esbuild"
 import { build as vite, rolldownVersion } from "vite"
 import { bundle, target } from "./bundle.mjs"
 
+// Gzip bytes before sharing child transitions. Keep the flat paths independent.
+const budgets = new Map(
+  Object.entries({
+    machine: 1522,
+    actor: 1552,
+    "machine,actor": 2695,
+    "machine,after": 3336,
+    "machine,task": 3425,
+    "machine,task,after": 3925,
+    "machine,actor,after": 4434,
+    "machine,actor,task": 4537,
+    "machine,after,task,actor": 5021,
+    "machine,actor,child": 7041,
+    "machine,actor,group,child": 7246,
+    // Matched child consumers now fit in 6 KiB individually, 7 KiB together.
+    "pure child": 6 * 1024,
+    "live child": 6 * 1024,
+    "pure + live child": 7 * 1024,
+  }),
+)
+
 async function measure(name, contents) {
   const result = await bundle(contents)
   console.log(name.padEnd(27), result.minified, "minified bytes,", result.gzip, "gzipped bytes")
+  const budget = budgets.get(name)
+  if (budget !== undefined) assert(result.gzip <= budget, name + " exceeds " + budget + " bytes")
+  if (!result.modules.includes("child.js"))
+    for (const id of ["branches.js", "mount.js"])
+      assert(!result.modules.includes(id), name + " / " + id)
   return result
 }
 
@@ -72,7 +98,11 @@ for (const names of ["machine", "machine,after", "machine,task", "machine,task,a
   const contents = "export {" + names + '} from "@local/fsm"'
   const { code, modules } = await measure(names, contents)
   assert(
-    !modules.includes("group.js") && !modules.includes("child.js") && !modules.includes("scope.js"),
+    !modules.includes("group.js") &&
+      !modules.includes("child.js") &&
+      !modules.includes("scope.js") &&
+      !modules.includes("position.js") &&
+      !modules.includes("family.js"),
     names,
   )
   for (const source of [code, await roll(contents)]) {
@@ -91,6 +121,7 @@ const optional = {
   debounce: "time.js",
   resource: "resource.js",
   batch: "batch.js",
+  watch: "watch.js",
 }
 for (const [feature, file] of Object.entries(optional)) {
   const names = "machine,actor," + feature
@@ -128,9 +159,6 @@ for (const source of [plain.code, await roll(trusted)]) {
 const features = {
   emit: "No output handler",
   schema: "~standard",
-  on: "Unknown work state",
-  across: "A watch needs",
-  keyed: "Work keys",
   waitFor: "Actor stopped",
   task: "Missing task for",
   after: "Deadline needs",
@@ -146,17 +174,16 @@ for (const names of [
   const contents = "export {" + names + '} from "@local/fsm"'
   const { code, modules } = await measure(names, contents)
   assert(
-    !modules.includes("group.js") && !modules.includes("child.js") && !modules.includes("scope.js"),
+    !modules.includes("group.js") &&
+      !modules.includes("child.js") &&
+      !modules.includes("scope.js") &&
+      !modules.includes("position.js") &&
+      !modules.includes("family.js"),
     names,
   )
   const imports = new Set(names.split(","))
   for (const file of Object.values(optional)) assert(!modules.includes(file), names + " / " + file)
-  const manual = ["on", "across", "keyed"].some((name) => imports.has(name))
-  assert.equal(
-    modules.includes("lifetime.js"),
-    manual || imports.has("task") || imports.has("after"),
-    names,
-  )
+  assert.equal(modules.includes("lifetime.js"), imports.has("task") || imports.has("after"), names)
   assert(!modules.includes("follow.js") && !modules.includes("view.js"), names)
   assert.equal(modules.includes("schema.js"), imports.has("schema"), names)
   for (const source of [code, await roll(contents)]) {
@@ -178,27 +205,23 @@ for (const names of [
       const seen = []
       const app = actor(model, { onOutput: (item) => seen.push(item) })
       assert.throws(
-        () => app.send({ _tag: "edit", draft: 1 }),
+        () => app.attempt({ _tag: "edit", draft: 1 }),
         (error) => error instanceof ValidationError && error.issues[0].path[0].key === "draft",
       )
-      app.send({ _tag: "edit", draft: "" })
-      assert.deepEqual(app.send("save"), { _tag: "refused", reason: "empty" })
+      app.at("idle").edit({ draft: "" })
+      assert.deepEqual(app.at("editing").save(), { _tag: "refused", reason: "empty" })
       assert.deepEqual(seen, [])
       app.stop()
       const edit = actor(model, { onOutput: (item) => seen.push(item) })
-      edit.send({ _tag: "edit", draft: "hello", extra: true })
+      edit.attempt({ _tag: "edit", draft: "hello", extra: true })
       assert.deepEqual(edit.get(), { _tag: "editing", draft: "hello" })
-      edit.send("save")
+      edit.at("editing").save()
       assert.deepEqual(seen, [{ _tag: "save", draft: "hello" }, { _tag: "close" }])
       edit.stop()
     }
-    const schedules = ["on", "across", "keyed", "after"].some((name) => imports.has(name))
+    const schedules = imports.has("after")
     assert.equal(source.includes("setTimeout"), schedules, names)
   }
-}
-const manual = 'export { machine, actor, slot } from "@local/fsm"'
-for (const source of [(await measure("machine,actor,slot", manual)).code, await roll(manual)]) {
-  assert.doesNotMatch(source, /Conflicting child|Unknown child state/)
 }
 for (const names of ["machine,group", "machine,actor,child", "machine,actor,group,child"]) {
   const { modules } = await measure(names, "export {" + names + '} from "@local/fsm"')
@@ -206,6 +229,49 @@ for (const names of ["machine,group", "machine,actor,child", "machine,actor,grou
   assert(!modules.includes("scope.js"), names)
   assert.equal(modules.includes("child.js"), names.includes("child"), names)
   assert.equal(modules.includes("actor.js"), names.includes("actor"), names)
+}
+const parent = `
+  import * as f from "@local/fsm"
+  const review = f.machine("open", { open: { finish: "done" }, done: {} })
+  const m = f.machine("checking", {
+    checking: { review: f.child(review, { done: { done: "accepted" } }) },
+    accepted: {},
+  })
+`
+const pure = `
+  export const initial = f.position(m)
+  export const advance = p => p.advance("review", c => c.next.finish()).position
+`
+const live = `
+  export const a = f.actor(m).start(), read = () => a.get()._tag
+  export const finish = () => a.children.review.at("open").finish()
+`
+for (const [name, entry] of [
+  ["pure child", pure],
+  ["live child", live],
+  ["pure + live child", pure + live],
+]) {
+  const contents = parent + entry
+  const { code, modules } = await measure(name, contents)
+  assert(modules.includes("branches.js"), name)
+  assert.equal(modules.includes("actor.js"), entry.includes(live), name)
+  assert.equal(modules.includes("position.js"), entry.includes(pure), name)
+  for (const id of ["lifetime.js", "family.js"]) assert(!modules.includes(id), name + " / " + id)
+  for (const source of [code, await roll(contents)]) {
+    assert.equal(source.includes("Invalid maxSteps"), entry.includes(live), name)
+    assert.doesNotMatch(source, /\bAbortController\b/)
+    const api = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"))
+    if (entry.includes(pure)) {
+      assert.equal(api.advance(api.initial).state._tag, "accepted")
+      assert.equal(api.initial.children.review.state._tag, "open")
+    }
+    if (entry.includes(live)) {
+      assert.equal(api.read(), "checking")
+      api.finish()
+      assert.equal(api.read(), "accepted")
+      api.a.stop()
+    }
+  }
 }
 const flat = await measure(
   "flat player",
@@ -248,9 +314,9 @@ for (const framework of ["react", "vue", "svelte", "solid"]) {
     framework + " machine + useMachine",
     'export {machine} from "@local/fsm"; export {useMachine} from "' + adapter + '"',
   )
-  assert.doesNotMatch(code, /\bwaitFor\b|requires a live scope/)
+  assert.doesNotMatch(code, /\bwaitFor\b|Internal event/)
   assert.equal(included.includes("follow.js"), framework === "react", adapter)
-  for (const id of ["group.js", "scope.js", "child.js", "lifetime.js"])
+  for (const id of ["group.js", "scope.js", "child.js", "lifetime.js", "position.js", "family.js"])
     assert(!included.includes(id), adapter + " pulled in " + id)
   const { modules } = await measure(framework + " useActor", 'export {useActor} from "' + adapter + '"')
   assert(

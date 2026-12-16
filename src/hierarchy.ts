@@ -2,8 +2,9 @@ import type { Rule } from "./automatic.js"
 import type { Definition, EventNames, Inferred, Start, Valid } from "./author.js"
 import type { Child, Join, DeclarationOf } from "./child.js"
 import type { Declaration, Request, Timer } from "./activity.js"
+import type { Stream } from "./watch.js"
 import type { Route } from "./edge.js"
-import type { Bare, Tagged, Variant, StateOf } from "./model.js"
+import type { Single, Tagged, Variant, StateOf } from "./model.js"
 import type { History } from "./scope.js"
 import type { compound } from "./graph.js"
 
@@ -14,19 +15,34 @@ export type Compound<I = string, T = Definition, C = object> = {
   readonly common: C
 }
 
-// A negative membership check rules out every tag in K. Widening K would
-// incorrectly rule out extra states when the predicate returns false.
+// A negative membership check rules out every tag in K. Widening K or calling on a union
+// of groups would incorrectly rule out extra states when the predicate returns false.
 declare const members: unique symbol
 export type Membership<K extends string> = GroupCheck<K, K>
 export type GroupCheck<K extends string, Input = never> = {
   readonly [members]: (tag: Input) => K
   readonly tags: readonly [K, ...K[]]
-  readonly matches: <S extends Tagged>(state: S) => state is S & { readonly _tag: K }
+  readonly matches: {
+    <Self extends GroupCheck<K, Input>, S extends Tagged>(
+      this: [Single<Self["tags"]>] extends [never] ? never : Self,
+      state: S,
+    ): state is S & { readonly _tag: K }
+    (state: Tagged): boolean
+  }
 }
 
 type States<T> = Extract<Start<T>, Tagged>
-export type Group<T, Common> = Membership<keyof T & string> & {
-  readonly states: { [F in keyof T]: Inherit<T[F], Common> }
+type GroupCommon<Common, P extends string> = [Extract<Common[keyof Common], Declaration>] extends [
+  never,
+]
+  ? Common
+  : {
+      [K in keyof Common]: Common[K] extends Declaration ? Common[K] & Scope<P> : Common[K]
+    }
+export type Group<T, Common, C = GroupCommon<Common, keyof T & string>> = Membership<
+  keyof T & string
+> & {
+  readonly states: { [F in keyof T]: Inherit<T[F], C> }
 }
 type Inherit<Row, Common> = Row & Omit<Common, keyof Row>
 type Path<P extends string, K extends string> = P extends "" ? K : `${P}.${K}`
@@ -61,7 +77,7 @@ type Branch<B, A, G> = B extends string
 type Spec<J, A, G> = {
   [K in keyof J]: K extends "match"
     ? { [L in keyof J[K]]: Branch<J[K][L], A, G> }
-    : K extends "done" | "fail"
+    : K extends "done" | "fail" | "each"
       ? Branch<J[K], A, G>
       : J[K]
 }
@@ -73,42 +89,54 @@ type Resume<P, G> = P extends keyof G
   : { readonly unknownGroup: P }
 type Cell<B, A, G> = B extends string
   ? Target<B, A, G>
-  : B extends History<infer K>
-    ? Resume<Resolve<K, A>, G>
-    : B extends { readonly kind: "task" }
-      ? B extends Request<infer S, infer V, infer J>
-        ? Request<S, V, Spec<J, A, G>>
-        : B
-      : B extends { readonly kind: "when" }
-        ? B extends Rule<infer C, infer S>
-          ? Rule<Branch<C, A, G>, S>
-          : B
-        : B extends { readonly kind: "timer" }
-          ? B extends Timer<infer C, infer S>
-            ? Timer<Branch<C, A, G>, S>
+  : B extends { readonly to: string | null }
+    ? Branch<B, A, G>
+    : B extends History<infer K>
+      ? Resume<Resolve<K, A>, G>
+      : B extends Declaration
+        ? B extends { readonly kind: "task" }
+          ? B extends Request<infer S, infer V, infer J, infer P>
+            ? Request<S, V, Spec<J, A, G>, P>
             : B
-          : B extends Child<infer M, infer D>
-            ? Child<M, { [K in keyof D]: Target<D[K], A, G> }>
-            : B extends Join<infer M, infer D>
-              ? Join<M, Target<D, A, G> & string>
-              : Branch<B, A, G>
+          : B extends { readonly kind: "watch" }
+            ? B extends Stream<infer S, infer V, infer J>
+              ? Stream<S, V, Spec<J, A, G>>
+              : B
+            : B extends { readonly kind: "when" }
+              ? B extends Rule<infer C, infer S>
+                ? Rule<Branch<C, A, G>, S>
+                : B
+              : B extends { readonly kind: "timer" }
+                ? B extends Timer<infer C, infer S>
+                  ? Timer<Branch<C, A, G>, S>
+                  : B
+                : B extends Child<infer M, infer D, infer S, infer K, infer Cond>
+                  ? Child<M, { [L in keyof D]: Branch<D[L], A, G> }, S, K, Cond>
+                  : B extends Join<infer M, infer D>
+                    ? Join<M, Target<D, A, G> & string>
+                    : B
+        : Branch<B, A, G>
 
 // A shared declaration becomes a private event on each leaf, with a single service binding.
 declare const owner: unique symbol
-type Scope<P extends string> = { readonly [owner]: P }
-type Job = { kind: "task" | "timer" }
-export type Shared<T, F extends keyof T, J> = J extends keyof T[F]
+export type Scope<P extends string> = { readonly [owner]: P }
+export type Shared<T, F extends keyof T, J, Kind extends string> = J extends keyof T[F]
   ? T[F][J] extends Scope<infer P>
-    ? [DeclarationOf<T, J, Job>] extends [Scope<P>]
+    ? [DeclarationOf<T, J, { kind: Kind }>] extends [Scope<P>]
       ? true
       : false
     : false
   : false
-type Row<R, A, G, P extends string = ""> = {
-  [J in keyof R]: J extends string
-    ? Cell<R[J], A, G> & (P extends "" ? unknown : R[J] extends Declaration ? Scope<P> : unknown)
-    : R[J]
-}
+type Row<R, A, G, P extends string = ""> = [keyof R] extends [never]
+  ? {}
+  : {
+      [J in keyof R]: J extends string
+        ? P extends ""
+          ? Cell<R[J], A, G> &
+              (R[J] extends Scope<infer Owner> ? Scope<Resolve<Owner, A> & string> : unknown)
+          : Cell<R[J], A, G> & (R[J] extends Declaration ? Scope<P> : unknown)
+        : R[J]
+    }
 type Aliases<T, P extends string, Outer> = Inherit<{ [K in keyof T & string]: Path<P, K> }, Outer>
 type Leaves<T, G, P extends string = "", Outer = {}, Common = {}, A = Aliases<T, P, Outer>> = {
   [K in keyof T & string]: T[K] extends Compound<string, infer Children, infer C>
@@ -123,11 +151,11 @@ type Leaves<T, G, P extends string = "", Outer = {}, Common = {}, A = Aliases<T,
 }[keyof T & string]
 type Flat<T> = { [L in Leaves<T, Entries<T>> as L["tag"]]: L["row"] }
 type Nested<T> = Extract<T[keyof T], Compound>
-type Table<T> = [Nested<T>] extends [never] ? T : Flat<T>
-type InitialOf<R, E> =
-  | Start<R>
+export type Table<T> = [Nested<T>] extends [never] ? T : Flat<T>
+type InitialOf<R, E, S = Start<R>, B = Extract<S, string>> =
+  | S
   | {
-      [P in keyof E]: Enter<P, E> extends Bare<States<R>> ? P : never
+      [P in keyof E]: Enter<P, E> extends B ? P : never
     }[keyof E]
 export type InitialState<T> = [Nested<T>] extends [never] ? Start<T> : InitialOf<Flat<T>, Entries<T>>
 export type Names<T> = EventNames<Table<T>>

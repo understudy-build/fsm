@@ -16,9 +16,11 @@ export function start(fetcher) {
   return f.actor(m,{work:{loading:(_, {signal})=>fetcher(signal)}}).start()
 }`
 const request = readFileSync("benchmarks/request.ts", "utf8")
+const budgets = { toggle: 1576, actor: 2756, request: 4768 }
 const fixtures = {
   toggle: toggle + 'export const initial=m.initial,flip=s=>m.step(s,"flip").state;',
-  actor: toggle + 'export const a=f.actor(m).start(),read=()=>a.get(),flip=()=>a.send("flip");',
+  actor:
+    toggle + "export const a=f.actor(m).start(),read=()=>a.get(),flip=()=>a.at(a.get()._tag).flip();",
   request,
   payment: 'export * from "./examples/payment.ts"',
   autosave: 'export * from "./examples/auto-save.ts"',
@@ -33,13 +35,13 @@ async function exercise(start) {
       return job.promise
     })
     assert.equal(app.get()._tag, "idle")
-    app.send("load")
+    app.at("idle").load()
     assert.equal(calls.length, 1)
     assert.equal(app.get()._tag, "loading")
-    app.send("cancel")
+    app.at("loading").cancel()
     assert.equal(calls[0].signal.aborted, true)
     assert.equal(app.get()._tag, "idle")
-    app.send("load")
+    app.at("idle").load()
     assert.equal(calls.length, 2)
     calls[0].resolve("old")
     await setImmediate()
@@ -72,7 +74,7 @@ async function exercisePayment(createPayment) {
     { redirect: (url) => calls.push(url), payFailed: (error) => calls.push(error) },
   ).start()
   try {
-    app.send({ _tag: "pay", invoice: "invoice" })
+    app.at("idle").pay({ invoice: "invoice" })
     await setImmediate()
     assert.deepEqual(calls, ["invoice", "invoice", "/bank"])
     assert.equal(app.get()._tag, "redirecting")
@@ -101,10 +103,10 @@ async function exerciseAutosave(autoSave) {
     { clock },
   )
   const leave = app.subscribe(() => {})
-  app.send({ _tag: "edit", draft: "A" })
+  app.at("idle").edit({ draft: "A" })
   assert.equal(timer.ms, 1500)
   timer.fire()
-  app.send({ _tag: "edit", draft: "B" })
+  app.at("saving").edit({ draft: "B" })
   leave()
   first.resolve()
   await setImmediate()
@@ -126,6 +128,7 @@ async function measure({ root, revision = "current" } = {}) {
     })
     console.log(revision, name.padEnd(10), minified, "minified", gzip, "gzip")
     if (!root) {
+      if (name in budgets) assert(gzip <= budgets[name], name + " exceeds " + budgets[name] + " bytes")
       const validated = name === "payment" || name === "autosave"
       assert.deepEqual(validators, validated ? ["valibot"] : [], name)
       assert.equal(modules.includes("schema.js"), validated, name)

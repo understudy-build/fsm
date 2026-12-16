@@ -13,11 +13,12 @@ import type {
   ProviderOf,
   Request,
   RowEventKeys,
+  Scheduled,
   Timer,
   Declaration,
-  Keys,
   Names,
 } from "./activity.js"
+import type { Stream } from "./watch.js"
 import {
   shape,
   to,
@@ -30,7 +31,16 @@ import {
 } from "./edge.js"
 import type { Child, ChildNames, DeclarationOf, Join, Results } from "./child.js"
 import type { Machine } from "./machine.js"
-import type { Tagged, Input, StateOf, Untagged, Variant } from "./model.js"
+import {
+  invalid,
+  fields,
+  type Single,
+  type Tagged,
+  type Input,
+  type StateOf,
+  type Untagged,
+  type Variant,
+} from "./model.js"
 
 type Problem<M extends string> = { readonly [K in M]: never }
 declare const scalar: unique symbol
@@ -43,42 +53,113 @@ export type Scalar<T> = typeof scalar extends keyof T
 export type Unwrap<T> = typeof scalar extends keyof T ? Scalar<T> : T
 
 /** Use one primitive argument at the action boundary. The wire record still has a named value. */
-export function value<V extends string | number | boolean | null>(): State<ValueField<V>>
+export function value<V extends string | number | boolean | bigint | null>(): State<
+  ValueField<V>,
+  never,
+  true
+>
 export function value(): unknown {
-  return row({ result: (value) => ({ value }) })
+  return row({
+    pick(input) {
+      if (!Object.hasOwn(input, "value")) invalid("Expected value")
+      return { value: (input as Tagged & { value: unknown }).value }
+    },
+    result: (value) => ({ value }),
+  })
 }
 
 type Project = (input: Tagged) => Record<string, unknown>
 export type Shape = {
+  pick?: Project | undefined
   result?: (value: unknown) => object
   project?: Project | undefined
   parse?: (fields: object, previous?: Tagged) => object
 }
-export type StateRow<S, I = never> = { readonly [shape]: { fields: S; input: I } }
-export type State<S, I = never> = {
-  <const R extends Local<S>>(row: R): R & StateRow<S, I>
+export type StateRow<S, I = never, P extends boolean = true> = {
+  readonly [shape]: { fields: S; input: I; passthrough: P }
+}
+type MissingKeys<S, K extends PropertyKey> = S extends object ? Exclude<keyof S, K> : never
+type PickMissing<S, K> = K extends readonly string[] ? MissingKeys<S, K[number]> : never
+type HasOpenTuple<K> = K extends readonly string[] ? (number extends K["length"] ? true : never) : never
+type ExactPickTuple<K extends readonly string[]> = [HasOpenTuple<K>] extends [never]
+  ? { readonly [I in keyof K]: I extends `${number}` ? Single<K[I]> : K[I] }
+  : { readonly exactTupleRequired: true }
+export type State<S, I = never, P extends boolean = true> = {
+  <const R extends Local<S>>(row: R): R & StateRow<S, I, P>
   readonly to: <const K extends string, const D>(
     target: K,
     map: (state: S) => D,
   ) => Route<S, unknown, K, D>
-}
+} & ([I] extends [never]
+  ? P extends false
+    ? {
+        readonly pick: <const K extends readonly (keyof S & string)[]>(
+          keys: K &
+            ExactPickTuple<K> &
+            ([PickMissing<S, K>] extends [never]
+              ? unknown
+              : { readonly missingKeys: PickMissing<S, K> }),
+        ) => State<S, never, true>
+      }
+    : {}
+  : {})
 
-type InvalidFields<S> = S extends object
-  ? "_tag" extends keyof S
-    ? S
-    : S extends readonly unknown[] | ((...args: never[]) => unknown)
+export type Named<T> = { [K in keyof T as string extends K ? never : K]: T[K] }
+type IsFunction<T> = 0 extends 1 & T ? false : T extends (...args: never[]) => unknown ? true : false
+type HasFunction<S> = {
+  [K in keyof S]-?: true extends IsFunction<S[K]> ? K : never
+}[keyof S]
+type CheckError<S> = "name" extends keyof S
+  ? S extends Error
+    ? "stack" extends keyof S
       ? S
       : never
+    : never
   : never
-/** Bare entries copy trusted fields. Use a projector to select a subset at runtime. */
+export type InvalidFields<S> = S extends object
+  ? S extends readonly unknown[] | ((...args: never[]) => unknown)
+    ? S
+    : string extends keyof S
+      ? "_tag" extends keyof Named<S>
+        ? S
+        : unknown extends S[string]
+          ? [HasFunction<Named<S>>] extends [never]
+            ? never
+            : S
+          : S
+      : "_tag" extends keyof S
+        ? S
+        : [unknown] extends [S[keyof S]]
+          ? [HasFunction<S>] extends [never]
+            ? CheckError<S>
+            : S
+          : [Extract<S[keyof S], (...args: never[]) => unknown>] extends [never]
+            ? CheckError<S>
+            : [HasFunction<S>] extends [never]
+              ? CheckError<S>
+              : S
+  : S
+function pickKeys(keys: readonly string[]): Project {
+  const list = [...keys]
+  return (input) => {
+    const source = fields(input)
+    const out: Record<string, unknown> = Object.create(null)
+    for (const key of list) if (Object.hasOwn(source, key)) out[key] = source[key]
+    return out
+  }
+}
+/** Declare state fields for mapped transitions. Call .pick(keys) or pass a projector for bare event passthrough. */
 export function state<S extends object>(
   ...args: [InvalidFields<S>] extends [never] ? [] : [never]
-): State<S>
+): State<S, never, false>
 export function state<S extends object>(
   project: ((input: S) => S) & ([InvalidFields<S>] extends [never] ? unknown : never),
-): State<S, S>
+): State<S, S, true>
 export function state(project?: Project): unknown {
-  return row({ project })
+  const builder = row({ project }) as Record<string, unknown>
+  return project
+    ? builder
+    : Object.assign(builder, { pick: (keys: readonly string[]) => row({ pick: pickKeys(keys) }) })
 }
 
 export function row(fields: Shape): unknown {
@@ -86,16 +167,20 @@ export function row(fields: Shape): unknown {
 }
 
 export type Definition = Record<string, object>
-type Fields<R> = R extends StateRow<infer S, unknown> ? S : void
-type Incoming<R> = R extends StateRow<unknown, infer I> ? I : never
-type InputOf<R> = R extends StateRow<infer S, infer I> ? ([I] extends [never] ? S : I) : never
-type StateAt<R, F extends string> = { readonly _tag: F } & (R extends StateRow<infer S, unknown>
+type Fields<R> = R extends StateRow<infer S, unknown, boolean> ? S : void
+type Incoming<R> = R extends StateRow<unknown, infer I, boolean> ? I : never
+type InputOf<R> = R extends StateRow<infer S, infer I, true> ? ([I] extends [never] ? S : I) : never
+type StateAt<R, F extends string> = { readonly _tag: F } & (R extends StateRow<
+  infer S,
+  unknown,
+  boolean
+>
   ? Readonly<S>
   : unknown)
 type States<T> = { [K in keyof T & string]: StateAt<T[K], K> }[keyof T & string]
 export type Fallbacks<T, S = States<T>> = Record<
   string,
-  Handler<S> | readonly Handler<S>[] | Child | Join
+  Handler<S> | readonly Handler<S>[] | Scheduled<S> | Child<unknown, unknown, S> | Join
 >
 type EventData<T, C> = C extends string
   ? C extends keyof T
@@ -122,21 +207,25 @@ type Public<T, M = PublicMap<T>> = M[keyof M]
 type Edge<T, C, Private extends boolean = false> = C extends string
   ? C extends keyof T
     ? Private extends true
-      ? [Incoming<T[C]>] extends [never]
-        ? C
-        : Route<Incoming<T[C]>, unknown, C, Incoming<T[C]>>
-      : [InputOf<T[C]>] extends [never]
-        ? C
-        : Route<unknown, InputOf<T[C]>, C, InputOf<T[C]>>
+      ? Incoming<T[C]> extends infer In
+        ? [In] extends [never]
+          ? C
+          : Route<In, unknown, C, In>
+        : never
+      : InputOf<T[C]> extends infer In
+        ? [In] extends [never]
+          ? C
+          : Route<unknown, In, C, In>
+        : never
     : C
   : C extends readonly unknown[]
     ? { [K in keyof C]: Edge<T, C[K], Private> }
     : C
 
-// Only a single bare success can supply its result directly. Projectors and
-// schemas still receive the latest source state on all private outcomes.
+// Only a single bare success with a picker/value marker can supply its result directly.
+// Projectors and schemas still receive the latest source state on all private outcomes.
 type Direct<T, J> = J extends { done: infer K extends keyof T & string }
-  ? T[K] extends StateRow<unknown, never>
+  ? T[K] extends StateRow<unknown, never, true>
     ? K
     : never
   : never
@@ -165,57 +254,68 @@ type Routes<T, J, V> = {
     ? { [L in keyof J[K]]: Edge<T, J[K][L], true> }
     : K extends "done"
       ? Success<T, J, J[K], V>
-      : K extends "fail"
+      : K extends "fail" | "each"
         ? Edge<T, J[K], true>
         : J[K]
 } & (J extends Provider<infer P> ? Provider<P> : {})
-type Cell<T, C> = C extends string
-  ? C extends keyof T
-    ? [InputOf<T[C]>] extends [never]
-      ? C
-      : Route<unknown, InputOf<T[C]>, C, InputOf<T[C]>>
-    : C
-  : C extends { readonly to: string | null }
-    ? C
-    : C extends { readonly kind: "task" }
-      ? C extends Request<infer S, infer V, infer J>
+type Cell<T, C> = C extends { readonly to: string | null }
+  ? C
+  : C extends string
+    ? C extends keyof T
+      ? InputOf<T[C]> extends infer In
+        ? [In] extends [never]
+          ? C
+          : Route<unknown, In, C, In>
+        : never
+      : C
+    : C extends Declaration
+      ? C extends Request<infer S, infer V, infer J, infer P>
         ? Value<T, J, V> extends infer Val
-          ? Request<S, Reply<T, J, Val>, Routes<T, J, Val>>
+          ? Request<S, Reply<T, J, Val>, Routes<T, J, Val>, P>
           : never
-        : C
-      : C extends { readonly kind: "when" }
-        ? C extends Rule<infer D, infer S>
-          ? Rule<Edge<T, D, true>, S>
-          : C
-        : C extends { readonly kind: "timer" }
-          ? C extends Timer<infer D, infer S>
-            ? Timer<Edge<T, D, true>, S>
-            : C
-          : Edge<T, C>
-type Normal<T> = {
-  [F in keyof T]: { [J in keyof T[F] & string]: Cell<T, T[F][J]> }
-}
-type OutcomeStates<T> = [Extract<CellValues<T>, Declaration>] extends [never] ? never : keyof T
-export type Outcomes<T> = {
-  [F in OutcomeStates<T>]: RowReplies<Normal<T>[F]>
-}[OutcomeStates<T>]
+        : C extends Stream<infer S, infer V, infer J>
+          ? Stream<S, V, Routes<T, J, V>>
+          : C extends Rule<infer D, infer S>
+            ? Rule<Edge<T, D, true>, S>
+            : C extends Timer<infer D, infer S>
+              ? Timer<Edge<T, D, true>, S>
+              : C
+      : Edge<T, C>
+type NeedsNormal<T> =
+  | Extract<T[keyof T], StateRow<unknown, unknown, true>>
+  | Extract<CellValues<T>, { readonly kind: "task" }>
+type NormalRow<T, R> = [
+  Extract<
+    R[keyof R & string],
+    string | readonly unknown[] | { readonly kind: "task" | "watch" | "when" | "timer" }
+  >,
+] extends [never]
+  ? R
+  : { [J in keyof R & string]: Cell<T, R[J]> }
+type Normal<T> = [NeedsNormal<T>] extends [never] ? T : { [F in keyof T]: NormalRow<T, T[F]> }
+export type Outcomes<T> = [Extract<CellValues<T>, Declaration>] extends [never]
+  ? never
+  : Normal<T> extends infer N
+    ? { [F in keyof N]: RowReplies<N[F]> }[keyof N]
+    : never
 // Every mapper reads the stored output of its source and supplies the input of its destination.
 type EntryFields<R> = [Incoming<R>] extends [never] ? Fields<R> : Incoming<R>
-type OtherNames<T, Except, Kind extends string> = {
-  [F in Exclude<keyof T, Except>]: Keys<T[F], Kind>
-}[Exclude<keyof T, Except>]
-type CheckUnique<T, F extends keyof T, K, C extends Declaration> =
+type OwnerOf<T, K extends string, Kind extends string> = {
+  [F in keyof T]: K extends keyof T[F] ? (T[F][K] extends { readonly kind: Kind } ? F : never) : never
+}[keyof T]
+type UniqueKind<Kind extends string> = Kind extends "task" | "watch" ? "task" | "watch" : Kind
+type CheckUnique<T, F extends keyof T, K extends string, C extends Declaration> =
   C extends Rule<unknown>
     ? unknown
-    : K extends OtherNames<T, F, C["kind"]>
-      ? Shared<T, F, K> extends true
+    : [Exclude<OwnerOf<T, K, UniqueKind<C["kind"]>>, F>] extends [never]
+      ? unknown
+      : Shared<T, F, K, UniqueKind<C["kind"]>> extends true
         ? unknown
         : Problem<"Duplicate activity name">
-      : unknown
 // Automatic rules belong to a row. A running activity name identifies one owner.
-type CheckName<T, F extends keyof T, K, C extends Declaration> =
+type CheckName<T, F extends keyof T, K extends string, C extends Declaration> =
   ProviderOf<C> extends { release: unknown }
-    ? `${K & string}.release` extends Names<T>
+    ? `${K}.release` extends Names<T>
       ? Problem<"Release name already taken">
       : CheckUnique<T, F, K, C>
     : CheckUnique<T, F, K, C>
@@ -237,21 +337,64 @@ type DestinationOk<T, Map, K, Data> = K extends keyof T & keyof Map
       : false
   : false
 type Destination<T, Map, K, Data> = DestinationOk<T, Map, K, Data> extends true ? K : never
-type CheckChild<T, Map, N, C> =
-  C extends Child<infer M, infer D>
-    ? [DeclarationOf<T, N>] extends [C]
-      ? [
-          {
-            [K in keyof D]: DestinationOk<T, Map, D[K], UntaggedEach<Extract<StateOf<M>, { _tag: K }>>>
-          }[keyof D],
-        ] extends [true]
-        ? unknown
-        : {
-            readonly done: {
-              [K in keyof D]: Destination<T, Map, D[K], UntaggedEach<Extract<StateOf<M>, { _tag: K }>>>
+type ChildExitPayload<M, K extends string, KBox> = [KBox] extends [never]
+  ? { readonly _tag: `${string}.done.${K}` } & UntaggedEach<Extract<StateOf<M>, { _tag: K }>>
+  : KBox extends readonly [infer KeyType]
+    ? { readonly id: KeyType; readonly value: Extract<StateOf<M>, { _tag: K }> }
+    : never
+type ChildDoneOk<
+  T,
+  Map,
+  F extends string,
+  From extends Tagged,
+  M,
+  K extends string,
+  KBox,
+  Target,
+  O,
+  R,
+> = Target extends string
+  ? [KBox] extends [never]
+    ? DestinationOk<T, Map, Target, UntaggedEach<Extract<StateOf<M>, { _tag: K }>>>
+    : KBox extends readonly [infer KeyType]
+      ? DestinationOk<
+          T,
+          Map,
+          Target,
+          { readonly id: KeyType; readonly value: Extract<StateOf<M>, { _tag: K }> }
+        >
+      : false
+  : ChoiceOk<Map, F, From, ChildExitPayload<M, K, KBox>, O, R, Target>
+type CheckChild<T, Map, F extends string, From extends Tagged, N, C, O, R> =
+  C extends Child<infer M, infer D, infer S, infer KeyType, boolean>
+    ? [From] extends [S]
+      ? [DeclarationOf<T, N>] extends [C]
+        ? [
+            {
+              [K in keyof D & string]: ChildDoneOk<T, Map, F, From, M, K, KeyType, D[K], O, R>
+            }[keyof D & string],
+          ] extends [true]
+          ? unknown
+          : {
+              readonly done: {
+                [K in keyof D & string]: ChildDoneOk<
+                  T,
+                  Map,
+                  F,
+                  From,
+                  M,
+                  K,
+                  KeyType,
+                  D[K],
+                  O,
+                  R
+                > extends true
+                  ? D[K]
+                  : never
+              }
             }
-          }
-      : Problem<"Conflicting child declaration">
+        : Problem<"Conflicting child declaration">
+      : Problem<"Child source mismatch">
     : never
 // A name has one owner. Reusing the same join across group rows is valid.
 type CheckJoin<T, Map, N, C> =
@@ -273,9 +416,9 @@ type CheckDeclaration<
   O,
   R,
 > = C extends Child
-  ? CheckChild<T, Map, K, C>
+  ? CheckUnique<T, F, K, C> & CheckChild<T, Map, F, From, K, C, O, R>
   : C extends Join
-    ? CheckJoin<T, Map, K, C>
+    ? CheckUnique<T, F, K, C> & CheckJoin<T, Map, K, C>
     : CheckName<T, F, K, C> & CheckActivity<Map, F, From, C, O, R>
 
 type CellOk<
@@ -300,16 +443,31 @@ type CellOk<
       : K extends keyof Pub
         ? ChoiceOk<Map, F, From, Pub[K], Tagged, unknown, C>
         : false
-type RowInvalid<
-  T,
-  Map,
-  N,
-  Pub,
-  Rep extends string,
-  F extends keyof T & keyof N & string,
-  From extends Tagged = StateAt<T[F], F>,
-> = {
-  [J in keyof N[F] & string]: CellOk<T, Map, Pub, Rep, F, J, N[F][J], From> extends true ? never : J
+type BareCellOk<T, Map, Pub, J extends string, Dest extends string> = Dest extends keyof Map
+  ? [Map[Dest]] extends [void]
+    ? true
+    : InputOf<T[Dest & keyof T]> extends infer In
+      ? [In] extends [never]
+        ? BareData<Map[Dest]>
+        : J extends keyof Pub
+          ? [Untagged<Pub[J]>] extends [Readonly<In>]
+            ? true
+            : false
+          : false
+      : false
+  : false
+type RowInvalid<T, Map, N, Pub, Rep extends string, F extends keyof T & keyof N & string> = {
+  [J in keyof N[F] & string]: J extends Rep
+    ? J
+    : T[F][J & keyof T[F]] extends infer Raw
+      ? Raw extends string
+        ? BareCellOk<T, Map, Pub, J, Raw> extends true
+          ? never
+          : J
+        : CellOk<T, Map, Pub, never, F, J, N[F][J], StateAt<T[F], F>> extends true
+          ? never
+          : J
+      : never
 }[keyof N[F] & string]
 type TableInvalid<T, Map, N, Pub, Rep extends string> = {
   [F in keyof T & keyof N & string]: RowInvalid<T, Map, N, Pub, Rep, F>
@@ -332,24 +490,31 @@ type Diagnose<T, Map, N, Pub, Rep extends string> = {
 }
 export type InvalidRows<T> = {
   [
-    F in keyof T as T[F] extends ((...args: never[]) => unknown) | readonly unknown[] ? F : never
+    F in keyof T as T[F] extends undefined | ((...args: never[]) => unknown) | readonly unknown[]
+      ? F
+      : never
   ]: Problem<"Expected an event table">
 }
 type ValidWith<T, Map, N, Pub, Rep extends string> = [TableInvalid<T, Map, N, Pub, Rep>] extends [never]
   ? unknown
   : Diagnose<T, Map, N, Pub, Rep>
+type FastEntryMap<T> = [Extract<T[keyof T], StateRow<unknown, unknown, boolean>>] extends [never]
+  ? Record<keyof T, void>
+  : EntryMap<T>
 export type Valid<T> = [
   Extract<T[keyof T], ((...args: never[]) => unknown) | readonly unknown[]>,
 ] extends [never]
   ? Normal<T> extends infer N
-    ? ValidWith<T, EntryMap<T>, N, PublicMap<T>, Replies<N>["_tag"]>
+    ? ValidWith<T, FastEntryMap<T>, N, PublicMap<T>, Replies<N>["_tag"]>
     : never
   : InvalidRows<T>
-type WithShapes<T, N> = {
-  [F in keyof T]: T[F] extends StateRow<infer Fields, infer Input>
-    ? N[F & keyof N] & StateRow<Fields, Input>
-    : N[F & keyof N]
-}
+type WithShapes<T, N> = [NeedsNormal<T>] extends [never]
+  ? T
+  : {
+      [F in keyof T]: T[F] extends StateRow<infer Fields, infer Input, infer P>
+        ? N[F & keyof N] & StateRow<Fields, Input, P>
+        : N[F & keyof N]
+    }
 type InferredFrom<
   T,
   I,
@@ -387,7 +552,7 @@ export type Entries<T, S extends Tagged> = S extends Tagged
     : S
   : never
 type Matches<Row, S extends Tagged> =
-  Row extends StateRow<infer Fields, unknown>
+  Row extends StateRow<infer Fields, unknown, boolean>
     ? [Fields] extends [Untagged<S>]
       ? [Untagged<S>] extends [Fields]
         ? unknown

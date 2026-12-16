@@ -31,10 +31,10 @@ function mount() {
 }
 
 it("keeps browser notifications out of the public controls", () => {
-  const app = f.actor(player)
+  const app = f.actor(player, { watch: { playback: () => {} } })
   expectTypeOf<f.EventOf<typeof app>["_tag"]>().toEqualTypeOf<"play" | "pause" | "replay" | "retry">()
   expect(Object.keys(app.at("paused")!)).toEqual(["play"])
-  app.send("play")
+  app.attempt("play")
   expect(Object.keys(app.at("starting")!)).toEqual(["pause"])
   app.stop()
 })
@@ -142,4 +142,19 @@ it("detaches a pending source on replacement and pauses the current source on un
   expect(status()).toBe("Playing")
   unmount()
   expect(next.paused).toBe(true)
+})
+
+it("handles duplicate playing and waiting events without throwing or resetting controls", () => {
+  const { video, click, status, getByRole } = mount()
+  click("Play")
+  const controls = getByRole("group", { name: "Playback" })
+  const pause = getByRole("button", { name: "Pause" })
+  act(() => pause.focus())
+  fireEvent.playing(video)
+  fireEvent.playing(video)
+  expect(status()).toBe("Playing")
+  expect(controls.style.opacity).toBe("1")
+  fireEvent.waiting(video)
+  fireEvent.waiting(video)
+  expect(status()).toBe("Buffering…")
 })

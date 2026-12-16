@@ -1,53 +1,29 @@
-import { expand } from "./graph.js"
-import { manage } from "./lifetime.js"
-import { lastActions, snapshot, views, descendants } from "./view.js"
-import { capture, tree, type Branch, type Node } from "./tree.js"
+import { choices, expand } from "./graph.js"
+import { mount } from "./mount.js"
+import type { Node } from "./tree.js"
+import type { Observable, ActorRef, Key } from "./actor.js"
 import {
-  observers,
-  type Observable,
-  open,
-  stale,
-  type ActorRef,
-  type Key,
-  type Options,
-} from "./actor.js"
-import {
-  takeTask,
+  select,
   reply,
   type CellValues,
+  type Choice,
   type Context,
-  type ChildPlan,
-  type ChildModel,
-  type Services as Bound,
+  type Outcome,
   type Keys,
   type Names,
 } from "./activity.js"
+import type { Item } from "./batch.js"
 import type { Delivery } from "./edge.js"
-import type { MachineArgs } from "./binding.js"
 import type { Machine } from "./machine.js"
 import {
   invalid,
-  type OutputOf,
-  type Readable,
   type StateOf,
   type Tagged,
+  type Transition,
   type Untagged,
   type Variant,
 } from "./model.js"
-import { configure, host, type Groups, type Control, type Scope, type TasksOf } from "./work.js"
-
-// Retain literal event names even in a contextually typed result mapper.
-type Tag = "" | (string & {})
-type Result = Tag | { readonly _tag: Tag }
-type Done<S extends Tagged> = {
-  [K in S["_tag"]]?: Result | ((state: Variant<S, K>) => Result)
-}
-type Reply<D> = D extends (...args: never[]) => infer V ? V : D
-type Parent<E> = Pick<Scope<unknown, never>, typeof host | "signal"> & {
-  readonly control?: Control | undefined
-  readonly restore?: Node | undefined
-  readonly send: (event: E) => void
-}
+import type { Tasks, Watches } from "./work.js"
 
 /** Borrowed handles expose declared children at every depth. */
 export interface ChildRef<S extends Tagged, E extends Tagged, T, out O extends Tagged, out R>
@@ -59,11 +35,20 @@ export type ChildOf<M> =
     ? ChildRef<S, Exclude<E, { _tag: P }>, T, O, R>
     : never
 
-export interface Child<M = unknown, D = unknown> {
+export interface Child<
+  M = unknown,
+  D = unknown,
+  S = never,
+  KBox = unknown,
+  Cond extends boolean = boolean,
+> {
   readonly kind: "child"
   readonly [expand]: (context: never) => void
   readonly model: M
   readonly done: D
+  readonly source?: (state: S) => void
+  readonly keyType?: KBox
+  readonly conditional?: Cond
 }
 type Members = Record<string, readonly [unknown, string]>
 export interface Join<P extends Members = Members, D extends string = string> {
@@ -89,13 +74,27 @@ export type Completions<Row> = [
   ? never
   : | Joined<Row>
     | {
-        [N in Keys<Row, "child">]: Row[N] extends Child<infer M, infer D>
-          ? {
-              [K in keyof D & string]: {
-                event: { readonly _tag: `${N}.done.${K}` } & Untagged<Extract<StateOf<M>, { _tag: K }>>
-                target: D[K]
-              }
-            }[keyof D & string]
+        [N in Keys<Row, "child">]: Row[N] extends Child<infer M, infer D, infer _S, infer KBox, boolean>
+          ? [KBox] extends [never]
+            ? {
+                [L in keyof D & string]: {
+                  event: { readonly _tag: `${N}.done.${L}` } & Untagged<
+                    Extract<StateOf<M>, { _tag: L }>
+                  >
+                  target: D[L]
+                }
+              }[keyof D & string]
+            : KBox extends readonly [infer K]
+              ? {
+                  [L in keyof D & string]: {
+                    event: {
+                      readonly _tag: `${N}.done.${L}`
+                      readonly value: Item<K, Extract<StateOf<M>, { _tag: L }>>
+                    }
+                    target: D[L]
+                  }
+                }[keyof D & string]
+              : never
           : never
       }[Keys<Row, "child">]
 export type DeclarationOf<T, N, Kind = Child> = {
@@ -110,6 +109,11 @@ type RowJoins<Row, Except> = [Extract<Row[keyof Row & string], { readonly kind: 
     }[Exclude<keyof Row & string, Except>]
 type Joins<T, Except = never> = { [F in keyof T]: RowJoins<T[F], Except> }[keyof T]
 type JoinedNames<P> = P extends unknown ? keyof P & string : never
+export type RowChildNames<Row> = [
+  Extract<Row[keyof Row & string], { readonly kind: "child" | "join" }>,
+] extends [never]
+  ? never
+  : Keys<Row, "child"> | JoinedNames<RowJoins<Row, never>>
 export type ChildNames<T, Except = never> = [
   Extract<CellValues<T>, { readonly kind: "child" | "join" }>,
 ] extends [never]
@@ -117,253 +121,115 @@ export type ChildNames<T, Except = never> = [
   : Names<T, "child"> | JoinedNames<Joins<T, Except>>
 type JoinedModel<P, N> = P extends Members ? (N extends keyof P ? P[N][0] : never) : never
 export type Member<T, N> = DeclarationOf<T, N>["model"] | JoinedModel<Joins<T>, N>
+export type ChildKeyed<T, N> =
+  DeclarationOf<T, N> extends infer D
+    ? [D] extends [never]
+      ? false
+      : D extends Child<unknown, unknown, never, infer KBox, boolean>
+        ? [KBox] extends [never]
+          ? false
+          : true
+        : false
+    : false
+export type ChildKey<T, N> =
+  DeclarationOf<T, N> extends infer D
+    ? [D] extends [never]
+      ? never
+      : D extends Child<unknown, unknown, never, infer KBox, boolean>
+        ? [KBox] extends [never]
+          ? never
+          : KBox extends readonly [infer K]
+            ? K
+            : never
+        : never
+    : never
+export type ChildConditional<T, N> =
+  DeclarationOf<T, N> extends infer D
+    ? [D] extends [never]
+      ? true
+      : D extends Child<unknown, unknown, never, unknown, infer Cond>
+        ? Cond
+        : false
+    : false
+export type ChildHandle<T, N> =
+  ChildKeyed<T, N> extends true
+    ? ReadonlyMap<ChildKey<T, N>, ChildOf<Member<T, N>>>
+    : ChildOf<Member<T, N>>
 export type Children<T> = {
-  readonly [N in ChildNames<T>]?: ChildOf<Member<T, N>>
+  readonly [N in ChildNames<T>]?: ChildHandle<T, N>
 }
 export type RowsOf<M> =
   M extends Machine<infer _S, infer _E, infer _O, infer _R, infer T, infer _I, infer _P> ? T : never
-type Services<M, O = OutputOf<M>> = M extends unknown
-  ? (keyof TasksOf<M> extends never ? {} : { readonly tasks: TasksOf<M> }) &
-      ([O] extends [never] ? {} : { readonly onOutput: Delivery<Extract<O, Tagged>> }) &
-      (RequiredChildren<RowsOf<M>> extends infer RC
-        ? keyof RC extends never
-          ? {}
-          : { readonly children: RC }
-        : never)
-  : never
-type RequiredChildren<T> = {
-  readonly [N in ChildNames<T> as keyof Services<Member<T, N>> extends never ? never : N]: Services<
-    Member<T, N>
-  >
-}
-export type RequiredBindings<T> = Names<T> | keyof RequiredChildren<T>
-type BindingsFor<R> = keyof R extends never ? { readonly children?: never } : { readonly children: R }
-export type Bindings<T> = BindingsFor<RequiredChildren<T>>
 
-export interface Slot<
-  out A,
-  E,
-  Source extends object | Key = Tagged | Key,
-  out Name extends string | undefined = string | undefined,
-> {
-  readonly as: Name
-  (source: Source, scope: Parent<E>): void
-  readonly get: (
-    parent: Pick<Readable<Tagged>, "get">,
-    ...keys: [Source] extends [Key] ? [key: Source] : [key?: Extract<Source, Key>]
-  ) => A | undefined
-}
+type ChildSource<T, N, S extends Tagged> =
+  ChildKeyed<T, N> extends true
+    ? ChildKey<T, N>
+    : Variant<
+        S,
+        { [F in keyof T & string]: N extends RowChildNames<T[F]> ? F : never }[keyof T & string]
+      >
 
-/** Use as a state worker, a shared watch or a keyed worker. Each parent owns distinct sessions. */
-export function slot<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
-  R,
-  T,
-  I,
-  P extends E["_tag"],
-  Source extends object | Key = Tagged | Key,
-  const Name extends string | undefined = undefined,
-  const D extends Done<S> = {},
-  const G extends Groups<S> = [],
-  const K extends Key = Key,
->(
-  model: Machine<S, E, O, R, T, I, P>,
-  ...[settings]: MachineArgs<
-    O,
-    T,
-    Options<S, E, O, R, T, G, K, S | ((source: Source) => NoInfer<S>)> & {
-      /** Expose this child under children[name] in useMachine. */
-      readonly as?: Name
-      readonly done?: Done<S> & D & Record<Exclude<keyof D, S["_tag"]>, never>
-    }
-  >
-): Slot<ChildRef<S, Exclude<E, { _tag: P }>, T, O, R>, Reply<D[keyof D]>, Source, Name> {
-  type Public = Exclude<E, { _tag: P }>
-  type Ref = ChildRef<S, Public, T, O, R>
-  type Message = Reply<D[keyof D]>
-  const parents = new WeakMap<Readable<Tagged>["get"], Map<Key | undefined, Ref>>()
+type ChildSettings<M, Source> =
+  M extends Machine<infer CS, infer CE, infer CO, infer CR, infer CT, infer _CI, infer _CP>
+    ? ([Names<CT, "task">] extends [never]
+        ? { readonly tasks?: never }
+        : { readonly tasks: Tasks<CS, CE, CT> }) &
+        ([Names<CT, "watch">] extends [never]
+          ? { readonly watch?: never }
+          : { readonly watch: Watches<CS, CT> }) &
+        ([CO] extends [never]
+          ? { readonly onOutput?: never }
+          : { readonly onOutput: Delivery<Extract<CO, Tagged>> }) &
+        Bindings<CT, CS> & {
+          readonly initial?: CS | ((source: Source) => CS)
+          readonly onStep?: (record: Transition<CS, CE, CO, CR>) => void
+          readonly onError?: (cause: unknown) => void
+        }
+    : never
 
-  // A component may supply live callbacks without replacing the slot or its sessions.
-  const bind = (options: typeof settings) => (source: Source, scope: Parent<Message>) => {
-    const { [host]: parent, signal, control } = scope
-    // All views of one session share its get function, including borrowed parents.
-    const key: Key | undefined = typeof source === "object" ? undefined : source
-    const active = parents.get(parent.get) ?? new Map<Key | undefined, Ref>()
-    if (active.has(key)) invalid("This child is already active. Use a separate child slot.")
-    const initial = options?.initial
-    // Resolve the per-visit initializer before entering the ordinary session. Required
-    // services and output handlers are checked at the slot() call site.
-    const opts = {
-      ...options,
-      restore: scope.restore ?? options?.restore,
-      initial: typeof initial === "function" ? initial(source) : initial,
-      clock: options?.clock ?? parent.clock,
-      get onStep() {
-        return control?.onStep ?? options?.onStep
-      },
-      get onOutput() {
-        return control?.onOutput ?? options?.onOutput
-      },
-      get onError() {
-        return options?.onError ?? parent.report
-      },
-    } as unknown as Options<S, E, O, R, T, G, K>
-    if (signal.aborted) return
-    const current = () => active.get(key) === handle
-    const app = open(model, { opts, control, child: { current, complete } })
-    const name = options?.as
-    const nested = descendants(app)
-    let shown: object | undefined
-    function show(state?: S) {
-      if (name === undefined || !parent.store || (!state && !shown)) return
-      const next = state && snapshot(state, { actions: app.at(state._tag)!, children: nested?.get() })
-      // The parent publishes its commit after every departing child has closed.
-      // An intermediate notification would expose siblings from the old visit.
-      const notify = signal.aborted ? undefined : parent.notify
-      parent.store.publish({ name, notify }, (previous) => {
-        // Only the child that published a view can replace or remove it.
-        const map = previous instanceof Map ? previous : undefined
-        const entry = key !== undefined && map ? map.get(key) : previous
-        if (entry !== shown) invalid(`Child "${name}" is already active`)
-        shown = next
-        if (key === undefined) return next
-        const members = new Map(map)
-        if (next) members.set(key, next)
-        else members.delete(key)
-        return members.size ? members : undefined
-      })
-    }
-    function close() {
-      if (!current()) return
-      active.delete(key)
-      if (!active.size) parents.delete(parent.get)
-      signal.removeEventListener("abort", close)
-      unlisten?.()
-      app.stop()
-      show()
-    }
-    function complete(state: S) {
-      if (!current()) return
-      if (!options?.done || !Object.hasOwn(options.done, state._tag)) return show(state)
-      // The state tag selects the matching variant and its exact parent reply.
-      const done = options.done[state._tag as keyof D] as Message | ((state: S) => Message)
-      close()
-      scope.send(typeof done === "function" ? done(state) : done)
-    }
-    const handle: Ref & { [lastActions]: typeof app.at } = {
-      children: app.children,
-      get: app.get,
-      get [observers]() {
-        return current() ? app[observers] : undefined
-      },
-      [lastActions]: app.at,
-      at: (tag) => (current() ? app.at(tag) : undefined),
-      can: (event) => current() && app.can(event),
-      send: (event) => (current() ? app.send(event) : stale),
-      subscribe: (listener) => (current() ? app.subscribe(listener) : () => {}),
-    }
-    const unlisten = nested?.listen(() => show(app.get()))
-    parents.set(parent.get, active)
-    active.set(key, handle)
-    signal.addEventListener("abort", close, { once: true })
-    try {
-      app.start()
-    } catch (error) {
-      close()
-      throw error
-    }
-  }
-
-  return Object.assign(bind(settings), {
-    [configure]: { settings, bind, views: settings?.as === undefined ? undefined : views },
-    as: settings?.as as Name,
-    get: (parent: Pick<Readable<Tagged>, "get">, key?: Key) => parents.get(parent.get)?.get(key),
-  })
-}
-
-// Fail before any parent work starts, including for currently inactive descendants.
-function validate(model: ChildModel, services: Bound | undefined) {
-  const tasks = new Map<string, unknown>(Object.entries(services?.tasks ?? {}))
-  const children = new Map(Object.entries(services?.children ?? {}))
-  for (const plan of model.plans) {
-    if (plan.kind === "task") {
-      takeTask(tasks, plan.name)
-      if (plan.release) takeTask(tasks, plan.release)
-    } else if (plan.kind === "child") {
-      for (const { model, name } of plan.members) {
-        validate(model, children.get(name))
-        children.delete(name)
-      }
-    }
-  }
-  if (tasks.size) invalid("Unknown task binding")
-  if (children.size) invalid("Unknown child binding")
-}
+type HasRequiredServices<M> =
+  M extends Machine<infer _CS, infer _CE, infer CO, infer _CR, infer CT, infer _CI, infer _CP>
+    ? [Names<CT, "task"> | Names<CT, "watch"> | CO] extends [never]
+      ? [RequiredChildNames<CT>] extends [never]
+        ? false
+        : true
+      : true
+    : false
+type RequiredChildNames<T, CN extends string = ChildNames<T>> = [CN] extends [never]
+  ? never
+  : {
+      [N in CN]: HasRequiredServices<Member<T, N>> extends true ? N : never
+    }[CN]
+export type RequiredBindings<T> = Names<T, "task"> | Names<T, "watch"> | RequiredChildNames<T>
+export type Bindings<T, S extends Tagged = Tagged, CN extends string = ChildNames<T>> = [CN] extends [
+  never,
+]
+  ? { readonly children?: never }
+  : RequiredChildNames<T, CN> extends infer RC extends string
+    ? [RC] extends [never]
+      ? {
+          readonly children?: {
+            readonly [N in CN]?: ChildSettings<Member<T, N>, ChildSource<T, N, S>>
+          }
+        }
+      : {
+          readonly children: {
+            readonly [N in RC]: ChildSettings<Member<T, N>, ChildSource<T, N, S>>
+          } & {
+            readonly [N in Exclude<CN, RC>]?: ChildSettings<Member<T, N>, ChildSource<T, N, S>>
+          }
+        }
+    : never
 
 type RuntimeModel = Machine<Tagged, Tagged, Tagged, unknown, {}, unknown, never>
-type ChildMember = { name: string; model: RuntimeModel; done: Record<string, string> }
-const identity = (state: Tagged) => state
-
-function install(member: ChildMember, bindings: Parameters<ChildPlan["bind"]>[0]) {
-  const { name, model } = member
-  const { children, handles, parent, control } = bindings
-  const services = children?.get(name)
-  children?.delete(name)
-  if (!control) validate(model, services)
-  const done: Record<string, (state: Tagged) => Tagged> = Object.fromEntries(
-    Object.keys(member.done).map((exit) => [exit, identity]),
-  )
-  const run = slot(model, {
-    ...(services as object),
-    as: name,
-    done,
-    get onOutput() {
-      return services?.onOutput as Delivery<Tagged>
-    },
-  })
-  const read = () => run.get(parent)
-  Object.defineProperty(handles, name, { enumerable: true, get: read })
-  return (
-    source: Tagged,
-    scope: { signal: AbortSignal; send: (state: Tagged) => void; restore: Node | undefined },
-  ) => {
-    run(source, {
-      [host]: parent,
-      ...scope,
-      control: control?.child(name, { edges: model.edges, read }),
-    })
-  }
-}
-
-function track(bindings: Parameters<ChildPlan["bind"]>[0]): Branch {
-  const { handles, parent } = bindings
-  const saved: Branch["saved"] = Object.assign(Object.create(null), parent.restore)
-  const branch: Branch = {
-    views: (parent.store ??= views()),
-    saved,
-  }
-  bindings.release = (kind, stays) => {
-    if (kind === "stop") branch.views.clear()
-    for (const plan of parent.plans) {
-      if (plan.kind !== "child" || (kind === "enter" && stays(plan.keeps))) continue
-      for (const { name } of plan.members) {
-        if (kind === "pause") {
-          const child = handles[name]
-          if (child) saved[name] = capture(child)
-        } else delete saved[name]
-      }
-    }
-  }
-  Object.defineProperty(handles, tree, { value: branch })
-  return branch
-}
+type ChildMember = { name: string; model: RuntimeModel; done: Record<string, Outcome> }
 
 type Shape = {
   members: ChildMember[]
-  targets: Record<string, string>
-  finish: (results: Node["children"]) => Tagged
+  targets: Record<string, Outcome>
+  when?: ((state: Tagged) => boolean) | undefined
+  keys?: ((state: Tagged) => Iterable<Key>) | undefined
+  finish: (results: Record<string, Node>, key?: Key) => Tagged
 }
 
 // A group expands once per row. Register each edge there, and bind one runner per owner.
@@ -371,88 +237,136 @@ function declare(build: (name: string) => Shape) {
   function register(context: Context) {
     const { name, state, flow, jobs, scope, resolve } = context
     const children = (flow.children ??= new Map())
-    const owner = scope ?? register
-    const { members, targets, finish } = build(name)
-    const shared = children.get(members[0]!.name)
-    const from = shared?.from ?? new Set<string>()
+    const from = scope ?? new Set([state])
+    const { members, targets, when, keys, finish } = build(name)
+    const shared = children.has(members[0]!.name)
     for (const member of members) {
       const other = children.get(member.name)
-      if (
-        other &&
-        (other.owner !== owner || other.name !== name || other.from !== from || from.has(state))
-      )
-        invalid("Conflicting child " + member.name)
+      if (other && other !== from) invalid("Conflicting child " + member.name)
       for (const exit of Object.keys(member.done))
         if (!member.model.states.includes(exit)) invalid("Unknown child state " + exit)
-      children.set(member.name, { owner, name, from })
+      children.set(member.name, from)
     }
     for (const [event, target] of Object.entries(targets)) {
-      if (typeof target !== "string") invalid("Expected a parent destination")
-      reply(context, { event, choice: target, owner: from })
+      reply(context, {
+        event,
+        choice: target,
+        ...(keys ? { field: "value" as const, fromArg: true as const } : {}),
+        owner: from,
+      })
     }
-    from.add(state)
     if (shared) return
-    const keeps = (tag: string) => (scope !== undefined || from.size > 1) && from.has(tag)
     jobs.push(
       Object.freeze({
         kind: "child",
-        manage,
+        manage: mount,
         name,
+        when,
+        keys,
         // A saved completion must refer to the same destination as its private edge.
-        members: resolve
-          ? members.map((member) => ({
-              ...member,
-              done: Object.fromEntries(
-                Object.entries(member.done).map(([exit, target]) => [exit, resolve(target)]),
-              ),
-            }))
-          : members,
+        members: members.map((member) => ({
+          ...member,
+          done: Object.fromEntries(
+            Object.entries(member.done).map(([exit, target]) => [
+              exit,
+              choices(target, name).map(({ to, map }) => ({
+                to: to !== null && resolve ? resolve(to) : to,
+                mapped: !!map,
+              })),
+            ]),
+          ),
+        })),
         from,
-        keeps,
+        keeps: (tag: string) => scope !== undefined && scope.has(tag),
         replies: Object.freeze(Object.keys(targets)),
-        bind(bindings) {
-          const { saved } = bindings.handles[tree] ?? track(bindings)
-          const workers = members.map((member) => ({ ...member, start: install(member, bindings) }))
-          return {
-            ...(keeps(state) ? { keep: keeps } : { state }),
-            run(source, { signal, send }) {
-              // Count every saved result before a synchronous launch can finish the join.
-              const active = workers.filter(({ name, done }) => {
-                const restore = saved[name]
-                return !restore || !Object.hasOwn(done, restore.state._tag)
-              })
-              let remaining = active.length
-              for (const { name, start } of active) {
-                if (signal.aborted) break
-                const restore = saved[name]
-                delete saved[name]
-                start(source, {
-                  signal,
-                  restore,
-                  send(state) {
-                    if (signal.aborted) return
-                    const result = { state, children: {} }
-                    if (--remaining) saved[name] = result
-                    else {
-                      // A queued reply can still fail in the parent's destination projector.
-                      saved[name] = { ...result, pending: true }
-                      send(finish(saved), () => {
-                        saved[name] = result
-                      })
-                    }
-                  },
-                })
-              }
-            },
-          }
-        },
+        finish,
       }),
     )
   }
   return register
 }
 
-/** In a row, done maps child states to parent destinations. Bind services on the parent. */
+type ChildDone<S, MS extends Tagged, KBox = never> = {
+  readonly [Exit in MS["_tag"]]?: [KBox] extends [never]
+    ? Choice<S, { readonly _tag: `${string}.done.${Exit}` } & Untagged<Extract<MS, { _tag: Exit }>>>
+    : KBox extends readonly [infer K]
+      ? Choice<S, Item<K, Extract<MS, { _tag: Exit }>>>
+      : never
+}
+type ChildKeyField<S> = {
+  [K in keyof S]-?: S[K] extends Iterable<Key> ? K & string : never
+}[keyof S]
+type ChildKeysArg<S> = ChildKeyField<S> | ((state: S) => Iterable<Key>)
+type ChildKeyOf<S, I> = I extends (state: never) => Iterable<infer K extends Key>
+  ? K
+  : I extends keyof S
+    ? S[I] extends Iterable<infer K extends Key>
+      ? K
+      : never
+    : never
+
+type ChildOptions<Parent, S extends Tagged, KBox = never> = {
+  readonly when?: (state: Parent) => boolean
+  readonly done?: ChildDone<Parent, S, KBox>
+} & ([KBox] extends [never] ? { readonly keys?: never } : {})
+type DoneOf<R> = R extends { readonly done: infer D } ? D : {}
+type KeysOf<R> = R extends unknown ? keyof R : never
+// A private reply needs a definite route on every declaration. Conditions
+// belong in when, not in an optional map of completion handlers.
+type FixedExits<R, S extends Tagged> = Record<Exclude<KeysOf<R>, "when" | "done">, never> &
+  ("done" extends KeysOf<R>
+    ? { readonly done: { [K in KeysOf<DoneOf<R>>]: K extends S["_tag"] ? unknown : never } }
+    : unknown)
+type HasWhen<R> = "when" extends KeysOf<R> ? true : false
+
+export interface EachChild<M, S extends Tagged> {
+  readonly each: {
+    <Parent, const KI extends string | ((state: Parent) => Iterable<Key>)>(
+      keys: KI & ChildKeysArg<Parent>,
+    ): Child<M, {}, Parent, readonly [ChildKeyOf<Parent, KI>], false>
+    <Parent, const KI extends string | ((state: Parent) => Iterable<Key>), const R extends object>(
+      keys: KI & ChildKeysArg<Parent>,
+      options: R &
+        ChildOptions<Parent, S, readonly [ChildKeyOf<Parent, KI>]> &
+        NoInfer<FixedExits<R, S>>,
+    ): Child<M, NoInfer<DoneOf<R>>, Parent, readonly [ChildKeyOf<Parent, KI>], HasWhen<R>>
+  }
+}
+
+function buildChild(
+  model: RuntimeModel,
+  options?: {
+    readonly when?: (state: Tagged) => boolean
+    readonly keys?: string | ((state: Tagged) => Iterable<Key>)
+    readonly done?: Record<string, Outcome>
+  },
+) {
+  const done = Object.freeze({ ...options?.done })
+  const rawKeys = options?.keys
+  const keys =
+    typeof rawKeys === "string" ? (state: Tagged) => select(state, rawKeys) as Iterable<Key> : rawKeys
+  const when = options?.when
+  const register = declare((name) => {
+    const prefix = name + ".done."
+    return {
+      members: [{ name, model, done }],
+      targets: Object.fromEntries(
+        Object.entries(done).map(([exit, target]) => [prefix + exit, target]),
+      ),
+      when,
+      keys,
+      finish(results, id) {
+        const state = results[name]!.state
+        return keys
+          ? ({ _tag: prefix + state._tag, value: { id, value: state } } as Tagged)
+          : { ...state, _tag: prefix + state._tag }
+      },
+    }
+  })
+  return { kind: "child", model, done, [expand]: register }
+}
+
+/** In a row, done maps child states to parent transitions. Use .each(keys, options) for keyed children. */
 export function child<
   S extends Tagged,
   E extends Tagged,
@@ -462,30 +376,50 @@ export function child<
   I,
   P extends E["_tag"],
   M,
-  const D extends Partial<Record<S["_tag"], string>> = {},
+>(model: M & Machine<S, E, O, R, T, I, P>): Child<M, {}, unknown, never, false> & EachChild<M, S>
+export function child<
+  S extends Tagged,
+  E extends Tagged,
+  O extends Tagged,
+  R,
+  T,
+  I,
+  P extends E["_tag"],
+  M,
+  Parent,
+  const Opts extends object,
 >(
   model: M & Machine<S, E, O, R, T, I, P>,
-  options?: { readonly done: D & Record<Exclude<keyof D, S["_tag"]>, never> },
-): Child<M, NoInfer<D>>
+  options: Opts & ChildOptions<Parent, S> & NoInfer<FixedExits<Opts, S>>,
+): Child<M, NoInfer<DoneOf<Opts>>, Parent, never, HasWhen<Opts>>
 export function child(
   model: RuntimeModel,
-  options?: { readonly done: Record<string, string> },
+  options?: {
+    readonly when?: (state: Tagged) => boolean
+    readonly done?: Record<string, Outcome>
+  },
 ): unknown {
-  const done = Object.freeze({ ...options?.done })
-  const register = declare((name) => {
-    const prefix = name + ".done."
-    return {
-      members: [{ name, model, done }],
-      targets: Object.fromEntries(
-        Object.entries(done).map(([exit, target]) => [prefix + exit, target]),
-      ),
-      finish(results) {
-        const state = results[name]!.state
-        return { ...state, _tag: prefix + state._tag }
+  const decl = buildChild(
+    model,
+    options
+      ? {
+          ...(options.when !== undefined && { when: options.when }),
+          ...(options.done !== undefined && { done: options.done }),
+        }
+      : undefined,
+  )
+  if (options !== undefined) return decl
+  return Object.assign(decl, {
+    each(
+      keys: string | ((state: Tagged) => Iterable<Key>),
+      eachOptions?: {
+        readonly when?: (state: Tagged) => boolean
+        readonly done?: Record<string, Outcome>
       },
-    }
+    ) {
+      return buildChild(model, { ...eachOptions, keys })
+    },
   })
-  return { kind: "child", model, done, [expand]: register }
 }
 
 type CheckMembers<P extends Members> = {

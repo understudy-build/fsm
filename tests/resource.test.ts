@@ -4,7 +4,7 @@ import { simulate } from "../src/verify.js"
 
 const rooms = f.machine("idle", {
   idle: { book: "open" },
-  open: f.state<{ room: string; receipt?: string }>()({
+  open: f.state<{ room: string; receipt?: string }>().pick(["room", "receipt"])({
     close: "idle",
     move: f.stay((_, { room }: { room: string }) => ({ room })),
     reserve: f.resource<string>()({
@@ -53,7 +53,7 @@ test("a failed release after stop reports its receipt and supports a single retr
       onError: failed.resolve,
     })
     .start()
-  app.send(book)
+  app.attempt(book)
   app.stop()
   late.resolve("hotel")
   const issue = await failed.promise

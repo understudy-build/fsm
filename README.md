@@ -26,15 +26,15 @@ Use strict TypeScript with ES2022 and DOM or Node types for `AbortSignal`. The c
 
 | Import                              | Minified |     Gzip |   Brotli |
 | ----------------------------------- | -------: | -------: | -------: |
-| `machine`                           |  2,870 B |  1,471 B |  1,299 B |
-| `machine`, `actor`                  |  5,418 B |  2,640 B |  2,365 B |
-| `machine`, `actor`, `task`          |  9,254 B |  4,285 B |  3,869 B |
-| `machine`, `actor`, `task`, `after` | 10,397 B |  4,728 B |  4,278 B |
-| `machine` + React `useMachine`      |  7,345 B |  3,416 B |  3,092 B |
-| React `useActor` (observe only)     |  1,057 B |    577 B |    511 B |
-| All `@local/fsm` core exports       | 28,198 B | 11,269 B | 10,247 B |
+| `machine`                           |  3,037 B |  1,522 B |  1,348 B |
+| `machine`, `actor`                  |  5,635 B |  2,684 B |  2,424 B |
+| `machine`, `actor`, `task`          |  9,968 B |  4,515 B |  4,095 B |
+| `machine`, `actor`, `task`, `after` | 11,220 B |  4,996 B |  4,532 B |
+| `machine` + React `useMachine`      |  7,138 B |  3,285 B |  2,980 B |
+| React `useActor` (observe only)     |  1,144 B |    625 B |    550 B |
+| All `@local/fsm` core exports       | 36,225 B | 13,788 B | 12,513 B |
 
-Vue (`3,008 B`), Svelte (`2,963 B`), and Solid (`2,960 B`) `useMachine` bundles are smaller than React (`3,416 B` gzip), and all four `useActor` hooks measure `577–634 B` gzip. Subpaths `@local/fsm/persist` (`1,907 B` gzip) and `@local/fsm/verify` (`6,268 B` gzip) stay out of core bundles. See [bundle costs](docs/design.md#bundle-costs) for every entry point and example app, or run `pnpm run size` to reproduce.
+With `machine`, the `useMachine` hooks cost 3,023 B for Solid, 3,028 B for Svelte, 3,065 B for Vue and 3,285 B for React (gzip). The four `useActor` hooks measure 624–680 B. The `@local/fsm/persist` (2,473 B) and `@local/fsm/verify` (6,822 B) subpaths stay out of core bundles. See [bundle costs](docs/design.md#bundle-costs) for every entry point and example app, or run `pnpm run size` to reproduce.
 
 ## Run a search
 
@@ -45,12 +45,12 @@ import * as f from "@local/fsm"
 
 const search = f.machine("idle", {
   idle: { search: "loading" },
-  loading: f.state<{ city: string }>()({
+  loading: f.state<{ city: string }>().pick(["city"])({
     search: "loading",
     cancel: "idle",
     lookup: f.task({ input: "city", done: "ready", fail: "failed" }),
   }),
-  ready: f.state<{ place: string }>()({ search: "loading" }),
+  ready: f.state<{ place: string }>().pick(["place"])({ search: "loading" }),
   failed: { search: "loading" },
 })
 
@@ -73,7 +73,7 @@ app.stop()
 
 Re-entering `loading` starts a new visit, aborts the Paris lookup, and drops its reply even if the service ignores `signal`. Pass `signal` to cancellable I/O like `fetch`.
 
-- Use `at(tag)` for callbacks bound to the active visit (returns `undefined` when `tag` is inactive). Use `send(event)` to target whichever state is active at delivery.
+- Use `at(tag)` for callbacks bound to the active visit (returns `undefined` when `tag` is inactive) or `f.observe(actor)` for discriminated live views. Use `attempt(event)` for dynamic or wire events targeting whichever state is active at delivery.
 - Read `get()` for the current state and `subscribe(listener)` for future commits. Call `start()` when an actor owns async work outside a UI subscription.
 
 ## Reject stale clicks
@@ -85,7 +85,7 @@ import * as f from "@local/fsm"
 
 const gallery = f.machine("grid", {
   grid: { open: "preview" },
-  preview: f.state<{ file: string }>()({ open: "preview", close: "grid" }),
+  preview: f.state<{ file: string }>().pick(["file"])({ open: "preview", close: "grid" }),
 })
 
 const viewer = f.actor(gallery)
@@ -149,7 +149,7 @@ import { useMachine } from "@local/fsm/react"
 
 const upload = f.machine("idle", {
   idle: { start: "uploading" },
-  uploading: f.state<{ file: string }>()({
+  uploading: f.state<{ file: string }>().pick(["file"])({
     cancel: "idle",
     send: f.task({ input: "file", done: "success", fail: "failed" }),
   }),
@@ -160,11 +160,9 @@ const upload = f.machine("idle", {
 export function Upload({ file, send }: { file: string; send: f.TasksOf<typeof upload>["send"] }) {
   const view = useMachine(upload, { tasks: { send } })
   return view.match({
-    idle: ({ actions }) => <button onClick={() => actions.start({ file })}>Upload</button>,
-    uploading: ({ state, actions }) => (
-      <button onClick={() => actions.cancel()}>Cancel {state.file}</button>
-    ),
-    failed: ({ actions }) => <button onClick={() => actions.retry({ file })}>Retry</button>,
+    idle: ({ send }) => <button onClick={() => send.start({ file })}>Upload</button>,
+    uploading: ({ state, send }) => <button onClick={() => send.cancel()}>Cancel {state.file}</button>,
+    failed: ({ send }) => <button onClick={() => send.retry({ file })}>Retry</button>,
     success: () => <output>Uploaded</output>,
   })
 }
@@ -177,7 +175,7 @@ export function Upload({ file, send }: { file: string; send: f.TasksOf<typeof up
 | Define data rows, refusals, outputs, views, types, or debug updates    | [Core API](docs/api.md)                        |
 | Run requests, timers, auto-save, batches, resources, or streams        | [Background work](docs/work.md)                |
 | Connect React, Vue, Svelte, or Solid and choose work ownership         | [UI frameworks](docs/frameworks.md)            |
-| Nest states with history, compose child machines, joins, or slots      | [Composition](docs/composition.md)             |
+| Nest states with history, compose child machines, joins, or pure trees | [Composition](docs/composition.md)             |
 | Validate inputs with Standard Schema and persist snapshots or trees    | [Schemas and persistence](docs/persistence.md) |
 | Verify reachability, interleave callbacks, or simulate schedules       | [Testing and verification](docs/testing.md)    |
 | Inspect commit order, bundle costs, and prototype trade-offs           | [Design and bundle costs](docs/design.md)      |

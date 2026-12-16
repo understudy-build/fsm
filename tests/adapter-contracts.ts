@@ -4,7 +4,7 @@ import { editor } from "../examples/editor.js"
 import { drafts } from "../examples/auto-save.js"
 import { paymentMachine } from "../examples/payment.js"
 import { search } from "../examples/search.js"
-import { across, keyed, on, actor, slot, machine, type ChildOf, type TasksOf } from "../src/index.js"
+import { actor, child, machine, watch, type ChildOf, type TasksOf } from "../src/index.js"
 import * as react from "../src/react.js"
 import * as vue from "../src/vue.js"
 import * as svelte from "../src/svelte.js"
@@ -13,7 +13,6 @@ import * as solid from "../src/solid.js"
 const light = machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
 const tasks: TasksOf<typeof drafts> = { save: async () => {} }
 const session = actor(drafts, { tasks })
-export const draftSlot = slot(drafts, { tasks })
 
 export function useEditors(draft: ChildOf<typeof drafts>) {
   const local = react.useMachine(drafts, {
@@ -71,28 +70,29 @@ export function useLight() {
   vue.useMachine(light).value.actions.toggle()
   svelte.useMachine(light).current.actions.toggle()
   solid.useMachine(light)().actions.toggle()
-  return react.useMachine(light, {
-    watch: across([
-      {
-        from: ["off"],
-        run(state) {
-          const tag: "off" = state._tag
-          void tag
-        },
+  const observed = machine("off", {
+    off: { toggle: "on", idle: watch({}), rooms: watch()(() => [1], {}) },
+    on: { toggle: "off" },
+  })
+  return react.useMachine(observed, {
+    watch: {
+      idle(state) {
+        const tag: "off" = state._tag
+        void tag
       },
-    ]),
-    each: keyed({
-      keys: () => [1],
-      run(room) {
+      rooms(room) {
         room.toFixed()
       },
-    }),
+    },
   })
 }
 
 const door = machine("open", { open: { close: "closed" }, closed: { open: "open" } })
+const keyedDoor = machine("open", {
+  open: { close: "closed", draft: child(drafts).each(() => ["a", "b"] as const) },
+  closed: { open: "open" },
+})
 export function useDocument() {
-  const draft = slot(drafts, { as: "draft", tasks })
   const app = react.useMachine(editor, { children: { draft: { tasks } } })
   const { children } = app
   children.draft?.actions.edit({ draft: "hello" })
@@ -108,35 +108,30 @@ export function useDocument() {
   children.draft?.actions.edit({ draft: 123 })
   // @ts-expect-error option names stay checked
   react.useMachine(door, { watcher: [] })
-  const options = { work: on({ open: draft }) }
-  vue.useMachine(door, options).value.children.draft?.actions.edit({ draft: "text" })
-  solid.useMachine(door, options)().children.draft?.actions.edit({ draft: "text" })
-  svelte.useMachine(door, options).current.children.draft?.actions.edit({ draft: "text" })
-  const games = react.useMachine(door, { each: keyed({ keys: () => ["a", "b"], run: draft }) })
+  const options = { children: { draft: { tasks } } }
+  vue.useMachine(editor, options).value.children.draft?.actions.edit({ draft: "text" })
+  solid.useMachine(editor, options)().children.draft?.actions.edit({ draft: "text" })
+  svelte.useMachine(editor, options).current.children.draft?.actions.edit({ draft: "text" })
+  const games = react.useMachine(keyedDoor, { children: { draft: { tasks } } })
   games.children.draft?.get("a")?.actions.edit({ draft: "hi" })
   // @ts-expect-error string keys only
   games.children.draft?.get(1)
 
-  // @ts-expect-error a child cannot be installed on a misspelled row
-  react.useMachine(door, { work: on({ open: draftSlot, missing: draftSlot }) })
-  // @ts-expect-error a watch must name real parent states
-  react.useMachine(door, { watch: across([{ from: ["missing"], run: draftSlot }]) })
-  react.useMachine(door, {
-    // @ts-expect-error completion cannot forge a parent event
-    work: on({ open: slot(light, { as: "switch", done: { on: "missing" } }) }),
-  })
+  // @ts-expect-error unknown child name rejected
+  react.useMachine(editor, { children: { draft: { tasks }, missing: { tasks } } })
   // @ts-expect-error named children must still supply required work
-  react.useMachine(door, { work: on({ open: slot(drafts, { as: "draft" }) }) })
-  const recovery = slot(drafts, { as: "save", initial: { _tag: "editing", draft: "hi" }, tasks })
+  react.useMachine(editor, { children: { draft: {} } })
   react
-    .useMachine(door, { work: on({ open: recovery }) })
-    .children.save?.actions.edit({ draft: "next" })
+    .useMachine(editor, {
+      children: { draft: { initial: { _tag: "editing", draft: "hi" }, tasks } },
+    })
+    .children.draft?.actions.edit({ draft: "next" })
   // @ts-expect-error a static starting state cannot widen the child's state union
-  slot(drafts, { as: "save", initial: { _tag: "misspelled" }, tasks })
+  react.useMachine(editor, { children: { draft: { initial: { _tag: "misspelled" }, tasks } } })
   // @ts-expect-error a static starting state needs its fields
-  slot(drafts, { as: "save", initial: { _tag: "editing" }, tasks })
+  react.useMachine(editor, { children: { draft: { initial: { _tag: "editing" }, tasks } } })
   // @ts-expect-error the starting state must use the declared field types
-  slot(drafts, { as: "save", initial: { _tag: "editing", draft: 12 }, tasks })
+  react.useMachine(editor, { children: { draft: { initial: { _tag: "editing", draft: 12 }, tasks } } })
   return app
 }
 
@@ -346,12 +341,19 @@ export function fallback(view: f.ViewOf<typeof upload>) {
   )
 }
 
-export const monitor: f.WatchOf<typeof player, "active"> = (state, scope) => {
-  const tag: "active.buffering" | "active.playing" | "active.seeking" = state._tag
+const monitoredPlayer = f.machine("paused", {
+  paused: { play: "active" },
+  active: f.nest("buffering", {
+    buffering: { ready: "playing" },
+    playing: { wait: "buffering" },
+  })({ pause: "paused", feed: f.watch<"pause">()({ match: { pause: "paused" } }) }),
+})
+export const monitor: f.WatchOf<typeof monitoredPlayer, "feed"> = (state, channel) => {
+  const tag: "active.buffering" | "active.playing" = state._tag
   void tag
-  scope.send("pause")
-  // @ts-expect-error generated replies are private
-  scope.send("timeout.after")
+  channel.push("pause")
+  // @ts-expect-error only declared match arms are accepted
+  channel.push("timeout")
 }
 export const saveDraft: f.TaskOf<typeof drafts, "save"> = async ({ current }) => {
   current.trim()
@@ -378,22 +380,20 @@ export const data: f.DataOf<typeof parsed, "edit.draft"> = { id: 1 }
 export const invalidForm: f.InputOf<typeof parsed, "edit.draft"> = { id: 1 }
 
 export function usePanel() {
-  const door = f.machine("closed", { closed: { open: "opened" }, opened: { close: "closed" } })
-  const panels = f.machine("a", { a: { switch: "b" }, b: { switch: "a" } })
-  const view = react.useMachine(panels, {
-    work: f.on({
-      a: f.slot(light, { as: "panel" }),
-      b: f.slot(door, { as: "panel" }),
-    }),
+  const gate = f.machine("closed", { closed: { open: "opened" }, opened: { close: "closed" } })
+  const panels = f.machine("a", {
+    a: { switch: "b", lamp: f.child(light) },
+    b: { switch: "a", gate: f.child(gate) },
   })
+  const view = react.useMachine(panels)
   if (view.is("a")) {
-    view.children.panel?.actions.toggle()
-    // @ts-expect-error this panel contains a lamp
-    view.children.panel?.actions.open()
+    view.children.lamp?.actions.toggle()
+    // @ts-expect-error gate is inactive in state a
+    view.children.gate?.actions.open()
   }
   view.match({
-    a: ({ children }) => children.panel?.actions.toggle(),
-    b: ({ children }) => children.panel?.actions.open?.(),
+    a: ({ children }) => children.lamp?.actions.toggle(),
+    b: ({ children }) => children.gate?.actions.open?.(),
   })
 }
 // @ts-expect-error the two nested groups own separate child lifetimes

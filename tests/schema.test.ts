@@ -213,7 +213,7 @@ test("mapped entries and updates validate once before committing or delivering o
       },
     })
     .start()
-  app.send("open")
+  app.attempt("open")
   expect(app.get()).toEqual({ _tag: "active", total: 2 })
   const controls = app.at("active")!
   controls.copy()
@@ -245,10 +245,10 @@ test("queued validation issues reach onError without swallowing the next send", 
   const app = f.actor(model, { onError: (cause) => errors.push(cause) })
   app.subscribe((state) => {
     if (state._tag !== "waiting") return
-    app.send({ _tag: "save", name: "" })
-    app.send({ _tag: "save", name: "Ada" })
+    app.attempt({ _tag: "save", name: "" })
+    app.attempt({ _tag: "save", name: "Ada" })
   })
-  app.send("begin")
+  app.attempt("begin")
   expect(errors).toMatchObject([{ _tag: "ValidationError", issues: [{ path: ["name"] }] }])
   expect(app.get()).toEqual({ _tag: "ready", name: "Ada" })
   app.stop()
@@ -319,6 +319,7 @@ test("only plain field records can enter state, even for an untyped caller", () 
   const model = f.machine("idle", {
     idle: { create: "created", import: "imported", load: "loaded" },
     loaded: f.schema(external)({}),
+    // @ts-expect-error a JavaScript caller returned a Date instance instead of plain fields
     created: f.schema(fields.transform(() => new Date(0)))({}),
     // @ts-expect-error a JavaScript caller supplied a reserved tag
     imported: f.schema(z.object({}).transform(() => ({ _tag: "idle" })))({}),

@@ -9,9 +9,6 @@ export type State = f.Cases<{
 type Event = f.Cases<{
   search: { query: string }
   cancel: void
-  progress: { received: number }
-  found: { hits: readonly string[] }
-  failed: void
   retry: void
 }>
 
@@ -25,18 +22,20 @@ const submit = { search: f.to("loading", begin) }
 
 export const search = f.machine<{ state: State; event: Event }>()({
   initial: "idle",
-  internal: ["progress", "found", "failed"],
   states: {
     idle: submit,
     loading: {
       ...submit,
       cancel: "idle",
-      progress: f.stay(({ query }, { received }) => ({ query, received })),
-      found: f.to("ready", ({ query }, { hits }) => f.emit({ query, hits }, { _tag: "record", query })),
-      failed: f.to("failed", ({ query }) => ({ query, error: "offline" })),
+      fetch: f.task<readonly string[], number>()({
+        input: "query",
+        each: f.stay(({ query }, received) => ({ query, received })),
+        done: f.to("ready", ({ query }, hits) => f.emit({ query, hits }, { _tag: "record", query })),
+        fail: f.to("failed", ({ query }) => ({ query, error: "offline" as const })),
+      }),
       deadline: f.after(
         5_000,
-        f.to("failed", ({ query }) => ({ query, error: "timeout" })),
+        f.to("failed", ({ query }) => ({ query, error: "timeout" as const })),
       ),
     },
     ready: submit,
@@ -52,18 +51,8 @@ export type Lookup = (
 export function searchBox(lookup: Lookup, record: (query: string) => void) {
   return f.actor(search, {
     onOutput: { record: ({ query }) => record(query) },
-    work: f.on({
-      async loading({ query }, { signal, send }) {
-        try {
-          const hits = await lookup(query, {
-            signal,
-            progress: (received) => send({ _tag: "progress", received }),
-          })
-          return { _tag: "found", hits }
-        } catch {
-          return "failed" as const
-        }
-      },
-    }),
+    tasks: {
+      fetch: (query, { signal, push }) => lookup(query, { signal, progress: push }),
+    },
   })
 }

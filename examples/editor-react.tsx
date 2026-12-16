@@ -6,21 +6,23 @@ import { draftWork } from "./auto-save-http.js"
 import { editor, open, pages } from "./editor.js"
 
 const recovery = f.machine("writing", {
-  ...f.group(pages, { close: "closed" }).states,
+  ...f.group(pages, {
+    draft: f.child(drafts, { done: { idle: "closed" } }),
+    close: "closed",
+  }).states,
   closed: {},
 })
 
 // A recovered draft already has its text. Close the recovery screen on success.
 export function useRecovery(id: string, draft: string) {
-  const save = f.slot(drafts, {
-    as: "draft",
-    initial: { _tag: "editing", draft },
-    tasks: draftWork(id),
-    done: { idle: "close" },
-  })
   return useMachine(recovery, {
     key: id,
-    watch: f.across([{ from: open.tags, run: save }]),
+    children: {
+      draft: {
+        initial: { _tag: "editing", draft },
+        tasks: draftWork(id),
+      },
+    },
   })
 }
 

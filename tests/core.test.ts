@@ -245,7 +245,7 @@ test("non-string event tags cannot bypass private reply ownership via object-key
   const app = actor(timed)
   const forged = JSON.parse('{"_tag":["timeout.after"]}') as never
   expect(app.can(forged)).toBe(false)
-  expect(app.send(forged)).toEqual({ _tag: "ignored" })
+  expect(app.attempt(forged)).toEqual({ _tag: "ignored" })
   expect(app.get()).toEqual({ _tag: "waiting" })
   expect(timed.can("waiting", forged)).toBe(false)
   expect(timed.attempt("waiting", forged)).toEqual({ _tag: "ignored" })

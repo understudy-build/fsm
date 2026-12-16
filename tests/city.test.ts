@@ -48,12 +48,12 @@ test("the latest city owns the only live lookup and its plain outcome replays", 
   app.stop()
 })
 
-test("trusted inputs copy own fields, preserve the destination tag and never fill plain rows", () => {
+test("keyed state rows copy only declared fields, preserve the tag and never fill plain rows", () => {
   const input = { city: "Paris", extra: true }
   const loading = search.next.search(input)
-  expect(loading.state).toEqual({ ...input, _tag: "loading" })
+  expect(loading.state).toEqual({ _tag: "loading", city: "Paris" })
   const value = { place: "Paris", extra: true }
-  expect(loading.next["lookup.done"]({ value }).state).toEqual({ ...value, _tag: "ready" })
+  expect(loading.next["lookup.done"]({ value }).state).toEqual({ _tag: "ready", place: "Paris" })
   // @ts-expect-error an untyped producer cannot replace the destination tag
   expect(loading.next["lookup.done"]({ value: { place: "Paris", _tag: "forged" } }).state).toEqual({
     _tag: "ready",
@@ -65,7 +65,7 @@ test("trusted inputs copy own fields, preserve the destination tag and never fil
 test("a bare task result supplies data even when it looks like a reducer decision", () => {
   const request = f.machine("busy", {
     busy: { load: f.task({ done: "complete", fail: "failed" }) },
-    complete: f.state<{ reason: string }>()({}),
+    complete: f.state<{ reason: string }>().pick(["reason"])({}),
     failed: {},
   })
   const value = f.refuse("unavailable")

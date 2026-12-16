@@ -36,9 +36,9 @@ pnpm exec vitest run tests/scoreboards.test.ts tests/documents.test.ts tests/int
 
 ### Changing dashboards need per-subscription ownership
 
-In [`corpus/supervision.ts`](../corpus/supervision.ts), closing an old B subscription drops a replacement B, and visibility checks alone accept a stale score after B rejoins. [`examples/scoreboards.ts`](../examples/scoreboards.ts) fixes both defects with `each: f.keyed(...)`.
+In [`corpus/supervision.ts`](../corpus/supervision.ts), closing an old B subscription drops a replacement B, and visibility checks alone accept a stale score after B rejoins. [`examples/scoreboards.ts`](../examples/scoreboards.ts) fixes both defects with keyed `f.watch<number>()("games", ...)`.
 
-[`tests/scoreboards.test.ts`](../tests/scoreboards.test.ts) compares `each` against a hand-written registry: both keep A, close old B, accept new B, and drop stale scores (including when a reply is already queued across removal and re-addition). Each uninterrupted key membership gets a fresh revocable scope; include a generation in the key when replacement happens within one commit.
+[`tests/scoreboards.test.ts`](../tests/scoreboards.test.ts) compares the keyed watch against a hand-written registry: both keep A, close old B, accept new B, and drop stale scores (including when a reply is already queued across removal and re-addition). Each uninterrupted key membership gets a fresh revocable scope; include a generation in the key when replacement happens within one commit.
 
 ### Document saves need two clocks
 

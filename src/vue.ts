@@ -7,7 +7,7 @@ import {
   shallowRef,
   type ComputedRef,
 } from "vue"
-import type { Key, Options } from "./actor.js"
+import type { Options } from "./actor.js"
 import {
   connect,
   observe,
@@ -22,7 +22,6 @@ import {
 } from "./binding.js"
 import type { Machine } from "./machine.js"
 import type { Readable, Tagged } from "./model.js"
-import type { Groups } from "./work.js"
 
 /** Follow an existing actor. The caller retains ownership. */
 export function useActor<S extends Tagged, E extends Tagged, T, O extends Tagged, R>(
@@ -62,12 +61,10 @@ export function useMachine<
   T,
   I,
   P extends E["_tag"],
-  const G extends Groups<S> = [],
-  const K extends Key = Key,
   const C extends object = {},
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  ...[options]: MachineArgs<O, T, Installed<Options<S, E, O, R, T, G, K>, C>>
-): ComputedRef<MachineView<S, Exclude<E, { _tag: P }>, T, C>> {
-  return mounted(own<S, E, O, R, T, I, P, G, K, C>(model, options))
+  ...[options]: MachineArgs<O, T, Installed<Options<S, E, O, R, T>, C>>
+): ComputedRef<MachineView<S, Exclude<E, { _tag: P }>, T>> {
+  return mounted(own<S, E, O, R, T, I, P>(model, options))
 }

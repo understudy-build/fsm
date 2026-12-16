@@ -1,40 +1,79 @@
-import type { ChildNames, Member } from "./child.js"
-import { open, type Options } from "./actor.js"
+import type { ChildKey, ChildKeyed, ChildNames, Member } from "./child.js"
+import { expose } from "./ref.js"
+import { session as createSession, type Key, type Options } from "./actor.js"
 import { virtualClock } from "./clock.js"
 import type { Machine } from "./machine.js"
 import { invalid, tagged, type Input, type Tagged, type Transition } from "./model.js"
-import type { Control, Task, Tasks } from "./work.js"
+import type { Control, Task, Tasks, Watches } from "./work.js"
 
 type Jobs = Record<string, (...args: never[]) => PromiseLike<unknown>>
+type Streams = Record<string, (...args: never[]) => unknown>
 type Name<J> = keyof J & string
 type Value<J extends Jobs, K extends Name<J>> = Awaited<ReturnType<J[K]>>
+type PushArg<Fn extends (...args: never[]) => unknown> = Parameters<Fn>[1] extends {
+  readonly push: (...args: infer A) => void
+}
+  ? A extends [infer V]
+    ? V
+    : void
+  : never
+type HasPush<Fn extends (...args: never[]) => unknown> = Parameters<Fn>[1] extends {
+  readonly push: (...args: never[]) => void
+}
+  ? true
+  : false
+type HasFail<Fn extends (...args: never[]) => unknown> = Parameters<Fn>[1] extends {
+  readonly fail: (error: unknown) => void
+}
+  ? true
+  : false
 type Answer<V> =
   | { readonly value: V; readonly error?: never }
   | { readonly error: unknown; readonly value?: never }
+type StreamAnswer<Fn extends (...args: never[]) => unknown> =
+  | (HasPush<Fn> extends true ? { readonly value: PushArg<Fn>; readonly error?: never } : never)
+  | (HasFail<Fn> extends true ? { readonly error: unknown; readonly value?: never } : never)
 type Settlement<J extends Jobs> = {
   [K in Name<J>]: { readonly kind: "settle"; readonly name: K; readonly id: number } & Answer<
     Value<J, K>
   >
 }[Name<J>]
+type Progress<J extends Jobs> = {
+  [K in Name<J>]: HasPush<J[K]> extends true
+    ? {
+        readonly kind: "progress"
+        readonly name: K
+        readonly id: number
+        readonly value: PushArg<J[K]>
+      }
+    : never
+}[Name<J>]
+type StreamCommand<W extends Streams> = {
+  [K in Name<W>]: StreamAnswer<W[K]> extends never
+    ? never
+    : { readonly kind: "watch"; readonly name: K; readonly id: number } & StreamAnswer<W[K]>
+}[Name<W>]
 type Advance = { readonly kind: "advance"; readonly ms: number; readonly through?: number }
 type Lifecycle = "pause" | "resume" | "start" | "stop"
-type Local<E extends Tagged, J extends Jobs, T> =
+type Local<E extends Tagged, J extends Jobs, W extends Streams, T> =
   | { readonly kind: "send"; readonly event: Input<E> }
   | Settlement<J>
+  | Progress<J>
+  | StreamCommand<W>
   | {
       [N in ChildNames<T>]: {
         readonly kind: "child"
         readonly name: N
         readonly id: number
         readonly command: ChildCommand<Member<T, N>>
-      }
+      } & (ChildKeyed<T, N> extends true ? { readonly item: ChildKey<T, N> } : {})
     }[ChildNames<T>]
 type ChildCommand<M> =
   M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer P>
-    ? Local<Exclude<E, { _tag: P }>, Tasks<S, E, T>, T>
+    ? Local<Exclude<E, { _tag: P }>, Tasks<S, E, T>, Watches<S, T>, T>
     : never
-type Command<E extends Tagged, J extends Jobs, T> =
-  | Local<E, J, T>
+type Command<E extends Tagged, J extends Jobs, W extends Streams, T> =
+  | Local<E, J, W, T>
   | Advance
   | { readonly kind: Lifecycle }
 
@@ -52,8 +91,36 @@ type Operation<J extends Jobs> = {
   [K in Name<J>]: Pending<J, K> & {
     readonly resolve: (value: Value<J, K>) => boolean
     readonly reject: (error: unknown) => boolean
-  }
+  } & (HasPush<J[K]> extends true
+      ? {
+          readonly push: [PushArg<J[K]>] extends [void]
+            ? () => boolean
+            : (value: PushArg<J[K]>) => boolean
+        }
+      : {})
 }[Name<J>]
+
+type PendingStream<W extends Streams, K extends Name<W> = Name<W>> =
+  K extends Name<W>
+    ? {
+        readonly name: K
+        readonly id: number
+        readonly item?: Key
+        readonly input: Parameters<W[K]>[0]
+        readonly signal: AbortSignal
+      }
+    : never
+type StreamHandle<W extends Streams> = {
+  [K in Name<W>]: PendingStream<W, K> &
+    (HasPush<W[K]> extends true
+      ? {
+          readonly push: [PushArg<W[K]>] extends [void]
+            ? () => boolean
+            : (value: PushArg<W[K]>) => boolean
+        }
+      : {}) &
+    (HasFail<W[K]> extends true ? { readonly fail: (error: unknown) => boolean } : {})
+}[Name<W>]
 
 function settlement<J extends Jobs>(
   { name, id }: { name: string; id: number },
@@ -67,12 +134,25 @@ function settlement<J extends Jobs>(
   ) as Settlement<J>
 }
 
+function streamStep(
+  { name, id }: { name: string; id: number },
+  answer: Answer<unknown>,
+): { kind: "watch"; name: string; id: number; value?: unknown; error?: unknown } {
+  return "error" in answer
+    ? { kind: "watch", name, id, error: answer.error }
+    : { kind: "watch", name, id, value: answer.value }
+}
+
 type ChildView<M, Inspect extends boolean> =
   M extends Machine<infer S, infer E, infer O, infer R, infer T, infer _I, infer P>
-    ? Branch<S, E, O, R, P, Tasks<S, E, T>, T, Inspect>
+    ? Branch<S, E, O, R, P, Tasks<S, E, T>, Watches<S, T>, T, Inspect>
     : never
 
-type Selection<Task extends Jobs[string]> = Parameters<Task>[1] extends { id: infer I } ? [item: I] : []
+type Selection<Fn extends (...args: never[]) => unknown> = Parameters<Fn>[1] extends {
+  readonly id: infer I
+}
+  ? [item: I]
+  : []
 type Branch<
   S extends Tagged,
   E extends Tagged,
@@ -80,21 +160,32 @@ type Branch<
   R,
   P extends string,
   J extends Jobs,
+  W extends Streams,
   T,
   Inspect extends boolean,
 > = {
   readonly get: () => S
   readonly outputs: readonly O[]
   readonly steps: readonly Transition<S, E, O, R>[]
-  readonly children: { readonly [N in ChildNames<T>]?: ChildView<Member<T, N>, Inspect> }
+  readonly children: {
+    readonly [N in ChildNames<T>]?: ChildKeyed<T, N> extends true
+      ? ReadonlyMap<ChildKey<T, N>, ChildView<Member<T, N>, Inspect>>
+      : ChildView<Member<T, N>, Inspect>
+  }
 } & (Inspect extends true
-  ? { readonly pending: readonly Pending<J>[] }
+  ? { readonly pending: readonly Pending<J>[]; readonly streams: readonly PendingStream<W>[] }
   : {
       readonly pending: readonly Operation<J>[]
+      readonly streams: readonly StreamHandle<W>[]
       readonly job: <K extends Name<J>, const A extends Selection<J[K]>>(
         name: K,
         ...args: A
       ) => Extract<Operation<J>, { name: K }> &
+        (A extends [infer I] ? { readonly input: I; readonly item: I } : {})
+      readonly watch: <K extends Name<W>, const A extends Selection<W[K]>>(
+        name: K,
+        ...args: A
+      ) => Extract<StreamHandle<W>, { name: K }> &
         (A extends [infer I] ? { readonly input: I; readonly item: I } : {})
       readonly send: (event: Input<Exclude<E, { _tag: P }>>) => void
     })
@@ -107,10 +198,11 @@ export type Simulation<
   R,
   P extends string,
   J extends Jobs,
+  W extends Streams = {},
   T = {},
-> = Branch<S, E, O, R, P, J, T, false> &
+> = Branch<S, E, O, R, P, J, W, T, false> &
   Time & {
-    readonly trace: readonly Command<Exclude<E, { _tag: P }>, J, T>[]
+    readonly trace: readonly Command<Exclude<E, { _tag: P }>, J, W, T>[]
     readonly advance: (ms: number) => void
     readonly pause: () => void
     readonly resume: () => void
@@ -121,15 +213,32 @@ export type Simulation<
 type Action =
   | { kind: "send"; event: Tagged | string }
   | Settlement<Jobs>
-  | { kind: "child"; name: string; id: number; command: Action }
+  | { kind: "progress"; name: string; id: number; value: unknown }
+  | { kind: "watch"; name: string; id: number; value?: unknown; error?: unknown }
+  | { kind: "child"; name: string; item?: Key; id: number; command: Action }
 type SamplesTree = {
   events: readonly (Tagged | string)[]
   tasks: Record<string, readonly Answer<unknown>[]>
+  progress?: Record<string, readonly unknown[]>
+  watch?: Record<string, readonly Answer<unknown>[]>
   children?: Record<string, SamplesTree>
 }
 type Source = Parameters<Control["child"]>[1]
 
-// Each child activation owns its pending jobs. Wrap commands at every boundary
+type RuntimeOp = Operation<Record<string, Task<unknown, unknown>>> & {
+  push?: (value?: unknown) => boolean
+}
+type RuntimeStream = {
+  readonly name: string
+  readonly id: number
+  readonly item?: Key
+  readonly input: unknown
+  readonly signal: AbortSignal
+  readonly push?: (value?: unknown) => boolean
+  readonly fail?: (error: unknown) => boolean
+}
+
+// Each child activation owns its pending jobs and streams. Wrap commands at every boundary
 // so replay cannot deliver them to another sibling or a replacement visit.
 function branch(
   source: Source,
@@ -139,8 +248,10 @@ function branch(
     step: () => void
   },
 ) {
-  const pending = new Map<number, Operation<Record<string, Task<unknown, unknown>>>>()
+  const pending = new Map<number, RuntimeOp>()
+  const activeStreams = new Map<number, RuntimeStream>()
   const children = new Map<string, { id: number; node: ReturnType<typeof branch> }>()
+  const keyedChildren = new Map<string, Map<Key, { id: number; node: ReturnType<typeof branch> }>>()
   const outputs: Tagged[] = []
   const steps: Transition<Tagged, Tagged, Tagged, unknown>[] = []
   const control: Control = {
@@ -151,8 +262,24 @@ function branch(
     onOutput(output) {
       outputs.push(output)
     },
-    child(name, child) {
+    child(name, child, item) {
       const id = session.serial()
+      if (item !== undefined) {
+        let map = keyedChildren.get(name)
+        if (!map) {
+          map = new Map()
+          keyedChildren.set(name, map)
+        }
+        const node = branch(
+          { ...child, read: () => (map!.get(item)?.id === id ? child.read() : undefined) },
+          {
+            ...session,
+            record: (command) => session.record({ kind: "child", name, item, id, command }),
+          },
+        )
+        map.set(item, { id, node })
+        return node.control
+      }
       const node = branch(
         { ...child, read: () => (children.get(name)?.id === id ? child.read() : undefined) },
         {
@@ -163,7 +290,7 @@ function branch(
       children.set(name, { id, node })
       return node.control
     },
-    task({ name, input, signal, resolve, reject, item, detached }) {
+    task({ name, input, signal, push, resolve, reject, item, detached }) {
       const id = session.serial()
       function settle(answer: Answer<unknown>) {
         if (!pending.delete(id)) return false
@@ -172,7 +299,7 @@ function branch(
         else resolve(answer.value)
         return true
       }
-      pending.set(id, {
+      const op: RuntimeOp = {
         ...(item === undefined ? {} : { item }),
         name,
         id,
@@ -180,8 +307,51 @@ function branch(
         input,
         resolve: (value) => settle({ value }),
         reject: (error) => settle({ error }),
-      })
+        ...(push
+          ? {
+              push(value?: unknown) {
+                if (!pending.has(id)) return false
+                session.record({ kind: "progress", name, id, value })
+                push(value)
+                return true
+              },
+            }
+          : {}),
+      }
+      pending.set(id, op)
       if (!detached) signal.addEventListener("abort", () => pending.delete(id), { once: true })
+    },
+    watch({ name, input, item, signal, push, fail }) {
+      const id = session.serial()
+      const handle: RuntimeStream = {
+        ...(item === undefined ? {} : { item }),
+        name,
+        id,
+        signal,
+        input,
+        ...(push
+          ? {
+              push(value?: unknown) {
+                if (!activeStreams.has(id)) return false
+                session.record({ kind: "watch", name, id, value })
+                push(value)
+                return true
+              },
+            }
+          : {}),
+        ...(fail
+          ? {
+              fail(error: unknown) {
+                if (!activeStreams.has(id)) return false
+                session.record({ kind: "watch", name, id, error })
+                fail(error)
+                return true
+              },
+            }
+          : {}),
+      }
+      activeStreams.set(id, handle)
+      signal.addEventListener("abort", () => activeStreams.delete(id), { once: true })
     },
   }
   function active() {
@@ -191,6 +361,12 @@ function branch(
   }
   function run(action: Action): void {
     if (action.kind === "child") {
+      if (action.item !== undefined) {
+        const entry = keyedChildren.get(action.name)?.get(action.item)
+        if (!entry || entry.id !== action.id || !entry.node.read())
+          throw new RangeError(`No active child ${action.name}[${String(action.item)}] #${action.id}`)
+        return entry.node.run(action.command)
+      }
       const child = children.get(action.name)
       if (!child || child.id !== action.id || !child.node.read())
         throw new RangeError(`No active child ${action.name} #${action.id}`)
@@ -204,7 +380,27 @@ function branch(
       else job.resolve(action.value)
       return
     }
-    active().send(tagged<Tagged>(action.event))
+    if (action.kind === "progress") {
+      const job = pending.get(action.id)
+      if (!job || job.name !== action.name || !job.push)
+        throw new RangeError(`No pending ${action.name} #${action.id}`)
+      job.push(action.value)
+      return
+    }
+    if (action.kind === "watch") {
+      const stream = activeStreams.get(action.id)
+      if (!stream || stream.name !== action.name)
+        throw new RangeError(`No active watch ${action.name} #${action.id}`)
+      if ("error" in action) {
+        if (!stream.fail) throw new RangeError(`Watch ${action.name} has no fail route`)
+        stream.fail(action.error)
+      } else {
+        if (!stream.push) throw new RangeError(`Watch ${action.name} has no each route`)
+        stream.push(action.value)
+      }
+      return
+    }
+    active().attempt(tagged<Tagged>(action.event))
     session.record(action)
   }
   function choices(samples: SamplesTree, add: (action: Action) => void): void {
@@ -216,14 +412,32 @@ function branch(
       if (source.edges.some((edge) => edge.from === current && edge.event === tag))
         add({ kind: "send", event })
     }
-    for (const job of pending.values())
+    for (const job of pending.values()) {
       for (const answer of samples.tasks[job.name]!) add(settlement<Jobs>(job, answer))
+      const ticks = samples.progress?.[job.name]
+      if (ticks && job.push)
+        for (const value of ticks) add({ kind: "progress", name: job.name, id: job.id, value })
+    }
+    for (const stream of activeStreams.values()) {
+      if (!stream.push && !stream.fail) continue
+      if (!samples.watch || !Object.hasOwn(samples.watch, stream.name))
+        invalid("Missing samples for watch " + stream.name)
+      for (const answer of samples.watch[stream.name]!) add(streamStep(stream, answer))
+    }
     for (const [name, { id, node }] of children)
       if (node.read()) {
         const child = samples.children?.[name]
         if (!child) invalid("Missing samples for child " + name)
         node.choices(child, (command) => add({ kind: "child", name, id, command }))
       }
+    for (const [name, map] of keyedChildren) {
+      for (const [item, { id, node }] of map)
+        if (node.read()) {
+          const child = samples.children?.[name]
+          if (!child) invalid("Missing samples for child " + name)
+          node.choices(child, (command) => add({ kind: "child", name, item, id, command }))
+        }
+    }
   }
   const view = {
     get: () => active().get(),
@@ -232,15 +446,30 @@ function branch(
     get children(): Record<string, unknown> {
       const active: Record<string, unknown> = Object.create(null)
       for (const [name, { node }] of children) if (node.read()) active[name] = node.view
+      for (const [name, map] of keyedChildren) {
+        const entries = new Map<Key, unknown>()
+        for (const [item, { node }] of map) if (node.read()) entries.set(item, node.view)
+        if (entries.size) active[name] = entries
+      }
       return active
     },
     get pending() {
       return [...pending.values()]
     },
+    get streams() {
+      return [...activeStreams.values()]
+    },
     job(name: string, item?: string | number) {
-      let found: Operation<Record<string, Task<unknown, unknown>>> | undefined
+      let found: RuntimeOp | undefined
       for (const job of pending.values()) if (job.name === name && job.item === item) found = job
       if (!found) throw new RangeError(`No pending task "${name}"`)
+      return found
+    },
+    watch(name: string, item?: Key) {
+      let found: RuntimeStream | undefined
+      for (const stream of activeStreams.values())
+        if (stream.name === name && stream.item === item) found = stream
+      if (!found) throw new RangeError(`No active watch "${name}"`)
       return found
     },
     send: (event: Tagged | string) => run({ kind: "send", event }),
@@ -248,7 +477,7 @@ function branch(
   return { control, view, read: source.read, run, choices }
 }
 
-/** Start with one subscriber. Only the clock and task services are controlled. */
+/** Start with one subscriber. The clock, tasks, and watches are controlled. */
 export function simulate<
   S extends Tagged,
   E extends Tagged,
@@ -259,8 +488,8 @@ export function simulate<
   P extends E["_tag"],
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  history: NoInfer<Simulation<S, E, O, R, P, Tasks<S, E, T>, T>["trace"]> = [],
-): Simulation<S, E, O, R, P, Tasks<S, E, T>, T> {
+  history: NoInfer<Simulation<S, E, O, R, P, Tasks<S, E, T>, Watches<S, T>, T>["trace"]> = [],
+): Simulation<S, E, O, R, P, Tasks<S, E, T>, Watches<S, T>, T> {
   return play(model, { history: history as readonly StepCommand[] }).view as unknown as Simulation<
     S,
     E,
@@ -268,6 +497,7 @@ export function simulate<
     R,
     P,
     Tasks<S, E, T>,
+    Watches<S, T>,
     T
   >
 }
@@ -290,7 +520,7 @@ function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P e
   const root = branch(
     {
       edges: model.edges,
-      read: () => app as unknown as { get: () => Tagged; send: (event: Tagged) => unknown },
+      read: () => app as unknown as { get: () => Tagged; attempt: (event: Tagged) => unknown },
     },
     {
       serial: () => ++serial,
@@ -302,14 +532,14 @@ function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P e
     clock,
     onStep: root.control.onStep,
     onOutput: root.control.onOutput,
-    onError: (cause: unknown) => {
-      throw cause
-    },
   }
-  const app = open(model, {
-    control: root.control,
-    opts: opts as unknown as Options<S, E, O, R, T, [], never>,
-  })
+  const app = expose(
+    model,
+    createSession(model, {
+      control: root.control,
+      opts: opts as unknown as Options<S, E, O, R, T>,
+    }),
+  )
   let leave: (() => void) | undefined = app.subscribe(() => {})
   function run(action: StepCommand, inspect?: (cut: Advance) => boolean) {
     if (action.kind === "advance") {
@@ -337,7 +567,13 @@ function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P e
       trace.push(delivered)
       return
     }
-    if (action.kind === "send" || action.kind === "settle" || action.kind === "child")
+    if (
+      action.kind === "send" ||
+      action.kind === "settle" ||
+      action.kind === "progress" ||
+      action.kind === "watch" ||
+      action.kind === "child"
+    )
       return root.run(action)
     trace.push(action)
     if (action.kind === "start") app.start()
@@ -394,16 +630,31 @@ type Runtime = {
 type Samples<J extends Jobs> = {
   [K in Name<J>]: readonly [Answer<Value<J, K>>, ...Answer<Value<J, K>>[]]
 }
+type ProgressTasks<J extends Jobs> = {
+  [K in Name<J> as HasPush<J[K]> extends true ? K : never]: readonly [PushArg<J[K]>, ...PushArg<J[K]>[]]
+}
+type InteractiveWatches<W extends Streams> = {
+  [K in Name<W> as StreamAnswer<W[K]> extends never ? never : K]: readonly [
+    StreamAnswer<W[K]>,
+    ...StreamAnswer<W[K]>[],
+  ]
+}
 type ChildSamples<M> =
   M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer P>
-    ? Inputs<Exclude<E, { _tag: P }>, Tasks<S, E, T>, T>
+    ? Inputs<Exclude<E, { _tag: P }>, Tasks<S, E, T>, Watches<S, T>, T>
     : never
-type Inputs<E extends Tagged, J extends Jobs, T> = {
+type Inputs<E extends Tagged, J extends Jobs, W extends Streams, T> = {
   readonly events: readonly Input<E>[]
   readonly tasks: Samples<J>
-} & ([ChildNames<T>] extends [never]
-  ? {}
-  : { readonly children: { readonly [N in ChildNames<T>]: ChildSamples<Member<T, N>> } })
+} & ([keyof ProgressTasks<J>] extends [never]
+  ? { readonly progress?: never }
+  : { readonly progress: ProgressTasks<J> }) &
+  ([keyof InteractiveWatches<W>] extends [never]
+    ? { readonly watch?: never }
+    : { readonly watch: InteractiveWatches<W> }) &
+  ([ChildNames<T>] extends [never]
+    ? {}
+    : { readonly children: { readonly [N in ChildNames<T>]: ChildSamples<Member<T, N>> } })
 type Exploration<A> = { readonly schedules: number } & (
   | { readonly _tag: "checked" }
   | { readonly _tag: "limited"; readonly reason: "depth" | "maxSchedules" }
@@ -430,23 +681,24 @@ export function explore<
 >(
   model: Machine<S, E, O, R, T, I, P>,
   options: NoInfer<
-    Inputs<Exclude<E, { _tag: P }>, Tasks<S, E, T>, T> & {
+    Inputs<Exclude<E, { _tag: P }>, Tasks<S, E, T>, Watches<S, T>, T> & {
       readonly lifecycle?: readonly Lifecycle[]
       readonly advances?: readonly number[]
       readonly invariants: Record<
         string,
-        (view: Branch<S, E, O, R, P, Tasks<S, E, T>, T, true> & Time) => boolean
+        (view: Branch<S, E, O, R, P, Tasks<S, E, T>, Watches<S, T>, T, true> & Time) => boolean
       >
       readonly depth?: number
       readonly maxSchedules?: number
     }
   >,
-): Exploration<Command<Exclude<E, { _tag: P }>, Tasks<S, E, T>, T>> {
+): Exploration<Command<Exclude<E, { _tag: P }>, Tasks<S, E, T>, Watches<S, T>, T>> {
   const { depth = 8, maxSchedules = 10000 } = options
   for (const n of [depth, maxSchedules])
     if (!Number.isSafeInteger(n) || n < 0) throw new RangeError("Invalid exploration bound")
   type J = Tasks<S, E, T>
-  type Sample = Command<Exclude<E, { _tag: P }>, J, T>
+  type W = Watches<S, T>
+  type Sample = Command<Exclude<E, { _tag: P }>, J, W, T>
   const invariants = Object.entries(options.invariants)
   const queue: Sample[][] = [[]]
   let schedules = 0

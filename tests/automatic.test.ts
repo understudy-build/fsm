@@ -4,7 +4,7 @@ import { analyze, verify, simulate, replay } from "../src/verify.js"
 
 const model = f.machine("idle", {
   idle: { start: "checking" },
-  checking: f.state<{ amount: number }>()({
+  checking: f.state<{ amount: number }>().pick(["amount"])({
     discard: f.when(({ amount }) => amount < 0, "failed"),
     accept: f.when(
       ({ amount }) => amount > 0,
@@ -33,7 +33,7 @@ test("one event settles an ordered chain before observers, work, replay and simu
     onOutput: ({ _tag }) => seen.push(_tag),
   })
   app.subscribe((s) => seen.push(s._tag))
-  app.send(event)
+  app.attempt(event)
   expect(seen).toEqual(["ready", "log"])
   const sim = simulate(model)
   sim.send(event)
@@ -70,7 +70,7 @@ test("a refused automatic rule falls through without publishing a refusal", () =
     onStep: ({ step }) => steps.push(step._tag),
     onOutput: ({ _tag }) => steps.push(_tag),
   })
-  app.send("submit")
+  app.attempt("submit")
   expect(app.get()._tag).toBe("ready")
   expect(steps).toEqual(["accepted", "approved"])
   app.stop()
@@ -87,7 +87,7 @@ test("initial rules settle before the first read and cycles cannot commit", () =
     b: { again: f.when(() => true, "a") },
   })
   const app = f.actor(cycle)
-  expect(() => app.send("go")).toThrow(/cycle/)
+  expect(() => app.attempt("go")).toThrow(/cycle/)
   expect(app.get()).toEqual({ _tag: "idle" })
   expect(verify(cycle)).toMatchObject({ _tag: "crashed" })
 })
@@ -211,7 +211,7 @@ test("stop() during initial output delivery drops the triggering first send", ()
       app.stop()
     },
   })
-  expect(app.send("go")).toEqual({ _tag: "queued" })
+  expect(app.attempt("go")).toEqual({ _tag: "queued" })
   expect(app.get()).toEqual({ _tag: "ready" })
 })
 

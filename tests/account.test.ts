@@ -34,7 +34,7 @@ function start() {
   )
   const sim = simulate(account)
   function send(event: EventOf<typeof app>) {
-    app.send(event)
+    app.attempt(event)
     sim.send(event)
     expect(app.get()).toEqual(sim.get())
   }
@@ -228,17 +228,17 @@ test("a queued timer from a replaced key or visit cannot land on the new activat
   const app = actor(timer, { clock }).start()
   const leave = app.subscribe(() => {
     leave()
-    app.send("increment")
+    app.attempt("increment")
     clock.advance(10)
   })
-  app.send("refresh")
+  app.attempt("refresh")
   expect(app.get()).toEqual({ _tag: "open", id: 2 })
   const again = app.subscribe(() => {
     again()
-    app.send("replace")
+    app.attempt("replace")
     clock.advance(10)
   })
-  app.send("refresh")
+  app.attempt("refresh")
   expect(app.get()).toEqual({ _tag: "open", id: 2 })
   clock.advance(10)
   expect(app.get()).toEqual({ _tag: "expired" })

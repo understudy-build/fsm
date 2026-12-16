@@ -5,11 +5,7 @@ import { store } from "../examples/socket-store.js"
 import {
   group,
   actor,
-  keyed,
-  on,
-  across,
   child,
-  slot,
   emit,
   after,
   state,
@@ -17,6 +13,7 @@ import {
   to,
   machine,
   stay,
+  watch,
 } from "../src/index.js"
 import { editor, openEditor } from "../examples/editor.js"
 import { virtualClock } from "../src/verify.js"
@@ -33,7 +30,7 @@ it("updates an inline selection when only its props change, without restarting w
   const { lamp, signals } = makeLamp()
   function Label({ prefix }: { prefix: string }) {
     const value = useActor(lamp, (state) => ({ text: prefix + state._tag }))
-    return <button onClick={() => lamp.send("toggle")}>{value.text}</button>
+    return <button onClick={() => lamp.attempt("toggle")}>{value.text}</button>
   }
   const screen = render(<Label prefix="A " />)
   expect(screen.getByRole("button", { name: "A off" })).toBeDefined()
@@ -55,7 +52,7 @@ it("caches an allocating selector for repeated reads of the same snapshot", () =
   }
   function Label() {
     const value = useActor(lamp, select)
-    return <button onClick={() => lamp.send("toggle")}>{value.text}</button>
+    return <button onClick={() => lamp.attempt("toggle")}>{value.text}</button>
   }
   const screen = render(<Label />)
   screen.rerender(<Label />)
@@ -164,9 +161,9 @@ it("stops work while Activity is hidden and starts a fresh timer when shown", as
 })
 
 it("lets cleanup update a parent on key changes and unmount without running in insertion effects", () => {
-  const page = machine("open", { open: {} })
+  const page = machine("open", { open: { track: watch({}) } })
   function Pane({ id, close }: { id: number; close: () => void }) {
-    useMachine(page, { key: id, work: on({ open: () => close }) })
+    useMachine(page, { key: id, watch: { track: () => close } })
     return <p>Page {id}</p>
   }
   function Screen() {
@@ -328,19 +325,13 @@ it("reports a changed machine key requirement when a later render removes a task
 it("releases game subscriptions on unmount even if the last render omitted their handlers", () => {
   const feeds: AbortSignal[] = []
   function Scores({ live }: { live: boolean }) {
-    const { state } = useMachine(
-      dashboard,
-      live
-        ? {
-            each: keyed({
-              keys: ({ games }) => games,
-              run(_, { signal }) {
-                feeds.push(signal)
-              },
-            }),
-          }
-        : {},
-    )
+    const watchHandlers: Partial<Record<"scores", (_: string, ch: { signal: AbortSignal }) => void>> = {
+      scores(_, { signal }) {
+        feeds.push(signal)
+      },
+    }
+    if (!live) Reflect.deleteProperty(watchHandlers, "scores")
+    const { state } = useMachine(dashboard, { watch: watchHandlers as never })
     return <output>{state.games.join(", ")}</output>
   }
   const screen = render(<Scores live />)
@@ -371,18 +362,25 @@ it("a parent keeps its child's save running across unmounts and cancels it on cl
   const next = render(<Editor />)
   expect(next.getByRole("button", { name: "saving" })).toBeDefined()
   next.unmount()
-  screen.send("close")
+  screen.attempt("close")
   expect(writes[0]?.aborted).toBe(true)
   screen.stop()
 })
 
 it("exposes a keyed view per game and revokes the old buttons on removal", () => {
   const match = machine("off", { off: { play: "live" }, live: { pause: "off" } })
+  const boardModel = machine(
+    { _tag: "live", games: ["A", "B"] as readonly string[] },
+    {
+      live: state<{ games: readonly string[] }>()({
+        show: stay((_, { games }: { games: string[] }) => ({ games: [...games] })),
+        games: child(match).each("games"),
+      }),
+    },
+  )
   let pause: (() => { _tag: string }) | undefined
   function Board() {
-    const { state, actions, children } = useMachine(dashboard, {
-      each: keyed({ keys: ({ games }) => games, run: slot(match, { as: "games" }) }),
-    })
+    const { state, actions, children } = useMachine(boardModel)
     return (
       <>
         <button
@@ -425,12 +423,12 @@ it("exposes a keyed view per game and revokes the old buttons on removal", () =>
 })
 
 it("removes a finished child even when its parent stays in the same visit", () => {
-  const form = machine("open", { open: { ack: stay(() => ({})) } })
   const dialog = machine("asking", { asking: { approve: "approved" }, approved: {} })
+  const form = machine("open", {
+    open: { dialog: child(dialog, { done: { approved: stay(() => ({})) } }) },
+  })
   function Review() {
-    const { children } = useMachine(form, {
-      work: on({ open: slot(dialog, { as: "dialog", done: { approved: "ack" } }) }),
-    })
+    const { children } = useMachine(form)
     const approve = children.dialog?.actions.approve
     return approve ? <button onClick={() => approve()}>Approve</button> : <output>Closed</output>
   }
@@ -475,24 +473,17 @@ it("keeps named children cold on the server and uses the latest save callback af
   view.unmount()
 })
 
-it("reports colliding names without losing the live child's actions", () => {
+it("rejects colliding child names statically in the machine table", () => {
   const light = machine("off", { off: { switchOn: "on" }, on: {} })
-  const errors: unknown[] = []
-  const panel = machine("writing", { writing: {} })
-  function Panel() {
-    const { children } = useMachine(panel, {
-      watch: across([{ from: ["writing"], run: slot(light, { as: "lamp" }) }]),
-      work: on({ writing: slot(light, { as: "lamp" }) }),
-      onError: (error) => errors.push(error),
-    })
-    const lamp = children.lamp
-    return <button onClick={() => lamp?.actions.switchOn?.()}>{lamp?.state._tag}</button>
-  }
-  const view = render(<Panel />)
-  expect(errors).toEqual([new TypeError('Child "lamp" is already active')])
-  fireEvent.click(view.getByRole("button", { name: "off" }))
-  expect(view.getByRole("button", { name: "on" })).toBeDefined()
-  view.unmount()
+  const other = machine("a", { a: {} })
+  expect(() =>
+    machine("writing", {
+      // @ts-expect-error conflicting child declarations under the same name
+      writing: { lamp: child(light), next: "preview" },
+      // @ts-expect-error conflicting child declarations under the same name
+      preview: { lamp: child(other) },
+    }),
+  ).toThrow("Conflicting child lamp")
 })
 
 it("uses the latest committed task and output handlers of a declared child", async () => {
@@ -550,7 +541,7 @@ it("uses the latest committed task and output handlers of a declared child", asy
 
 it("retains a restored join through the Strict Mode subscription probe", async () => {
   const app = actor(socket).start()
-  app.children.reader!.send({ _tag: "finish", bytes: 3 })
+  app.children.reader!.attempt({ _tag: "finish", bytes: 3 })
   const saved = await store.save(app)
   if (saved._tag !== "ok") throw Error(saved._tag)
   app.stop()
@@ -693,7 +684,7 @@ it("a retained child view can render its last state but cannot affect its replac
       </>
     )
   }
-  app.send("reset")
+  app.attempt("reset")
   const screen = render(<Lamp />)
   fireEvent.click(screen.getByRole("button", { name: "off" }))
   expect(screen.getByRole("status").textContent).toBe("stale")
@@ -702,28 +693,30 @@ it("a retained child view can render its last state but cannot affect its replac
   app.stop()
 })
 
-it("a keyed watch follows committed props while a keyless watch stays active", () => {
-  const panel = machine("open", { open: { refresh: "open" } })
+it("a keyed watch restarts when its key changes while a keyless watch stays active", () => {
+  const panel = machine(
+    { _tag: "open", room: "A" },
+    {
+      open: state<{ room: string }>()({
+        refresh: stay((_, { room }: { room: string }) => ({ room })),
+        panel: watch({}),
+        room: watch({ key: ({ room }) => room }),
+      }),
+    },
+  )
   const starts: string[] = []
   function Panel({ room }: { room: string }) {
     const { actions } = useMachine(panel, {
-      watch: across([
-        {
-          from: ["open"],
-          run: () => {
-            starts.push("panel")
-          },
+      watch: {
+        panel: () => {
+          starts.push("panel")
         },
-        {
-          from: ["open"],
-          key: () => room,
-          run: () => {
-            starts.push(room)
-          },
+        room: ({ room: current }) => {
+          starts.push(current)
         },
-      ]),
+      },
     })
-    return <button onClick={() => actions.refresh()}>Refresh</button>
+    return <button onClick={() => actions.refresh({ room })}>Refresh</button>
   }
   const screen = render(<Panel room="A" />)
   const refresh = screen.getByRole("button", { name: "Refresh" })

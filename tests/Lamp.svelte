@@ -10,4 +10,4 @@
   }
 </script>
 
-<button onclick={() => lamp.send("toggle")}>{label.current.text}</button>
+<button onclick={() => lamp.attempt("toggle")}>{label.current.text}</button>

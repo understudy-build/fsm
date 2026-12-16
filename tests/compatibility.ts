@@ -18,7 +18,6 @@ import {
   type Machine,
   type Model,
   type Readable,
-  type Slot,
 } from "../src/index.js"
 import type { Tree } from "../src/persist.js"
 
@@ -217,8 +216,6 @@ declare const varMachineSmall: Machine<VarSA, VarEA, never, never, { a: {} }, "a
 const _varMachineT: Machine<VarSA, VarEA, never, never, { a: {}; b: {} }, "a", never> = varMachineSmall
 declare const varModel: Model<VarSA, VarEA, VarOA, "r1">
 const _varModel: Model<VarSA, VarEA, VarOA | VarOB, "r1" | "r2"> = varModel
-declare const varSlot: Slot<VarSA, VarEA, VarSAB, "x">
-const _varSlot: Slot<VarSAB, VarEAB, VarSA, "x" | "y"> = varSlot
 declare const varTree: Tree<typeof varMachineSmall>
 const _varTree: Tree<typeof _varMachineT> = varTree
 void [
@@ -236,6 +233,15 @@ void [
   _varMachineP,
   _varMachineT,
   _varModel,
-  _varSlot,
   _varTree,
 ]
+
+// A completion must be declared in every variant of a child configuration.
+declare const optionalDone: { done?: { done: "loaded" } }
+declare const dynamicDone: { when: () => boolean } | { done: { done: "loaded" } }
+// @ts-expect-error a reply cannot be checked against an optional done map
+child(subDone, optionalDone)
+// @ts-expect-error disjoint options cannot hide a private reply
+child(subDone, dynamicDone)
+// @ts-expect-error keyed children also require a fixed set of exits
+child(subDone).each(() => ["a"], optionalDone)

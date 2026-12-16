@@ -6,12 +6,14 @@ import {
   after,
   emit,
   machine,
+  position,
   refuse,
   skip,
   state,
   stay,
   task,
   to,
+  watch,
   type EventOf,
   type StateOf,
 } from "../src/index.js"
@@ -151,15 +153,19 @@ test("a public event can share its name with a task without exposing it on that 
   })
   app.at("idle")!.pay({ invoice: "I" })
   expect(Object.keys(app.at("paying")!)).toEqual(["cancel"])
-  expect(app.send({ _tag: "pay", invoice: "II" })).toEqual({ _tag: "ignored" })
+  expect(app.attempt({ _tag: "pay", invoice: "II" })).toEqual({ _tag: "ignored" })
   // @ts-expect-error JavaScript callers cannot send generated replies
-  expect(() => app.send({ _tag: "pay.done", value: "paid" })).toThrow(/Internal event/)
+  expect(() => app.attempt({ _tag: "pay.done", value: "paid" })).toThrow(/Internal event/)
 })
 
-test("trusted rows copy optional fields and a projector can select a subset", () => {
+test("key-picked rows copy only declared optional fields and a projector can select a subset", () => {
   type Caption = { caption?: string }
-  const blank = machine("idle", { idle: { edit: "draft" }, draft: state<Caption>()({}) })
-  expect(blank.next.edit({ caption: "draft" }).state).toEqual({ _tag: "draft", caption: "draft" })
+  const blank = machine("idle", {
+    idle: { edit: "draft" },
+    draft: state<Caption>().pick(["caption"])({}),
+  })
+  const withExtra = { caption: "draft", leaked: true }
+  expect(blank.next.edit(withExtra).state).toEqual({ _tag: "draft", caption: "draft" })
   expect(blank.next.edit().state).toEqual({ _tag: "draft" })
   const app = actor(blank)
   app.at("idle")!.edit()
@@ -192,4 +198,285 @@ test("payment and autosave select only checked text and keep empty drafts", () =
   expect(app.get()).toEqual({ _tag: "idle" })
   app.at("idle")!.edit({ draft: "" })
   expect(app.get()).toEqual({ _tag: "editing", draft: "" })
+})
+
+test("non-plain built-ins and class instances are rejected at compile time and runtime", () => {
+  class Boxed {
+    value = 1
+    read() {
+      return this.value
+    }
+  }
+  const dates = machine("idle", {
+    // @ts-expect-error bare state<Date>() is rejected
+    idle: { load: "loaded" },
+    // @ts-expect-error Date has prototype methods that object spread would erase
+    loaded: state<Date>()({ reset: "idle" }),
+  })
+  // @ts-expect-error non-plain Date passed dynamically
+  expect(() => dates.next.load(new Date())).toThrow(/plain fields/)
+
+  const record = machine("idle", {
+    idle: {
+      load: "loaded",
+      mapped: to("loaded", () => new Date() as unknown as { id: string }),
+      emitted: to("loaded", () => emit(new Map() as unknown as { id: string }, { _tag: "sent" })),
+    },
+    loaded: state<{ id: string }>().pick(["id"])({ reset: "idle" }),
+  })
+  // @ts-expect-error non-plain built-in passed dynamically through bound action
+  expect(() => record.next.load(new Date())).toThrow(/plain fields/)
+  // @ts-expect-error non-plain built-in passed dynamically through step
+  expect(() => record.step("idle", Object.assign(new Date(), { _tag: "load" }))).toThrow(/plain fields/)
+  expect(() => record.next.mapped()).toThrow(/Invalid decision at idle\.mapped/)
+  expect(() => record.next.emitted()).toThrow(/Invalid decision at idle\.emitted/)
+  // @ts-expect-error non-plain class instance passed dynamically through bound action
+  expect(() => record.next.load(new Boxed())).toThrow(/plain fields/)
+  // Bare state<S>() without a key list never copies untyped extra keys from incoming events at runtime.
+  const bare = machine("idle", {
+    // @ts-expect-error bare state<S>() without keys/projector requires a mapper
+    idle: { load: "loaded" },
+    loaded: state<{ id: string }>()({}),
+  })
+  expect(bare.step("idle", { _tag: "load", id: "1", secret: "nope" } as never).state).toEqual({
+    _tag: "loaded",
+  })
+  // @ts-expect-error Map cannot be a top-level state record
+  state<Map<string, number>>()
+  // @ts-expect-error Set cannot be a top-level state record
+  state<Set<string>>()
+  // @ts-expect-error RegExp cannot be a top-level state record
+  state<RegExp>()
+  // @ts-expect-error Error cannot be a top-level state record
+  state<Error>()
+  // @ts-expect-error class instances with prototype methods cannot be state records
+  state<Boxed>()
+
+  // Wrapping built-ins as fields of a plain record works cleanly.
+  const wrapped = machine("idle", {
+    idle: { load: "loaded" },
+    loaded: state<{ at: Date; seen: Set<string>; meta: Map<string, number> }>().pick([
+      "at",
+      "seen",
+      "meta",
+    ])({
+      reset: "idle",
+    }),
+  })
+  const at = new Date(1234)
+  const step = wrapped.next.load({ at, seen: new Set(["a"]), meta: new Map([["k", 1]]) })
+  expect(step.state.at.getTime()).toBe(1234)
+  expect(step.state.seen.has("a")).toBe(true)
+  expect(step.state.meta.get("k")).toBe(1)
+})
+
+test("reused activity declarations under distinct names run independently and same-name plain reuse throws", async () => {
+  const clock = virtualClock()
+  const wait = after(10, "done")
+  const timed = machine("a", {
+    a: { go: "b", x: wait },
+    b: { y: wait },
+    done: {},
+  })
+  const app = actor(timed, { clock }).start()
+  app.at("a")!.go()
+  clock.advance(10)
+  expect(app.get()._tag).toBe("done")
+  app.stop()
+
+  const load = task({ done: "done", fail: "failed" })
+  const loaded = machine("a", {
+    a: { first: load },
+    b: { second: load },
+    done: {},
+    failed: {},
+  })
+  const tApp = actor(loaded, {
+    tasks: {
+      first: async () => {},
+      second: async () => {},
+    },
+  }).start()
+  expect(await waitFor(tApp, "done")).toEqual({ _tag: "done" })
+  tApp.stop()
+
+  // Same declaration under the same name in two plain (non-group) rows throws Duplicate activity.
+  expect(() =>
+    machine("a", {
+      // @ts-expect-error duplicate activity name across non-group rows
+      a: { x: wait },
+      // @ts-expect-error duplicate activity name across non-group rows
+      b: { x: wait },
+      done: {},
+    }),
+  ).toThrow(/Duplicate activity/)
+})
+
+test("task progress does not inherit match destination type, watch does not leak raw args, and pick/initial enforce exactness", () => {
+  const matched = machine("busy", {
+    busy: {
+      work: task<"success", "success">()({
+        match: { success: "done" },
+        each: "active",
+        fail: "failed",
+      }),
+    },
+    active: {},
+    done: {},
+    failed: {},
+  })
+  const progressStep = matched.step("busy", { _tag: "work.each", value: "success" })
+  expect(progressStep.state._tag).toBe("active")
+  expectTypeOf(progressStep.state._tag).toEqualTypeOf<"active">()
+
+  // watch.each must not bypass projector/mapper into a bare optional-field pick row.
+  const watched = machine("a", {
+    a: {
+      feed: watch<number>()({ each: "b" }),
+    },
+    b: state<{ note?: string }>().pick(["note"])({}),
+  })
+  expect(watched.step("a", { _tag: "feed.each", value: 42 }).state).toEqual({ _tag: "b" })
+
+  // .pick() requires a statically complete tuple of single literals, clones input array, and handles __proto__.
+  const badArr: ("x" | "y")[] = ["x"]
+  // @ts-expect-error non-tuple array cannot satisfy .pick() completeness
+  state<{ x: number; y: number }>().pick(badArr)
+  const unionTuple = ["x" as "x" | "y"] as const
+  // @ts-expect-error union element cannot satisfy .pick()
+  state<{ x: number; y: number }>().pick(unionTuple)
+
+  const mutableKeys: ["x"] = ["x"]
+  const picked = state<{ x: number }>().pick(mutableKeys)
+  mutableKeys.pop()
+  const pickMachine = machine("idle", { idle: { go: "ready" }, ready: picked({}) })
+  expect(pickMachine.next.go({ x: 7 }).state).toEqual({ _tag: "ready", x: 7 })
+
+  // Mixed-arm initial states and explicit extra undefined keys are rejected.
+  type Split =
+    | { readonly _tag: "open"; readonly mode: "one"; readonly a: number }
+    | { readonly _tag: "open"; readonly mode: "two"; readonly b: number }
+  const mixedInit = { _tag: "open" as const, mode: "one" as const, a: 1, b: 2 }
+  machine<{ state: Split; event: { _tag: "noop" } }>()({
+    // @ts-expect-error mixed-arm field b does not belong on mode "one"
+    initial: mixedInit,
+    states: {
+      open: {
+        noop: stay((s) =>
+          s.mode === "one" ? { mode: "one" as const, a: s.a } : { mode: "two" as const, b: s.b },
+        ),
+      },
+    },
+  })
+  const extraUndef = { _tag: "open" as const, mode: "one" as const, a: 1, extra: undefined }
+  machine<{ state: Split; event: { _tag: "noop" } }>()({
+    // @ts-expect-error explicit extra undefined property is rejected
+    initial: extraUndef,
+    states: {
+      open: {
+        noop: stay((s) =>
+          s.mode === "one" ? { mode: "one" as const, a: s.a } : { mode: "two" as const, b: s.b },
+        ),
+      },
+    },
+  })
+
+  // Bound actions preserve plain-object event payloads on bare routes and reject non-plain arguments.
+  const explicitEvents: unknown[] = []
+  const explicitPayload = machine<{
+    state: { readonly _tag: "off" } | { readonly _tag: "on" }
+    event: { readonly _tag: "toggle"; readonly source: string }
+  }>()({
+    initial: "off",
+    states: { off: { toggle: "on" }, on: { toggle: "off" } },
+  })
+  const epApp = actor(explicitPayload, {
+    onStep: ({ event }) => explicitEvents.push(event),
+  })
+  epApp.at("off")!.toggle({ source: "keyboard" })
+  expect(explicitEvents).toEqual([{ _tag: "toggle", source: "keyboard" }])
+  epApp.stop()
+
+  const sharedEvents: unknown[] = []
+  const sharedPayload = machine("a", {
+    a: { go: "z" },
+    c: { go: to("z", (_, e: { n: number }) => ({ _unused: e.n && undefined }) as never) },
+    z: {},
+  })
+  const spApp = actor(sharedPayload, {
+    onStep: ({ event }) => sharedEvents.push(event),
+  })
+  spApp.at("a")!.go({ n: 5 })
+  expect(sharedEvents).toEqual([{ _tag: "go", n: 5 }])
+  spApp.stop()
+
+  const door = machine("closed", { closed: { open: "opened" }, opened: { close: "closed" } })
+  const dApp = actor(door)
+  const openHandler = dApp.at("closed")!.open as (event?: unknown) => unknown
+  expect(() => openHandler(new Event("click"))).toThrow("Expected plain fields")
+  dApp.stop()
+
+  // Union initial states reject excess fields on any arm; mapped decisions reject required undefined extras.
+  const unionInitial = { _tag: "a", secret: "leak" } as
+    | { readonly _tag: "a"; readonly secret: string }
+    | { readonly _tag: "b" }
+  machine(
+    // @ts-expect-error union initial state carries unexpected field on one arm
+    unionInitial,
+    { a: { next: "b" }, b: {} },
+  )
+  const mixedStringInitial = "a" as "a" | { readonly _tag: "b"; readonly secret: string }
+  machine(
+    // @ts-expect-error string | object union initial state still checks excess fields
+    mixedStringInitial,
+    { a: { next: "b" }, b: {} },
+  )
+  machine("a", {
+    a: {
+      // @ts-expect-error required extra property typed undefined is rejected
+      go: to("b", () => ({ x: 1, extra: undefined as undefined })),
+    },
+    b: state<{ x: number }>()({}),
+  })
+
+  // InvalidFields catches methods alongside unknown and Error subclasses with any properties.
+  class WithUnknownAndMethod {
+    data: unknown
+    read() {
+      return 1
+    }
+  }
+  // @ts-expect-error class method must not hide behind an unknown property
+  state<WithUnknownAndMethod>()
+  interface CustomAnyError extends Error {
+    data: ReturnType<typeof JSON.parse>
+  }
+  // @ts-expect-error Error subclass with any property is still rejected
+  state<CustomAnyError>()
+
+  // .pick() checks completeness per union tuple arm.
+  const incompleteUnion = ["x"] as readonly ["x"] | readonly ["y"]
+  // @ts-expect-error each tuple arm in a union must cover all required fields
+  state<{ x: number; y: number }>().pick(incompleteUnion)
+})
+
+test("picked fields cannot disappear through bound actions or tagged dispatch", () => {
+  const model = machine("idle", {
+    idle: { load: "loaded" },
+    loaded: state<{ id: string }>().pick(["id"])({}),
+  })
+  const fields = Object.defineProperty({ id: "x" }, "id", { enumerable: false })
+  const event = Object.defineProperty({ _tag: "load" as const, id: "x" }, "id", { enumerable: false })
+  const app = actor(model)
+  for (const send of [
+    () => model.next.load(fields),
+    () => model.step("idle", event),
+    () => position(model).next.load(fields),
+    () => app.at("idle")!.load(fields),
+    () => app.attempt(event),
+  ])
+    expect(send).toThrow(/enumerable/)
+  expect(app.get()).toEqual({ _tag: "idle" })
+  app.at("idle")!.load({ id: "x" })
+  expect(app.get()).toEqual({ _tag: "loaded", id: "x" })
 })

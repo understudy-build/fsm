@@ -15,7 +15,6 @@ import {
 } from "./binding.js"
 import type { Machine } from "./machine.js"
 import type { Readable, Tagged } from "./model.js"
-import type { Groups } from "./work.js"
 import { callbacks } from "./follow.js"
 
 /** Follow an existing actor. The caller retains ownership. */
@@ -46,19 +45,14 @@ export function useMachine<
   T,
   I,
   P extends E["_tag"],
-  const G extends Groups<S> = [],
-  const K extends Key = Key,
   const C extends object = {},
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  ...[options]: MachineArgs<O, T, Installed<Options<S, E, O, R, T, G, K> & { readonly key?: Key }, C>>
-): MachineView<S, Exclude<E, { _tag: P }>, T, C> {
+  ...[options]: MachineArgs<O, T, Installed<Options<S, E, O, R, T> & { readonly key?: Key }, C>>
+): MachineView<S, Exclude<E, { _tag: P }>, T> {
   const owner = useMemo(() => {
     let current = options
-    const source = own<S, E, O, R, T, I, P, G, K, C>(
-      model,
-      callbacks(() => current) as Options<S, E, O, R, T, G, K>,
-    )
+    const source = own<S, E, O, R, T, I, P>(model, callbacks(() => current) as Options<S, E, O, R, T>)
     let listener: (() => void) | undefined
     let dispose: (() => void) | undefined
     let mounted = false

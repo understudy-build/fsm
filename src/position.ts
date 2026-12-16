@@ -1,0 +1,589 @@
+import { select, start, complete, terminal, type Branches, type Member as Owner } from "./branches.js"
+import type { ChildPlan, ChildModel } from "./activity.js"
+import type { Key } from "./actor.js"
+import {
+  type Child,
+  type ChildConditional,
+  type ChildKey,
+  type ChildKeyed,
+  type DeclarationOf,
+  type ChildNames,
+  type Join,
+  type Member,
+  type RowsOf,
+  type RowChildNames as DirectRowChildNames,
+} from "./child.js"
+import type { Destinations, Reasons, Result } from "./edge.js"
+import type { GroupCheck } from "./hierarchy.js"
+import type { AutoTable, Machine, Reach, RequiredEvents, Strict, Tag } from "./machine.js"
+import {
+  bind,
+  invalid,
+  startup,
+  tagged,
+  type Accepted,
+  type Args,
+  type Input,
+  type Path,
+  type Single,
+  type Tagged,
+  type Variant,
+} from "./model.js"
+
+type Prefixes<K extends string> = K extends `${infer Head}.${infer Rest}`
+  ? Head | `${Head}.${Prefixes<Rest>}`
+  : never
+type PublicOf<E extends Tagged, P extends string> = [P] extends [never] ? E : Exclude<E, { _tag: P }>
+
+type RowChildNames<T, K extends string> = K extends keyof T ? DirectRowChildNames<T[K]> : never
+
+// An owning exit closes the child before that row can acquire descendants.
+type Exits<T, N extends string> = [ChildNames<RowsOf<Member<T, N>>>] extends [never]
+  ? never
+  : [DeclarationOf<T, N>] extends [never]
+    ? { [K in keyof T]: JoinInfo<T[K], N>["exit"] }[keyof T] & string
+    : keyof DeclarationOf<T, N>["done"] & string
+type ChildValue<T, N extends string> =
+  ChildKeyed<T, N> extends true
+    ? ReadonlyMap<ChildKey<T, N>, TreeOf<Member<T, N>, never, Exits<T, N>>>
+    : TreeOf<Member<T, N>, never, Exits<T, N>>
+
+type CanCloseInPlace<T, K extends string, N extends string> = K extends keyof T
+  ? N extends keyof T[K]
+    ? T[K][N] extends Child<infer _M, infer D, infer _S, infer KBox, boolean>
+      ? [KBox] extends [never]
+        ? [keyof D & string] extends [never]
+          ? false
+          : [Reasons<Result<D[keyof D]>>] extends [never]
+            ? N extends RowChildNames<T, Destinations<D[keyof D], K>>
+              ? true
+              : false
+            : true
+        : false
+      : false
+    : false
+  : false
+
+type ChildSlot<T, K extends string, N extends string> =
+  ChildConditional<T, N> extends true
+    ? { readonly [P in N]?: ChildValue<T, N> | undefined }
+    : CanCloseInPlace<T, K, N> extends true
+      ? { readonly [P in N]?: ChildValue<T, N> | undefined }
+      : { readonly [P in N]: ChildValue<T, N> }
+
+type UnionToIntersection<U> = (U extends unknown ? (arg: U) => void : never) extends (
+  arg: infer I,
+) => void
+  ? I
+  : never
+
+type ChildrenAt<T, K extends string, N = RowChildNames<T, K>> = [N] extends [never]
+  ? {}
+  : UnionToIntersection<N extends string ? ChildSlot<T, K, N> : never>
+
+type JoinInfo<Row, N extends string> = {
+  [J in keyof Row & string]: Row[J] extends Join<infer P, infer D>
+    ? N extends keyof P
+      ? { readonly exit: P[N][1]; readonly done: D }
+      : never
+    : never
+}[keyof Row & string]
+
+type DoneMapAt<T, K extends string, N extends string> = K extends keyof T
+  ? N extends keyof T[K]
+    ? T[K][N] extends Child<infer _M, infer D, infer _S, infer _K, boolean>
+      ? D
+      : {}
+    : {}
+  : {}
+
+// Check only the entry row. A nested child can cause a further transition,
+// so the caller must be ready for any state of that machine.
+type ChildEntry<M> =
+  M extends Machine<infer CS, infer _CE, infer _CO, infer _CR, infer CT, infer CI, infer _CP>
+    ? Reach<AutoTable<CT>, Tag<CI> & CS["_tag"]> extends infer K extends string
+      ? [RowChildNames<CT, K>] extends [never]
+        ? K
+        : CS["_tag"]
+      : never
+    : never
+
+type Immediate<T, K extends string> = K extends keyof T
+  ? {
+      [N in keyof T[K] & string]: T[K][N] extends Child<infer M, infer D, infer _S, infer _K, boolean>
+        ? [keyof D & ChildEntry<M>] extends [never]
+          ? never
+          : N
+        : T[K][N] extends Join<infer P, infer _D>
+          ? false extends {
+              [J in keyof P]: P[J][1] extends ChildEntry<P[J][0]> ? true : false
+            }[keyof P]
+            ? never
+            : N
+          : never
+    }[keyof T[K] & string]
+  : never
+
+// A startup reply can re-enter the same row, trigger another child or take
+// an automatic edge. Let the caller narrow the observed state after a cascade.
+type SettleTags<T, K extends string, Initial extends string = Reach<AutoTable<T>, K>> = [
+  Immediate<T, Initial>,
+] extends [never]
+  ? Initial
+  : keyof T & string
+
+type MachineOutputs<M> =
+  M extends Machine<infer _S, infer _E, infer CO, infer _R, infer CT, infer _I, infer _P>
+    ? CO | DescendantOutputs<CT>
+    : never
+type DescendantOutputs<T, CN extends string = ChildNames<T>> = [CN] extends [never]
+  ? never
+  : MachineOutputs<Member<T, CN>>
+type CompletionReasons<T, N = ChildNames<T>> = N extends string
+  ? | Reasons<Result<DeclarationOf<T, N>["done"][keyof DeclarationOf<T, N>["done"]]>>
+    | CompletionReasons<RowsOf<Member<T, N>>>
+  : never
+type TreeAccepted<S, O, T> = Accepted<S, O> & {
+  readonly refusals: readonly CompletionReasons<T>[]
+}
+type ChildStepResult<
+  CS extends Tagged,
+  CO extends Tagged,
+  CR,
+  CT,
+  CE extends Tagged,
+  CP extends string,
+  Exit extends string,
+> =
+  | TreeNode<CS, CE, CO, CR, CT, CP, CS["_tag"], Exit>
+  | (TreeAccepted<CS, CO | DescendantOutputs<CT>, CT> & {
+      readonly position: TreeNode<CS, CE, CO, CR, CT, CP, CS["_tag"], Exit>
+    })
+  | { readonly _tag: "refused"; readonly reason: CR }
+
+type ChildRes<T, N extends string> =
+  Member<T, N> extends Machine<infer CS, infer CE, infer CO, infer CR, infer CT, infer _CI, infer CP>
+    ? ChildStepResult<CS, CO, CR, CT, CE, CP, Exits<T, N>>
+    : never
+
+type ExtractNextState<Res> = Res extends {
+  readonly _tag: "accepted"
+  readonly position: { readonly state: infer S extends Tagged }
+}
+  ? S
+  : Res extends { readonly state: infer S extends Tagged; readonly _tag?: never }
+    ? S
+    : never
+
+type ExtractChildOutputs<Res> = Res extends {
+  readonly _tag: "accepted"
+  readonly outputs: readonly (infer O)[]
+}
+  ? O
+  : never
+
+type ExtractChildRefusal<Res> = Extract<Res, { readonly _tag: "refused" }>
+
+type ToTreeStep<
+  S extends Tagged,
+  E extends Tagged,
+  O extends Tagged,
+  R,
+  T,
+  P extends E["_tag"],
+  Exit extends string,
+  Step,
+  ExtraO = never,
+  OnRefusal = never,
+> =
+  Step extends Accepted<infer NS extends Tagged, infer NO>
+    ? [Immediate<T, NS["_tag"]>] extends [never]
+      ? TreeAccepted<NS, NO | ExtraO | DescendantOutputs<T>, T> & {
+          readonly kind: Step["kind"]
+          readonly position: TreeNode<S, E, O, R, T, P, NS["_tag"], Exit>
+        }
+      : TreeAccepted<S, O | ExtraO | DescendantOutputs<T>, T> & {
+          readonly position: TreeNode<S, E, O, R, T, P, S["_tag"], Exit>
+        }
+    : [OnRefusal] extends [never]
+      ? Step
+      : OnRefusal
+
+type SettleChild<
+  S extends Tagged,
+  E extends Tagged,
+  O extends Tagged,
+  R,
+  T,
+  P extends E["_tag"],
+  Exit extends string,
+  K extends S["_tag"],
+  N extends string,
+  Next extends Tagged,
+  Out,
+  D = DoneMapAt<T, K, N>,
+  Join = K extends keyof T ? JoinInfo<T[K], N> : never,
+  Stay = TreeAccepted<Variant<S, K>, Out, T> & {
+    readonly kind: "stay"
+    readonly position: TreeNode<S, E, O, R, T, P, K, Exit>
+  },
+> = Next extends Tagged
+  ? Next["_tag"] extends keyof D
+    ? ToTreeStep<S, E, O, R, T, P, Exit, Strict<S, K, D[Next["_tag"]], AutoTable<T>>, Out, Stay>
+    : [Join] extends [never]
+      ? Stay
+      : Join extends { readonly exit: Next["_tag"]; readonly done: infer Target }
+        ? Stay | ToTreeStep<S, E, O, R, T, P, Exit, Strict<S, K, Target, AutoTable<T>>, Out>
+        : Stay
+  : never
+
+type TreeNext<
+  S extends Tagged,
+  E extends Tagged,
+  O extends Tagged,
+  R,
+  T,
+  P extends E["_tag"],
+  K extends S["_tag"],
+  Exit extends string,
+  Row = T[K & keyof T],
+  Pub extends Tagged = PublicOf<E, P>,
+  Auto = AutoTable<T>,
+> = {
+  readonly [J in RequiredEvents<Row> & Pub["_tag"]]: (
+    ...args: Args<Variant<Pub, J>>
+  ) => ToTreeStep<S, E, O, R, T, P, Exit, Strict<S, K, Row[J & keyof Row], Auto>>
+}
+
+type SingleChildNames<T, K extends string> = {
+  [N in RowChildNames<T, K>]: ChildKeyed<T, N> extends true ? never : N
+}[RowChildNames<T, K>]
+
+type KeyedChildNames<T, K extends string> = {
+  [N in RowChildNames<T, K>]: ChildKeyed<T, N> extends true ? N : never
+}[RowChildNames<T, K>]
+
+type PresentNames<Ch, Names extends string> = {
+  [N in Names & keyof Ch]: undefined extends Ch[N] ? never : N
+}[Names & keyof Ch]
+
+type AdvanceFn<
+  S extends Tagged,
+  E extends Tagged,
+  O extends Tagged,
+  R,
+  T,
+  P extends E["_tag"],
+  K extends S["_tag"],
+  Exit extends string,
+> = {
+  <
+    Self extends { readonly children: object },
+    N extends PresentNames<Self["children"], SingleChildNames<T, K>> & string,
+    Res extends ChildRes<T, N>,
+  >(
+    this: Self,
+    name: N & Single<N>,
+    update: (child: NonNullable<Self["children"][N & keyof Self["children"]]>) => Res,
+  ):
+    | ExtractChildRefusal<Res>
+    | SettleChild<S, E, O, R, T, P, Exit, K, N, ExtractNextState<Res>, ExtractChildOutputs<Res>>
+  <
+    Self extends { readonly children: object },
+    N extends PresentNames<Self["children"], KeyedChildNames<T, K>> & string,
+    Res extends ChildRes<T, N>,
+  >(
+    this: Self,
+    name: N & Single<N>,
+    options: {
+      readonly key: ChildKey<T, N>
+      readonly step: (child: TreeOf<Member<T, N>, never, Exits<T, N>>) => Res
+    },
+  ):
+    | { readonly _tag: "missing" }
+    | ExtractChildRefusal<Res>
+    | SettleChild<S, E, O, R, T, P, Exit, K, N, ExtractNextState<Res>, ExtractChildOutputs<Res>>
+}
+
+type TreeCases<
+  S extends Tagged,
+  E extends Tagged,
+  O extends Tagged,
+  R,
+  T,
+  P extends E["_tag"],
+  Exit extends string,
+> = {
+  [K in S["_tag"]]: {
+    readonly state: Variant<S, K>
+    readonly next: TreeNext<S, E, O, R, T, P, K, Exit>
+  } & ([RowChildNames<T, K>] extends [never]
+    ? { readonly children: {} }
+    : K extends Exit
+      ? { readonly children: { readonly [N in RowChildNames<T, K>]?: never } }
+      : { readonly children: ChildrenAt<T, K>; readonly advance: AdvanceFn<S, E, O, R, T, P, K, Exit> })
+}
+
+type MatchesTreeTag<V, TagName extends string> = TagName extends keyof V
+  ? V[TagName | Extract<keyof V & string, `${TagName}.${string}`>]
+  : V[Extract<keyof V & string, `${TagName}.${string}`>]
+
+type NarrowChild<V, N extends string, T> = {
+  [K in keyof V & string]: N extends RowChildNames<T, K>
+    ? V[K] & { readonly children: { readonly [P in N]: ChildValue<T, N> } }
+    : never
+}[keyof V & string]
+
+type TreeMethods<
+  V,
+  T,
+  S extends Tagged,
+  Tags extends string = (keyof V & string) | Prefixes<keyof V & string>,
+  CN extends string = ChildNames<T>,
+> = {
+  is<K extends Tags>(tag: K & Single<K>): this is MatchesTreeTag<V, K>
+  is(tag: Tags): boolean
+  is<G extends GroupCheck<S["_tag"]>>(group: G & Single<G>): this is V[G["tags"][number] & keyof V]
+  is(group: GroupCheck<S["_tag"]>): boolean
+} & ([CN] extends [never]
+  ? {}
+  : {
+      hasChild<N extends CN>(name: N & Single<N>): this is NarrowChild<V, N, T>
+      hasChild(name: CN): boolean
+    })
+
+// Keep this named intersection intact when consumers export an inferred position.
+export type TreeNode<
+  S extends Tagged,
+  E extends Tagged,
+  O extends Tagged,
+  R,
+  T,
+  P extends E["_tag"],
+  K extends S["_tag"] = S["_tag"],
+  Exit extends string = never,
+> = TreeMethods<TreeCases<S, E, O, R, T, P, Exit>, T, S> & TreeCases<S, E, O, R, T, P, Exit>[K]
+
+export type TreeOf<M, K extends string = never, Exit extends string = never> =
+  M extends Machine<infer S, infer E, infer O, infer R, infer T, infer _I, infer P>
+    ? TreeNode<S, E, O, R, T, P, [K] extends [never] ? S["_tag"] : K & S["_tag"], Exit>
+    : never
+
+export type TreePosition<M> = TreeOf<M>
+
+type RuntimeModel = Machine<Tagged, Tagged, Tagged, unknown, {}, unknown, never> & ChildModel
+type RuntimeContext = {
+  readonly model: RuntimeModel
+  readonly plans: readonly ChildPlan[]
+  readonly owner?: Owner | undefined
+  readonly internal: Set<string>
+}
+type RuntimeNode = {
+  readonly state: Tagged
+  readonly children: Record<string, RuntimeNode | ReadonlyMap<Key, RuntimeNode>>
+  readonly next: object
+  readonly advance?: (name: string, update: Update | { key: Key; step: Update }) => unknown
+  readonly is: (tag: string | GroupCheck<string>) => boolean
+  readonly hasChild?: (name: string) => boolean
+}
+type Step = Accepted<Tagged, Tagged> & Path
+type TreeStep = Step & { position: RuntimeNode; refusals: readonly unknown[] }
+type Update = (child: RuntimeNode) => RuntimeNode | TreeStep | { _tag: "refused"; reason: unknown }
+
+function create(model: RuntimeModel, options: { owner?: Owner; initial?: Input<Tagged> } = {}) {
+  const { owner, initial } = options
+  const ctx = {
+    model,
+    owner,
+    plans: model.plans.filter((plan) => plan.kind === "child"),
+    internal: new Set<string>(model.internal),
+  }
+  const entry = model[startup](initial === undefined ? undefined : tagged<Tagged>(initial)) as {
+    state: Tagged
+    outputs?: readonly Tagged[]
+  }
+  return settle(ctx, {
+    step: { _tag: "accepted", kind: "enter", state: entry.state, outputs: entry.outputs ?? [] },
+  })
+}
+
+const empty: Branches<RuntimeNode> = new Map()
+const noChildren = Object.freeze(Object.create(null)) as RuntimeNode["children"]
+
+type Change =
+  | { step: Step; previous?: Branches<RuntimeNode> }
+  | { state: Tagged; previous: Branches<RuntimeNode>; event: Tagged; child: TreeStep | undefined }
+
+// A child exit is committed before the parent sees its reply. A refusal leaves
+// the parent and its remaining slots alone, even during startup cascades.
+function settle(ctx: RuntimeContext, change: Change): TreeStep {
+  let branches = change.previous ?? empty
+  let state: Tagged
+  let kind: Step["kind"] = "stay"
+  let event: Tagged | undefined
+  const outputs: Tagged[] = []
+  const refusals: unknown[] = []
+
+  function apply(step: Step) {
+    if (step.kind === "enter") kind = "enter"
+    outputs.push(...step.outputs)
+    branches =
+      !ctx.plans.length || (ctx.owner && terminal(ctx.owner, step.state))
+        ? empty
+        : select(ctx.plans, { step, previous: branches })
+    return step.state
+  }
+
+  if ("step" in change) {
+    state = apply(change.step)
+  } else {
+    state = change.state
+    event = change.event
+    if (change.child) {
+      outputs.push(...change.child.outputs)
+      refusals.push(...change.child.refusals)
+    }
+  }
+  for (let replies = 0; branches.size;) {
+    if (event) {
+      if (++replies > 10_000) invalid("Exceeded maximum pure tree settlement steps")
+      const result = ctx.model.attempt(state, event)
+      if (result._tag === "accepted") state = apply(result)
+      else if (result._tag === "refused") refusals.push(result.reason)
+      event = undefined
+    }
+    start(branches, {
+      plans: ctx.plans,
+      ready: () => !event,
+      launch(slot, plan) {
+        const child = create(slot.member.model as RuntimeModel, { owner: slot.member })
+        outputs.push(...child.outputs)
+        refusals.push(...child.refusals)
+        if (terminal(slot.member, child.state)) {
+          event = complete(slot, { plan, family: branches.get(plan)!, state: child.state })
+        } else slot.child = { active: child.position }
+      },
+    })
+    if (!event) break
+  }
+  return Object.freeze({
+    _tag: "accepted",
+    state,
+    outputs,
+    refusals,
+    kind,
+    position: makeNode(ctx, { state, branches }),
+  })
+}
+
+function makeNode(
+  ctx: RuntimeContext,
+  { state, branches }: { state: Tagged; branches: Branches<RuntimeNode> },
+): RuntimeNode {
+  const { model, internal } = ctx
+  const children: RuntimeNode["children"] = branches.size ? Object.create(null) : noChildren
+  for (const [plan, family] of branches) {
+    if (plan.keys) {
+      const items = new Map<Key, RuntimeNode>()
+      for (const {
+        id,
+        child: { active },
+      } of family.values())
+        if (active) items.set(id!, active)
+      children[plan.members[0]!.name] = items
+    } else {
+      for (const {
+        member,
+        child: { active },
+      } of family.values())
+        if (active) children[member.name] = active
+    }
+  }
+  const next = model[bind](state, {
+    internal,
+    send(event) {
+      const step = model.attempt(state, event)
+      return step._tag === "accepted" ? settle(ctx, { step, previous: branches }) : step
+    },
+  })
+
+  function advance(name: string, arg: Update | { key: Key; step: Update }) {
+    for (const [plan, family] of branches) {
+      const member = plan.members.find((m) => m.name === name)
+      if (!member) continue
+      const key = typeof arg === "function" ? member : arg.key
+      const slot = family.get(key)
+      if (!slot?.child.active) {
+        if (plan.keys) return Object.freeze({ _tag: "missing" })
+        break
+      }
+      const result = (typeof arg === "function" ? arg : arg.step)(slot.child.active)
+      if ("_tag" in result && result._tag === "refused") return result
+      const child = "_tag" in result ? result.position : result
+      // Fork only the changed path. All retained visits are immutable to readers.
+      const copy = { ...slot, child: { active: child } }
+      const updated = new Map(family).set(key, copy)
+      const fork = new Map(branches).set(plan, updated)
+      const event = terminal(member, child.state)
+        ? complete(copy, { plan, family: updated, state: child.state })
+        : undefined
+      const step = "_tag" in result ? result : undefined
+      if (event) return settle(ctx, { state, previous: fork, event, child: step })
+      return Object.freeze({
+        _tag: "accepted",
+        kind: "stay",
+        state,
+        outputs: step?.outputs ?? [],
+        refusals: step?.refusals ?? [],
+        position: makeNode(ctx, { state, branches: fork }),
+      })
+    }
+    invalid(`Child "${name}" is not active in "${state._tag}"`)
+  }
+
+  function is(tag: string | GroupCheck<string>) {
+    return typeof tag === "string"
+      ? state._tag === tag || state._tag.startsWith(tag + ".")
+      : tag.matches(state)
+  }
+  if (!ctx.plans.length) return Object.freeze({ state, children, next, is })
+  return Object.freeze({
+    state,
+    children: Object.freeze(children),
+    next,
+    is,
+    advance,
+    hasChild(name: string) {
+      return Object.hasOwn(children, name)
+    },
+  })
+}
+
+/** Open an immutable pure-tree position for stepping a machine and its declared children. */
+export function position<
+  S extends Tagged,
+  E extends Tagged,
+  O extends Tagged,
+  R,
+  T,
+  I,
+  P extends E["_tag"],
+>(
+  model: Machine<S, E, O, R, T, I, P>,
+): TreeNode<S, E, O, R, T, P, SettleTags<T, Tag<I> & S["_tag"]> & S["_tag"]>
+export function position<
+  S extends Tagged,
+  E extends Tagged,
+  O extends Tagged,
+  R,
+  T,
+  I,
+  P extends E["_tag"],
+  const Init extends Input<S>,
+>(
+  model: Machine<S, E, O, R, T, I, P>,
+  initial: Init,
+): TreeNode<S, E, O, R, T, P, SettleTags<T, Tag<Init> & S["_tag"]> & S["_tag"]>
+export function position(model: object, initial?: Input<Tagged>): unknown {
+  return create(model as RuntimeModel, initial === undefined ? {} : { initial }).position
+}

@@ -1,6 +1,6 @@
 import { expect, expectTypeOf, test } from "vitest"
 import {
-  across,
+  after,
   actor,
   group,
   join,
@@ -66,21 +66,18 @@ test("shared mappers and matches narrow to the member states with their fields",
 test("a shared deadline survives navigation and starts fresh on return", () => {
   const open = group(
     { writing: { preview: "preview" }, preview: { edit: "writing" } },
-    { close: "closed" },
+    { close: "closed", expire: after(100, "closed") },
   )
   const editor = machine("writing", { ...open.states, closed: { open: "writing" } })
   const clock = virtualClock()
-  const app = actor(editor, {
-    clock,
-    watch: across([{ from: open.tags, run: (_, { after }) => after(100, "close") }]),
-  }).start()
+  const app = actor(editor, { clock }).start()
   clock.advance(75)
   const close = app.at("writing")!.close
-  app.send("preview")
+  app.attempt("preview")
   expect(close()).toEqual({ _tag: "stale" })
   clock.advance(25)
   expect(app.get()).toEqual({ _tag: "closed" })
-  app.send("open")
+  app.attempt("open")
   expect(clock.pending).toBe(1)
   app.at("writing")!.close()
   expect(clock.pending).toBe(0)
@@ -127,8 +124,8 @@ test("group, join and follow preserve __proto__ as an own property", () => {
       if (event._tag === "all.done") seen.push(event as Record<string, unknown>)
     },
   }).start()
-  const childRef = (app.children as Record<string, { send: (e: string) => unknown }>)["__proto__"]
-  childRef!.send("finish")
+  const childRef = (app.children as Record<string, { attempt: (e: string) => unknown }>)["__proto__"]
+  childRef!.attempt("finish")
   expect(app.get()).toEqual({ _tag: "done" })
   expect(seen).toHaveLength(1)
   expect(Object.hasOwn(seen[0]!, "__proto__")).toBe(true)
@@ -142,4 +139,9 @@ test("group, join and follow preserve __proto__ as an own property", () => {
   }))
   expect(Object.hasOwn(forwarded.tasks!, "__proto__")).toBe(true)
   expect(Object.hasOwn(forwarded.children!, "__proto__")).toBe(true)
+
+  // Optional group rows are rejected so negative narrowing stays sound.
+  const partialRows: { a: {}; b?: {} } = { a: {} }
+  // @ts-expect-error optional row keys cannot form a sound group membership check
+  group(partialRows)
 })

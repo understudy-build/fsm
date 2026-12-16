@@ -2,8 +2,26 @@ import { expect, expectTypeOf, test } from "vitest"
 import { checkout } from "../examples/quote.js"
 import { drafts } from "../examples/auto-save.js"
 import { paymentMachine } from "../examples/payment.js"
-import { waitFor, actor, after, machine, state, stay, emit, task } from "../src/index.js"
+import { waitFor, actor, after, child, machine, state, stay, emit, task, watch } from "../src/index.js"
+import { search } from "../examples/search.js"
+import { dashboard } from "../examples/scoreboards.js"
 import { simulate, explore, virtualClock, replay } from "../src/verify.js"
+
+test("explore reports a child startup fault on the trace that entered its owner", () => {
+  const leaf = machine("active", { active: { feed: watch(() => [NaN], {}) } })
+  const model = machine("idle", { idle: { start: "running" }, running: { sub: child(leaf) } })
+  const result = explore(model, {
+    events: ["start"],
+    tasks: {},
+    children: { sub: { events: [], tasks: {} } },
+    invariants: {},
+  })
+  expect(result).toMatchObject({
+    _tag: "crashed",
+    trace: [{ kind: "send", event: "start" }],
+    cause: { message: "Work keys must be strings, finite numbers or bigints" },
+  })
+})
 
 test("pure edges accept synthetic replies, a scheduled quote can only settle once", () => {
   expect(
@@ -145,12 +163,12 @@ test("same-tag reentry revokes an old request, and only the fresh challenge can 
   }).start()
   const sim = simulate(paymentMachine)
   const pay = { _tag: "pay", invoice: "i" } as const
-  real.send(pay)
+  real.attempt(pay)
   sim.send(pay)
   const old = sim.job("pay")
   expectTypeOf(old.input).toEqualTypeOf<string>()
   for (const event of ["cancel", pay] as const) {
-    real.send(event)
+    real.attempt(event)
     sim.send(event)
   }
   payments[0]!.resolve("challenged")
@@ -406,4 +424,115 @@ test("unknown replay commands do not pause active timers", () => {
   const sim = simulate(timed, [{ kind: "typo" } as never])
   sim.advance(8)
   expect(sim.get()).toEqual({ _tag: "b" })
+})
+
+test("simulate and replay cover task progress and keyed watches", () => {
+  const sim = simulate(search)
+  sim.send({ _tag: "search", query: "lake" })
+  sim.job("fetch").push(2)
+  expect(sim.get()).toEqual({ _tag: "loading", query: "lake", received: 2 })
+  sim.job("fetch").resolve(["lake-1"])
+  expect(sim.get()).toEqual({ _tag: "ready", query: "lake", hits: ["lake-1"] })
+  expect(simulate(search, sim.trace).get()).toEqual(sim.get())
+
+  const board = simulate(dashboard)
+  board.watch("scores", "A").push(7)
+  board.send({ _tag: "show", games: ["A", "C"] })
+  board.watch("scores", "C").push(3)
+  expect(board.get().scores).toEqual(
+    new Map([
+      ["A", 7],
+      ["C", 3],
+    ]),
+  )
+  expect(simulate(dashboard, board.trace).get()).toEqual(board.get())
+})
+
+test("explore searches declared watch streams and replays counterexamples", () => {
+  const model = machine(
+    { _tag: "open", total: 0 },
+    {
+      open: state<{ total: number }>()({
+        feed: watch<number>()({
+          each: stay(({ total }, delta) => ({ total: total + delta })),
+        }),
+      }),
+    },
+  )
+  const report = explore(model, {
+    events: [],
+    tasks: {},
+    watch: { feed: [{ value: 1 }, { value: 2 }] },
+    depth: 3,
+    invariants: { bounded: ({ get }) => get().total < 5 },
+  })
+  expect(report._tag).toBe("broken")
+  if (report._tag !== "broken") throw Error("expected broken")
+  expect(simulate(model, report.trace).get().total).toBeGreaterThanOrEqual(5)
+})
+
+test("explore searches task progress samples and replays counterexamples", () => {
+  const model = machine(
+    { _tag: "busy", ticks: 0 },
+    {
+      busy: state<{ ticks: number }>()({
+        work: task<void, number>()({
+          each: stay(({ ticks }, n) => ({ ticks: ticks + n })),
+          done: "done",
+          fail: "done",
+        }),
+      }),
+      done: {},
+    },
+  )
+  const report = explore(model, {
+    events: [],
+    tasks: { work: [{ value: undefined }] },
+    progress: { work: [1] },
+    depth: 2,
+    invariants: {
+      neverTwo: ({ get }) => {
+        const s = get()
+        return s._tag !== "busy" || s.ticks < 2
+      },
+    },
+  })
+  expect(report._tag).toBe("broken")
+  if (report._tag !== "broken") throw Error("expected broken")
+  expect(simulate(model, report.trace).get()).toEqual({ _tag: "busy", ticks: 2 })
+})
+
+test("explore skips passive watches even when their names are inherited by the samples", () => {
+  const panel = machine("open", {
+    open: { constructor: watch({}), feed: watch<number>()({ each: "closed" }) },
+    closed: {},
+  })
+  const result = explore(panel, {
+    events: [],
+    tasks: {},
+    watch: { feed: [{ value: 1 }] },
+    invariants: { open: ({ get }) => get()._tag === "open" },
+  })
+  expect(result).toMatchObject({
+    _tag: "broken",
+    trace: [{ kind: "watch", name: "feed", value: 1 }],
+  })
+})
+
+test("an inherited sample cannot stand in for an interactive watch", () => {
+  const panel = machine("open", {
+    open: { feed: watch<number>()({ each: "closed" }) },
+    closed: {},
+  })
+  const result = explore(panel, {
+    events: [],
+    tasks: {},
+    watch: Object.create({ feed: [{ value: 1 }] }),
+    invariants: {},
+  })
+  expect(result).toMatchObject({
+    _tag: "crashed",
+    trace: [],
+    cause: { message: "Missing samples for watch feed" },
+  })
 })

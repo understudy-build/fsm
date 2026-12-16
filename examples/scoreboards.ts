@@ -4,33 +4,30 @@ type Board = {
   games: readonly string[]
   scores: ReadonlyMap<string, number>
 }
-type Event = f.Cases<{ show: { games: string[] }; score: { game: string; points: number } }>
 
-export const dashboard = f.machine<{ state: f.Cases<{ live: Board }>; event: Event }>()({
-  initial: { _tag: "live", games: ["A", "B"], scores: new Map() },
-  internal: ["score"],
-  states: {
-    live: {
-      show: f.stay(({ scores }, { games }) => {
+export const dashboard = f.machine(
+  { _tag: "live", games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+  {
+    live: f.state<Board>()({
+      show: f.stay(({ scores }, { games }: { games: string[] }) => {
         const keep = new Set(games)
         return { games: [...games], scores: new Map([...scores].filter(([game]) => keep.has(game))) }
       }),
-      score: f.stay(({ games, scores }, { game, points }) => ({
-        games,
-        scores: new Map(scores).set(game, points),
-      })),
-    },
+      scores: f.watch<number>()("games", {
+        each: f.stay(({ games, scores }, { id, value }) => ({
+          games,
+          scores: new Map(scores).set(id, value),
+        })),
+      }),
+    }),
   },
-})
+)
 
 type Follow = (game: string, receive: (points: number) => void) => () => void
 export function liveScores(follow: Follow) {
   return f.actor(dashboard, {
-    each: f.keyed({
-      keys: ({ games }) => games,
-      run(game, { send }) {
-        return follow(game, (points) => send({ _tag: "score", game, points }))
-      },
-    }),
+    watch: {
+      scores: (game, { push }) => follow(game, push),
+    },
   })
 }

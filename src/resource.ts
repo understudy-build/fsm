@@ -1,5 +1,6 @@
 import {
   invoke,
+  lifetime,
   request,
   takeTask,
   select,
@@ -45,9 +46,10 @@ export function resource(): unknown {
     const acquire = control ? undefined : takeTask(services, name)
     const refund = control ? undefined : takeTask(services, release!)
     // Streams stay live after the acquisition reply, including a stay in the owner.
-    const { onUnsubscribe: _, ...owner } = this
     return {
-      ...owner,
+      ...lifetime(this),
+      key: this.key,
+      when: this.when,
       run(state, { signal, send, parent }) {
         const arg = input === undefined ? state : select(state, input)
         function acquired(receipt: unknown) {

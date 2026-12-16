@@ -1,9 +1,8 @@
 import type { Entries, Unwrap } from "./author.js"
 import type { RowsOf } from "./child.js"
 import type { Entry, Domain } from "./hierarchy.js"
-import type { StateOf, Untagged, Variant, EventOf } from "./model.js"
-import type { TasksOf, Work } from "./work.js"
-import type { Manual } from "./activity.js"
+import type { StateOf, Untagged, Variant } from "./model.js"
+import type { TasksOf, WatchesOf } from "./work.js"
 
 type Groups<M> = M extends { readonly groups: infer G } ? G : {}
 export type PathOf<M> = StateOf<M>["_tag"] | (keyof Groups<M> & string)
@@ -24,8 +23,5 @@ export type InputOf<M, K extends PathOf<M>> = Fields<
   Variant<Entries<RowsOf<M>, Domain<M>>, Initial<M, K>>
 >
 export type TaskOf<M, N extends keyof TasksOf<M>> = TasksOf<M>[N]
-/** A worker spanning a leaf, group or union of leaves. */
-export type WatchOf<M, K extends PathOf<M>> = Work<
-  Variant<StateOf<M>, LeavesOf<M, K>>,
-  Manual<EventOf<M>, RowsOf<M>>
->
+/** A watch runner bound to a declared watch in the machine table. */
+export type WatchOf<M, N extends keyof WatchesOf<M>> = WatchesOf<M>[N]

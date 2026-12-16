@@ -1,13 +1,15 @@
 # UI frameworks
 
-Install only the framework you use alongside `@local/fsm`. Each adapter exports `useMachine` (component-owned actor) and `useActor` (externally owned actor), exposes declared child views at every depth, and accepts an optional selector in `useActor`.
+Install only the framework you use alongside `@local/fsm`. Each adapter exports `useMachine` (component-owned actor) and `useActor` (externally owned actor), exposes declared child views at every depth, and accepts an optional selector in `useActor`. Outside a UI framework, use `f.observe(actor)` for the same live view shape.
 
-| Import                       | Read view                                     | Call action                              | Connects on                                  |
-| ---------------------------- | --------------------------------------------- | ---------------------------------------- | -------------------------------------------- |
-| `@local/fsm/react`           | `editor`                                      | `editor.actions.edit({ draft })`         | First committed subscription                 |
-| `@local/fsm/vue`             | `editor.value` in setup, `editor` in template | `editor.value.actions.edit({ draft })`   | `onMounted` (immediately in `effectScope()`) |
-| `@local/fsm/svelte`          | `editor.current`                              | `editor.current.actions.edit({ draft })` | `onMount`                                    |
-| `@local/fsm/solid` (Solid 2) | `editor()`                                    | `editor().actions.edit({ draft })`       | `onSettled`                                  |
+| Import                       | Read view                                     | Call action                                          | Connects on                                  |
+| ---------------------------- | --------------------------------------------- | ---------------------------------------------------- | -------------------------------------------- |
+| `@local/fsm/react`           | `editor`                                      | `editor.send.edit(...)` / `editor.actions.edit(...)` | First committed subscription                 |
+| `@local/fsm/vue`             | `editor.value` in setup, `editor` in template | `editor.value.actions.edit({ draft })`               | `onMounted` (immediately in `effectScope()`) |
+| `@local/fsm/svelte`          | `editor.current`                              | `editor.current.actions.edit({ draft })`             | `onMount`                                    |
+| `@local/fsm/solid` (Solid 2) | `editor()`                                    | `editor().actions.edit({ draft })`                   | `onSettled`                                  |
+
+Use `view.send` inside narrowed branches (`view.match`, `view.is`) where only legal events exist, and `view.actions` when destructuring all public events up front (unavailable events are typed as `?: never`).
 
 ## Choose who owns the work
 
@@ -39,7 +41,7 @@ export function DraftEditor({ id }: { id: string }) {
 }
 ```
 
-Changing the machine or `options.key` stops the previous actor. Keep worker registrations, child names, and keyed/unkeyed worker shapes fixed for a given key.
+Changing the machine or `options.key` stops the previous actor. Keep child names fixed for a given key; updated task, watch, and output callbacks take effect without restarting active work.
 
 Use `useActor` when a document or store owns the actor across component mounts, and call `session.stop()` when that owner closes.
 
@@ -80,7 +82,7 @@ Ownership decides what happens when the last reader unmounts while write A is in
 
 ## Read a child from `useMachine`
 
-Declared children appear under `children.<name>` with `{ state, actions, children }` across all four adapters (see [`examples/editor-react.tsx`](../examples/editor-react.tsx)). Named manual slots appear on their owning `useMachine` view.
+Declared children appear under `children.<name>` with `{ state, send, actions, children }` across all four adapters (see [`examples/editor-react.tsx`](../examples/editor-react.tsx)). Keyed children appear as `ReadonlyMap` views under `children.<name>`, and conditional children narrow with `view.hasChild(name)`.
 
 ```tsx
 import { useMachine } from "@local/fsm/react"

@@ -187,6 +187,7 @@ it("uses the supplied encoder for a non-JSON domain value", async () => {
 it("returns a typed failure for cyclic, unsupported or lossy JSON data", async () => {
   const codec = snapshot(z.object({ _tag: z.literal("data"), value: z.unknown() }))
   const hidden = Object.defineProperty({}, "secret", { value: 42 })
+  const forgedHistory = Object.defineProperty({}, "_history", { value: { open: { _tag: "open.a" } } })
   const arrayWithProperty = Object.assign([1], { unit: "km" })
   const loop: unknown[] = []
   loop.push(loop)
@@ -202,6 +203,7 @@ it("returns a typed failure for cyclic, unsupported or lossy JSON data", async (
     loop,
     () => 1,
     hidden,
+    forgedHistory,
     arrayWithProperty,
     Array(2),
     new Date(0),

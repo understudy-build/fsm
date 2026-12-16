@@ -1,5 +1,6 @@
 import {
   invoke,
+  lifetime,
   request,
   select,
   takeTask,
@@ -67,7 +68,10 @@ export function batch(ids?: string | Items<Tagged>, options?: object): unknown {
     const { name, done, fail } = this
     const service = control ? undefined : takeTask(services, name)
     return {
-      ...this,
+      ...lifetime(this),
+      key: this.key,
+      when: this.when,
+      onUnsubscribe: this.onUnsubscribe,
       same(before, after) {
         return (
           before === after ||

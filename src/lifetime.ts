@@ -1,6 +1,6 @@
 import type { Bindings, Plan, Services } from "./activity.js"
-import type { Clock, Control, Keyed, Notify, Store, Runner, Setup } from "./work.js"
-import { invalid, trail, type Path, type Tagged } from "./model.js"
+import type { Clock, Control, Notify, Runner } from "./work.js"
+import { invalid, trail, type Entry, type Path, type Tagged } from "./model.js"
 import type { Handles, Node } from "./tree.js"
 
 type Visit = {
@@ -9,21 +9,24 @@ type Visit = {
   status: NonNullable<Runner["onUnsubscribe"]> | "spent" | "stream"
 }
 type Settings = Services & {
-  clock?: Clock
-  work?: Setup<unknown>
-  watch?: Setup<unknown, "across">
-  each?: Keyed<unknown>
-  restore?: Node
+  clock?: Clock | undefined
+  restore?: Node | undefined
 }
 export type Reply = {
   event: Tagged
   accept: () => boolean
-  commit: (() => void) | undefined
+  commit?: (accepted: boolean) => void
 }
-type Host = {
+export type Owner = {
+  terminal: (state: Tagged) => boolean
+  commit: (state: Tagged) => void
+}
+export type Host = {
+  owner: Owner | undefined
+  entry: Entry<Tagged>
   opts: Settings | undefined
   handles: Handles
-  store: Store | undefined
+  session: typeof import("./actor.js").session
   control: Control | undefined
   report: (cause: unknown) => void
   notify: Notify
@@ -33,66 +36,73 @@ type Host = {
   queue: ReadonlySet<unknown>
   listeners: ReadonlySet<unknown>
 }
-type Exit = { kind: "pause" | "stop" | "enter" | "stay"; state: Tagged }
+type Exit =
+  | { kind: "pause"; state: Tagged }
+  | { kind: "stop"; state: Tagged }
+  | { kind: "enter" | "stay"; state: Tagged }
+export type Work = {
+  start(state: Tagged, index?: number): void
+  release(step: Exit & Path, event?: Tagged): () => void
+}
 
-// Every declaration and worker setup supplies this same scheduler. Pure actors
-// without work need only the mailbox and the visit's action table.
-export function manage(
-  model: { states: readonly string[]; plans: readonly Plan[]; internal: readonly string[] },
-  host: Host,
-) {
-  const { opts, handles, store, control, report, notify, get, internal, listeners, queue } = host
+// A task, timer or watch installs the scheduler. Child-only trees need none of it.
+export function manage(plans: readonly Plan[], host: Host): Work {
+  const branch = plans.find((plan) => plan.kind === "child")
+  if (branch) return branch.manage(plans, host)
+  const { opts, control, report, notify, get, internal, listeners, queue } = host
   const services = new Map<string, unknown>(Object.entries(opts?.tasks ?? {}))
-  const children = opts?.children && new Map(Object.entries(opts.children))
+  const watches = new Map<string, unknown>(Object.entries(opts?.watch ?? {}))
+  if (opts?.children && Object.keys(opts.children).length) invalid("Unknown child binding")
   const live = new Map<Runner, Visit>()
-  const watches = opts?.watch?.install(model) ?? []
-  const reconcile = opts?.each?.install()
   const parent = {
     get,
     clock: opts?.clock,
     report,
     notify,
-    store,
-    plans: model.plans,
-    restore: opts?.restore?.children,
   }
-  const bindings: Bindings = { parent, services, control, handles, children }
-  const jobs = model.plans.map((plan) => plan.bind(bindings))
-  if (children?.size) invalid("Unknown child binding")
+  const bindings: Bindings = { parent, services, watches, control }
+  const jobs = plans.filter((plan) => plan.kind !== "child").map((plan) => plan.bind(bindings))
   if (services.size) invalid("Unknown task binding")
-  const work = opts?.work
-  if (work) jobs.push(...work.install(model))
+  if (watches.size) invalid("Unknown watch binding")
 
-  const keyed = [...watches, ...jobs].filter((job) => job.key)
+  // Membership records the guard result even for a job without a restart key.
+  // Compute both before commit, then reuse the selection when starting work.
   let keys: Map<Runner, unknown> | undefined
-  const owns = (job: Runner, state: Tagged) =>
-    job.keep ? job.keep(state._tag) : job.state === state._tag
-  // Check all entering and retained keys together, before cancelling the old
-  // visit or publishing the new one. Startup reuses that selection.
   function select(state: Tagged) {
-    if (!keyed.length) return
     const next = new Map<Runner, unknown>()
-    for (const job of keyed) if (owns(job, state)) next.set(job, job.key!(state))
+    // No work enters a child exit. Shared visits that still own the row
+    // close with the child after its final output, without reselecting keys.
+    if (host.owner?.terminal(state)) {
+      for (const [job, visit] of live) if (job.keep?.(state._tag)) next.set(job, visit.key)
+      return next
+    }
+    for (const job of jobs) {
+      if (job.keep ? !job.keep(state._tag) : job.state !== state._tag) continue
+      if (!job.when || job.when(state)) next.set(job, job.key?.(state))
+    }
     return next
   }
 
   function begin(job: Runner) {
-    if (live.has(job) || !listeners.size || queue.size) return
+    if (!listeners.size || queue.size || !keys?.has(job)) return
     const state = get()
-    if (!owns(job, state)) return
+    if (live.has(job)) {
+      job.sync?.(state, keys.get(job))
+      return
+    }
     const controller = new AbortController()
     const visit: Visit = {
       controller,
       status: job.onUnsubscribe ?? "stream",
-      key: keys?.get(job),
+      key: keys.get(job),
     }
     live.set(job, visit)
     const current = () => live.get(job) === visit
     // Mail can wait behind a key change or cancellation. Only one delivery
-    // consumes a task or timer, while streams can send many times.
-    function accept() {
+    // consumes a task or timer, while streams and progress can send many times.
+    function accept(stream?: true) {
       if (!current() || visit.status === "spent") return false
-      if (visit.status !== "stream") visit.status = "spent"
+      if (!stream && visit.status !== "stream") visit.status = "spent"
       return true
     }
     try {
@@ -101,8 +111,10 @@ export function manage(
         signal: controller.signal,
         parent,
         current,
-        send(event, commit) {
-          if (current()) host.send({ event, accept, commit })
+        ready: () => listeners.size > 0 && !queue.size,
+        send(event, { stream, guard } = {}) {
+          if (current() && (!guard || guard()))
+            host.send({ event, accept: () => (!guard || guard()) && accept(stream) })
         },
       })
     } catch (cause) {
@@ -111,44 +123,42 @@ export function manage(
   }
 
   return {
-    start(state: Tagged) {
+    start(state: Tagged, index?: number) {
       keys ??= select(state)
-      const members = reconcile?.(state) ?? []
-      for (const job of watches) begin(job)
-      for (const job of members) begin(job)
-      for (const job of jobs) begin(job)
+      if (index === undefined) for (const job of jobs) begin(job)
+      else begin(jobs[index]!)
     },
-    release(
-      { kind, state: next, [trail]: chain }: Exit & Path,
-      mail?: { event: Tagged; commit?: (() => void) | undefined },
-    ) {
-      // An automatic path can exit and re-enter a group in one public step.
-      const stays = (keep: (tag: string) => boolean) =>
-        keep(next._tag) && !chain?.path.some(({ from }) => !keep(from))
-      const selected = mail && select(next)
+    release({ kind, state: next, [trail]: chain }: Exit & Path, event?: Tagged) {
+      const selected = event && select(next)
       const leaving: Runner[] = []
+      const aborts: (() => void)[] = []
       for (const [job, visit] of live) {
+        // An automatic path can exit and re-enter a group in one public step.
+        const { keep } = job
         if (
           kind === "pause"
             ? visit.status === "stream" || visit.status === "cancel"
-            : kind === "stop" ||
-              (job.keep ? !stays(job.keep) : kind === "enter") ||
-              (job.debounce && mail && !internal.has(mail.event._tag)) ||
-              !(job.same ?? Object.is)(visit.key, selected?.get(job))
+            : !selected?.has(job) ||
+              (keep ? chain?.path.some(({ from }) => !keep(from)) : kind === "enter") ||
+              (job.debounce && event && !internal.has(event._tag)) ||
+              !(job.same ?? Object.is)(visit.key, selected.get(job))
         )
           leaving.push(job)
       }
-      reconcile?.(listeners.size ? next : undefined, leaving)
       keys = selected
-      mail?.commit?.()
-      if (kind !== "stay") bindings.release?.(kind, stays)
       // Detach every outgoing scope before firing any abort listener. A listener may resubscribe.
-      const controllers = leaving.map((job) => {
+      for (const job of leaving) {
         const visit = live.get(job)
         live.delete(job)
-        return visit?.controller
-      })
-      return () => controllers.forEach((controller) => controller?.abort())
+        const detached = job.detach?.()
+        if (detached) aborts.push(detached)
+        if (visit) aborts.push(() => visit.controller.abort())
+      }
+      for (const job of live.keys()) {
+        const reconciled = job.reconcile?.(selected?.get(job))
+        if (reconciled) aborts.push(reconciled)
+      }
+      return () => aborts.forEach((abort) => abort())
     },
   }
 }

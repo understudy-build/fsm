@@ -1,9 +1,9 @@
 import type { GroupCheck } from "./hierarchy.js"
-import type { Publish } from "./work.js"
+import type { Notify } from "./work.js"
 import { tree, type Branch } from "./tree.js"
 import type { Actions } from "./actor.js"
 import type { AutoTable } from "./machine.js"
-import type { Tagged, Variant } from "./model.js"
+import type { Single, Tagged, Variant } from "./model.js"
 
 // Adapters can re-read the final snapshot of a revoked child. Its actions always return stale.
 export const lastActions = Symbol("lastActions")
@@ -26,11 +26,27 @@ type Methods<S extends Tagged, E extends Tagged, K extends string, R, A> =
     ? Actions<S, E, K, R, A>
     : Actions<S, E, K, R, A> & Partial<Actions<S, E, K, Present<R>, A>>
 
+type CaseRow<S extends Tagged, E extends Tagged, K extends string, R, C extends Child, A> =
+  Methods<S, E, K, R, A> extends infer M
+    ? [C] extends [never]
+      ? {
+          readonly state: Variant<S, K>
+          /** Visit-bound methods strictly valid in this state. */
+          readonly send: M
+          /** Tolerant view of actions across the machine; unavailable events are typed as optional never. */
+          readonly actions: M
+        }
+      : {
+          readonly state: Variant<S, K>
+          /** Visit-bound methods strictly valid in this state. */
+          readonly send: M
+          /** Tolerant view of actions across the machine; unavailable events are typed as optional never. */
+          readonly actions: M
+        } & Family<C, K>
+    : never
+
 type Cases<S extends Tagged, E extends Tagged, T, C extends Child, A = AutoTable<T>> = {
-  [K in S["_tag"]]: {
-    readonly state: Variant<S, K>
-    readonly actions: Methods<S, E, K, T[K & keyof T], A>
-  } & Family<C, K>
+  [K in S["_tag"]]: CaseRow<S, E, K, T[K & keyof T], C, A>
 }
 
 type Owners<V, A extends string> = {
@@ -47,11 +63,40 @@ type PartialArms<V> = { [K in keyof V]?: Arms<V>[K] | undefined }
 type Eligible<V, T> = T extends { readonly state: { readonly _tag: infer K } } ? K & keyof V : keyof V
 type Returns<A> = ReturnType<Extract<A[keyof A], (...args: never[]) => unknown>>
 
-// A dynamic union cannot exclude every possible name on the false branch.
-type Single<K, All = K> = K extends unknown ? ([All] extends [K] ? K : never) : never
-export interface ViewMethods<V, E extends string> {
-  is<K extends keyof V>(tag: K & Single<K>): this is V[K]
-  is(tag: keyof V): boolean
+type Prefixes<K extends string> = [Extract<K, `${string}.${string}`>] extends [never]
+  ? never
+  : K extends `${infer Head}.${infer Rest}`
+    ? Head | `${Head}.${Prefixes<Rest>}`
+    : never
+type MatchesTag<V, P extends string> = [Extract<keyof V & string, `${string}.${string}`>] extends [
+  never,
+]
+  ? V[P & keyof V]
+  : P extends keyof V
+    ? V[P | Extract<keyof V & string, `${P}.${string}`>]
+    : V[Extract<keyof V & string, `${P}.${string}`>]
+type PresentChild<V, N extends string> = {
+  [K in keyof V]: V[K] extends { readonly children: infer Ch }
+    ? N extends keyof Ch
+      ? [Exclude<Ch[N], undefined>] extends [never]
+        ? never
+        : V[K] & { readonly children: Required<Pick<Ch, N>> }
+      : never
+    : never
+}[keyof V]
+type ChildMethods<V, C extends Child> = [C] extends [never]
+  ? {}
+  : {
+      hasChild<N extends C["name"]>(name: N & Single<N>): this is PresentChild<V, N>
+      hasChild(name: C["name"]): boolean
+    }
+export interface ViewMethods<
+  V,
+  E extends string,
+  Tags extends string = (keyof V & string) | Prefixes<keyof V & string>,
+> {
+  is<K extends Tags>(tag: K & Single<K>): this is MatchesTag<V, K>
+  is(tag: Tags): boolean
   is<G extends GroupCheck<keyof V & string>>(group: G & Single<G>): this is V[G["tags"][number]]
   is(group: GroupCheck<keyof V & string>): boolean
   can<A extends E>(action: A & Single<A>): this is Owners<V, A>
@@ -68,17 +113,21 @@ export interface ViewMethods<V, E extends string> {
 }
 
 // Optional never keeps tolerant access available until the caller selects a row.
-type Live<V extends Record<keyof V, { actions: object }>, E extends string> = ViewMethods<V, E> &
-  {
-    [K in keyof V]: [Exclude<E, keyof V[K]["actions"]>] extends [never]
+type LiveCases<V extends Record<keyof V, { actions: object }>, E extends string> = {
+  [K in keyof V]: Exclude<E, keyof V[K]["actions"]> extends infer Missing extends string
+    ? [Missing] extends [never]
       ? V[K]
-      : V[K] & {
-          readonly actions: Partial<Record<Exclude<E, keyof V[K]["actions"]>, never>>
-        }
-  }[keyof V]
+      : V[K] & { readonly actions: Partial<Record<Missing, never>> }
+    : never
+}[keyof V]
+type Live<V extends Record<keyof V, { actions: object }>, E extends string, C extends Child = never> = [
+  C,
+] extends [never]
+  ? ViewMethods<V, E> & LiveCases<V, E>
+  : ViewMethods<V, E> & ChildMethods<V, C> & LiveCases<V, E>
 export type View<S extends Tagged, E extends Tagged, T, C extends Child = never> =
   Cases<S, E, T, C> extends infer V extends Record<keyof V, { actions: object }>
-    ? Live<V, E["_tag"]>
+    ? Live<V, E["_tag"], C>
     : never
 
 /** Keep the methods on the render snapshot, never on a domain object. */
@@ -88,10 +137,20 @@ export function snapshot(
 ) {
   const view = {
     state,
+    send: actions,
     actions,
-    ...(children && { children }),
+    ...(children && {
+      children,
+      hasChild(name: string) {
+        return (
+          Object.hasOwn(children, name) && (children as Record<string, unknown>)[name] !== undefined
+        )
+      },
+    }),
     is(tag: string | GroupCheck<string>) {
-      return typeof tag === "string" ? state._tag === tag : tag.matches(state)
+      return typeof tag === "string"
+        ? state._tag === tag || state._tag.startsWith(tag + ".")
+        : tag.matches(state)
     },
     can(action: string) {
       return Object.hasOwn(actions, action)
@@ -114,8 +173,7 @@ export function snapshot(
 export function views() {
   let children: Record<string, unknown> = Object.create(null)
   const listeners = new Set<() => void>()
-  const publish: Publish = ({ name, notify }, change) => {
-    const next = change(children[name])
+  function publish({ name, notify }: { name: string; notify?: Notify | undefined }, next: unknown) {
     children = { __proto__: null, ...children }
     if (next === undefined) delete children[name]
     else children[name] = next

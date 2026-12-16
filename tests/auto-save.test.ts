@@ -17,20 +17,20 @@ function editor() {
     { clock },
   )
   const leave = app.subscribe(() => {})
-  app.send(edit("A"))
+  app.attempt(edit("A"))
   return { app, clock, writes, leave }
 }
 
 it("resets the debounce for equal text, coalesces edits and saves identical drafts twice", async () => {
   const { app, clock, writes } = editor()
   clock.advance(1499)
-  app.send(edit("A"))
+  app.attempt(edit("A"))
   clock.advance(1499)
   expect(writes).toHaveLength(0)
   expect(clock.pending).toBe(1)
   clock.advance(1)
-  app.send(edit("B"))
-  app.send(edit("A"))
+  app.attempt(edit("B"))
+  app.attempt(edit("A"))
   expect(writes.map((w) => w.draft)).toEqual(["A"])
   const next = new Promise<void>((resolve) => {
     app.subscribe((s) => {
@@ -48,7 +48,7 @@ it("resets the debounce for equal text, coalesces edits and saves identical draf
 it("finishes A after unmount, waits to start B and never repeats A", async () => {
   const { app, clock, writes, leave } = editor()
   clock.advance(1500)
-  app.send(edit("B"))
+  app.attempt(edit("B"))
   leave()
   expect(writes[0]!.signal.aborted).toBe(false)
   const resume = app.subscribe(() => {})
@@ -67,7 +67,7 @@ it("finishes A after unmount, waits to start B and never repeats A", async () =>
 it("keeps the most recent draft, including empty text, after a detached write fails", async () => {
   const { app, clock, writes, leave } = editor()
   clock.advance(1500)
-  app.send(edit(""))
+  app.attempt(edit(""))
   leave()
   writes[0]!.result.reject(new Error("offline"))
   expect(await waitFor(app, "failed")).toEqual({ _tag: "failed", draft: "" })

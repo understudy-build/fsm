@@ -48,11 +48,11 @@ export function batchChecks() {
   // @ts-expect-error a settlement supplies one count
   sim.job("suite", "ui").resolve("ok")
   // @ts-expect-error automatic decisions are not actions
-  f.actor(build, { tasks: { suite } }).send("pass.when")
+  f.actor(build, { tasks: { suite } }).attempt("pass.when")
 }
 export const booking = f.machine("idle", {
   idle: { book: "reserving" },
-  reserving: f.state<{ expires: number; receipt?: string }>()({
+  reserving: f.state<{ expires: number; receipt?: string }>().pick(["expires", "receipt"])({
     timeout: f.deadline(({ expires }) => expires, "idle"),
     room: f.resource<string>()({
       done: f.stay(({ expires }, receipt) => ({ expires, receipt })),
@@ -120,13 +120,13 @@ export const completed: f.OutputOf<typeof pipeline> = { _tag: "finished" }
 type Suite = "lint" | "types"
 export const selected = f.machine("idle", {
   idle: { run: "testing", sample: "sampling" },
-  testing: f.state<{ ids: readonly Suite[] }>()({
+  testing: f.state<{ ids: readonly Suite[] }>().pick(["ids"])({
     check: f.batch<number>()("ids", {
       done: f.to("done", (_, items) => ({ counts: items.map((item) => item.value) })),
       fail: f.to("failed", (_, error) => ({ id: error.id })),
     }),
   }),
-  sampling: f.state<{ cases: readonly { label: Suite }[]; ids: number[] }>()({
+  sampling: f.state<{ cases: readonly { label: Suite }[]; ids: number[] }>().pick(["cases", "ids"])({
     sample: f.batch(
       ({ cases }) => cases.map(({ label }) => label),
       ({ to }) => ({
@@ -149,7 +149,13 @@ export const check: f.TaskOf<typeof selected, "check"> = async (id) => {
   return key.length
 }
 export const run = simulate(selected)
-export const watch = f.across([{ from: ["testing", "sampling"], run: () => {} }])
+const watched = f.machine("idle", {
+  ...f.group({ idle: { next: "busy" }, busy: {} }, { feed: f.watch<number>()({ each: "busy" }) })
+    .states,
+})
+export const feedRunner: f.WatchOf<typeof watched, "feed"> = (_, { push }) => {
+  push(1)
+}
 // @ts-expect-error check returns a number for each selected ID
 export const wrongCount: f.TaskOf<typeof selected, "check"> = async () => "bad"
 export function selectionChecks() {
@@ -161,4 +167,82 @@ export function selectionChecks() {
 f.state<{ label: string }>()({
   // @ts-expect-error the selected field must contain a list of IDs
   check: f.batch<number>()("label", { done: "ready", fail: "failed" }),
+})
+
+const form = f.machine("draft", { draft: { send: "sent" }, sent: {} })
+const panel = f.machine("open", {
+  open: { form: f.child(form, { done: { sent: f.to("closed", () => f.refuse("denied")) } }) },
+  closed: {},
+})
+export const review = f.position(panel)
+
+const documents = f.child(form).each(() => ["one"])
+f.machine("open", {
+  // @ts-expect-error only a group or nest can declare a shared child
+  open: { documents },
+  // @ts-expect-error reusing the declaration does not share the owner
+  closed: { documents },
+})
+const receipt = f.join({ form: [form, "sent"] }, "closed")
+f.machine("open", {
+  // @ts-expect-error a join needs one explicit owner
+  open: { receipt },
+  // @ts-expect-error two ordinary rows cannot own this join
+  closed: { receipt },
+})
+
+const retry = f.machine("loading", {
+  loading: { load: f.task({ done: "ready", fail: "failed" }) },
+  ready: { "load.each": "loading" },
+  failed: {},
+})
+export function taskProgress() {
+  f.actor(retry, {
+    tasks: {
+      load: async (_, scope) => {
+        // @ts-expect-error a public event in another state cannot enable progress
+        scope.push()
+      },
+    },
+  })
+  // @ts-expect-error the simulator offers the same capabilities as the task
+  simulate(retry).job("load").push()
+  const upload = f.machine("running", {
+    running: { send: f.task<void, number>()({ each: f.stay(() => ({})), done: "end", fail: "end" }) },
+    end: {},
+  })
+  f.actor(upload, { tasks: { send: async (_, { push }) => push(1) } })
+  const job = simulate(upload).job("send")
+  job.push(1)
+  // @ts-expect-error progress takes the declared number
+  job.push("1")
+}
+
+type Notice = { _tag: "add" | "remove"; count: number }
+f.watch<Notice>()({
+  match: {
+    // @ts-expect-error a notice has a count, even when both tags share one record
+    add: f.stay((_, value: { text: string }) => ({ text: value.text.toUpperCase() })),
+    remove: f.stay((_, notice) => {
+      const tag: "remove" = notice._tag
+      return { tag, count: notice.count }
+    }),
+  },
+})
+const byRevision = { each: "end", key: (s: { revision: number }) => s.revision } as const
+const byInput = { each: "end", input: "revision" } as const
+f.state<{ ids: string[]; revision: number }>()({
+  // @ts-expect-error the keyed watch already selects its restart keys
+  events: f.watch<number>()("ids", byRevision),
+  // @ts-expect-error the keyed runner takes the item ID as its input
+  ticks: f.watch("ids", byInput),
+  current: f.watch<number>()({ ...byRevision, ...byInput }),
+})
+
+const keyed = f.watch<number>()(() => ["a"], { each: "end" })
+const extended = { ...keyed, spec: { ...keyed.spec, input: "revision" } }
+f.machine("open", {
+  // @ts-expect-error machine validation also rejects unsupported options on composed declarations
+  open: { events: extended },
+  end: {},
 })

@@ -11,11 +11,11 @@ export type Rule<C, S = never> = {
 type Success = Accepted<Tagged, Tagged> & Batch<Tagged>
 type Test = { test: (state: Tagged) => boolean; run: (state: Tagged) => Result; event: string }
 export type Flow = {
-  children?: Map<string, { name: string; owner: object; from: Set<string> }>
+  children?: Map<string, ReadonlySet<string>>
   rules?: Map<string, Test[]>
   start?: (state: Tagged) => Success
   finish?: (state: Tagged, step: Result) => Result
-  record?: ((from: Tagged, step: Result) => void) | undefined
+  record?: ((from: Tagged, step: Result) => Result) | undefined
 }
 
 function bare(state: Tagged, flow: Flow) {
@@ -44,9 +44,10 @@ function settle(flow: Flow, step: Success): Success {
         seen.set(source._tag, source)
       }
       if (path.length >= 1000) throw new RangeError("Automatic transition cycle or step limit")
-      flow.record?.(source, result)
-      path.push({ from: source._tag, event: rule.event, kind: result.kind, to: result.state._tag })
-      next = result
+      const recorded = flow.record?.(source, result) ?? result
+      if (recorded._tag !== "accepted") continue
+      path.push({ from: source._tag, event: rule.event, kind: recorded.kind, to: recorded.state._tag })
+      next = recorded
       break
     }
     if (!next) break
@@ -81,8 +82,8 @@ export function when(test: (state: Tagged) => boolean, next: Outcome): unknown {
         flow.rules = new Map()
         flow.start = (state) => settle(flow, { _tag: "accepted", kind: "enter", state, outputs: [] })
         flow.finish = (from, step) => {
-          flow.record?.(from, step)
-          return step._tag === "accepted" ? settle(flow, step) : step
+          const recorded = flow.record?.(from, step) ?? step
+          return recorded._tag === "accepted" ? settle(flow, recorded) : recorded
         }
       }
       const rules = flow.rules.get(state) ?? []

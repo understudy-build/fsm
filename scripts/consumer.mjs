@@ -138,8 +138,18 @@ try {
   write(
     "downstream/check.ts",
     `
-    import {count,build,booking,suite,release,selected,check,pipeline,run,watch} from "../lib/work-contracts.js"
+    import {count,build,booking,suite,release,selected,check,pipeline,run,feedRunner,review} from "../lib/work-contracts.js"
     import * as f from "@local/fsm"
+    if (review.hasChild("form")) {
+      const sent = review.advance("form", (form) => {
+        if (!form.is("draft")) throw Error("expected draft")
+        return form.next.send()
+      })
+      const accepted: "accepted" = sent._tag
+      const refusals: readonly "denied"[] = sent.refusals
+      // @ts-expect-error the parent's typed refusal survives declaration emit
+      const wrong: readonly "busy"[] = sent.refusals
+    }
     const text:f.InputOf<typeof count,"loading">="Paris"
     const value:f.DataOf<typeof count,"ready">=count.next.search(text).next["lookup.done"]({value:5}).state.value
     // @ts-expect-error the typed phase receives a string
@@ -151,7 +161,7 @@ try {
     // @ts-expect-error automatic refusals stay inside the rule chain
     const refused:f.ReasonOf<typeof pipeline>="skip"
     const finished:f.OutputOf<typeof pipeline>={_tag:"finished"}
-    const from:"testing"=watch.spec[0].from[0]
+    void feedRunner
     run.send({_tag:"run",ids:["lint"]})
     run.job("check","lint").resolve(1)
     // @ts-expect-error the simulation still knows the item result type
@@ -184,7 +194,7 @@ try {
     const shelf=actor(workspace,{tasks:{sync:async()=>{}}})
     shelf.at("open.new")?.edit({text:"hello"})
     // @ts-expect-error parent outcomes are private
-    shelf.send("sync.done")
+    shelf.attempt("sync.done")
     // @ts-expect-error a nested input still needs text
     shelf.at("open.new")?.edit()
     const entry = billing.next.open({ raw: "25" })
@@ -201,8 +211,8 @@ try {
     // @ts-expect-error a simulated task requires the declared result
     visit.job("pay").resolve("typo")
     import { drafts } from "../lib/auto-save.js"
-    import { actor,across,machine,state,type TasksOf } from "@local/fsm"
-    import { draftSlot, useEditors, useDocument } from "../lib/adapter-contracts.js"
+    import { actor,child,group,machine,state,type TasksOf } from "@local/fsm"
+    import { useEditors, useDocument } from "../lib/adapter-contracts.js"
     import { editor as editorModel, openEditor, open, pages } from "../lib/editor.js"
     import { openCheckout } from "../lib/checkout.js"
     import {socket} from "../lib/socket.js"
@@ -223,8 +233,8 @@ try {
     // @ts-expect-error a child approval needs a number across declaration emit
     order.children.approval?.at("asking")?.approve({amount:"42"})
     // @ts-expect-error even downstream callers cannot send the private reply
-    order.send({_tag:"approval.done.approved",amount:42})
-    const layout = machine("writing", pages)
+    order.attempt({_tag:"approval.done.approved",amount:42})
+    const layout = machine("writing", group(pages, { draft: child(drafts) }).states)
     const { children } = useDocument()
     children.draft?.actions.edit({draft:"downstream"})
     // @ts-expect-error a child view cannot finish a task
@@ -235,12 +245,12 @@ try {
     actor(editorModel)
     const screen = openEditor(async () => {})
     const editor = useEditors(screen.children.draft!)[0]!
-    const parent = actor(layout, {watch:across([{from:open.tags,run:draftSlot}])}).start()
-    const shared = draftSlot.get(parent)
+    const parent = actor(layout, {children:{draft:{tasks:{save:async()=>{}}}}}).start()
+    const shared = parent.children.draft
     if (shared) useEditors(shared)
     shared?.at("idle")?.edit({draft:"hi"})
     // @ts-expect-error a child imported from another package still hides task outcomes
-    shared?.send("save.done")
+    shared?.attempt("save.done")
     parent.stop()
     if (open.matches(screen.get())) screen.at("writing")?.close()
     editor.actions.edit({ draft: "hi" })
@@ -320,11 +330,9 @@ try {
     import type * as f from "@local/fsm"
     type A = { readonly _tag: "a" }
     type B = { readonly _tag: "b" }
-    declare const narrowSource: f.Slot<A, A, "a", "n">
-    const widerSource: f.Slot<A, A, "a" | "b", "n"> = narrowSource
-    declare const wideEvent: f.Slot<A, A | B, "a", "n">
-    const narrowEvent: f.Slot<A, A, "a", "n"> = wideEvent
-    void [widerSource, narrowEvent]
+    declare const narrowChild: f.ChildRef<A, A | B, {}, A, "r1">
+    const widerChild: f.ChildRef<A | B, A, {}, A | B, "r1" | "r2"> = narrowChild
+    void widerChild
   `,
   )
   mkdirSync(join(dir, "diagnostics"))

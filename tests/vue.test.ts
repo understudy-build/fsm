@@ -19,7 +19,7 @@ it("connects a store and an owned machine for the lifetime of a standalone effec
     editor: useMachine(drafts, options),
   }))!
   expect(active()).toBe(1)
-  lamp.send("toggle")
+  lamp.attempt("toggle")
   expect(label.value).toBe("on")
   editor.value.actions.edit({ draft: "A" })
   options.clock.advance(1500)
@@ -28,7 +28,7 @@ it("connects a store and an owned machine for the lifetime of a standalone effec
   scope.stop()
   expect(active()).toBe(0)
   expect(writes[0]!.signal.aborted).toBe(true)
-  lamp.send("toggle")
+  lamp.attempt("toggle")
   expect(label.value).toBe("on")
 })
 
@@ -37,7 +37,7 @@ it("renders on the server, subscribes on mount and releases work on unmount", as
   const Switch = {
     setup() {
       const label = useActor(lamp, (state) => state._tag)
-      return () => h("button", { onClick: () => lamp.send("toggle") }, label.value)
+      return () => h("button", { onClick: () => lamp.attempt("toggle") }, label.value)
     },
   }
   expect(await renderToString(createSSRApp(Switch))).toContain("off")
@@ -109,7 +109,7 @@ it("observes a shared child without taking ownership of its actor", () => {
   expect(editor.value.children.draft!.state).toEqual(child.get())
   const previous = editor.value.children.draft!.state
   scope.stop()
-  child.send({ _tag: "edit", draft: "B" })
+  child.attempt({ _tag: "edit", draft: "B" })
   expect(child.get()).not.toEqual(previous)
   expect(editor.value.children.draft!.state).toEqual(previous)
   app.stop()

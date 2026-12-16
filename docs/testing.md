@@ -70,14 +70,14 @@ const result = explore(checkout, {
 if (result._tag === "broken") console.log(simulate(checkout, result.trace).steps)
 ```
 
-- `simulate` starts with one subscriber (`pause()` removes it, `resume()` restores it, `start()` pins work until `stop()`). Replay any trace with `simulate(model, trace)`; activation IDs prevent old settlements from hitting replacement visits.
-- `explore` searches handled public events, sampled task outcomes, and jumps to `next` (optionally adding `advances` or `lifecycle` actions). Defaults: `depth: 8`, `maxSchedules: 10_000`.
+- `simulate` starts with one subscriber (`pause()` removes it, `resume()` restores it, `start()` pins work until `stop()`). Drive progress tasks with `job.push(...)`, declared watches with `sim.watch(name, item?)`, and replay any trace with `simulate(model, trace)`; activation IDs prevent old settlements from hitting replacement visits.
+- `explore` searches handled public events, sampled task outcomes, task progress samples (`progress: { ... }` for tasks declaring `each`), declared `watch` stream samples (`watch: { ... }`), and jumps to `next` (optionally adding `advances` or `lifecycle` actions). Defaults: `depth: 8`, `maxSchedules: 10_000`.
 - When one `advance` triggers multiple timers, `explore` checks invariants and branches between deliveries; tied deadlines otherwise fire in registration order. A `broken` trace can end with `{ advance, through }` to stop mid-instant (call `advance(0)` after replay to fire remaining timers due at that timestamp).
-- Use live actor tests for manual workers, watches, slots, and real promise scheduling.
+- Use live actor tests for real I/O and wall-clock Promise scheduling.
 
 ### Explore a child tree
 
-Supply recursive `children` samples for declared child machines ([`examples/socket.ts`](../examples/socket.ts)). Each child exposes its own `get`, `send`, `job`, `pending`, `steps`, `outputs`, and `children`, while the root owns time, lifecycle, and the trace.
+Supply recursive `children` samples for declared single, conditional, joined, or keyed child machines ([`examples/socket.ts`](../examples/socket.ts)). Each child exposes its own `get`, `send`, `job`, `watch`, `pending`, `streams`, `steps`, `outputs`, and `children` (keyed children as `ReadonlyMap`), while the root owns time, lifecycle, and the trace.
 
 ```ts
 import { explore, simulate } from "@local/fsm/verify"

@@ -15,7 +15,7 @@ it("updates a mounted signal and releases work when disposed", () => {
   const dispose = render(() => {
     const label = useActor(lamp, (state) => state._tag)
     const button = document.createElement("button")
-    button.onclick = () => lamp.send("toggle")
+    button.onclick = () => lamp.attempt("toggle")
     insert(button, label)
     return button
   }, root)

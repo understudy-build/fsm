@@ -1,16 +1,34 @@
 import { test, expect } from "vitest"
-import { on, keyed, actor, machine, stay, type Cases } from "../src/index.js"
+import { actor, machine, state, stay, watch } from "../src/index.js"
 import { virtualClock } from "../src/verify.js"
 import { dashboard, liveScores } from "../examples/scoreboards.js"
 
-// Conventional baseline using the original actor's shared scope, a registry and identity checks.
+// Baseline using a single watch with manual fan-out vs declarative keyed watch.
 function manualScores(follow: Parameters<typeof liveScores>[0]) {
+  type Board = { games: readonly string[]; scores: ReadonlyMap<string, number> }
+  const manual = machine(
+    { _tag: "live", games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+    {
+      live: state<Board>()({
+        show: stay(({ scores }, { games }: { games: string[] }) => {
+          const keep = new Set(games)
+          return { games: [...games], scores: new Map([...scores].filter(([game]) => keep.has(game))) }
+        }),
+        feed: watch<{ game: string; points: number }>()({
+          each: stay(({ games, scores }, { game, points }) => ({
+            games,
+            scores: new Map(scores).set(game, points),
+          })),
+        }),
+      }),
+    },
+  )
   const close = new Map<string, () => void>()
   let refresh: (() => void) | undefined
-  return actor(dashboard, {
+  return actor(manual, {
     onStep: () => refresh?.(),
-    work: on({
-      live(_, { get, send }) {
+    watch: {
+      feed(_, { get, push }) {
         refresh = () => {
           const keys = new Set(get().games)
           for (const [id, stop] of close)
@@ -23,7 +41,7 @@ function manualScores(follow: Parameters<typeof liveScores>[0]) {
               const end = () => unsubscribe()
               close.set(game, end)
               const unsubscribe = follow(game, (points) => {
-                if (close.get(game) === end) send({ _tag: "score", game, points })
+                if (close.get(game) === end) push({ game, points })
               })
             }
         }
@@ -35,7 +53,7 @@ function manualScores(follow: Parameters<typeof liveScores>[0]) {
           for (const stop of stops) stop()
         }
       },
-    }),
+    },
   })
 }
 
@@ -62,7 +80,7 @@ for (const build of [manualScores, liveScores]) {
       const view = build(follow).start()
       const [a, b] = streams
       a!.score(2)
-      view.send({ _tag: "show", games: ["C", "A", "A"] })
+      view.attempt({ _tag: "show", games: ["C", "A", "A"] })
       expect(streams.map((s) => [s.game, s.closed])).toEqual([
         ["A", 0],
         ["B", 1],
@@ -70,7 +88,7 @@ for (const build of [manualScores, liveScores]) {
       ])
       b!.score(4)
       expect(view.get().scores).toEqual(new Map([["A", 2]]))
-      view.send({ _tag: "show", games: ["A", "B"] })
+      view.attempt({ _tag: "show", games: ["A", "B"] })
       streams[3]!.score(8)
       b!.score(1)
       expect(view.get().scores).toEqual(
@@ -88,21 +106,18 @@ for (const build of [manualScores, liveScores]) {
 test("a reply queued before a removal cannot reach the replacement, even in one drain", () => {
   const { streams, follow } = feed()
   const view = actor(dashboard, {
-    each: keyed({
-      keys: (s) => s.games,
-      run(game, { send }) {
-        return follow(game, (points) => send({ _tag: "score", game, points }))
-      },
-    }),
+    watch: {
+      scores: (game, { push }) => follow(game, push),
+    },
     onStep: ({ event }) => {
       if (event._tag === "show" && event.games[0] === "B") {
-        view.send({ _tag: "show", games: [] })
-        view.send({ _tag: "show", games: ["A"] })
+        view.attempt({ _tag: "show", games: [] })
+        view.attempt({ _tag: "show", games: ["A"] })
         streams[0]!.score(4)
       }
     },
   }).start()
-  view.send({ _tag: "show", games: ["B", "A"] })
+  view.attempt({ _tag: "show", games: ["B", "A"] })
   expect(view.get().scores.size).toBe(0)
   expect(streams.map((s) => s.game)).toEqual(["A", "B", "A"])
   streams[2]!.score(6)
@@ -114,17 +129,16 @@ test("pausing closes every member, cancels delays and permits fresh work on rest
   const clock = virtualClock()
   const view = actor(dashboard, {
     clock,
-    each: keyed({
-      keys: (s) => s.games,
-      run(game, { after }) {
-        after(50, { _tag: "score", game, points: 3 })
+    watch: {
+      scores(_, { after }) {
+        after(50, 3)
       },
-    }),
+    },
   })
   const leave = view.subscribe(() => {})
   expect(clock.pending).toBe(2)
   clock.advance(40)
-  view.send({ _tag: "show", games: ["B", "C"] })
+  view.attempt({ _tag: "show", games: ["B", "C"] })
   clock.advance(10)
   expect(view.get().scores).toEqual(new Map([["B", 3]]))
   leave()
@@ -144,15 +158,24 @@ test("a synchronous member may remove a sibling before startup, and a late clean
   const close = Promise.withResolvers<() => void>()
   const started: string[] = []
   let closed = 0
-  const view = actor(dashboard, {
-    each: keyed({
-      keys: (s) => s.games,
-      run(game, { send }) {
+  const clearable = machine(
+    { _tag: "live", games: ["A", "B"] as readonly string[] },
+    {
+      live: state<{ games: readonly string[] }>()({
+        scores: watch()("games", {
+          each: stay(() => ({ games: [] })),
+        }),
+      }),
+    },
+  )
+  const view = actor(clearable, {
+    watch: {
+      scores(game, { push }) {
         started.push(game)
-        send({ _tag: "show", games: [] })
+        push()
         return close.promise
       },
-    }),
+    },
   }).start()
   expect(started).toEqual(["A"])
   close.resolve(() => {
@@ -165,49 +188,64 @@ test("a synchronous member may remove a sibling before startup, and a late clean
 })
 
 test("selector faults are atomic and settled keys stay spent", () => {
-  const table = machine<{
-    state: Cases<{ live: { ids: number[]; received: number[] } }>
-    event: Cases<{ set: { ids: number[] }; received: { id: number } }>
-  }>()({
-    initial: { _tag: "live", ids: [1], received: [] },
-    internal: ["received"],
-    states: {
-      live: {
-        set: stay(({ received }, { ids }) => ({ ids, received })),
-        received: stay(({ ids, received }, { id }) => ({ ids, received: [...received, id] })),
+  const table = machine(
+    { _tag: "live", ids: [1] as readonly number[], received: [] as readonly number[] },
+    {
+      live: state<{ ids: readonly number[]; received: readonly number[] }>()({
+        set: stay(({ received }, { ids }: { ids: number[] }) => ({ ids, received })),
+        feed: watch()("ids", {
+          each: stay(({ ids, received }, { id }) => ({ ids, received: [...received, id] })),
+        }),
+      }),
+    },
+  )
+  const a = actor(table, {
+    watch: {
+      feed(_, { push }) {
+        push()
       },
     },
-  })
-  const a = actor(table, {
-    each: keyed({ keys: (s) => s.ids, run: (id) => ({ _tag: "received" as const, id }) }),
   }).start()
-  expect(() => a.send({ _tag: "set", ids: [2, NaN] })).toThrow(/Work keys/)
+  expect(() => a.attempt({ _tag: "set", ids: [2, NaN] })).toThrow(/Work keys/)
   expect(a.get()).toEqual({ _tag: "live", ids: [1], received: [1] })
-  a.send({ _tag: "set", ids: [1, 1, 2] })
+  a.attempt({ _tag: "set", ids: [1, 1, 2] })
   expect(a.get().received).toEqual([1, 2])
   a.stop()
 })
 
 test("a failing sibling selector cannot orphan a live subscription during rollback", () => {
   const { streams, follow } = feed()
-  const board = actor(dashboard, {
-    work: on({
-      live: {
-        key: ({ games }) => {
-          if (games.includes("bad")) throw new Error("malformed game")
-          return "valid"
-        },
-        run: () => {},
-      },
-    }),
-    each: keyed({
-      keys: (s) => s.games,
-      run(game, { send }) {
-        return follow(game, (points) => send({ _tag: "score", game, points }))
-      },
-    }),
+  type Board = { games: readonly string[]; scores: ReadonlyMap<string, number> }
+  const guarded = machine(
+    { _tag: "live", games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+    {
+      live: state<Board>()({
+        show: stay(({ scores }, { games }: { games: string[] }) => {
+          const keep = new Set(games)
+          return { games: [...games], scores: new Map([...scores].filter(([g]) => keep.has(g))) }
+        }),
+        guard: watch({
+          key: ({ games }) => {
+            if (games.includes("bad")) throw new Error("malformed game")
+            return "valid"
+          },
+        }),
+        scores: watch<number>()("games", {
+          each: stay(({ games, scores }, { id, value }) => ({
+            games,
+            scores: new Map(scores).set(id, value),
+          })),
+        }),
+      }),
+    },
+  )
+  const board = actor(guarded, {
+    watch: {
+      guard: () => {},
+      scores: (game, { push }) => follow(game, push),
+    },
   }).start()
-  expect(() => board.send({ _tag: "show", games: ["bad"] })).toThrow("malformed game")
+  expect(() => board.attempt({ _tag: "show", games: ["bad"] })).toThrow("malformed game")
   streams[0]!.score(4)
   expect(streams.map((s) => s.game)).toEqual(["A", "B"])
   expect(board.get().scores.get("A")).toBe(4)

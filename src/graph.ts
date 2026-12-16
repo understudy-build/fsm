@@ -1,7 +1,18 @@
 import type { Flow } from "./automatic.js"
 import { decision, shape, skip, type Body } from "./edge.js"
 import type { TimerPlan, Context, Branch, Outcome, Row } from "./activity.js"
-import { bind, invalid, names, startup, tagged, type Edge, type Step, type Tagged } from "./model.js"
+import {
+  bind,
+  invalid,
+  fields,
+  type Bind,
+  plain,
+  startup,
+  tagged,
+  type Edge,
+  type Step,
+  type Tagged,
+} from "./model.js"
 
 const freeze = Object.freeze
 const ignored = freeze({ _tag: "ignored" } as const)
@@ -10,8 +21,8 @@ const noOutputs = freeze([])
 export type Result = Step<Tagged, Tagged, unknown>
 type Dispatch<T = Result> = (state: Tagged, event: Tagged) => T
 
-export const expand = Symbol("expand")
-export const compound = Symbol("group")
+export const expand = Symbol()
+export const compound = Symbol()
 export type Definition = {
   initial: Tagged | string
   states: Record<string, Row>
@@ -55,12 +66,11 @@ export function checkRow(row: unknown, name: string) {
 
 export function compile(
   { initial: entry, states: definitions, internal = [] }: Definition,
-  record?: (from: Tagged, step: Result) => void,
+  record?: (from: Tagged, step: Result) => Result,
 ) {
   const jobs: Context["jobs"] = []
   const timers: TimerPlan[] = []
   const flow: Flow = { record }
-  const start = tagged<Tagged>(entry)
   const states = new Map(Object.entries(definitions))
   const events = new Set<string>()
   const replies = new Map<string, object>()
@@ -87,14 +97,16 @@ export function compile(
         if (!map && !fields)
           return () => ({ _tag: "accepted", kind, state: { _tag: to }, outputs: noOutputs })
         return (state, event) => {
-          const enter = (body: object) => ({
-            ...(fields?.parse?.(body, stay ? state : undefined) ?? body),
-            _tag: to,
-          })
-          const body: Body = map ? map(state, event) : (fields?.project?.(event) ?? event)
+          const enter = (body: object) => {
+            const data = fields?.parse?.(body, stay ? state : undefined) ?? body
+            if (!plain(data)) invalid(`Invalid decision at ${location}`)
+            return { ...data, _tag: to }
+          }
+          const body: Body = map
+            ? map(state, event)
+            : (fields?.project?.(event) ?? fields?.pick?.(event) ?? {})
           if (body === skip) return
-          if (!body || typeof body !== "object" || body instanceof Promise)
-            invalid(`Invalid decision at ${location}`)
+          if (!plain(body)) invalid(`Invalid decision at ${location}`)
           return (
             (map && body[decision]?.({ kind, enter })) ?? {
               _tag: "accepted",
@@ -116,7 +128,7 @@ export function compile(
     const add = (event: string, branches: readonly Target[]) =>
       routes.set(event, route(event, branches))
     for (const [name, value] of Object.entries(row)) {
-      if (value && typeof value === "object" && expand in value)
+      if (value?.[expand])
         value[expand]({ state: from, name, jobs, timers, replies, states, add, route, flow })
       else {
         events.add(name)
@@ -131,9 +143,11 @@ export function compile(
   function rowFor(state: Tagged) {
     return rows.get(state._tag) ?? invalid(`Unknown state "${state._tag}"`)
   }
-  rowFor(start)
-  const settle = (state: Tagged) => flow.start?.(state) ?? { state }
-  const first = settle(start)
+  function settle(state: Tagged) {
+    rowFor(state)
+    return flow.start?.(state) ?? { state }
+  }
+  const first = settle(tagged<Tagged>(entry))
   const finish = flow.finish ?? record
   function attempt(source: Tagged | string, input: Tagged | string): Result {
     const state = tagged<Tagged>(source)
@@ -141,9 +155,24 @@ export function compile(
     const step = rowFor(state).get(event._tag)?.(state, event) ?? ignored
     return finish?.(state, step) ?? step
   }
-  const keys = (state: Tagged) => rowFor(state).keys()
-  function next(state: Tagged): ReturnType<typeof bind> {
-    return bind(keys(state), {
+  // Pure, live and tree actions all tag the same checked payload.
+  const actions: Bind = (state, { send, internal }) => {
+    const methods: Record<string, (value?: unknown) => unknown> = Object.create(null)
+    for (const _tag of rowFor(state).keys())
+      if (!internal?.has(_tag))
+        methods[_tag] = (value) =>
+          send({
+            ...(value === undefined
+              ? {}
+              : value && typeof value === "object"
+                ? fields(value)
+                : { value }),
+            _tag,
+          })
+    return freeze(methods)
+  }
+  function next(state: Tagged): object {
+    return actions(state, {
       send(event) {
         const step = attempt(state, event)
         return step._tag === "accepted"
@@ -160,7 +189,7 @@ export function compile(
   return freeze({
     initial: first.state,
     [startup]: (state?: Tagged) => (state ? settle(state) : first),
-    [names]: keys,
+    [bind]: actions,
     get next() {
       return next(first.state)
     },

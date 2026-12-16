@@ -1,17 +1,17 @@
 # Background work
 
-Declare tasks, timers, batches, resources, and automatic rules directly on state rows so their lifetimes tie to the visit or group that owns them.
+Declare tasks, timers, watches, batches, resources, and automatic rules directly on state rows or shared groups so their lifetimes, types, verification, and simulation share one static contract.
 
-| Need                                   | Primitive                                                         |
-| -------------------------------------- | ----------------------------------------------------------------- |
-| One-shot async request                 | [`f.task`](#run-a-request-and-wait-for-a-state)                   |
-| Finite union result + relative timer   | [`match` and `f.after`](#match-finite-results-and-set-a-deadline) |
-| Debounced save with queued edits       | [Auto-save pattern](#auto-save-while-the-user-keeps-typing)       |
-| Absolute timestamp or quiet period     | [`f.deadline`, `f.debounce`](#absolute-deadlines-and-debounce)    |
-| Concurrent keyed requests              | [`f.batch`](#batches-and-automatic-transitions)                   |
-| Immediate state-driven transitions     | [`f.when`](#batches-and-automatic-transitions)                    |
-| Acquire + guaranteed cleanup on exit   | [`f.resource`](#compensating-resource-cleanup)                    |
-| Progress streams or live subscriptions | [`f.on`, `f.across`, `f.keyed`](#streams-and-subscriptions)       |
+| Need                                        | Primitive                                                         |
+| ------------------------------------------- | ----------------------------------------------------------------- |
+| One-shot async request (with progress)      | [`f.task`](#run-a-request-and-wait-for-a-state)                   |
+| Finite union result + relative timer        | [`match` and `f.after`](#match-finite-results-and-set-a-deadline) |
+| Debounced save with queued edits            | [Auto-save pattern](#auto-save-while-the-user-keeps-typing)       |
+| Absolute timestamp or quiet period          | [`f.deadline`, `f.debounce`](#absolute-deadlines-and-debounce)    |
+| Concurrent keyed requests                   | [`f.batch`](#batches-and-automatic-transitions)                   |
+| Immediate state-driven transitions          | [`f.when`](#batches-and-automatic-transitions)                    |
+| Acquire + guaranteed cleanup on exit        | [`f.resource`](#compensating-resource-cleanup)                    |
+| Live streams, subscriptions, or keyed feeds | [`f.watch` and `f.task` `each`](#streams-and-subscriptions)       |
 
 ## Run a request and wait for a state
 
@@ -23,8 +23,9 @@ See [the opening search](../README.md#run-a-search) for a runnable `f.task` acto
 | `input: "city"`               | Selected field      | Field changes by `Object.is` |
 | `input` and an explicit `key` | Selected field      | Key changes by `Object.is`   |
 
-- With `done: "ready"` targeting `f.state<Fields>()`, the service resolves to `Fields`; plain rows expect `void`. To map results explicitly, write `f.task<string>()({ done: f.to("ready", (_, place) => ({ place })), fail: "failed" })`.
-- Bare projector or schema destinations on a task or timer read the latest source state. Thrown errors and rejected promises reach `fail` as `unknown`.
+- With `done: "ready"` targeting `f.state<Fields>().pick([...])` or `f.value<T>()`, the service resolves directly to `Fields` (or `T`); plain rows expect `void`. Bare `f.state<Fields>()` requires an explicit mapper (`f.task<string>()({ done: f.to("ready", (_, place) => ({ place })), fail: "failed" })`). Bare projector (`f.state((s) => ...)`) or `f.schema` destinations on a task or timer read the latest source state, not the task result.
+- Pass `when: (state) => boolean` to activate a task (or `f.after`) only while the guard holds; when `when` turns `false`, active work aborts. Pass `each` on `f.task<Result, Progress>()` to report intermediate progress through `push(value)` on the service scope before settling.
+- Thrown errors and rejected promises reach `fail` as `unknown`.
 - Pass `key: () => 0` to keep a keyed write alive across `stay` edits. A settled task stays spent until its key changes, its owner exits, or the actor stops.
 - Object keys compare by reference after schema parsing (plain data cloned identically by a schema reuses the prior reference on `stay`). Pass an explicit selector such as `key: ({ query }) => query.city` when only a nested field should trigger restarts.
 
@@ -161,11 +162,11 @@ export function draftWork(id: string): f.TasksOf<typeof drafts> {
 
 ## Absolute deadlines and debounce
 
-| Timer                  | Fires                                | Resets on `f.stay` when                                |
-| ---------------------- | ------------------------------------ | ------------------------------------------------------ |
-| `f.after(ms, next)`    | After a delay from entry             | Only when `key` changes (`f.after(ms, { key, next })`) |
-| `f.deadline(at, next)` | At timestamp returned by `at(state)` | Returned timestamp changes                             |
-| `f.debounce(ms, next)` | After a quiet period                 | Any accepted public input, even with equal fields      |
+| Timer                  | Fires                                | Resets on `f.stay` when                                                   |
+| ---------------------- | ------------------------------------ | ------------------------------------------------------------------------- |
+| `f.after(ms, next)`    | After a delay from entry             | When `key` changes or `when` toggles (`f.after(ms, { when, key, next })`) |
+| `f.deadline(at, next)` | At timestamp returned by `at(state)` | Returned timestamp changes                                                |
+| `f.debounce(ms, next)` | After a quiet period                 | Any accepted public input, even with equal fields                         |
 
 ```ts
 import * as f from "@local/fsm"
@@ -173,7 +174,7 @@ import { simulate } from "@local/fsm/verify"
 
 const quote = f.machine("idle", {
   idle: { open: "editing" },
-  editing: f.state<{ expires: number; text: string }>()({
+  editing: f.state<{ expires: number; text: string }>().pick(["expires", "text"])({
     edit: f.stay(({ expires }, { text }: { text: string }) => ({ expires, text })),
     expire: f.deadline(({ expires }) => expires, "closed"),
     submit: f.debounce(300, "sent"),
@@ -231,7 +232,7 @@ import * as f from "@local/fsm"
 type Job = { id: "unit" | "api"; enabled: boolean }
 const checks = f.machine("idle", {
   idle: { run: "testing" },
-  testing: f.state<{ jobs: readonly Job[] }>()({
+  testing: f.state<{ jobs: readonly Job[] }>().pick(["jobs"])({
     check: f.batch<number>()(
       ({ jobs }) => jobs.filter((job) => job.enabled).map((job) => job.id),
       ({ to }) => ({
@@ -258,7 +259,7 @@ import { simulate } from "@local/fsm/verify"
 
 const booking = f.machine("idle", {
   idle: { book: "open" },
-  open: f.state<{ room: string; receipt?: string }>()({
+  open: f.state<{ room: string; receipt?: string }>().pick(["room", "receipt"])({
     close: "idle",
     reserve: f.resource<string>()({
       input: "room",
@@ -281,11 +282,50 @@ Bind acquisition as `tasks.reserve` and cleanup as `tasks["reserve.release"]`. L
 
 ## Streams and subscriptions
 
-Use manual workers instead of `f.task` for streams, progress events, or multi-message subscriptions. Workers receive `(entryState, { signal, get, send, after })` and can return a cleanup function, a reply event, or a promise of either. Call `get()` for fields updated by `f.stay`, and pass `{ key, run }` inside `f.on` or `f.across` to restart on key changes.
+Use `f.watch<Value>()` for ongoing streams, event listeners, or per-key subscriptions, and `f.task<Result, Progress>()` with `each` when a one-shot request emits progress before settling. Both live inside the machine table so `analyze`, `verify`, `simulate`, and `explore` cover them directly.
 
-| Pattern                             | Reference                                                                                                                |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Single request with progress events | [`examples/search.ts`](../examples/search.ts) (`work: f.on(...)` with `internal` reply events)                           |
-| Connection shared across states     | [`tests/actor.test.ts`](../tests/actor.test.ts) (`watch: f.across([...])` with `from` and optional `key`)                |
-| Subscription per visible item       | [`examples/scoreboards.ts`](../examples/scoreboards.ts) (`each: f.keyed(...)`; removing and re-adding revokes old feeds) |
-| Queued edits behind an active write | [`examples/documents.ts`](../examples/documents.ts) (separate debounce and write lifetimes)                              |
+```ts
+import * as f from "@local/fsm"
+
+const scores = f.machine(
+  { _tag: "live", games: ["A", "B"] as readonly string[], points: {} as Record<string, number> },
+  {
+    live: f.state<{ games: readonly string[]; points: Record<string, number> }>()({
+      show: f.stay(({ points }, { games }: { games: readonly string[] }) => ({ games, points })),
+      feed: f.watch<number>()("games", {
+        each: f.stay(({ games, points }, { id, value }) => ({
+          games,
+          points: { ...points, [id]: value },
+        })),
+      }),
+    }),
+  },
+)
+
+const pushers = new Map<string, (points: number) => void>()
+const app = f
+  .actor(scores, {
+    watch: {
+      feed: (game, { push }) => {
+        pushers.set(game, push)
+        return () => pushers.delete(game)
+      },
+    },
+  })
+  .start()
+
+pushers.get("A")?.(3)
+console.log(app.get().points) // { A: 3 }
+app.stop()
+```
+
+- Single watches (`f.watch<Value>()({ when?, key?, input?, each | match, fail? })`) receive `(input, { signal, get, push, after, fail })` and return an optional cleanup function.
+- Keyed watches (`f.watch<Value>()(keys, { when?, each?, fail? })`) run one subscription per distinct `string`, finite `number`, or `bigint` key, passing `{ id, value }` to `each` and `{ id, cause }` to `fail`. Removing and re-adding a key starts a fresh scope and drops stale messages.
+- Share a `f.watch`, `f.task`, or `f.after` across sibling states with [`f.group(rows, common)` or `f.nest`](composition.md#nest-states-and-restore-history).
+
+| Pattern                             | Reference                                                                                                   |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| One-shot request with progress      | [`examples/search.ts`](../examples/search.ts) (`f.task<readonly string[], number>()` with `each`)           |
+| Shared media listener across states | [`examples/video.ts`](../examples/video.ts) (`f.watch` declared in `f.group`)                               |
+| Subscription per visible item       | [`examples/scoreboards.ts`](../examples/scoreboards.ts) (keyed `f.watch<number>()("games", ...)`)           |
+| Queued edits behind an active write | [`examples/documents.ts`](../examples/documents.ts) (conditional `when` on separate `f.after` and `f.task`) |

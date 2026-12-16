@@ -1,7 +1,7 @@
 import { useRef, useState } from "react"
 import * as f from "../src/index.js"
 import { useMachine } from "../src/react.js"
-import { active, controls, play, player } from "./video.js"
+import { controls, play, player } from "./video.js"
 
 type Video = { src: string; title: string }
 
@@ -14,15 +14,15 @@ function Clip({ src, title }: Video) {
   const toolbar = useRef<HTMLDivElement>(null)
   const [duration, setDuration] = useState(0)
   const [position, setPosition] = useState(0)
-  const autoHide = f.slot(controls, {
-    as: "controls",
-    // Resuming after a stall can leave focus inside the controls.
-    initial: () =>
-      toolbar.current?.contains(document.activeElement) ? { _tag: "pinned" } : controls.initial,
-  })
   const { state, actions, children } = useMachine(player, {
-    watch: f.across([{ from: active.tags, run: (_, scope) => play(video.current!, scope) }]),
-    work: f.on({ playing: autoHide }),
+    watch: { playback: (_, channel) => play(video.current!, channel) },
+    children: {
+      controls: {
+        // Resuming after a stall can leave focus inside the controls.
+        initial: () =>
+          toolbar.current?.contains(document.activeElement) ? { _tag: "pinned" } : controls.initial,
+      },
+    },
   })
 
   const bar = children.controls

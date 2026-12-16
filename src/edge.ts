@@ -2,8 +2,8 @@ import type { Accepted, Bare, Tagged, Untagged, Variant } from "./model.js"
 
 /** Try the next edge of an ordered choice. Its final edge must decide. */
 export const skip = Symbol("skip")
-export const decision = Symbol("decision")
-export const shape = Symbol("state")
+export const decision = Symbol()
+export const shape = Symbol()
 
 type Handler<O> = (output: O) => void
 export type Delivery<O extends Tagged> =
@@ -100,10 +100,34 @@ type RouteFields<D> = D extends void
     ? Readonly<D> & { readonly _tag?: never; readonly [decision]?: never }
     : never
 type BareData<D> = [D] extends [never] ? false : [D] extends [void] ? true : {} extends D ? true : false
-type FieldsOk<D, Fields> = [Fields] extends [RouteFields<D>]
-  ? [Exclude<Keys<Fields>, D extends void ? never : Exclude<Keys<D>, "_tag">>] extends [never]
-    ? true
-    : false
+type PresentExtra<F, Extra extends keyof F> = {
+  [K in Extra]-?: {} extends Pick<F, K> ? ([F[K]] extends [undefined] ? never : K) : K
+}[Extra]
+type NoExtraFields<D, F, Allowed = D extends void ? never : Exclude<keyof D, "_tag">> =
+  Exclude<keyof F, Allowed> extends infer Extra extends keyof F
+    ? [Extra] extends [never]
+      ? true
+      : [PresentExtra<F, Extra>] extends [never]
+        ? true
+        : false
+    : true
+type ArmFits<D, F> = D extends unknown
+  ? D extends void
+    ? [F] extends [RouteFields<void>]
+      ? NoExtraFields<void, F>
+      : false
+    : [string extends keyof D ? true : Exclude<keyof F, Exclude<keyof D, "_tag">>] extends [never]
+      ? [F] extends [Readonly<D>]
+        ? true
+        : false
+      : [F] extends [RouteFields<D>]
+        ? NoExtraFields<D, F>
+        : false
+  : never
+type FieldsOk<D, Fields> = [
+  Fields extends unknown ? (true extends ArmFits<D, Fields> ? true : false) : never,
+] extends [true]
+  ? true
   : false
 export type DecisionOk<D, O, R, Pass, Res> = Res extends typeof skip
   ? [Pass] extends [never]
@@ -127,20 +151,16 @@ type BranchOk<Map, F extends string, From extends Tagged, Event, O, R, C, Pass> 
         : false
       : false
     : C extends Route<From, Event, infer K extends string | null, infer Res>
-      ? [
-          K extends null
-            ? F extends keyof Map
-              ? [Map[F]] extends [never]
+      ? (K extends null ? F : K) extends infer Dest
+        ? [
+            Dest extends keyof Map
+              ? [Map[Dest]] extends [never]
                 ? false
-                : DecisionOk<Map[F], O, R, Pass, Res>
-              : false
-            : K extends keyof Map
-              ? [Map[K]] extends [never]
-                ? false
-                : DecisionOk<Map[K], O, R, Pass, Res>
+                : DecisionOk<Map[Dest], O, R, Pass, Res>
               : false,
-        ] extends [true]
-        ? true
+          ] extends [true]
+          ? true
+          : false
         : false
       : false
   : never
@@ -161,29 +181,31 @@ export type ChoiceOk<Map, F extends string, From extends Tagged, Event, O, R, C>
 type Fields<U> = U extends Tagged
   ? Untagged<U> & { readonly _tag?: never; readonly [decision]?: never }
   : never
-type Choice<S extends Tagged, From extends Tagged, Event, O, R, Pass = never> =
+type Choice<
+  S extends Tagged,
+  From extends Tagged,
+  Event,
+  O,
+  R,
+  Pass = never,
+  Stay = Fields<Variant<S, From["_tag"]>>,
+> =
   | ([Pass] extends [never] ? Bare<S> : never)
-  | Route<
-      From,
-      Event,
-      null,
-      | Fields<Variant<S, From["_tag"]>>
-      | Emission<Fields<Variant<S, From["_tag"]>>, O>
-      | Refusal<R>
-      | Pass
-    >
+  | Route<From, Event, null, Stay | Emission<Stay, O> | Refusal<R> | Pass>
   | {
-      [K in S["_tag"]]: Route<
-        From,
-        Event,
-        K,
-        Fields<Variant<S, K>> | Emission<Fields<Variant<S, K>>, O> | Refusal<R> | Pass
-      >
+      [K in S["_tag"]]: Fields<Variant<S, K>> extends infer Next
+        ? Route<From, Event, K, Next | Emission<Next, O> | Refusal<R> | Pass>
+        : never
     }[S["_tag"]]
 
-export type ChoiceOf<S extends Tagged, From extends Tagged, Event, O, R> =
-  | Choice<S, From, Event, O, R>
-  | readonly [...Choice<S, From, Event, O, R, typeof skip>[], Choice<S, From, Event, O, R>]
+export type ChoiceOf<
+  S extends Tagged,
+  From extends Tagged,
+  Event,
+  O,
+  R,
+  Base = Choice<S, From, Event, O, R>,
+> = Base | readonly [...Choice<S, From, Event, O, R, typeof skip>[], Base]
 
 type One<C> = C extends readonly unknown[] ? C[number] : C
 type Target<C, F> = C extends string
@@ -198,4 +220,4 @@ export type Mapped<C> = C extends { map: (...args: never[]) => infer D } ? D : n
 export type Outputs<D> = D extends Emission<unknown, infer O extends Tagged> ? O : never
 export type Reasons<D> = D extends Refusal<infer R> ? R : never
 export type Result<C> = Mapped<One<C>>
-export type { BareData, Keys, One }
+export type { BareData, FieldsOk, Keys, One }

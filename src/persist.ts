@@ -1,8 +1,9 @@
 import type { ActorOf } from "./actor.js"
-import type { ChildModel } from "./activity.js"
+import { validKey, type ChildModel, type ChildPlan } from "./activity.js"
 import type { ChildNames, Member, RowsOf } from "./child.js"
+import { recorded, historyModels, normalizeHistory } from "./history.js"
 import { invalid, type StateOf, type Tagged } from "./model.js"
-import { capture, type Live, type Node, type Position } from "./tree.js"
+import { capture, encodeKey, type Live, type Node, type Position } from "./tree.js"
 import type { Issue, Schema } from "./schema.js"
 export type { Issue } from "./schema.js"
 
@@ -95,11 +96,17 @@ function jsonField(this: object, key: string, value: unknown): unknown {
     if (Array.isArray(value)) {
       // The one non-index own property is length. The replacer visits holes too.
       if (keys.length === value.length + 1) return value
-    } else if (
-      (prototype === null || prototype === Object.prototype) &&
-      keys.length === Object.keys(value).length
-    )
-      return value
+    } else if (prototype === null || prototype === Object.prototype) {
+      if (keys.length === Object.keys(value).length) return value
+      if (recorded.has(value) && keys.length === Object.keys(value).length + 1) {
+        for (const prop of Object.keys(value)) {
+          const desc = Object.getOwnPropertyDescriptor(value, prop)
+          if (!desc?.enumerable || !("value" in desc))
+            invalid(`Field "${prop}" must be a plain data property. Supply an encode function.`)
+        }
+        return { ...value, _history: (value as { readonly _history: unknown })._history }
+      }
+    }
   }
   invalid(`Cannot save field "${key}" as JSON. Supply an encode function.`)
 }
@@ -182,13 +189,22 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 type Path = readonly (string | number)[]
+type Exits = ChildPlan["members"][number]["done"]
+
+function left(plan: ChildPlan, node: Node) {
+  const { done } = plan.members[0]!
+  const tag = node.state._tag
+  return (
+    node.completion !== "refused" &&
+    Object.hasOwn(done, tag) &&
+    done[tag]!.every(({ to }) => to !== null && !plan.keeps(to))
+  )
+}
+
 type Parser = (input: unknown, path: Path) => Promise<Decoded<Node>>
 
 // Bind every descendant once, including rows that are inactive in the initial state.
-function parser(
-  model: ChildModel,
-  { schemas, done }: { schemas: Validators; done?: Readonly<Record<string, string>> },
-): Parser {
+function parser(model: ChildModel, { schemas, done }: { schemas: Validators; done?: Exits }): Parser {
   const { state: schema, children } = schemas
   const standard = schema?.["~standard"]
   if (standard?.version !== 1 || typeof standard.validate !== "function")
@@ -202,7 +218,7 @@ function parser(
         const child = available.get(name)
         if (!child) invalid(`Missing child schema "${name}"`)
         available.delete(name)
-        return { name, done, parse: parser(model, { schemas: child, done }) }
+        return { name, model, done, parse: parser(model, { schemas: child, done }) }
       }),
     }))
   for (const name of available.keys()) invalid(`Unknown child schema "${name}"`)
@@ -212,9 +228,16 @@ function parser(
       _tag: "invalid",
       issues: [{ path: [...path, ...field], message }],
     })
-    if (record(input) && input.pending === true) return fail("Parent did not accept child completion")
-    if (!pair(input, "state", "children") || !record(input.children))
+    if (
+      !record(input) ||
+      !Object.hasOwn(input, "state") ||
+      !Object.hasOwn(input, "children") ||
+      !record(input.children)
+    )
       return fail("Expected state and children")
+    if (input.completion === "pending") return fail("Parent did not accept child completion")
+    const refused = input.completion === "refused"
+    if (Object.keys(input).length !== (refused ? 3 : 2)) return fail("Expected state and children")
     const checked = await decode(schema, input.state)
     if (checked._tag !== "ok")
       return checked._tag === "schemaError"
@@ -226,13 +249,45 @@ function parser(
               path: [...path, "state", ...(issue.path ?? [])],
             })),
           }
-    const state = checked.value
+    const state = historyModels.has(model) ? normalizeHistory(checked.value) : checked.value
     if (!model.states.includes(state._tag)) return fail("Unknown state", ["state", "_tag"])
-    const children: Record<string, Node> = Object.create(null)
+    const children: Record<string, Node | Record<string, Node>> = Object.create(null)
     const names = new Set(Object.keys(input.children))
-    if (!done || !Object.hasOwn(done, state._tag))
+    const targets = done && Object.hasOwn(done, state._tag) ? done[state._tag] : undefined
+    // Only a mapper can refuse. Restoring must never replay it to recover a reason.
+    if (refused && !targets?.some((target) => target.mapped))
+      return fail("Unexpected child refusal", ["completion"])
+    if (!targets)
       for (const plan of plans) {
         if (!plan.from.has(state._tag)) continue
+        if (plan.when && !plan.when(state)) continue
+        if (plan.keys) {
+          const member = plan.members[0]!
+          const { name, parse } = member
+          const expected = new Set<string>()
+          for (const id of plan.keys(state)) {
+            if (!validKey(id))
+              return fail("Work keys must be strings, finite numbers or bigints", ["children", name])
+            expected.add(encodeKey(id))
+          }
+          if (!expected.size && !names.has(name)) continue
+          if (!names.delete(name)) return fail("Missing child", ["children", name])
+          const raw = input.children[name]
+          if (!record(raw)) return fail("Expected keyed children", ["children", name])
+          const parsedMap: Record<string, Node> = Object.create(null)
+          const rawKeys = new Set(Object.keys(raw))
+          for (const key of expected) {
+            if (!rawKeys.delete(key)) return fail("Missing child", ["children", name, key])
+            const result = await parse(raw[key], [...path, "children", name, key])
+            if (result._tag !== "ok") return result
+            if (left(plan, result.value))
+              return fail("Completion already left this visit", ["children", name, key])
+            parsedMap[key] = result.value
+          }
+          for (const extra of rawKeys) return fail("Inactive child", ["children", name, extra])
+          children[name] = parsedMap
+          continue
+        }
         let completed = 0
         for (const { name, done, parse } of plan.members) {
           if (!names.delete(name)) return fail("Missing child", ["children", name])
@@ -243,13 +298,15 @@ function parser(
         }
         if (completed === plan.members.length) {
           const first = plan.members[0]!
-          const target = first.done[children[first.name]!.state._tag]!
-          if (!plan.keeps(target))
+          if (left(plan, children[first.name] as Node))
             return fail("Completion already left this visit", ["children", first.name])
         }
       }
     for (const name of names) return fail("Inactive child", ["children", name])
-    return { _tag: "ok", value: { state, children } }
+    return {
+      _tag: "ok",
+      value: { state, children, ...(refused && { completion: "refused" as const }) },
+    }
   }
 }
 

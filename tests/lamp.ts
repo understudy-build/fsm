@@ -1,21 +1,17 @@
-import { on, actor, machine } from "../src/index.js"
+import { actor, machine, watch } from "../src/index.js"
 
-const light = machine({
-  initial: "off",
-  states: { off: { toggle: "on" }, on: { toggle: "off" } },
+const light = machine("off", {
+  off: { toggle: "on", idle: watch({}) },
+  on: { toggle: "off", lit: watch({}) },
 })
 
 export function makeLamp() {
   const signals: AbortSignal[] = []
+  const track = (_: unknown, { signal }: { signal: AbortSignal }) => {
+    signals.push(signal)
+  }
   const lamp = actor(light, {
-    work: on({
-      off: (_, { signal }) => {
-        signals.push(signal)
-      },
-      on: (_, { signal }) => {
-        signals.push(signal)
-      },
-    }),
+    watch: { idle: track, lit: track },
   })
   return { lamp, signals, active: () => signals.filter((signal) => !signal.aborted).length }
 }

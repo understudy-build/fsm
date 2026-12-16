@@ -1,4 +1,12 @@
-import { timer, delay, type TimerPlan, type Timer, type Choice, type Outcome } from "./activity.js"
+import {
+  lifetime,
+  timer,
+  delay,
+  type TimerPlan,
+  type Timer,
+  type Choice,
+  type Outcome,
+} from "./activity.js"
 import type { Tagged } from "./model.js"
 import { schedule, type Runner } from "./work.js"
 
@@ -22,7 +30,9 @@ export function deadline(at: (state: Tagged) => number, next: Outcome): unknown 
   function bind(this: TimerPlan): Runner {
     const { event } = this
     return {
-      ...this,
+      ...lifetime(this),
+      key: this.key,
+      when: this.when,
       onUnsubscribe: "cancel",
       run(_, { parent: { clock }, signal, send, key }) {
         const target = key as number

@@ -3,13 +3,27 @@ export function invalid(message: string): never {
   throw new TypeError(message)
 }
 
+const proto = Object.getPrototypeOf
+export function plain(value: unknown): value is Record<PropertyKey, unknown> {
+  return !!value && typeof value === "object" && !(proto(value) && proto(proto(value)))
+}
+
+/** A bound action must not lose fields when it adds the event tag. */
+export function fields(value: unknown) {
+  return plain(value) && Reflect.ownKeys(value).every({}.propertyIsEnumerable, value)
+    ? value
+    : invalid("Expected plain fields with enumerable keys")
+}
+
 export type Tagged = { readonly _tag: string }
 export type Variant<U extends Tagged, K extends string> = Extract<U, { readonly _tag: K }>
 type SingleTag<K extends string, All = K> = K extends string ? ([All] extends [K] ? K : never) : never
 export type Bare<U extends Tagged> = U extends Tagged
-  ? { readonly _tag: U["_tag"] } extends U
+  ? keyof U extends "_tag"
     ? SingleTag<U["_tag"]>
-    : never
+    : { readonly _tag: U["_tag"] } extends U
+      ? SingleTag<U["_tag"]>
+      : never
   : never
 export type Input<U extends Tagged> = U | Bare<U>
 
@@ -44,33 +58,28 @@ export type Untagged<E> = { [K in keyof E as Exclude<K, "_tag">]: E[K] }
 type Fields<E> = Untagged<E> & { readonly _tag?: never }
 // Distribute before looking at keys. Two alternatives may share only their tag.
 export type Args<E extends Tagged> = E extends Tagged
-  ? [Scalar<E>] extends [never]
-    ? keyof E extends "_tag"
-      ? []
-      : {} extends Fields<E>
+  ? keyof E extends "_tag"
+    ? []
+    : [Scalar<E>] extends [never]
+      ? {} extends Fields<E>
         ? [fields?: Fields<E>]
         : [fields: Fields<E>]
-    : [value: Scalar<E>]
+      : [value: Scalar<E>]
   : never
 
 export const trail = Symbol("automatic")
-export const names = Symbol("names")
-export const startup = Symbol("startup")
+export const bind = Symbol()
+export const startup = Symbol()
 export type Path = { [trail]?: { path: Edge<Tagged, Tagged>[]; kind: Edge<Tagged, Tagged>["kind"] } }
 export type Entry<S> = { readonly state: S } & Path
 
-/** Only bind the row's own keys, including names such as "constructor". */
-export function bind(
-  keys: Iterable<string>,
-  { send, internal }: { send: (event: Tagged) => unknown; internal?: Set<string> },
-): object {
-  const methods: Record<string, (fields?: object) => unknown> = Object.create(null)
-  for (const _tag of keys)
-    if (!internal?.has(_tag))
-      methods[_tag] = (fields = {}) =>
-        send({ ...(fields && typeof fields === "object" ? fields : { value: fields }), _tag })
-  return Object.freeze(methods)
-}
+/** Reject union arguments where a single literal tag or name is required for sound narrowing. */
+export type Single<K, All = K> = K extends unknown ? ([All] extends [K] ? K : never) : never
+
+export type Bind = (
+  state: Tagged,
+  options: { send: (event: Tagged) => unknown; internal?: Set<string> },
+) => object
 
 export interface Model<
   S extends Tagged,
@@ -108,16 +117,19 @@ export function membership(tags: readonly string[]) {
   })
 }
 
-export type StateOf<M> = M extends { readonly attempt: (state: infer S, event: never) => unknown }
-  ? Extract<S, Tagged>
-  : M extends Readable<infer S>
+export type StateOf<M> =
+  M extends Readable<infer S>
     ? S
-    : never
-export type EventOf<M> = M extends { readonly attempt: (state: never, event: infer E) => unknown }
-  ? Extract<E, Tagged>
-  : M extends { readonly send: (event: infer E) => void }
+    : M extends { readonly attempt: (state: infer S, event: never) => unknown }
+      ? Extract<S, Tagged>
+      : never
+export type EventOf<M> = M extends { readonly attempt: (...args: infer A) => unknown }
+  ? A extends [unknown, infer E]
     ? Extract<E, Tagged>
-    : never
+    : A extends [infer E]
+      ? Extract<E, Tagged>
+      : never
+  : never
 type Outcome<M> = M extends { readonly attempt: (...args: never[]) => infer T } ? T : never
 export type OutputOf<M> =
   Extract<Outcome<M>, { _tag: "accepted" }> extends { outputs: readonly (infer O)[] } ? O : never

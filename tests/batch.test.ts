@@ -118,7 +118,7 @@ test("changing ordered IDs replaces the batch, an equal selection keeps each pen
 test("duplicate IDs cannot replace a live batch, even on re-entry", () => {
   const checks = f.machine("idle", {
     idle: { run: "busy" },
-    busy: f.state<{ ids: string[] }>()({
+    busy: f.state<{ ids: string[] }>().pick(["ids"])({
       run: "busy",
       check: f.batch<number>()("ids", {
         done: "done",
@@ -157,7 +157,7 @@ test("leaving a batch cancels every item on hosts without AbortSignal.any", () =
         },
       })
       .start()
-    app.send("cancel")
+    app.attempt("cancel")
     app.stop()
   } finally {
     if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor)

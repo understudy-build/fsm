@@ -4,7 +4,7 @@ import { simulate, virtualClock } from "../src/verify.js"
 
 const offer = f.machine("idle", {
   idle: { open: "live" },
-  live: f.state<{ expires: number }>()({
+  live: f.state<{ expires: number }>().pick(["expires"])({
     amend: f.stay((_, fields: { expires: number }) => fields),
     cutoff: f.deadline(({ expires }) => expires, "closed"),
     cancel: "idle",
@@ -28,7 +28,7 @@ test("absolute cutoff follows a changed timestamp and handles an overdue entry o
   const clock = virtualClock()
   const app = f.actor(offer, { clock }).start()
   clock.advance(10)
-  app.send({ _tag: "open", expires: 5 })
+  app.attempt({ _tag: "open", expires: 5 })
   expect(app.get()._tag).toBe("live")
   clock.advance(0)
   expect(app.get()._tag).toBe("closed")
@@ -38,7 +38,7 @@ test("absolute cutoff follows a changed timestamp and handles an overdue entry o
 test("repeated identical edits reset debounce and private updates retain the latest public due time", () => {
   const m = f.machine("idle", {
     idle: { edit: "writing" },
-    writing: f.state<{ text: string; progress: number }>()({
+    writing: f.state<{ text: string; progress: number }>().pick(["text", "progress"])({
       edit: f.stay((_, e: { text: string; progress: number }) => e),
       report: f.task<number>()({
         done: f.stay(({ text }, progress) => ({ text, progress })),
@@ -96,13 +96,22 @@ test("an invalid deadline rejects entry before publishing or replacing the curre
   const clock = virtualClock()
   const seen: string[] = []
   const starts: AbortSignal[] = []
-  const app = f.actor(offer, {
+  const trackedOffer = f.machine("idle", {
+    idle: { open: "live" },
+    live: f.state<{ expires: number }>().pick(["expires"])({
+      amend: f.stay((_, { expires }: { expires: number }) => ({ expires })),
+      expire: f.deadline(({ expires }) => expires, "closed"),
+      track: f.watch({}),
+    }),
+    closed: {},
+  })
+  const app = f.actor(trackedOffer, {
     clock,
-    work: f.on({
-      live: (_, { signal }) => {
+    watch: {
+      track: (_, { signal }) => {
         starts.push(signal)
       },
-    }),
+    },
   })
   app.subscribe((state) => seen.push(state._tag))
   const idle = app.at("idle")!
@@ -112,7 +121,7 @@ test("an invalid deadline rejects entry before publishing or replacing the curre
   expect(starts).toHaveLength(0)
   idle.open({ expires: 2.5 })
   expect(clock.next).toBe(2.5)
-  expect(() => app.send({ _tag: "amend", expires: -1 })).toThrow("Invalid deadline")
+  expect(() => app.attempt({ _tag: "amend", expires: -1 })).toThrow("Invalid deadline")
   expect(starts[0]?.aborted).toBe(false)
   clock.advance(2.5)
   expect(seen).toEqual(["live", "closed"])
@@ -124,7 +133,7 @@ test("resuming a live deadline keeps the original timestamp, including when over
   const clock = virtualClock()
   const app = f.actor(offer, { clock })
   const leave = app.subscribe(() => {})
-  app.send({ _tag: "open", expires: 10 })
+  app.attempt({ _tag: "open", expires: 10 })
   leave()
   expect(clock.pending).toBe(0)
   clock.advance(6)
@@ -150,7 +159,7 @@ test("a timer reports an invalid destination key and leaves the previous visit u
         f.to("live", () => ({ expires: -1 })),
       ),
     },
-    live: f.state<{ expires: number }>()({
+    live: f.state<{ expires: number }>().pick(["expires"])({
       cutoff: f.deadline(({ expires }) => expires, "closed"),
     }),
     closed: {},
@@ -175,7 +184,7 @@ test("a live debounce starts a full delay when the last subscriber returns", () 
   const app = f.actor(draft, { clock })
   const leave = app.subscribe(() => {})
   clock.advance(80)
-  app.send("edit")
+  app.attempt("edit")
   expect(clock.next).toBe(180)
   leave()
   expect(clock.pending).toBe(0)
@@ -204,7 +213,7 @@ test("repeated timer fires deliver distinct event objects", () => {
     })
     .start()
   clock.advance(10)
-  app.send("back")
+  app.attempt("back")
   clock.advance(10)
   expect(fires).toHaveLength(2)
   expect(fires[0]).not.toBe(fires[1])

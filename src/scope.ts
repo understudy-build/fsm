@@ -1,6 +1,7 @@
 import { expand, checkRow, compile, compound, type Definition, type Result } from "./graph.js"
-import { membership, invalid, type Tagged } from "./model.js"
-import { decision, shape, skip, type Body } from "./edge.js"
+import { historyModels, normalizeHistory, readHistory, withHistory } from "./history.js"
+import { membership, invalid, startup, tagged, type Tagged } from "./model.js"
+import { decision, deliver, shape, skip, type Batch, type Body } from "./edge.js"
 import type { Context, Outcome, Row } from "./activity.js"
 
 type Layout = Record<string, Group | Leaf>
@@ -100,13 +101,13 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
   // Mappers consume the latest leaf. Only history-enabled charts
   // reserve this key, and the complete position still goes to record().
   function source(state: Position) {
-    if (!remembered.size || !state._history) return state
-    const { _history, ...leaf } = state
+    if (!remembered.size || !Object.hasOwn(state, "_history")) return state
+    const { _history: _, ...leaf } = state
     return leaf
   }
-  function record(from: Position, step: Result) {
-    if (step._tag !== "accepted") return
-    let saved = from._history
+  function record(from: Position, step: Result): Result {
+    if (step._tag !== "accepted") return step
+    let saved = readHistory(from)
     let leaf: Tagged | undefined
     for (const path of remembered) {
       const group = groups[path]!
@@ -118,10 +119,11 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
         saved = { ...saved, [path]: leaf }
       }
     }
-    // Every accepted decision creates a fresh destination before observers see it.
-    if (saved) (step.state as Record<string, unknown>)._history = saved
-    else if (Object.hasOwn(step.state, "_history"))
-      delete (step.state as Record<string, unknown>)._history
+    if (!saved && !Object.hasOwn(step.state, "_history")) return step
+    const updated: Result = { ...step, state: withHistory(step.state, saved) }
+    const send = (step as Batch<Tagged>)[deliver]
+    if (send) Object.defineProperty(updated, deliver, { value: send })
+    return updated
   }
   function restore(path: string): Outcome {
     const group = groups[path]
@@ -131,7 +133,7 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
       ...group.tags.map((to) => ({
         to,
         map(state: Position): Body {
-          const leaf = state._history?.[path]
+          const leaf = readHistory(state)?.[path]
           if (leaf?._tag !== to) return skip
           // Stored fields are already schema outputs. A transform must not run twice.
           return {
@@ -175,10 +177,16 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
   }
   const absolute = (name: string) => entries.get(name) ?? name
   visit(definition.states, { prefix: "", outer: (name) => name, parent: {} })
-  const initial =
-    typeof definition.initial === "string" ? absolute(definition.initial) : definition.initial
-  return Object.freeze({
-    ...compile({ ...definition, initial, states }, remembered.size ? record : undefined),
+  const raw = typeof definition.initial === "string" ? absolute(definition.initial) : definition.initial
+  const initial = remembered.size ? normalizeHistory(tagged(raw)) : raw
+  const compiled = compile({ ...definition, initial, states }, remembered.size ? record : undefined)
+  const built = Object.freeze({
+    ...compiled,
+    ...(remembered.size && {
+      [startup]: (state?: Tagged) => compiled[startup](state && normalizeHistory(state)),
+    }),
     groups: Object.freeze(groups),
   })
+  if (remembered.size) historyModels.add(built)
+  return built
 }

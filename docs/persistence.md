@@ -71,7 +71,7 @@ Defaults: `version: 1`, `maxBytes: 1_048_576` (1 MiB UTF-8 for the full envelope
 
 - Supply `encode` for values JSON cannot round-trip (`Date`, `Map`, `Set`, `undefined`, `-0`, non-finite numbers, sparse arrays, getters; see [`tests/persist.test.ts`](../tests/persist.test.ts)).
 - Starting a restored actor can repeat an in-flight write; use idempotency keys on durable mutations.
-- For machines using [`f.history`](composition.md#nest-states-and-restore-history), validate the optional `_history` record in the schema.
+- For machines using [`f.history`](composition.md#nest-states-and-restore-history), recorded history lives on a non-enumerable `_history` property that `save` serializes automatically; validate the optional `_history` record in the snapshot schema.
 
 ## Save a child tree and resume a partial join
 
@@ -83,7 +83,7 @@ import { socket } from "./socket.js"
 import { store } from "./socket-store.js"
 
 const app = f.actor(socket).start()
-app.children.reader!.send({ _tag: "finish", bytes: 3 })
+app.children.reader!.at("open")!.finish({ bytes: 3 })
 const saved = await store.save(app)
 app.stop()
 if (saved._tag !== "ok") throw Error(saved._tag)
@@ -91,12 +91,15 @@ if (saved._tag !== "ok") throw Error(saved._tag)
 const restored = await store.restore(saved.value)
 if (restored._tag !== "ok") throw Error(restored._tag)
 const next = f.actor(socket, { restore: restored.value }).start()
-next.children.writer!.send({ _tag: "finish", bytes: 5 })
+next.children.writer!.at("open")!.finish({ bytes: 5 })
 const state = next.get()
 if (state._tag === "released") console.log(state.reader.bytes + state.writer.bytes) // 8
 next.stop()
 ```
 
-- `tree.save` captures active children and completed join members synchronously before awaiting validation. Manual slots, callbacks, pending promises, elapsed time, and queued events stay outside the envelope.
+- `tree.save` captures active single, conditional, and keyed children plus completed join members synchronously before awaiting validation. Callbacks, pending promises, elapsed time, and queued events stay outside the envelope.
+- Keyed child maps are serialized under type-prefixed JSON keys (`s:` for strings, `n:` for numbers, `b:` for bigints) so mixed keys like `1`, `"1"`, and `1n` do not collide; `migrate` schemas operate on those prefixed keys.
 - `restore` and `initial` are mutually exclusive. Resupply services on restore: relative timers restart with full delay, absolute deadlines use saved timestamps, active tasks restart, and completed join members reuse saved results without re-running or re-emitting outputs ([`tests/tree-persist.test.ts`](../tests/tree-persist.test.ts)).
+- Startup runs automatic transitions before starting children. A saved child survives a move between rows only when its group owns every row on the path.
+- When a parent refuses a completion, the child node records `completion: "refused"` alongside `state` and `children`. Restore keeps the child closed without replaying the mapper or its outputs. The refusal reason stays out of the snapshot.
 - If a parent projector throws on child completion, `onError` receives the error, the child stays closed, and `save` returns `invalid` at that child path until the parent leaves the visit.

@@ -31,11 +31,11 @@ test("live descendants inherit the clock and release all service bindings on exi
     })
     .start()
   const draft = app.children.document!.children.draft!
-  draft.send({ _tag: "edit", draft: "first" })
+  draft.attempt({ _tag: "edit", draft: "first" })
   clock.advance(1500)
   expect(text).toEqual(["first"])
-  app.send("close")
-  expect(draft.send({ _tag: "edit", draft: "late" })).toEqual({ _tag: "stale" })
+  app.attempt("close")
+  expect(draft.attempt({ _tag: "edit", draft: "late" })).toEqual({ _tag: "stale" })
   app.stop()
 })
 
@@ -108,8 +108,8 @@ test.each(["reader", "writer"] as const)(
     finish({ bytes: 5 })
     expect(app.children[first]).toBeUndefined()
     expect(app.get()._tag).toBe("connected")
-    app.send("cancel")
-    app.send("retry")
+    app.attempt("cancel")
+    app.attempt("retry")
     expect(late({ bytes: 42 })).toEqual({ _tag: "stale" })
     app.children[other]!.at("open")!.finish({ bytes: 1 })
     expect(app.get()._tag).toBe("connected")
@@ -178,16 +178,20 @@ test("explore replays a paused grandchild with fresh work and preserves its late
   expect(app.children.page?.children.job?.get()._tag).toBe("idle")
 })
 
-test("a manual slot exposes its declared grandchildren only while it owns them", () => {
-  const panel = f.machine("here", { here: { close: "away" }, away: {} })
-  const document = f.slot(editor, { children: { draft: { tasks: { save: async () => {} } } } })
-  const app = f.actor(panel, { clock: virtualClock(), work: f.on({ here: document }) }).start()
-  const handle: f.ChildOf<typeof editor> = document.get(app)!
+test("a nested child exposes its declared grandchildren only while it owns them", () => {
+  const panel = f.machine("here", { here: { close: "away", document: f.child(editor) }, away: {} })
+  const app = f
+    .actor(panel, {
+      clock: virtualClock(),
+      children: { document: { children: { draft: { tasks: { save: async () => {} } } } } },
+    })
+    .start()
+  const handle: f.ChildOf<typeof editor> = app.children.document!
   const draft = handle.children.draft!
   draft.at("idle")!.edit({ draft: "hello" })
   expect(draft.get()).toEqual({ _tag: "editing", draft: "hello" })
-  app.send("close")
+  app.attempt("close")
   expect(handle.children.draft).toBeUndefined()
-  expect(draft.send({ _tag: "edit", draft: "late" })).toEqual({ _tag: "stale" })
+  expect(draft.attempt({ _tag: "edit", draft: "late" })).toEqual({ _tag: "stale" })
   app.stop()
 })

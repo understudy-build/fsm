@@ -44,9 +44,10 @@ for (const [name, create] of Object.entries(implementations)) {
       return result.promise
     })
     const leave = actor.subscribe(() => {})
-    actor.send({ _tag: "edit", draft: "A" })
+    const send = actor.attempt ?? actor.send
+    send({ _tag: "edit", draft: "A" })
     mock.timers.tick(1500)
-    actor.send({ _tag: "edit", draft: "B" })
+    send({ _tag: "edit", draft: "B" })
     leave()
     const aborted = writes[0].signal.aborted
     writes[0].result.resolve()

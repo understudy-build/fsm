@@ -1,5 +1,5 @@
 import { expect, expectTypeOf, test } from "vitest"
-import { across, waitFor, actor, type EventOf } from "../src/index.js"
+import { waitFor, actor, type EventOf } from "../src/index.js"
 import { replay, virtualClock } from "../src/verify.js"
 import { checkout } from "../examples/quote.js"
 
@@ -45,7 +45,7 @@ test("an expired deadline aborts the request and a late quote cannot change the 
   const { carrier, desk, clock, trace, signals } = order()
   clock.advance(2000)
   expect(signals[0]?.aborted).toBe(true)
-  desk.send("checkout")
+  desk.attempt("checkout")
   carrier.resolve(8)
   await new Promise<void>((resolve) => setImmediate(resolve))
   expect(desk.get()).toEqual({ _tag: "charged", price: 12 })
@@ -69,24 +69,14 @@ test("only the deadline and the carrier can settle their own outcomes", () => {
   // @ts-expect-error a caller in plain JavaScript still has to supply the request
   expect(() => actor(checkout)).toThrow('Missing task for "quote"')
   const clock = virtualClock()
-  const errors: unknown[] = []
   const desk = actor(checkout, {
     clock,
     tasks: { quote: () => new Promise<number>(() => {}) },
-    watch: across([
-      {
-        from: ["waiting"],
-        run(_, { send }) {
-          // @ts-expect-error other workers cannot deliver a task result
-          send({ _tag: "quote.done", value: 8 })
-        },
-      },
-    ]),
-    onError: (error) => errors.push(error),
   }).start()
-  expect(errors).toEqual([new TypeError('"quote.done" belongs to another activity')])
+  // @ts-expect-error a task result is not a public event
+  expect(() => desk.attempt({ _tag: "quote.done", value: 8 })).toThrow(/Internal event/)
   // @ts-expect-error a timer is not a public event
-  expect(() => desk.send("deadline.after")).toThrow(/Internal event/)
+  expect(() => desk.attempt("deadline.after")).toThrow(/Internal event/)
   expect(desk.get()._tag).toBe("waiting")
   clock.advance(2000)
   expect(desk.get()).toEqual({ _tag: "priced", price: 12 })
