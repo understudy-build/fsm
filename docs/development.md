@@ -1,0 +1,52 @@
+# Development and checks
+
+Use Node 24 and pnpm 12 from the repository root. The packed tarball ships `dist/`, `README.md`, and `docs/`; links to `examples/` and `tests/` refer to the repository checkout.
+
+## Commands
+
+| Command              | What it checks                                                                                                                                            |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm run consumer`  | Packs the library, typechecks every TS/TSX snippet across `README.md` and `docs/*.md`, and executes every TS snippet on TS 5.9, 6.0, 7.0.                 |
+| `pnpm run check`     | Runs format, lint, typecheck, unit tests, build, consumer check, bundle checks, benchmarks, authoring count, and offline demo.                            |
+| `pnpm run size`      | Measures [bundle sizes](design.md#bundle-costs) and verifies tree-shaking boundaries across esbuild and Vite (Rolldown).                                  |
+| `pnpm run benchmark` | Builds and executes toggle, actor, request, payment, and auto-save consumers (`--baseline` adds [historical commits](design.md#historical-measurements)). |
+| `pnpm run demo`      | Generates `artifacts/autosave.html` for offline testing of debounce, retries, delays, and cancellation.                                                   |
+| `pnpm run corpus`    | Verifies source digests and replays [725 corpus runs](corpus.md#reproduce-a-case) into `artifacts/corpus.html` (needs sibling corpus).                    |
+| `pnpm run compare`   | Compares behavior against sibling checkouts (`mini-fsm`, `blog`, `turn-v1`, `turn-v2`, `waystate`; override parent via `FSM_PROJECTS`).                   |
+
+## Run guide examples in a sibling app
+
+The packed archive omits `examples/` and `tests/`. For guide snippets that import relative modules such as `./auto-save.js` or `./quote.js`, copy the matching file from `examples/` (and any local module it imports) alongside your snippet, keep `.js` import suffixes for compiled output, and rewrite repository imports:
+
+| Repository import   | Package import       |
+| ------------------- | -------------------- |
+| `../src/index.js`   | `@local/fsm`         |
+| `../src/react.js`   | `@local/fsm/react`   |
+| `../src/persist.js` | `@local/fsm/persist` |
+| `../src/verify.js`  | `@local/fsm/verify`  |
+
+## Examples in the checkout
+
+| Example                                                                                                                                                                 | Demonstrates                                                                                             |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| [`examples/auto-save.ts`](../examples/auto-save.ts)                                                                                                                     | Valibot schema rows, debounced save, `f.stay` queued edits, `onUnsubscribe: "finish"`                    |
+| [`examples/payment.ts`](../examples/payment.ts)                                                                                                                         | Finite result `match`, shared public/task names, `f.after` deadline                                      |
+| [`examples/account.ts`](../examples/account.ts)                                                                                                                         | Independent concurrent tasks with selective restart keys and shared deadline                             |
+| [`examples/player.ts`](../examples/player.ts)                                                                                                                           | `f.nest` hierarchy, `f.history`, and group-narrowed live views                                           |
+| [`examples/editor.ts`](../examples/editor.ts)                                                                                                                           | Flat `f.group` sharing a `f.child` across `writing` and `preview`                                        |
+| [`examples/checkout.ts`](../examples/checkout.ts)                                                                                                                       | Returning child result (`done`) and `f.waitFor` before closure                                           |
+| [`examples/socket.ts`](../examples/socket.ts)                                                                                                                           | `f.join` concurrent child completion + [`socket-store.ts`](../examples/socket-store.ts) tree persistence |
+| [`examples/search.ts`](../examples/search.ts)                                                                                                                           | Explicit `f.machine<Contract>()` with `internal` events and manual `f.on` worker                         |
+| [`examples/scoreboards.ts`](../examples/scoreboards.ts)                                                                                                                 | Per-key subscriptions with `each: f.keyed(...)`                                                          |
+| [`examples/documents.ts`](../examples/documents.ts)                                                                                                                     | Separate debounce and FIFO write queue with explicit reconciliation                                      |
+| [`examples/quote.ts`](../examples/quote.ts)                                                                                                                             | Multi-row protocol vs single-row reducer on a carrier-vs-deadline race                                   |
+| [`examples/release.ts`](../examples/release.ts)                                                                                                                         | Listener ordering race witnessed by `interleave`                                                         |
+| [`examples/auto-save-react.tsx`](../examples/auto-save-react.tsx), [`editor-react.tsx`](../examples/editor-react.tsx), [`video-react.tsx`](../examples/video-react.tsx) | React `useMachine` / `useActor` ownership, child views, and media callbacks                              |
+
+## Behavioral comparisons
+
+`pnpm run compare` exercises three behavioral baselines against sibling checkouts:
+
+1. Unmount during auto-save (begin A, queue B, drop last subscriber, resolve A, resubscribe): Turn v1 aborts A and sends A, A, B; `mini-fsm` and `@local/fsm` send A, B without revision counters.
+2. Cancel and repeat with identical input, delivering the old reply first: Waystate, Turn v2, and `@local/fsm` keep only the fresh reply; `@local/fsm` also revokes the old cancel action and keeps reply events private.
+3. Packed verification of auto-save across two drafts (one empty) visits 11 data states across 4 tags, makes 66 attempts, and replays all 9 edges.

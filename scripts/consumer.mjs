@@ -339,17 +339,27 @@ try {
     })
   `,
   )
+  const docFiles = [
+    "README.md",
+    ...readdirSync("docs")
+      .filter((name) => name.endsWith(".md"))
+      .sort()
+      .map((name) => "docs/" + name),
+  ]
   const snippets = []
-  for (const [, source] of read("README.md").matchAll(/```ts\n([\s\S]*?)```/g)) {
-    const name = "snippet" + snippets.length
-    write(name + ".ts", source)
-    snippets.push(name)
-  }
   let components = 0
-  for (const [, source] of read("README.md").matchAll(/```tsx\n([\s\S]*?)```/g)) {
-    write("component" + components++ + ".tsx", source)
+  for (const doc of docFiles) {
+    const markdown = read(doc)
+    for (const [, source] of markdown.matchAll(/```ts\n([\s\S]*?)```/g)) {
+      const name = "snippet" + snippets.length
+      write(name + ".ts", source)
+      snippets.push(name)
+    }
+    for (const [, source] of markdown.matchAll(/```tsx\n([\s\S]*?)```/g)) {
+      write("component" + components++ + ".tsx", source)
+    }
   }
-  if (!snippets.length) throw Error("No TypeScript examples found in README")
+  if (!snippets.length) throw Error("No TypeScript examples found in docs")
   for (const compiler of ["ts5", "ts6", "typescript"]) {
     const tsc = resolve("node_modules", compiler, "bin/tsc")
     run(process.execPath, [tsc, "--version"])
@@ -375,11 +385,7 @@ try {
     run(process.execPath, ["lib/consumer.js"])
     run(process.execPath, ["check-corpus.mjs"])
     for (const name of snippets) run(process.execPath, ["lib/" + name + ".js"])
-    console.log(
-      "Declarations, negative cases and",
-      snippets.length + components,
-      "README examples passed",
-    )
+    console.log("Declarations, negative cases and", snippets.length + components, "doc examples passed")
   }
 } finally {
   rmSync(dir, { recursive: true, force: true })

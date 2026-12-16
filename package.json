@@ -6,8 +6,7 @@
   "files": [
     "dist",
     "README.md",
-    "DESIGN.md",
-    "CORPUS.md"
+    "docs"
   ],
   "type": "module",
   "sideEffects": false,
