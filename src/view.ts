@@ -21,10 +21,10 @@ type Family<C extends Child, K extends string> = [C] extends [never]
     }
 
 type Present<R> = { [K in keyof R]-?: Exclude<R[K], undefined> }
-type Methods<S extends Tagged, E extends Tagged, K extends string, R, A> =
-  R extends Present<R>
-    ? Actions<S, E, K, R, A>
-    : Actions<S, E, K, R, A> & Partial<Actions<S, E, K, Present<R>, A>>
+type Methods<S extends Tagged, E extends Tagged, K extends string, R, A> = undefined extends R[keyof R &
+  string]
+  ? Actions<S, E, K, R, A> & Partial<Actions<S, E, K, Present<R>, A>>
+  : Actions<S, E, K, R, A>
 
 type CaseRow<S extends Tagged, E extends Tagged, K extends string, R, C extends Child, A> =
   Methods<S, E, K, R, A> extends infer M

@@ -44,7 +44,7 @@ export type Group<T, Common, C = GroupCommon<Common, keyof T & string>> = Member
 > & {
   readonly states: { [F in keyof T]: Inherit<T[F], C> }
 }
-type Inherit<Row, Common> = Row & Omit<Common, keyof Row>
+type Inherit<Row, Common> = [keyof Common] extends [never] ? Row : Row & Omit<Common, keyof Row>
 type Path<P extends string, K extends string> = P extends "" ? K : `${P}.${K}`
 type Initial<Row, P extends string> =
   Row extends Compound<infer I extends string, infer T, unknown>
@@ -132,12 +132,17 @@ type Row<R, A, G, P extends string = ""> = [keyof R] extends [never]
   : {
       [J in keyof R]: J extends string
         ? P extends ""
-          ? Cell<R[J], A, G> &
-              (R[J] extends Scope<infer Owner> ? Scope<Resolve<Owner, A> & string> : unknown)
-          : Cell<R[J], A, G> & (R[J] extends Declaration ? Scope<P> : unknown)
+          ? R[J] extends Scope<infer Owner>
+            ? Cell<R[J], A, G> & Scope<Resolve<Owner, A> & string>
+            : Cell<R[J], A, G>
+          : R[J] extends Declaration
+            ? Cell<R[J], A, G> & Scope<P>
+            : Cell<R[J], A, G>
         : R[J]
     }
-type Aliases<T, P extends string, Outer> = Inherit<{ [K in keyof T & string]: Path<P, K> }, Outer>
+type Aliases<T, P extends string, Outer> = P extends ""
+  ? Outer
+  : Inherit<{ [K in keyof T & string]: Path<P, K> }, Outer>
 type Leaves<T, G, P extends string = "", Outer = {}, Common = {}, A = Aliases<T, P, Outer>> = {
   [K in keyof T & string]: T[K] extends Compound<string, infer Children, infer C>
     ? Leaves<
@@ -145,12 +150,14 @@ type Leaves<T, G, P extends string = "", Outer = {}, Common = {}, A = Aliases<T,
         G,
         Path<P, K>,
         A,
-        Inherit<Row<C, Aliases<Children, Path<P, K>, A>, G, Path<P, K>>, Common>
+        [keyof C] extends [never]
+          ? Common
+          : Inherit<Row<C, Aliases<Children, Path<P, K>, A>, G, Path<P, K>>, Common>
       >
     : { tag: Path<P, K>; row: Inherit<Row<T[K], A, G>, Common> }
 }[keyof T & string]
 type Flat<T> = { [L in Leaves<T, Entries<T>> as L["tag"]]: L["row"] }
-type Nested<T> = Extract<T[keyof T], Compound>
+type Nested<T> = Extract<T[keyof T], { readonly [compound]: unknown }>
 export type Table<T> = [Nested<T>] extends [never] ? T : Flat<T>
 type InitialOf<R, E, S = Start<R>, B = Extract<S, string>> =
   | S

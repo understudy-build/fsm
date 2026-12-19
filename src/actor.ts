@@ -15,30 +15,29 @@ import {
   type Transition,
   type Variant,
 } from "./model.js"
-import type { Children, Bindings, RequiredBindings } from "./child.js"
+import type { Children, RequiredBindings } from "./child.js"
 import type { AutoTable, Machine, RequiredEvents, Strict } from "./machine.js"
-import type { Clock, WorkOptions, Installed, Control } from "./work.js"
+import type { Clock, ServiceOptions, CheckOptions, Control } from "./work.js"
 import { deliver, type Batch, type Delivery } from "./edge.js"
 
 export type Key = string | number | bigint
-export type Options<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
-  R,
-  T,
-  Initial = NoInfer<S>,
-> = {
+interface BaseOptions<S extends Tagged, E extends Tagged, O extends Tagged, R, T> {
   readonly clock?: Clock | undefined
   /** Maximum synchronous steps in one send, including feedback from observers and work. */
   readonly maxSteps?: number | undefined
   readonly onStep?: ((record: NoInfer<Transition<S, E, O, R>>) => void) | undefined
   readonly onError?: ((cause: unknown) => void) | undefined
-} & (
-  | { readonly initial?: Initial; readonly restore?: never }
-  | { readonly restore: NoInfer<Position<S, T>>; readonly initial?: never }
-) &
-  NoInfer<WorkOptions<S, E, T> & Bindings<T, S>> &
+  readonly initial?: NoInfer<S>
+  readonly restore?: NoInfer<Position<S, T>>
+}
+export type Options<S extends Tagged, E extends Tagged, O extends Tagged, R, T> = BaseOptions<
+  S,
+  E,
+  O,
+  R,
+  T
+> &
+  NoInfer<ServiceOptions<S, E, T>> &
   ([O] extends [never] ? { readonly onOutput?: never } : NoInfer<{ readonly onOutput: Delivery<O> }>)
 
 export class FeedbackLoop extends Error {
@@ -128,7 +127,7 @@ export function actor<
   const C extends object = {},
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  options: Installed<Options<S, E, O, R, T>, C>,
+  options: Options<S, E, O, R, T> & C & NoInfer<CheckOptions<C, T, O>>,
 ): Actor<S, Exclude<E, { _tag: P }>, T, O, R>
 export function actor<S extends Tagged, E extends Tagged, R, T, I, P extends E["_tag"]>(
   model: Machine<S, E, never, R, T, I, P> &

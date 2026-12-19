@@ -8,8 +8,8 @@ import {
   projection,
   type ActorArgs,
   type ActorSource,
-  type MachineArgs,
-  type Installed,
+  type CheckOptions,
+  type RequiredBindings,
   type MachineView,
   type PublicView,
 } from "./binding.js"
@@ -48,7 +48,23 @@ export function useMachine<
   const C extends object = {},
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  ...[options]: MachineArgs<O, T, Installed<Options<S, E, O, R, T> & { readonly key?: Key }, C>>
+  options: Options<S, E, O, R, T> & { readonly key?: Key } & C & NoInfer<CheckOptions<C, T, O, "key">>,
+): MachineView<S, Exclude<E, { _tag: P }>, T>
+export function useMachine<S extends Tagged, E extends Tagged, R, T, I, P extends E["_tag"]>(
+  model: Machine<S, E, never, R, T, I, P> &
+    ([RequiredBindings<NoInfer<T>>] extends [never] ? unknown : never),
+): MachineView<S, Exclude<E, { _tag: P }>, T>
+export function useMachine<
+  S extends Tagged,
+  E extends Tagged,
+  O extends Tagged,
+  R,
+  T,
+  I,
+  P extends E["_tag"],
+>(
+  model: Machine<S, E, O, R, T, I, P>,
+  options?: Options<S, E, O, R, T> & { readonly key?: Key },
 ): MachineView<S, Exclude<E, { _tag: P }>, T> {
   const owner = useMemo(() => {
     let current = options

@@ -1,4 +1,4 @@
-import type { Accepted, Bare, Tagged, Untagged, Variant } from "./model.js"
+import type { Accepted, Tagged, Variant } from "./model.js"
 
 /** Try the next edge of an ordered choice. Its final edge must decide. */
 export const skip = Symbol("skip")
@@ -113,9 +113,11 @@ type NoExtraFields<D, F, Allowed = D extends void ? never : Exclude<keyof D, "_t
     : true
 type ArmFits<D, F> = D extends unknown
   ? D extends void
-    ? [F] extends [RouteFields<void>]
-      ? NoExtraFields<void, F>
-      : false
+    ? [keyof F] extends [never]
+      ? true
+      : [F] extends [RouteFields<void>]
+        ? NoExtraFields<void, F>
+        : false
     : [string extends keyof D ? true : Exclude<keyof F, Exclude<keyof D, "_tag">>] extends [never]
       ? [F] extends [Readonly<D>]
         ? true
@@ -177,35 +179,6 @@ export type ChoiceOk<Map, F extends string, From extends Tagged, Event, O, R, C>
 ] extends [true]
   ? true
   : false
-
-type Fields<U> = U extends Tagged
-  ? Untagged<U> & { readonly _tag?: never; readonly [decision]?: never }
-  : never
-type Choice<
-  S extends Tagged,
-  From extends Tagged,
-  Event,
-  O,
-  R,
-  Pass = never,
-  Stay = Fields<Variant<S, From["_tag"]>>,
-> =
-  | ([Pass] extends [never] ? Bare<S> : never)
-  | Route<From, Event, null, Stay | Emission<Stay, O> | Refusal<R> | Pass>
-  | {
-      [K in S["_tag"]]: Fields<Variant<S, K>> extends infer Next
-        ? Route<From, Event, K, Next | Emission<Next, O> | Refusal<R> | Pass>
-        : never
-    }[S["_tag"]]
-
-export type ChoiceOf<
-  S extends Tagged,
-  From extends Tagged,
-  Event,
-  O,
-  R,
-  Base = Choice<S, From, Event, O, R>,
-> = Base | readonly [...Choice<S, From, Event, O, R, typeof skip>[], Base]
 
 type One<C> = C extends readonly unknown[] ? C[number] : C
 type Target<C, F> = C extends string

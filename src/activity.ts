@@ -17,7 +17,6 @@ import {
   shape,
   skip,
   type Body,
-  type ChoiceOf,
   type ChoiceOk,
   type Mapped,
   type One,
@@ -86,11 +85,11 @@ export type Local<S> = Record<
   | Join
   | History
 >
-type TableRow<S extends Tagged, E extends Tagged, O, R, D extends Tagged, From extends Tagged> = {
-  readonly [T in E["_tag"]]?: ChoiceOf<D, From, Variant<E, T>, O, R> | S["_tag"] | Scheduled<From>
+type TableRow<S extends Tagged, E extends Tagged, From extends Tagged> = {
+  readonly [T in E["_tag"]]?: Choice<From, Variant<E, T>> | S["_tag"] | Scheduled<From>
 } & Local<From>
-export type Table<S extends Tagged, E extends Tagged, O, R, D extends Tagged> = {
-  readonly [F in S["_tag"]]: TableRow<S, E, O, R, D, Variant<S, F>>
+export type Table<S extends Tagged, E extends Tagged> = {
+  readonly [F in S["_tag"]]: TableRow<S, E, Variant<S, F>>
 }
 
 type Success<T> = T extends { match: infer M } ? M[keyof M] : T extends { done: infer D } ? D : never
@@ -113,17 +112,16 @@ type WatchKeys<J> =
   | KeyedWatchKeys
   | typeof service
   | (J extends Provider<{ key: never }> ? "key" | "input" | "match" : never)
-type Valid<Map, F extends string, From extends Tagged, C, V, O, R> =
-  ChoiceOk<Map, F, From, V, O, R, C> extends true ? unknown : never
-type CheckEach<Map, F extends string, From extends Tagged, J, P, O, R> = [P] extends [never]
-  ? true
-  : J extends { each: infer Ep }
-    ? ChoiceOk<Map, F, From, P, O, R, Ep>
-    : false
 type Verify<Map, F extends string, From extends Tagged, J, V, P, O, R> = J extends { fail: infer X }
   ? [Exclude<keyof J, OperationKeys>] extends [never]
     ? ChoiceOk<Map, F, From, Failure<J>, O, R, X> extends true
-      ? CheckEach<Map, F, From, J, P, O, R> extends true
+      ? (
+          [P] extends [never]
+            ? true
+            : J extends { each: infer Ep }
+              ? ChoiceOk<Map, F, From, P, O, R, Ep>
+              : false
+        ) extends true
         ? J extends { match: infer M }
           ? [Exclude<keyof M, Label<V>>] extends [never]
             ? [
@@ -134,22 +132,23 @@ type Verify<Map, F extends string, From extends Tagged, J, V, P, O, R> = J exten
               ? unknown
               : {
                   match: {
-                    [K in keyof M]: Valid<Map, F, From, M[K], Matched<V, K>, O, R>
+                    [K in keyof M]: ChoiceOk<Map, F, From, Matched<V, K>, O, R, M[K]> extends true
+                      ? unknown
+                      : never
                   }
                 }
             : { match: Record<Exclude<keyof M, Label<V>>, never> }
-          : Valid<Map, F, From, Success<J>, V, O, R>
+          : ChoiceOk<Map, F, From, V, O, R, Success<J>> extends true
+            ? unknown
+            : never
         : never
       : never
     : Record<Exclude<keyof J, OperationKeys>, never>
   : never
-type VerifyWatchFail<Map, F extends string, From extends Tagged, J, O, R> = J extends { fail: infer X }
-  ? ChoiceOk<Map, F, From, Failure<J>, O, R, X>
-  : true
 type VerifyWatch<Map, F extends string, From extends Tagged, J, V, O, R> = [
   Exclude<keyof J, WatchKeys<J>>,
 ] extends [never]
-  ? VerifyWatchFail<Map, F, From, J, O, R> extends true
+  ? (J extends { fail: infer X } ? ChoiceOk<Map, F, From, Failure<J>, O, R, X> : true) extends true
     ? J extends { match: infer M }
       ? [Exclude<keyof M, Label<V>>] extends [never]
         ? [
@@ -160,12 +159,16 @@ type VerifyWatch<Map, F extends string, From extends Tagged, J, V, O, R> = [
           ? unknown
           : {
               match: {
-                [K in keyof M]: Valid<Map, F, From, M[K], Matched<V, K>, O, R>
+                [K in keyof M]: ChoiceOk<Map, F, From, Matched<V, K>, O, R, M[K]> extends true
+                  ? unknown
+                  : never
               }
             }
         : { match: Record<Exclude<keyof M, Label<V>>, never> }
       : J extends { each: infer D }
-        ? Valid<Map, F, From, D, V, O, R>
+        ? ChoiceOk<Map, F, From, V, O, R, D> extends true
+          ? unknown
+          : never
         : unknown
     : never
   : Record<Exclude<keyof J, WatchKeys<J>>, never>
@@ -183,7 +186,9 @@ export type CheckActivity<Map, F extends string, From extends Tagged, C, O, R> =
           : { spec: E }
         : never
       : C extends Timer<infer D, From> | Rule<infer D, From>
-        ? Valid<Map, F, From, D, void, O, R>
+        ? ChoiceOk<Map, F, From, void, O, R, D> extends true
+          ? unknown
+          : never
         : never
 
 export type CellValues<T> = T[keyof T] extends infer R
@@ -203,11 +208,12 @@ export type Keys<Row, Kind extends string> = [
 export type RowEventKeys<Row> = [HasDecl<Row>] extends [never]
   ? keyof Row & string
   : { [K in keyof Row & string]: Row[K] extends Declaration ? never : K }[keyof Row & string]
+export type RawNames<T, Kind extends string> = { [F in keyof T]: Keys<T[F], Kind> }[keyof T]
 export type Names<T, Kind extends string = "task"> = [
   Extract<CellValues<T>, { readonly kind: Kind }>,
 ] extends [never]
   ? never
-  : { [F in keyof T]: Keys<T[F], Kind> }[keyof T]
+  : RawNames<T, Kind>
 export type Source<T, N, Kind extends string = "task"> = {
   [F in keyof T & string]: N extends Keys<T[F], Kind> ? F : never
 }[keyof T & string]
@@ -261,10 +267,35 @@ export type RowReplies<Row> = [HasDecl<Row>] extends [never]
                     : never
         : never
     }[keyof Row & string]
+type RowReplyTags<Row> = [HasDecl<Row>] extends [never]
+  ? never
+  : {
+      [K in keyof Row & string]: Row[K] extends Declaration
+        ? Row[K] extends { readonly kind: "when" }
+          ? `${K}.when`
+          : Row[K] extends { readonly kind: "timer" }
+            ? `${K}.after`
+            : Row[K] extends { readonly kind: "task"; readonly spec: infer J }
+              ? `${K}.done` | `${K}.fail` | (J extends { readonly each: unknown } ? `${K}.each` : never)
+              : Row[K] extends { readonly kind: "watch"; readonly spec: infer J }
+                ? | (J extends { readonly each: unknown } | { readonly match: unknown }
+                      ? `${K}.each`
+                      : never)
+                  | (J extends { readonly fail: unknown } ? `${K}.fail` : never)
+                : Row[K] extends { readonly kind: "child"; readonly done: infer D }
+                  ? `${K}.done.${keyof D & string}`
+                  : Row[K] extends { readonly kind: "join" }
+                    ? `${K}.done`
+                    : never
+        : never
+    }[keyof Row & string]
+export type ReplyTags<T> = [Extract<CellValues<T>, Declaration>] extends [never]
+  ? never
+  : { [F in keyof T]: RowReplyTags<T[F]> }[keyof T]
 export type Replies<T> = [Extract<CellValues<T>, Declaration>] extends [never]
   ? never
   : { [F in keyof T]: RowReplies<T[F]> }[keyof T]
-export type Manual<E, T> = Exclude<E, { readonly _tag: Replies<T>["_tag"] }>
+export type Manual<E, T> = Exclude<E, { readonly _tag: ReplyTags<T> }>
 type PublicRow<Row> = { [K in keyof Row as Row[K] extends Declaration ? never : K]: Row[K] }
 type TaskReplies<R, N extends string = Keys<R, "task">> = [N] extends [never]
   ? unknown

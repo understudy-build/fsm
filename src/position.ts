@@ -30,9 +30,11 @@ import {
   type Variant,
 } from "./model.js"
 
-type Prefixes<K extends string> = K extends `${infer Head}.${infer Rest}`
-  ? Head | `${Head}.${Prefixes<Rest>}`
-  : never
+type Prefixes<K extends string> = [Extract<K, `${string}.${string}`>] extends [never]
+  ? never
+  : K extends `${infer Head}.${infer Rest}`
+    ? Head | `${Head}.${Prefixes<Rest>}`
+    : never
 type PublicOf<E extends Tagged, P extends string> = [P] extends [never] ? E : Exclude<E, { _tag: P }>
 
 type RowChildNames<T, K extends string> = K extends keyof T ? DirectRowChildNames<T[K]> : never
@@ -313,20 +315,31 @@ type TreeCases<
   T,
   P extends E["_tag"],
   Exit extends string,
+  Pub extends Tagged = PublicOf<E, P>,
+  Auto = AutoTable<T>,
 > = {
   [K in S["_tag"]]: {
     readonly state: Variant<S, K>
-    readonly next: TreeNext<S, E, O, R, T, P, K, Exit>
-  } & ([RowChildNames<T, K>] extends [never]
-    ? { readonly children: {} }
-    : K extends Exit
-      ? { readonly children: { readonly [N in RowChildNames<T, K>]?: never } }
-      : { readonly children: ChildrenAt<T, K>; readonly advance: AdvanceFn<S, E, O, R, T, P, K, Exit> })
+    readonly next: TreeNext<S, E, O, R, T, P, K, Exit, T[K & keyof T], Pub, Auto>
+  } & (RowChildNames<T, K> extends infer RCN extends string
+    ? [RCN] extends [never]
+      ? { readonly children: {} }
+      : K extends Exit
+        ? { readonly children: { readonly [N in RCN]?: never } }
+        : {
+            readonly children: ChildrenAt<T, K, RCN>
+            readonly advance: AdvanceFn<S, E, O, R, T, P, K, Exit>
+          }
+    : never)
 }
 
-type MatchesTreeTag<V, TagName extends string> = TagName extends keyof V
-  ? V[TagName | Extract<keyof V & string, `${TagName}.${string}`>]
-  : V[Extract<keyof V & string, `${TagName}.${string}`>]
+type MatchesTreeTag<V, TagName extends string> = [
+  Extract<keyof V & string, `${string}.${string}`>,
+] extends [never]
+  ? V[TagName & keyof V]
+  : TagName extends keyof V
+    ? V[TagName | Extract<keyof V & string, `${TagName}.${string}`>]
+    : V[Extract<keyof V & string, `${TagName}.${string}`>]
 
 type NarrowChild<V, N extends string, T> = {
   [K in keyof V & string]: N extends RowChildNames<T, K>
@@ -334,23 +347,25 @@ type NarrowChild<V, N extends string, T> = {
     : never
 }[keyof V & string]
 
-type TreeMethods<
+interface TreeBaseMethods<
   V,
-  T,
   S extends Tagged,
   Tags extends string = (keyof V & string) | Prefixes<keyof V & string>,
-  CN extends string = ChildNames<T>,
-> = {
+> {
   is<K extends Tags>(tag: K & Single<K>): this is MatchesTreeTag<V, K>
   is(tag: Tags): boolean
   is<G extends GroupCheck<S["_tag"]>>(group: G & Single<G>): this is V[G["tags"][number] & keyof V]
   is(group: GroupCheck<S["_tag"]>): boolean
-} & ([CN] extends [never]
-  ? {}
-  : {
+}
+
+type TreeMethods<V, T, S extends Tagged, CN extends string = ChildNames<T>> = [CN] extends [never]
+  ? TreeBaseMethods<V, S>
+  : TreeBaseMethods<V, S> & {
       hasChild<N extends CN>(name: N & Single<N>): this is NarrowChild<V, N, T>
       hasChild(name: CN): boolean
-    })
+    }
+
+type TreeNodeWith<V, T, S extends Tagged, K extends S["_tag"]> = TreeMethods<V, T, S> & V[K & keyof V]
 
 // Keep this named intersection intact when consumers export an inferred position.
 export type TreeNode<
@@ -362,7 +377,7 @@ export type TreeNode<
   P extends E["_tag"],
   K extends S["_tag"] = S["_tag"],
   Exit extends string = never,
-> = TreeMethods<TreeCases<S, E, O, R, T, P, Exit>, T, S> & TreeCases<S, E, O, R, T, P, Exit>[K]
+> = TreeNodeWith<TreeCases<S, E, O, R, T, P, Exit>, T, S, K>
 
 export type TreeOf<M, K extends string = never, Exit extends string = never> =
   M extends Machine<infer S, infer E, infer O, infer R, infer T, infer _I, infer P>

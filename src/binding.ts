@@ -1,13 +1,6 @@
 import type { PathOf, LeavesOf } from "./derive.js"
 import { session, type Actor, type ActorRef, type Options } from "./actor.js"
-import type {
-  ChildKey,
-  ChildKeyed,
-  ChildNames,
-  Member,
-  RequiredBindings,
-  RowChildNames,
-} from "./child.js"
+import type { ChildKey, ChildKeyed, ChildNames, Member, RowChildNames } from "./child.js"
 import type { Machine } from "./machine.js"
 import type { Readable, Tagged } from "./model.js"
 
@@ -20,7 +13,8 @@ export type ViewOf<M, K extends PathOf<M> = PathOf<M>> =
     ? Extract<PublicView<S, Exclude<E, { _tag: P }>, T>, { state: { _tag: LeavesOf<M, K> } }>
     : never
 
-export type { Installed } from "./work.js"
+export type { CheckOptions } from "./work.js"
+export type { RequiredBindings } from "./child.js"
 type ChildView<T, N> =
   ChildKeyed<T, N> extends true
     ? ReadonlyMap<ChildKey<T, N>, ViewOf<Member<T, N>>>
@@ -35,10 +29,6 @@ type Children<T, CN extends string = ChildNames<T>> = [CN] extends [never]
       }
     }[CN]
 export type MachineView<S extends Tagged, E extends Tagged, T> = View<S, E, T, Children<T>>
-
-export type MachineArgs<O, T, Settings> = [O | RequiredBindings<T>] extends [never]
-  ? [options?: Settings]
-  : [options: Settings]
 
 // Keep both generic interfaces visible so TypeScript can infer the public rows of either.
 export type ActorSource<S extends Tagged, E extends Tagged, T, O extends Tagged, R> =

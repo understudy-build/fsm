@@ -10,7 +10,7 @@ import {
   type Context,
   type Outcome,
   type Keys,
-  type Names,
+  type RawNames,
 } from "./activity.js"
 import type { Item } from "./batch.js"
 import type { Delivery } from "./edge.js"
@@ -114,11 +114,12 @@ export type RowChildNames<Row> = [
 ] extends [never]
   ? never
   : Keys<Row, "child"> | JoinedNames<RowJoins<Row, never>>
+export type RawChildNames<T, Except = never> = RawNames<T, "child"> | JoinedNames<Joins<T, Except>>
 export type ChildNames<T, Except = never> = [
   Extract<CellValues<T>, { readonly kind: "child" | "join" }>,
 ] extends [never]
   ? never
-  : Names<T, "child"> | JoinedNames<Joins<T, Except>>
+  : RawChildNames<T, Except>
 type JoinedModel<P, N> = P extends Members ? (N extends keyof P ? P[N][0] : never) : never
 export type Member<T, N> = DeclarationOf<T, N>["model"] | JoinedModel<Joins<T>, N>
 export type ChildKeyed<T, N> =
@@ -169,28 +170,35 @@ type ChildSource<T, N, S extends Tagged> =
         { [F in keyof T & string]: N extends RowChildNames<T[F]> ? F : never }[keyof T & string]
       >
 
+type ServiceKinds<T> = Extract<
+  CellValues<T>,
+  { readonly kind: "task" | "watch" | "child" | "join" }
+>["kind"]
+
 type ChildSettings<M, Source> =
   M extends Machine<infer CS, infer CE, infer CO, infer CR, infer CT, infer _CI, infer _CP>
-    ? ([Names<CT, "task">] extends [never]
-        ? { readonly tasks?: never }
-        : { readonly tasks: Tasks<CS, CE, CT> }) &
-        ([Names<CT, "watch">] extends [never]
-          ? { readonly watch?: never }
-          : { readonly watch: Watches<CS, CT> }) &
-        ([CO] extends [never]
-          ? { readonly onOutput?: never }
-          : { readonly onOutput: Delivery<Extract<CO, Tagged>> }) &
-        Bindings<CT, CS> & {
-          readonly initial?: CS | ((source: Source) => CS)
-          readonly onStep?: (record: Transition<CS, CE, CO, CR>) => void
-          readonly onError?: (cause: unknown) => void
-        }
+    ? ServiceKinds<CT> extends infer K extends string
+      ? ([K] extends [never]
+          ? { readonly tasks?: never; readonly watch?: never; readonly children?: never }
+          : ("task" extends K ? { readonly tasks: Tasks<CS, CE, CT> } : { readonly tasks?: never }) &
+              ("watch" extends K ? { readonly watch: Watches<CS, CT> } : { readonly watch?: never }) &
+              ([Extract<K, "child" | "join">] extends [never]
+                ? { readonly children?: never }
+                : Bindings<CT, CS, RawChildNames<CT>>)) &
+          ([CO] extends [never]
+            ? { readonly onOutput?: never }
+            : { readonly onOutput: Delivery<Extract<CO, Tagged>> }) & {
+            readonly initial?: CS | ((source: Source) => CS)
+            readonly onStep?: (record: Transition<CS, CE, CO, CR>) => void
+            readonly onError?: (cause: unknown) => void
+          }
+      : never
     : never
 
 type HasRequiredServices<M> =
   M extends Machine<infer _CS, infer _CE, infer CO, infer _CR, infer CT, infer _CI, infer _CP>
-    ? [Names<CT, "task"> | Names<CT, "watch"> | CO] extends [never]
-      ? [RequiredChildNames<CT>] extends [never]
+    ? [CO] extends [never]
+      ? [RequiredBindings<CT>] extends [never]
         ? false
         : true
       : true
@@ -200,7 +208,11 @@ type RequiredChildNames<T, CN extends string = ChildNames<T>> = [CN] extends [ne
   : {
       [N in CN]: HasRequiredServices<Member<T, N>> extends true ? N : never
     }[CN]
-export type RequiredBindings<T> = Names<T, "task"> | Names<T, "watch"> | RequiredChildNames<T>
+export type RequiredBindings<T, K extends string = ServiceKinds<T>> = [K] extends [never]
+  ? never
+  : [Extract<K, "task" | "watch">] extends [never]
+    ? RequiredChildNames<T, RawChildNames<T>>
+    : true
 export type Bindings<T, S extends Tagged = Tagged, CN extends string = ChildNames<T>> = [CN] extends [
   never,
 ]

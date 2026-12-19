@@ -5,7 +5,7 @@ import type {
   CheckTree,
   Table as FlatTable,
 } from "./hierarchy.js"
-import type { Outcomes, Definition as Layout, EventNames, Entries, Exact, StateRow } from "./author.js"
+import type { Outcomes, Definition as Layout, EventNames, Exact, StateRow } from "./author.js"
 import type {
   bind,
   Bind,
@@ -25,7 +25,7 @@ import type {
   CellValues,
   Keys,
   Plan,
-  Replies,
+  ReplyTags,
   RowAt,
   Select,
   Table,
@@ -250,14 +250,18 @@ type Spec = { state: Tagged; event: Tagged; output?: Tagged; reason?: unknown }
 type Out<A extends Spec> = A extends { output: infer O extends Tagged } ? O : Tagged
 type Reason<A extends Spec> = A extends { reason: infer R } ? R : unknown
 type Define<A extends Spec, S extends Tagged = A["state"], E extends Tagged = A["event"]> = <
-  const T extends Table<S, E, Out<A>, Reason<A>, Entries<NoInfer<T>, S>>,
+  const T extends Table<S, E>,
   const I extends Input<S>,
   const P extends EventNames<T> & E["_tag"] = never,
 >(definition: {
   readonly initial: I & NoInfer<ExactInitial<I, S>>
   readonly states: T &
-    (T extends Exact<T, S, E, Out<A>, Reason<A>> ? unknown : Exact<T, S, E, Out<A>, Reason<A>>) &
-    Record<Extract<E["_tag"], Replies<T>["_tag"]>, never>
+    NoInfer<
+      (T extends Exact<T, S, E, Out<A>, Reason<A>> ? unknown : Exact<T, S, E, Out<A>, Reason<A>>) &
+        ([Extract<E["_tag"], `${string}.${string}`>] extends [never]
+          ? unknown
+          : Record<Extract<E["_tag"], ReplyTags<T>>, never>)
+    >
   readonly internal?: readonly P[]
 }) => Machine<
   S,
@@ -266,7 +270,7 @@ type Define<A extends Spec, S extends Tagged = A["state"], E extends Tagged = A[
   A extends { reason: infer R } ? R : Refusals<T>,
   T,
   I,
-  P | Replies<T>["_tag"]
+  P | ReplyTags<T>
 >
 
 /** Infer public events and service bindings from the direct rows. */

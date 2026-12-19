@@ -1,6 +1,16 @@
 import type { Machine } from "./machine.js"
 import type { Key } from "./actor.js"
-import type { CellValues, Names, Source, Request, Provider, ProviderOf, Service } from "./activity.js"
+import type {
+  CellValues,
+  Names,
+  RawNames,
+  Source,
+  Request,
+  Provider,
+  ProviderOf,
+  Service,
+} from "./activity.js"
+import type { Bindings, ChildNames, Member, RawChildNames } from "./child.js"
 import type { WatchRunner } from "./watch.js"
 import type { Tagged, Variant, Edge, Transition } from "./model.js"
 
@@ -82,49 +92,95 @@ export type WatchesOf<M> =
     : never
 
 // Reject misspelled keys across nested options while preserving contextual typing.
-type KnownKeys<T, Shape> = [Exclude<keyof T, keyof Shape>] extends [never]
+type UnknownKeys<C, Allowed extends PropertyKey> = [Exclude<keyof C, Allowed>] extends [never]
   ? unknown
-  : Record<Exclude<keyof T, keyof Shape>, never>
+  : Record<Exclude<keyof C, Allowed>, never>
 type Callback = (...args: never[]) => unknown
-type OutputKeys<C, Shape> = C extends Callback ? unknown : KnownKeys<C, Exclude<Shape, Callback>>
-type ChildBindings<C, Settings> = KnownKeys<C, Settings> & {
-  [N in keyof C & keyof Settings]: KnownKeys<C[N], NonNullable<Settings[N]>> & {
-    [
-      K in keyof C[N] & keyof NonNullable<Settings[N]> & ("tasks" | "watch" | "onOutput" | "children")
-    ]: K extends "children"
-      ? ChildBindings<C[N][K], NonNullable<NonNullable<Settings[N]>[K]>>
-      : K extends "tasks" | "watch"
-        ? KnownKeys<C[N][K], NonNullable<NonNullable<Settings[N]>[K]>>
-        : OutputKeys<C[N][K], NonNullable<NonNullable<Settings[N]>[K]>>
-  }
-}
-export type Installed<Settings, C> = [keyof C] extends [never]
-  ? Settings
-  : Settings &
-      C &
-      KnownKeys<C, Settings> & {
-        [
-          K in keyof C & keyof Settings & ("tasks" | "watch" | "children" | "onOutput")
-        ]: K extends "children"
-          ? NoInfer<ChildBindings<C[K], NonNullable<Settings[K]>>>
-          : K extends "onOutput"
-            ? NoInfer<OutputKeys<C[K], Settings[K]>>
-            : KnownKeys<C[K], NonNullable<Settings[K]>>
-      }
+type OptionKeys =
+  | "clock"
+  | "maxSteps"
+  | "onStep"
+  | "onError"
+  | "initial"
+  | "restore"
+  | "tasks"
+  | "watch"
+  | "children"
+  | "onOutput"
+type ChildOptionKeys = "tasks" | "watch" | "onOutput" | "children" | "initial" | "onStep" | "onError"
+type TaskKeyNames<T, N extends string = Names<T, "task">> = [N] extends [never]
+  ? never
+  : N | `${ReleaseNames<T, N>}.release`
+type CheckKeyProp<C, K extends keyof C, Allowed extends PropertyKey> =
+  Exclude<keyof NonNullable<C[K]>, Allowed> extends infer Bad extends PropertyKey
+    ? [Bad] extends [never]
+      ? unknown
+      : { readonly [P in K]?: Record<Bad, never> }
+    : unknown
+type CheckOutputProp<C, O extends Tagged> = "onOutput" extends keyof C
+  ? NonNullable<C["onOutput"]> extends Callback
+    ? unknown
+    : CheckKeyProp<C, "onOutput", O["_tag"]>
+  : unknown
+type CheckChildEntry<CC, M> =
+  M extends Machine<infer _CS, infer _CE, infer CO, infer _CR, infer CT, infer _CI, infer _CP>
+    ? CheckNested<CC, CT, CO, ChildOptionKeys>
+    : unknown
+type CheckChildrenProp<C, T> = "children" extends keyof C
+  ? [C["children"]] extends [undefined]
+    ? unknown
+    : NonNullable<C["children"]> extends infer CC
+      ? ChildNames<T> extends infer CN extends string
+        ? UnknownKeys<CC, CN> & {
+            readonly [N in keyof CC & CN]: CheckChildEntry<NonNullable<CC[N]>, Member<T, N>>
+          } extends infer Checked
+          ? { readonly children?: Checked }
+          : unknown
+        : unknown
+      : unknown
+  : unknown
+type CheckNested<C, T, O extends Tagged, Allowed extends string> = [keyof C] extends [never]
+  ? unknown
+  : UnknownKeys<C, Allowed> &
+      ("tasks" extends keyof C ? CheckKeyProp<C, "tasks", TaskKeyNames<T>> : unknown) &
+      ("watch" extends keyof C ? CheckKeyProp<C, "watch", Names<T, "watch">> : unknown) &
+      ("onOutput" extends keyof C ? CheckOutputProp<C, O> : unknown) &
+      ("children" extends keyof C ? CheckChildrenProp<C, T> : unknown)
+type MutualInit<C> = "initial" extends keyof C
+  ? "restore" extends keyof C
+    ? [Exclude<C["initial"], undefined>] extends [never]
+      ? unknown
+      : [Exclude<C["restore"], undefined>] extends [never]
+        ? unknown
+        : { readonly restore?: never }
+    : unknown
+  : unknown
+export type CheckOptions<C, T, O extends Tagged, Extra extends string = never> = C extends unknown
+  ? [keyof C] extends [never]
+    ? unknown
+    : MutualInit<C> & CheckNested<C, T, O, OptionKeys | Extra>
+  : never
 
-type WorkOptionsFor<S extends Tagged, E extends Tagged, T, TN extends string, WN extends string> = ([
-  TN,
-] extends [never]
-  ? { readonly tasks?: never }
-  : { readonly tasks: TasksFor<S, E, T, TN> }) &
-  ([WN] extends [never] ? { readonly watch?: never } : { readonly watch: WatchesFor<S, T, WN> })
-export type WorkOptions<S extends Tagged, E extends Tagged, T> = WorkOptionsFor<
-  S,
-  E,
+type ServiceKinds<T> = Extract<
+  CellValues<T>,
+  { readonly kind: "task" | "watch" | "child" | "join" }
+>["kind"]
+export type ServiceOptions<
+  S extends Tagged,
+  E extends Tagged,
   T,
-  Names<T, "task">,
-  Names<T, "watch">
->
+  K extends string = ServiceKinds<T>,
+> = [K] extends [never]
+  ? { readonly tasks?: never; readonly watch?: never; readonly children?: never }
+  : ("task" extends K
+      ? { readonly tasks: TasksFor<S, E, T, RawNames<T, "task">> }
+      : { readonly tasks?: never }) &
+      ("watch" extends K
+        ? { readonly watch: WatchesFor<S, T, RawNames<T, "watch">> }
+        : { readonly watch?: never }) &
+      ([Extract<K, "child" | "join">] extends [never]
+        ? { readonly children?: never }
+        : Bindings<T, S, RawChildNames<T>>)
 
 export interface ParentHost {
   readonly get: () => Tagged
