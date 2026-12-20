@@ -840,8 +840,8 @@ machine("busy", {
   ready: state<{ lamp: number }>()({}),
 })
 
-async function restoreSocket(text: string) {
-  const result = await store.restore(text)
+function restoreSocket(text: string) {
+  const result = store.restore(text)
   if (result._tag !== "ok") return
   actor(socket, { restore: result.value })
   // @ts-expect-error select exactly one starting position

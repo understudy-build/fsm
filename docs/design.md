@@ -73,7 +73,7 @@ The actor checks work guards and restart keys once before committing a transitio
 - `position` and the actor use the same compiled child plans and visit slots. [The shared functions](../src/branches.ts) select children, start work in declaration order, record exits and submit one private reply when the last join member finishes. A reply runs before the next sibling starts. A slot survives a stay or a move inside its owning group, unless its key disappears or its condition becomes false. Keyed views follow the selected order and keep the snapshots of unchanged children.
 - A child skips descendant selectors and work guards on an exit claimed by its parent. It commits the exit and delivers its final outputs before the parent processes the completion. A parent refusal leaves the child closed. Pure steps collect completion reasons in `refusals`, and actors report each refusal through `onStep`.
 - An immutable step copies only the changed path. [The live adapter](../src/mount.ts) detaches every departing session before running cleanup. Pausing captures child positions, while stopping discards them. Simulation runs the same sessions and reports startup errors on the command that triggered them.
-- `persist.tree` snapshots active single, conditional, and keyed children plus completed join members synchronously before async schema validation. Restoring seeds the first visit and partial join results, restarts active tasks and relative delays, preserves absolute deadline timestamps, and skips re-running completed members.
+- `persist.tree` captures active single, conditional, and keyed children plus completed join members synchronously and validates them in one versioned envelope (for both live actors and pure `f.position` trees). Restoring seeds the first visit and partial join results, restarts active tasks and relative delays, preserves absolute deadline timestamps, and skips re-running completed members.
 
 ## Verification and simulation limits
 
@@ -98,41 +98,44 @@ The actor checks work guards and restart keys once before committing a transitio
 | `child` with `position`          | Includes child declarations, the live adapter and view helpers. A child-only tree omits the actor session and task scheduler.                                              |
 | Framework `useActor`             | Observes an existing actor without pulling in actor creation or work scheduling.                                                                                           |
 | React `useMachine`               | Adds committed-render callback forwarding (`follow.js`); Vue, Svelte, and Solid omit it.                                                                                   |
+| `@local/fsm/persist`             | `snapshot`, `tree`, `persister`, `asyncPersister`, and `decode` each tree-shake independently; framework adapters never import `persist.js`.                               |
 
 ### Entry points and example workloads
 
 All sizes are browser ES2022 ESM in bytes (`esbuild` 0.28.2, minified, gzip level 9, default Brotli, framework peers external).
 
-| Import or workload                      | Minified |     Gzip |   Brotli |
-| --------------------------------------- | -------: | -------: | -------: |
-| `machine`                               |  3,031 B |  1,510 B |  1,345 B |
-| `machine`, `actor`                      |  5,627 B |  2,683 B |  2,419 B |
-| `machine`, `actor`, `task`              |  9,815 B |  4,447 B |  4,031 B |
-| `machine`, `actor`, `task`, `after`     | 11,067 B |  4,934 B |  4,456 B |
-| `machine`, `actor`, `watch`             | 12,344 B |  5,398 B |  4,889 B |
-| `benchmarks/request.ts`                 | 10,199 B |  4,615 B |  4,186 B |
-| Review child via `position`             | 14,289 B |  5,943 B |  5,416 B |
-| Review child via `actor`                | 13,933 B |  6,011 B |  5,444 B |
-| Review child via both APIs              | 16,658 B |  6,945 B |  6,305 B |
-| React `useActor`                        |  1,144 B |    625 B |    550 B |
-| Solid `useActor`                        |  1,152 B |    624 B |    550 B |
-| Svelte `useActor`                       |  1,272 B |    667 B |    600 B |
-| Vue `useActor`                          |  1,254 B |    680 B |    614 B |
-| Solid `machine` + `useMachine`          |  6,442 B |  3,019 B |  2,726 B |
-| Svelte `machine` + `useMachine`         |  6,478 B |  3,024 B |  2,733 B |
-| Vue `machine` + `useMachine`            |  6,547 B |  3,065 B |  2,778 B |
-| React `machine` + `useMachine`          |  7,128 B |  3,280 B |  2,969 B |
-| `examples/auto-save.ts` (incl. Valibot) | 16,043 B |  6,693 B |  6,127 B |
-| `examples/payment.ts` (incl. Valibot)   | 16,346 B |  6,826 B |  6,198 B |
-| React autosave editor (incl. Valibot)   | 18,520 B |  7,721 B |  7,011 B |
-| React editor with child (incl. Valibot) | 26,421 B | 10,671 B |  9,678 B |
-| All `@local/fsm` core exports           | 36,041 B | 13,706 B | 12,421 B |
-| All `@local/fsm/verify` exports         | 17,100 B |  6,735 B |  6,075 B |
-| All `@local/fsm/persist` exports        |  6,376 B |  2,473 B |  2,240 B |
+| Import or workload                            | Minified |     Gzip |   Brotli |
+| --------------------------------------------- | -------: | -------: | -------: |
+| `machine`                                     |  3,037 B |  1,514 B |  1,349 B |
+| `machine`, `actor`                            |  5,633 B |  2,689 B |  2,427 B |
+| `machine`, `actor`, `task`                    |  9,821 B |  4,451 B |  4,031 B |
+| `machine`, `actor`, `task`, `after`           | 11,073 B |  4,939 B |  4,452 B |
+| `machine`, `actor`, `watch`                   | 12,350 B |  5,404 B |  4,894 B |
+| `benchmarks/request.ts`                       | 10,205 B |  4,618 B |  4,195 B |
+| Review child via `position`                   | 14,758 B |  6,135 B |  5,587 B |
+| Review child via `actor`                      | 14,146 B |  6,106 B |  5,537 B |
+| Review child via both APIs                    | 17,129 B |  7,129 B |  6,500 B |
+| React `useActor`                              |  1,144 B |    625 B |    550 B |
+| Solid `useActor`                              |  1,152 B |    624 B |    550 B |
+| Svelte `useActor`                             |  1,272 B |    667 B |    595 B |
+| Vue `useActor`                                |  1,254 B |    682 B |    599 B |
+| Solid `machine` + `useMachine`                |  6,658 B |  3,114 B |  2,817 B |
+| Svelte `machine` + `useMachine`               |  6,694 B |  3,119 B |  2,827 B |
+| Vue `machine` + `useMachine`                  |  6,763 B |  3,162 B |  2,862 B |
+| React `machine` + `useMachine`                |  7,361 B |  3,384 B |  3,061 B |
+| `examples/auto-save.ts` (incl. Valibot)       | 16,065 B |  6,691 B |  6,082 B |
+| `examples/payment.ts` (incl. Valibot)         | 16,368 B |  6,825 B |  6,204 B |
+| React autosave editor (incl. Valibot)         | 18,768 B |  7,801 B |  7,097 B |
+| React editor with child (incl. Valibot)       | 26,874 B | 10,848 B |  9,837 B |
+| All `@local/fsm` core exports                 | 36,553 B | 13,887 B | 12,628 B |
+| All `@local/fsm/verify` exports               | 17,100 B |  6,735 B |  6,075 B |
+| `@local/fsm/persist` `snapshot`               |  5,997 B |  2,300 B |  2,121 B |
+| `@local/fsm/persist` `snapshot` + `persister` |  7,315 B |  2,840 B |  2,597 B |
+| All `@local/fsm/persist` exports              | 12,907 B |  4,582 B |  4,147 B |
 
 The [review child fixture](../scripts/size.mjs) finishes one child and reads the resulting parent state. The size check enforces a 6 KiB gzip limit for either API alone and 7 KiB for both. It also checks the previous gzip sizes of the flat machine, actor, task and timer bundles as upper bounds.
 
-The flat player weighs 3,584 B gzip. The nested player adds 994 B for `nest` and `history`. A flat `group` excludes `scope.js`.
+The flat player weighs 3,591 B gzip. The nested player adds 1,002 B for `nest` and `history`. A flat `group` excludes `scope.js`.
 
 ### Historical measurements
 

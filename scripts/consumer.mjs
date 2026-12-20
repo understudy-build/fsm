@@ -221,8 +221,11 @@ try {
     session.children.reader?.send({_tag:"finish",bytes:3})
     // @ts-expect-error a joined child's action keeps its payload across declaration emit
     session.children.writer?.send({_tag:"finish",bytes:"3"})
-    const savedSocket = await store.restore("")
-    if(savedSocket._tag==="ok")actor(socket,{restore:savedSocket.value})
+    const savedSocket = store.restore("")
+    if(savedSocket._tag==="ok"){
+      actor(socket,{restore:savedSocket.value})
+      f.position(socket,{restore:savedSocket.value})
+    }
     // @ts-expect-error a codec only captures its own model
     store.save(openCheckout())
     const order = openCheckout()

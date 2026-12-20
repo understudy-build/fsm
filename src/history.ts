@@ -1,7 +1,7 @@
 import type { Tagged } from "./model.js"
 
 export const recorded = new WeakSet<object>()
-export const historyModels = new WeakSet<object>()
+export const historyModels = new WeakMap<object, readonly string[]>()
 
 export function withHistory<S extends Tagged>(state: S, saved?: Record<string, Tagged>): S {
   const { _history: _, ...clean } = state as S & { readonly _history?: unknown }

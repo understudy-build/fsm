@@ -45,7 +45,7 @@ export function describe(view: f.ViewOf<typeof player>) {
 - Leaves handle events before parents, and refusals stop propagation. Activity names must be unique along any ancestor-to-leaf path (conflicts throw at construction).
 - Sibling transitions keep parent work and children alive (restarting parent tasks only when their restart key changes) and stop them on group exit.
 - Runtime tags, replay traces, `view.match` arms, graph edges, and snapshots all use full dotted leaf paths. Use `player.groups.active.matches(state)` for plain states or `view.is("active")` / `view.is(player.groups.active)` for live views. A union argument produces a boolean without narrowing.
-- `f.history("active")` restores the last exited leaf and its stored fields (falling back to the initial leaf before the first exit) with fresh work. Recorded history lives in a non-enumerable read-only `_history` property so it never leaks into user fields; when persisting history-enabled machines, validate the optional `_history` record in the snapshot schema ([`tests/hierarchy.test.ts`](../tests/hierarchy.test.ts)).
+- `f.history("active")` restores the last exited leaf and its stored fields (falling back to the initial leaf before the first exit) with fresh work. Recorded history lives in a non-enumerable read-only `_history` property so it never leaks into user fields; `persist.snapshot(model)` validates and restores `_history` automatically, while standalone union schemas must validate the optional `_history` record ([`tests/hierarchy.test.ts`](../tests/hierarchy.test.ts)).
 
 ## Share a child across states
 
@@ -174,7 +174,7 @@ Pass `when: (state) => boolean` to `f.child(model, { when, done })` to mount a c
 
 ## Step a child tree without an actor
 
-Use `f.position(model)` to step a parent and its declared children without starting an actor. Each accepted step returns a new position and the outputs in delivery order. You can reuse the original position to explore another branch.
+Use `f.position(model)` to step a parent and its declared children without starting an actor. Pass `f.position(model, { restore })` to resume a snapshot produced by [`persist.tree`](persistence.md#save-a-child-tree-and-resume-a-partial-join). Each accepted step returns a new position and the outputs in delivery order. You can reuse the original position to explore another branch.
 
 If a child refuses its own action, `advance` returns the refusal. If the child finishes and its parent refuses the completion, `advance` returns an accepted step with the child closed. The step's `refusals` array lists the typed reasons for refused completions in order, including any from children that finish during startup.
 

@@ -157,7 +157,7 @@ Use strict TypeScript with ES2022 and DOM or Node types for `AbortSignal`. Insta
 
 ## Bundle size
 
-The minified, gzipped browser bundle is **1,510 bytes** for `machine`, **2,683 bytes** with `actor`, and **4,447 bytes** with both `actor` and `task`. The `machine` and `useMachine` pair is **3,280 bytes** excluding React. See [measurements and methodology](docs/design.md#bundle-costs) for other imports and complete examples.
+The minified, gzipped browser bundle is **1,514 bytes** for `machine`, **2,689 bytes** with `actor`, and **4,451 bytes** with both `actor` and `task`. The `machine` and `useMachine` pair is **3,384 bytes** excluding React. See [measurements and methodology](docs/design.md#bundle-costs) for other imports and complete examples.
 
 ## Guides
 

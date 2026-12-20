@@ -6,7 +6,7 @@ import { complete, select, start, terminal, type Branches, type Slot } from "./b
 import type { Machine } from "./machine.js"
 import { invalid, type Tagged } from "./model.js"
 import type { Host, Work } from "./lifetime.js"
-import { capture, encodeKey, tree, type Node } from "./tree.js"
+import { capture, tree } from "./tree.js"
 import { lastActions, snapshot, views, descendants } from "./view.js"
 
 type RuntimeModel = Machine<Tagged, Tagged, Tagged, unknown, {}, unknown, never>
@@ -75,30 +75,13 @@ export function mount(plans: readonly Plan[], host: Host): Work {
           plan.keys ? keyed(plan, "ref") : branches?.get(plan)?.get(member)?.child.active?.ref,
       })
     }
+  let starting = false
+  const hooks = new Set<() => void>()
+  const ping = () => {
+    for (const fn of hooks) fn()
+  }
   Object.defineProperty(handles, tree, {
-    value: {
-      views: store,
-      capture() {
-        const result: Record<string, Node | Record<string, Node>> = Object.create(null)
-        if (branches)
-          for (const family of branches.values()) {
-            for (const {
-              member,
-              id,
-              child: { active, saved },
-            } of family.values()) {
-              const node = active ? capture(active.ref) : saved
-              if (!node) continue
-              if (id === undefined) result[member.name] = node
-              else {
-                const map = (result[member.name] ??= Object.create(null)) as Record<string, Node>
-                map[encodeKey(id)] = node
-              }
-            }
-          }
-        return result
-      },
-    },
+    value: { views: store, branches: () => branches, busy: () => starting, hooks },
   })
 
   function launch(slot: Slot<Handle>, plan: ChildPlan) {
@@ -154,6 +137,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
               accept: retained,
               commit: (accepted) => {
                 slot.child = { saved: accepted ? result : { ...result, completion: "refused" } }
+                if (!accepted) ping()
               },
             })
         },
@@ -168,6 +152,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
         { name, notify: notify ? host.notify : undefined },
         id === undefined ? handle.view : keyed(plan, "view"),
       )
+      if (notify) ping()
     }
     const ref: RuntimeRef & { [lastActions]: typeof app.at } = {
       children: app.children,
@@ -204,18 +189,24 @@ export function mount(plans: readonly Plan[], host: Host): Work {
   return {
     start(state: Tagged) {
       branches ??= select(children, { step: { kind: "enter", state } })
-      start(branches, {
-        plans,
-        ready: () => listeners.size > 0 && !queue.size,
-        work: (index) => work!.start(state, index),
-        launch(slot, plan) {
-          try {
-            launch(slot, plan)
-          } catch (cause) {
-            host.report(cause)
-          }
-        },
-      })
+      starting = true
+      try {
+        start(branches, {
+          plans,
+          ready: () => listeners.size > 0 && !queue.size,
+          work: (index) => work!.start(state, index),
+          launch(slot, plan) {
+            try {
+              launch(slot, plan)
+            } catch (cause) {
+              host.report(cause)
+            }
+          },
+        })
+      } finally {
+        starting = false
+      }
+      if (!queue.size) ping()
     },
     release(step, event) {
       const { kind } = step

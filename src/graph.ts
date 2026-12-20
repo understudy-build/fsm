@@ -178,6 +178,7 @@ export function compile(
   }
   return freeze({
     initial: first.state,
+    [shape]: states,
     [startup]: (state?: Tagged) => (state ? settle(state) : first),
     [bind]: actions,
     get next() {

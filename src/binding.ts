@@ -1,5 +1,6 @@
 import type { PathOf, LeavesOf } from "./derive.js"
-import { session, type Actor, type ActorRef, type Options } from "./actor.js"
+import { session, type Actor, type ActorRef, type Key, type Observable, type Options } from "./actor.js"
+import type { Position } from "./tree.js"
 import type { ChildKey, ChildKeyed, ChildNames, Member, RowChildNames } from "./child.js"
 import type { Machine } from "./machine.js"
 import type { Readable, Tagged } from "./model.js"
@@ -92,12 +93,42 @@ function reader<S extends Tagged, E extends Tagged, T>(
   }
 }
 
+export interface PersistBinding<S extends Tagged = Tagged, T = any> {
+  readonly key: Key
+  readonly load?:
+    | (() => { readonly initial?: S; readonly restore?: Position<S, T> } | undefined)
+    | undefined
+  readonly attach: (app: Observable<S> & { readonly children?: unknown }) => () => void
+}
+
+export type OwnOptions<S extends Tagged, E extends Tagged, O extends Tagged, R, T> = Options<
+  S,
+  E,
+  O,
+  R,
+  T
+> & {
+  readonly persist?: PersistBinding<NoInfer<S>, NoInfer<T>> | undefined
+}
+
 /** A component owns a single subscription. Disposing it revokes even a finishing task. */
 export function own<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P extends E["_tag"]>(
   model: Machine<S, E, O, R, T, I, P>,
-  options: Options<S, E, O, R, T> | undefined,
+  options: OwnOptions<S, E, O, R, T> | undefined,
 ): Source<MachineView<S, Exclude<E, { _tag: P }>, T>> {
-  const app = session(model, { opts: options })
+  const binding = options?.persist
+  const loaded =
+    options?.initial === undefined && options?.restore === undefined ? binding?.load?.() : undefined
+  const opts = loaded
+    ? (Object.defineProperties(
+        {},
+        {
+          ...Object.getOwnPropertyDescriptors(options),
+          ...Object.getOwnPropertyDescriptors(loaded),
+        },
+      ) as Options<S, E, O, R, T>)
+    : options
+  const app = session(model, { opts })
   const children = descendants(app)
   const read = reader(app)
   return {
@@ -105,7 +136,9 @@ export function own<S extends Tagged, E extends Tagged, O extends Tagged, R, T, 
     subscribe(notify: () => void) {
       app.subscribe(notify)
       const unlisten = children?.listen(notify)
+      const unpersist = binding?.attach(app)
       return () => {
+        unpersist?.()
         unlisten?.()
         app.detach()?.()
       }

@@ -83,6 +83,7 @@ Suppose write A is in flight and the latest edit C is queued when the last reade
 - React starts `useMachine` work after a committed subscription and reads task and output callbacks from the latest committed render without restarting active work. Strict Mode replays that subscription without duplicating requests; SSR and discarded renders start no work. Hiding a React `<Activity>` stops work if no subscription returns before the next microtask, and showing it again restarts work at the last parent state.
 - Wrap expensive inline `useActor` selectors in `useCallback` in React (each new closure creates a fresh memo so it can capture updated props). Svelte caches selector outputs by state identity.
 - Vue connects on `onMounted` inside components and immediately inside standalone `effectScope()`. Solid connects in `onSettled`.
+- Pass [`persist: store.bind(key)`](persistence.md#persist-in-ui-frameworks) to `useMachine` to hydrate and persist a flat machine or child tree automatically across all four adapters (in React, changing the bound key switches sessions without repeating `key`).
 
 ## Read a child from `useMachine`
 

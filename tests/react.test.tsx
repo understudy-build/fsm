@@ -2,12 +2,15 @@
 import { player } from "../examples/player.js"
 import { socket } from "../examples/socket.js"
 import { store } from "../examples/socket-store.js"
+import * as persist from "../src/persist.js"
+import { z } from "zod"
 import {
   group,
   actor,
   child,
   emit,
   after,
+  schema,
   state,
   task,
   to,
@@ -726,4 +729,187 @@ it("a keyed watch restarts when its key changes while a keyless watch stays acti
   fireEvent.click(refresh)
   expect(starts).toEqual(["panel", "A", "B"])
   screen.unmount()
+})
+
+it("hydrates, persists, switches keys, and forwards latest callbacks via persister.bind in Strict Mode", () => {
+  const step = z.strictObject({ count: z.number().int().nonnegative() })
+  const counter = machine(
+    { _tag: "open", count: 0 },
+    {
+      open: schema(step)({
+        inc: stay(({ count }) => ({ count: count + 1 })),
+      }),
+    },
+  )
+  const door = machine("locked", { locked: { unlock: "open" }, open: {} })
+  const data = new Map<string, string>()
+  const kv = persist.persister(
+    {
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => void data.set(key, value),
+      removeItem: (key) => void data.delete(key),
+    },
+    persist.snapshot(counter),
+  )
+  const doorKv = persist.persister({ getItem: () => null, setItem() {} }, persist.snapshot(door))
+  const labels: string[] = []
+  function Counter({
+    id,
+    label,
+    initial,
+  }: {
+    id: string
+    label: string
+    initial?: { _tag: "open"; count: number }
+  }) {
+    const view = useMachine(counter, {
+      ...(initial ? { initial } : {}),
+      persist: kv.bind(`counter:${id}`),
+      onStep({ step }) {
+        if (step._tag === "accepted") labels.push(`${label}:${step.state.count}`)
+      },
+    })
+    return (
+      <>
+        <output>{view.state.count}</output>
+        <button onClick={() => view.send.inc()}>Inc</button>
+      </>
+    )
+  }
+  function BadBinding() {
+    // @ts-expect-error persister binding must match the machine's state union
+    useMachine(counter, { persist: doorKv.bind("door:1") })
+    return null
+  }
+  void BadBinding
+
+  const first = render(
+    <StrictMode>
+      <Counter id="a" label="v1" />
+    </StrictMode>,
+  )
+  expect(first.getByRole("status").textContent).toBe("0")
+  fireEvent.click(first.getByRole("button", { name: "Inc" }))
+  expect(first.getByRole("status").textContent).toBe("1")
+  first.rerender(
+    <StrictMode>
+      <Counter id="a" label="v2" />
+    </StrictMode>,
+  )
+  fireEvent.click(first.getByRole("button", { name: "Inc" }))
+  expect(first.getByRole("status").textContent).toBe("2")
+  expect(labels).toEqual(["v1:1", "v2:2"])
+
+  // Switching the persist key starts a separate persisted session automatically.
+  first.rerender(
+    <StrictMode>
+      <Counter id="b" label="v2" />
+    </StrictMode>,
+  )
+  expect(first.getByRole("status").textContent).toBe("0")
+  fireEvent.click(first.getByRole("button", { name: "Inc" }))
+  expect(first.getByRole("status").textContent).toBe("1")
+  first.unmount()
+
+  // Remounting hydrates synchronously from storage and keeps explicit initial authoritative.
+  const resumed = render(
+    <StrictMode>
+      <Counter id="a" label="v3" />
+    </StrictMode>,
+  )
+  expect(resumed.getByRole("status").textContent).toBe("2")
+  resumed.unmount()
+
+  const overridden = render(
+    <StrictMode>
+      <Counter id="a" label="v4" initial={{ _tag: "open", count: 10 }} />
+    </StrictMode>,
+  )
+  expect(overridden.getByRole("status").textContent).toBe("10")
+  overridden.unmount()
+})
+
+it("persists and restores child trees and flushes asyncPersister.bind on unmount in Strict Mode", async () => {
+  const treeData = new Map<string, string>()
+  const treeKv = persist.persister(
+    {
+      getItem: (key) => treeData.get(key) ?? null,
+      setItem: (key, value) => void treeData.set(key, value),
+    },
+    store,
+  )
+  function Channel({ id }: { id: string }) {
+    const { children, state } = useMachine(socket, { persist: treeKv.bind(`sock:${id}`) })
+    if (state._tag === "released") return <output>{state.reader.bytes + state.writer.bytes}</output>
+    return (
+      <>
+        {children.reader && (
+          <button onClick={() => children.reader!.actions.finish?.({ bytes: 3 })}>Reader</button>
+        )}
+        {children.writer && (
+          <button onClick={() => children.writer!.actions.finish?.({ bytes: 5 })}>Writer</button>
+        )}
+      </>
+    )
+  }
+
+  const first = render(
+    <StrictMode>
+      <Channel id="1" />
+    </StrictMode>,
+  )
+  fireEvent.click(first.getByRole("button", { name: "Reader" }))
+  expect(first.queryByRole("button", { name: "Reader" })).toBeNull()
+  first.unmount()
+
+  const second = render(
+    <StrictMode>
+      <Channel id="1" />
+    </StrictMode>,
+  )
+  expect(second.queryByRole("button", { name: "Reader" })).toBeNull()
+  fireEvent.click(second.getByRole("button", { name: "Writer" }))
+  expect(second.getByRole("status").textContent).toBe("8")
+  second.unmount()
+
+  // asyncPersister.bind flushes throttled writes on unmount.
+  const notes = machine(
+    { _tag: "edit", text: "" },
+    {
+      edit: schema(z.strictObject({ text: z.string() }))({
+        type: stay((_, { text }: { text: string }) => ({ text })),
+      }),
+    },
+  )
+  const writes: string[] = []
+  const asyncData = new Map<string, string>()
+  const asyncKv = persist.asyncPersister(
+    {
+      async getItem(key) {
+        return asyncData.get(key) ?? null
+      },
+      async setItem(key, value) {
+        writes.push(value)
+        asyncData.set(key, value)
+      },
+    },
+    persist.snapshot(notes),
+    { throttleMs: 1_000 },
+  )
+  function Editor({ initial }: { initial?: { _tag: "edit"; text: string } }) {
+    const view = useMachine(notes, { initial, persist: asyncKv.bind("note:1") })
+    return (
+      <>
+        <button onClick={() => view.send.type({ text: "A" })}>A</button>
+        <button onClick={() => view.send.type({ text: "B" })}>B</button>
+      </>
+    )
+  }
+  const editorView = render(<Editor initial={{ _tag: "edit", text: "init" }} />)
+  fireEvent.click(editorView.getByRole("button", { name: "A" }))
+  fireEvent.click(editorView.getByRole("button", { name: "B" }))
+  editorView.unmount()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  expect(await asyncKv.load("note:1")).toEqual({ _tag: "ok", value: { _tag: "edit", text: "B" } })
+  expect(writes).toHaveLength(2)
 })

@@ -1,6 +1,5 @@
 import { onMount } from "svelte"
 import { fromStore, writable } from "svelte/store"
-import type { Options } from "./actor.js"
 import {
   connect,
   observe,
@@ -12,6 +11,7 @@ import {
   type CheckOptions,
   type RequiredBindings,
   type MachineView,
+  type OwnOptions,
   type PublicView,
 } from "./binding.js"
 import type { Machine } from "./machine.js"
@@ -58,7 +58,7 @@ export function useMachine<
   const C extends object = {},
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  options: Options<S, E, O, R, T> & C & NoInfer<CheckOptions<C, T, O>>,
+  options: OwnOptions<S, E, O, R, T> & C & NoInfer<CheckOptions<C, T, O, "persist">>,
 ): { readonly current: MachineView<S, Exclude<E, { _tag: P }>, T> }
 export function useMachine<S extends Tagged, E extends Tagged, R, T, I, P extends E["_tag"]>(
   model: Machine<S, E, never, R, T, I, P> &
@@ -74,7 +74,7 @@ export function useMachine<
   P extends E["_tag"],
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  options?: Options<S, E, O, R, T>,
+  options?: OwnOptions<S, E, O, R, T>,
 ): { readonly current: MachineView<S, Exclude<E, { _tag: P }>, T> } {
   return mounted(own<S, E, O, R, T, I, P>(model, options))
 }

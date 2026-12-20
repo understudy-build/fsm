@@ -187,6 +187,6 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
     }),
     groups: Object.freeze(groups),
   })
-  if (remembered.size) historyModels.add(built)
+  if (remembered.size) historyModels.set(built, Object.freeze([...remembered]))
   return built
 }

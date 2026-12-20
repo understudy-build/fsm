@@ -1,3 +1,4 @@
+import type { Schema } from "./schema.js"
 import type { Rule } from "./automatic.js"
 import type { Shared } from "./hierarchy.js"
 import type {
@@ -44,6 +45,7 @@ export type Scalar<T> = typeof scalar extends keyof T
 export type Unwrap<T> = typeof scalar extends keyof T ? Scalar<T> : T
 
 export type Shape = {
+  schema?: Schema<object>
   project: (input: unknown) => Record<string, unknown>
   parse?: (fields: object, previous?: Tagged) => object
 }

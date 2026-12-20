@@ -1,7 +1,7 @@
 "use client"
 
 import { useInsertionEffect, useMemo, useSyncExternalStore } from "react"
-import type { Key, Options } from "./actor.js"
+import type { Key } from "./actor.js"
 import {
   observe,
   own,
@@ -11,6 +11,7 @@ import {
   type CheckOptions,
   type RequiredBindings,
   type MachineView,
+  type OwnOptions,
   type PublicView,
 } from "./binding.js"
 import type { Machine } from "./machine.js"
@@ -48,7 +49,8 @@ export function useMachine<
   const C extends object = {},
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  options: Options<S, E, O, R, T> & { readonly key?: Key } & C & NoInfer<CheckOptions<C, T, O, "key">>,
+  options: OwnOptions<S, E, O, R, T> & { readonly key?: Key } & C &
+    NoInfer<CheckOptions<C, T, O, "key" | "persist">>,
 ): MachineView<S, Exclude<E, { _tag: P }>, T>
 export function useMachine<S extends Tagged, E extends Tagged, R, T, I, P extends E["_tag"]>(
   model: Machine<S, E, never, R, T, I, P> &
@@ -64,11 +66,14 @@ export function useMachine<
   P extends E["_tag"],
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  options?: Options<S, E, O, R, T> & { readonly key?: Key },
+  options?: OwnOptions<S, E, O, R, T> & { readonly key?: Key },
 ): MachineView<S, Exclude<E, { _tag: P }>, T> {
   const owner = useMemo(() => {
     let current = options
-    const source = own<S, E, O, R, T, I, P>(model, callbacks(() => current) as Options<S, E, O, R, T>)
+    const source = own<S, E, O, R, T, I, P>(
+      model,
+      callbacks(() => current) as OwnOptions<S, E, O, R, T>,
+    )
     let listener: (() => void) | undefined
     let dispose: (() => void) | undefined
     let mounted = false
@@ -98,7 +103,7 @@ export function useMachine<
         }
       },
     }
-  }, [model, options?.key])
+  }, [model, options?.key, options?.persist?.key])
 
   // Publish committed callbacks here. Run user cleanup only on passive unsubscribe.
   useInsertionEffect(() => owner.publish(options))

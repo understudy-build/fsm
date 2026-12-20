@@ -402,20 +402,30 @@ test("a thrown completion cannot be saved as a finished member, even inside a gr
 test("tree checks missing, extra and malformed descendant schemas at construction", () => {
   const panel = f.machine("hidden", {
     hidden: { show: "shown" },
-    shown: { socket: f.child(grouped) },
+    shown: { socket: f.child(socket) },
   })
   const state = v.strictObject({ _tag: v.picklist(["shown", "hidden"]) })
-  const extra = { ...schemas, children: { ...schemas.children, typo: sideSchema } }
+  const closed = v.strictObject({ _tag: v.literal("closed"), bytes: v.number() })
+  const sideValid = { state: v.variant("_tag", [v.strictObject({ _tag: v.literal("open") }), closed]) }
+  const socketState = v.variant("_tag", [
+    v.strictObject({ _tag: v.literal("connected") }),
+    v.strictObject({ _tag: v.literal("released"), reader: closed, writer: closed }),
+    v.strictObject({ _tag: v.literal("cancelled") }),
+  ])
+  const extra = {
+    state: socketState,
+    children: { reader: sideValid, writer: sideValid, typo: sideValid },
+  }
   expect(() => persist.tree(panel, { state, children: { socket: extra } })).toThrow(
     'Unknown child schema "typo"',
   )
-  const missing = { ...schemas, children: { reader: sideSchema } }
-  // @ts-expect-error a JavaScript caller omitted the writer
+  const missing = { state: socketState, children: { reader: sideValid } }
+  // @ts-expect-error writer has a trusted f.state row so omitting it is a compile error
   expect(() => persist.tree(panel, { state, children: { socket: missing } })).toThrow(
-    'Missing child schema "writer"',
+    'Missing state schema "closed"',
   )
-  const malformed = { ...schemas, children: { reader: sideSchema, writer: {} } }
-  // @ts-expect-error the child needs a state schema
+  const malformed = { state: socketState, children: { reader: sideValid, writer: { state: {} } } }
+  // @ts-expect-error the child state schema must implement Standard Schema v1
   expect(() => persist.tree(panel, { state, children: { socket: malformed } })).toThrow(
     "Expected Standard Schema v1",
   )
@@ -715,8 +725,151 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
     version: 1,
     state: { state: { _tag: "open", ids: ["x"] }, children: {} },
   })
-  expect(await badKeyCodec.restore(badKeyText)).toMatchObject({
+  expect(badKeyCodec.restore(badKeyText)).toMatchObject({
     _tag: "invalid",
     issues: [{ path: ["children", "items"] }],
   })
+})
+
+test("model-driven persist.tree works with zero boilerplate and round-trips pure f.position", () => {
+  // Dataless parent + dataless joined children need zero manual schemas.
+  const autoCodec = persist.tree(grouped)
+  const pos = f.position(grouped)
+  if (!pos.hasChild("reader")) throw Error("expected reader")
+  const half = pos.advance("reader", (reader) => {
+    if (!reader.is("open")) throw Error("expected open")
+    return reader.next.finish()
+  })
+  const saved = autoCodec.save(half.position)
+  if (saved._tag !== "ok") throw Error(saved._tag)
+  const restored = autoCodec.restore(saved.value)
+  if (restored._tag !== "ok") throw Error(restored._tag)
+
+  const resumed = f.position(grouped, { restore: restored.value })
+  if (!resumed.is("connected")) throw Error("expected connected")
+  expect(resumed.hasChild("reader")).toBe(false)
+  if (!resumed.hasChild("writer")) throw Error("expected writer")
+  const finished = resumed.advance("writer", (writer) => {
+    if (!writer.is("open")) throw Error("expected open")
+    return writer.next.finish()
+  })
+  expect(finished.position.state).toEqual({ _tag: "released" })
+
+  // Undefined restore starts from initial position under exactOptionalPropertyTypes.
+  expect(f.position(grouped, { restore: undefined }).state).toEqual({ _tag: "connected" })
+
+  // Per-state schema overrides work on trees with f.state rows too.
+  const closed = v.strictObject({ bytes: v.pipe(v.number(), v.minValue(0)) })
+  const closedTagged = v.strictObject({
+    _tag: v.literal("closed"),
+    bytes: v.pipe(v.number(), v.minValue(0)),
+  })
+  const socketCodec = persist.tree(socket, {
+    states: { released: v.strictObject({ reader: closedTagged, writer: closedTagged }) },
+    children: {
+      reader: { states: { closed } },
+      writer: { states: { closed } },
+    },
+  })
+  const sPos = f.position(socket)
+  if (!sPos.hasChild("reader")) throw Error("expected reader")
+  const sHalf = sPos.advance("reader", (reader) => {
+    if (!reader.is("open")) throw Error("expected open")
+    return reader.next.finish({ bytes: 7 })
+  })
+  const sSaved = socketCodec.save(sHalf.position)
+  if (sSaved._tag !== "ok") throw Error(sSaved._tag)
+  const sRestored = socketCodec.restore(sSaved.value)
+  if (sRestored._tag !== "ok") throw Error(sRestored._tag)
+  const sResumed = f.position(socket, { restore: sRestored.value })
+  if (!sResumed.is("connected") || !sResumed.hasChild("writer")) throw Error("expected writer")
+  const sDone = sResumed.advance("writer", (writer) => {
+    if (!writer.is("open")) throw Error("expected open")
+    return writer.next.finish({ bytes: 11 })
+  })
+  expect(sDone.position.state).toEqual({
+    _tag: "released",
+    reader: { _tag: "closed", bytes: 7 },
+    writer: { _tag: "closed", bytes: 11 },
+  })
+})
+
+test("persister and asyncPersister attach to tree actors on child commits, joins, refusals, and stop", async () => {
+  const autoCodec = persist.tree(grouped)
+  const data = new Map<string, string>()
+  const errors: unknown[] = []
+  const kv = persist.persister(
+    {
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => void data.set(key, value),
+      removeItem: (key) => void data.delete(key),
+    },
+    autoCodec,
+    { onError: (error) => errors.push(error) },
+  )
+
+  const app = f.actor(grouped, { clock: virtualClock() }).start()
+  const detach = kv.attach(app, "sock")
+
+  app.children.reader!.attempt("finish")
+  expect(errors).toEqual([])
+  const mid = kv.load("sock")
+  if (mid._tag !== "ok") throw Error(mid._tag)
+  const midActor = f.actor(grouped, { clock: virtualClock(), restore: mid.value }).start()
+  expect(midActor.children.reader).toBeUndefined()
+  expect(midActor.children.writer?.get()).toEqual({ _tag: "open" })
+  midActor.stop()
+
+  app.children.writer!.attempt("finish")
+  expect(errors).toEqual([])
+  const done = kv.load("sock")
+  if (done._tag !== "ok") throw Error(done._tag)
+  expect(done.value.state).toEqual({ _tag: "released" })
+
+  // Moving away and retrying re-mounts children and saves once both siblings settle.
+  app.attempt("leave")
+  app.attempt("retry")
+  expect(errors).toEqual([])
+  const retried = kv.load("sock")
+  if (retried._tag !== "ok") throw Error(retried._tag)
+  expect(retried.value.state).toEqual({ _tag: "connected" })
+
+  // Stopping does not overwrite storage with an invalid stopped snapshot.
+  app.stop()
+  expect(errors).toEqual([])
+  detach()
+
+  // Async persister works on trees too and persists parent refusals cleanly.
+  const form = f.machine("draft", {
+    draft: { send: "sent" },
+    sent: {},
+  })
+  const panel = f.machine("open", {
+    open: { form: f.child(form, { done: { sent: f.to("closed", () => f.refuse("denied")) } }) },
+    closed: {},
+  })
+  const panelCodec = persist.tree(panel)
+  const asyncData = new Map<string, string>()
+  const asyncErrors: unknown[] = []
+  const asyncKv = persist.asyncPersister(
+    {
+      getItem: async (key) => asyncData.get(key) ?? null,
+      setItem: async (key, value) => void asyncData.set(key, value),
+    },
+    panelCodec,
+    { onError: (error) => asyncErrors.push(error) },
+  )
+  const livePanel = f.actor(panel).start()
+  const binding = asyncKv.attach(livePanel, "panel")
+  livePanel.children.form!.at("draft")!.send()
+  await binding.flush()
+  livePanel.stop()
+  binding.stop()
+  expect(asyncErrors).toEqual([])
+
+  const loadedPanel = await asyncKv.load("panel")
+  if (loadedPanel._tag !== "ok") throw Error(loadedPanel._tag)
+  const resumedPanel = f.actor(panel, { restore: loadedPanel.value }).start()
+  expect(resumedPanel.children.form).toBeUndefined()
+  resumedPanel.stop()
 })

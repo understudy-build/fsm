@@ -1,4 +1,13 @@
-import { select, start, complete, terminal, type Branches, type Member as Owner } from "./branches.js"
+import { tree, type Node, type Position } from "./tree.js"
+import {
+  select,
+  start,
+  complete,
+  terminal,
+  type Branches,
+  type Member as Owner,
+  type Slot,
+} from "./branches.js"
 import type { ChildPlan, ChildModel } from "./activity.js"
 import type { Key } from "./actor.js"
 import {
@@ -405,20 +414,26 @@ type Step = Accepted<Tagged, Tagged> & Path
 type TreeStep = Step & { position: RuntimeNode; refusals: readonly unknown[] }
 type Update = (child: RuntimeNode) => RuntimeNode | TreeStep | { _tag: "refused"; reason: unknown }
 
-function create(model: RuntimeModel, options: { owner?: Owner; initial?: Input<Tagged> } = {}) {
-  const { owner, initial } = options
+function create(
+  model: RuntimeModel,
+  options: { owner?: Owner; initial?: Input<Tagged> | undefined; restore?: Node | undefined } = {},
+) {
+  const { owner, initial, restore } = options
   const ctx = {
     model,
     owner,
     plans: model.plans.filter((plan) => plan.kind === "child"),
     internal: new Set<string>(model.internal),
   }
-  const entry = model[startup](initial === undefined ? undefined : tagged<Tagged>(initial)) as {
+  const entry = model[startup](
+    restore?.state ?? (initial === undefined ? undefined : tagged<Tagged>(initial)),
+  ) as {
     state: Tagged
     outputs?: readonly Tagged[]
   }
   return settle(ctx, {
     step: { _tag: "accepted", kind: "enter", state: entry.state, outputs: entry.outputs ?? [] },
+    restore: restore?.children,
   })
 }
 
@@ -426,8 +441,14 @@ const empty: Branches<RuntimeNode> = new Map()
 const noChildren = Object.freeze(Object.create(null)) as RuntimeNode["children"]
 
 type Change =
-  | { step: Step; previous?: Branches<RuntimeNode> }
-  | { state: Tagged; previous: Branches<RuntimeNode>; event: Tagged; child: TreeStep | undefined }
+  | { step: Step; previous?: Branches<RuntimeNode>; restore?: Node["children"] | undefined }
+  | {
+      state: Tagged
+      previous: Branches<RuntimeNode>
+      event: Tagged
+      slot: Slot<RuntimeNode>
+      child: TreeStep | undefined
+    }
 
 // A child exit is committed before the parent sees its reply. A refusal leaves
 // the parent and its remaining slots alone, even during startup cascades.
@@ -436,24 +457,26 @@ function settle(ctx: RuntimeContext, change: Change): TreeStep {
   let state: Tagged
   let kind: Step["kind"] = "stay"
   let event: Tagged | undefined
+  let completing: Slot<RuntimeNode> | undefined
   const outputs: Tagged[] = []
   const refusals: unknown[] = []
 
-  function apply(step: Step) {
+  function apply(step: Step, restore?: Node["children"]) {
     if (step.kind === "enter") kind = "enter"
     outputs.push(...step.outputs)
     branches =
       !ctx.plans.length || (ctx.owner && terminal(ctx.owner, step.state))
         ? empty
-        : select(ctx.plans, { step, previous: branches })
+        : select(ctx.plans, restore ? { step, restore } : { step, previous: branches })
     return step.state
   }
 
   if ("step" in change) {
-    state = apply(change.step)
+    state = apply(change.step, change.restore)
   } else {
     state = change.state
     event = change.event
+    completing = change.slot
     if (change.child) {
       outputs.push(...change.child.outputs)
       refusals.push(...change.child.refusals)
@@ -464,18 +487,27 @@ function settle(ctx: RuntimeContext, change: Change): TreeStep {
       if (++replies > 10_000) invalid("Exceeded maximum pure tree settlement steps")
       const result = ctx.model.attempt(state, event)
       if (result._tag === "accepted") state = apply(result)
-      else if (result._tag === "refused") refusals.push(result.reason)
+      else if (result._tag === "refused") {
+        if (completing?.child.saved)
+          completing.child = { saved: { ...completing.child.saved, completion: "refused" } }
+        refusals.push(result.reason)
+      }
       event = undefined
+      completing = undefined
     }
     start(branches, {
       plans: ctx.plans,
       ready: () => !event,
       launch(slot, plan) {
-        const child = create(slot.member.model as RuntimeModel, { owner: slot.member })
+        const child = create(slot.member.model as RuntimeModel, {
+          owner: slot.member,
+          restore: slot.child.saved,
+        })
         outputs.push(...child.outputs)
         refusals.push(...child.refusals)
         if (terminal(slot.member, child.state)) {
           event = complete(slot, { plan, family: branches.get(plan)!, state: child.state })
+          completing = slot
         } else slot.child = { active: child.position }
       },
     })
@@ -536,14 +568,14 @@ function makeNode(
       if ("_tag" in result && result._tag === "refused") return result
       const child = "_tag" in result ? result.position : result
       // Fork only the changed path. All retained visits are immutable to readers.
-      const copy = { ...slot, child: { active: child } }
+      const copy: Slot<RuntimeNode> = { ...slot, child: { active: child } }
       const updated = new Map(family).set(key, copy)
       const fork = new Map(branches).set(plan, updated)
       const event = terminal(member, child.state)
         ? complete(copy, { plan, family: updated, state: child.state })
         : undefined
       const step = "_tag" in result ? result : undefined
-      if (event) return settle(ctx, { state, previous: fork, event, child: step })
+      if (event) return settle(ctx, { state, previous: fork, event, slot: copy, child: step })
       return Object.freeze({
         _tag: "accepted",
         kind: "stay",
@@ -568,6 +600,7 @@ function makeNode(
     next,
     is,
     advance,
+    [tree]: branches,
     hasChild(name: string) {
       return Object.hasOwn(children, name)
     },
@@ -594,11 +627,31 @@ export function position<
   T,
   I,
   P extends E["_tag"],
+>(
+  model: Machine<S, E, O, R, T, I, P>,
+  options: { readonly restore: NoInfer<Position<S, T>> | undefined },
+): TreeNode<S, E, O, R, T, P, S["_tag"]>
+export function position<
+  S extends Tagged,
+  E extends Tagged,
+  O extends Tagged,
+  R,
+  T,
+  I,
+  P extends E["_tag"],
   const Init extends Input<S>,
 >(
   model: Machine<S, E, O, R, T, I, P>,
   initial: Init,
 ): TreeNode<S, E, O, R, T, P, SettleTags<T, Tag<Init> & S["_tag"]> & S["_tag"]>
-export function position(model: object, initial?: Input<Tagged>): unknown {
-  return create(model as RuntimeModel, initial === undefined ? {} : { initial }).position
+export function position(
+  model: object,
+  arg?: Input<Tagged> | { readonly restore?: Node | undefined },
+): unknown {
+  return create(
+    model as RuntimeModel,
+    arg && typeof arg === "object" && "restore" in arg
+      ? { restore: arg.restore }
+      : { initial: arg as Input<Tagged> | undefined },
+  ).position
 }

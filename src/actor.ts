@@ -27,8 +27,8 @@ interface BaseOptions<S extends Tagged, E extends Tagged, O extends Tagged, R, T
   readonly maxSteps?: number | undefined
   readonly onStep?: ((record: NoInfer<Transition<S, E, O, R>>) => void) | undefined
   readonly onError?: ((cause: unknown) => void) | undefined
-  readonly initial?: NoInfer<S>
-  readonly restore?: NoInfer<Position<S, T>>
+  readonly initial?: NoInfer<S> | undefined
+  readonly restore?: NoInfer<Position<S, T>> | undefined
 }
 export type Options<S extends Tagged, E extends Tagged, O extends Tagged, R, T> = BaseOptions<
   S,

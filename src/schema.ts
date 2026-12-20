@@ -77,9 +77,11 @@ function cloned(input: unknown, output: unknown) {
 export function schema<I extends object, S extends object>(
   fields: Schema<S, I> & FieldsOnly<SchemaFields<I> | SchemaFields<S>>,
 ): State<SchemaFields<S>, SchemaFields<I>>
-export function schema({ "~standard": standard }: Schema<object>): unknown {
+export function schema(validator: Schema<object>): unknown {
+  const standard = validator["~standard"]
   if (standard.version !== 1) invalid("Expected Standard Schema v1")
   return row({
+    schema: validator,
     project(input) {
       if (!plain(input)) invalid("Expected plain state fields")
       const { _tag, ...payload } = input
