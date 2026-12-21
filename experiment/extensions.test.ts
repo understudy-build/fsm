@@ -47,10 +47,10 @@ it("preserves the batch item ID on failed sends", async () => {
       },
     })
     .start()
-  const result = await app.at("idle")!.go()
-  if (result._tag !== "failed") throw Error(result._tag)
-  expectTypeOf(result.error.id).toEqualTypeOf<"a" | "b">()
-  expect(result.error).toEqual({ id: "a", cause: Error("offline") })
+  const { check } = await app.at("idle")!.go()
+  if (check._tag !== "failed") throw Error(check._tag)
+  expectTypeOf(check.error.id).toEqualTypeOf<"a" | "b">()
+  expect(check.error).toEqual({ id: "a", cause: Error("offline") })
   app.stop()
 })
 

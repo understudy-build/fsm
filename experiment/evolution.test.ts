@@ -41,17 +41,23 @@ it("a named request follows lookup across the audit completion", async () => {
 })
 it("refusals settle immediately and a changed key cancels the exact task", async () => {
   const app = f.actor(guarded, { tasks: { lookup: () => new Promise(() => {}) } }).start()
-  expect(await app.at("idle")!.search({ city: "" })).toEqual({ _tag: "refused", reason: "empty" })
+  expect(await app.at("idle")!.search({ city: "" })).toEqual({
+    lookup: { _tag: "refused", reason: "empty" },
+  })
   const result = app.at("idle")!.search({ city: "Paris" })
   app.at("busy")!.change({ city: "Lyon" })
-  expect(await result).toEqual({ _tag: "cancelled" })
+  expect(await result).toEqual({ lookup: { _tag: "cancelled" } })
   app.stop()
 })
 
 it("reports refusal before considering whether the actor is active", async () => {
   const app = f.actor(guarded, { tasks: { lookup: () => new Promise(() => {}) } })
-  expect(await app.at("idle")!.search({ city: "" })).toEqual({ _tag: "refused", reason: "empty" })
-  expect(await app.at("idle")!.search({ city: "Paris" })).toEqual({ _tag: "stopped" })
+  expect(await app.at("idle")!.search({ city: "" })).toEqual({
+    lookup: { _tag: "refused", reason: "empty" },
+  })
+  expect(await app.at("idle")!.search({ city: "Paris" })).toEqual({
+    lookup: { _tag: "stopped" },
+  })
   app.stop()
 })
 
@@ -65,7 +71,7 @@ it("a passive waiter can see a later visit after the original request is cancell
   const ready = waitFor(app, "ready")
   const original = app.at("idle")!.search({ city: "Paris" })
   app.at("busy")!.change({ city: "London" })
-  expect(await original).toEqual({ _tag: "cancelled" })
+  expect(await original).toEqual({ lookup: { _tag: "cancelled" } })
   later.resolve()
   expect((await ready)._tag).toBe("ready")
   app.stop()
@@ -88,7 +94,7 @@ it("settles the service even when its result mapper throws", async () => {
   const app = f
     .actor(model, { tasks: { read: async () => "ok" }, onError: (error) => errors.push(error) })
     .start()
-  expect(await app.at("idle")!.load()).toEqual({ _tag: "done", value: "ok" })
+  expect(await app.at("idle")!.load()).toEqual({ read: { _tag: "done", value: "ok" } })
   expect(errors).toEqual([problem])
   expect(app.get()._tag).toBe("busy")
   app.stop()

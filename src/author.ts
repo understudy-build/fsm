@@ -1,9 +1,10 @@
 import type { Start as Begin, ValidStart } from "./request.js"
 import type { Schema } from "./schema.js"
 import type { Rule } from "./automatic.js"
-import type { Shared } from "./hierarchy.js"
+import type { Scope, Shared } from "./hierarchy.js"
 import type {
   AllDecisions,
+  Branches,
   CellValues,
   Refusals,
   Replies,
@@ -28,6 +29,9 @@ import {
   type BareData,
   type ChoiceOk,
   type Destinations,
+  type Keys,
+  type One,
+  type Target,
   type Outputs,
   type Reasons,
   type Route,
@@ -382,6 +386,54 @@ type CheckJoin<T, Map, N, C> =
         : { readonly done: Destination<T, Map, D, Results<P>> }
       : Problem<"Conflicting child declaration">
     : never
+// A service reads its state once, at the start. Only a change of input or key restarts it.
+// Batches and keyed watches pass IDs, and restart when the selected IDs change.
+type Restarts<J> = [J] extends [
+  | { readonly input: string }
+  | { readonly key: (state: never) => unknown }
+  | Provider<{ readonly item: unknown }>,
+]
+  ? true
+  : J extends Provider<{
+        readonly watch: true
+        readonly key: infer K
+        readonly each: infer HasEach
+        readonly fail: infer HasFail
+      }>
+    ? [K] extends [never]
+      ? // A watch without replies cannot write an old answer.
+        [HasEach, HasFail] extends [false, false]
+        ? true
+        : false
+      : true
+    : false
+type Lands<C> = Target<C extends Begin<infer B> ? One<B> : Branches<C, false>>
+// Automatic rules run before work starts or after an edge that already counts. The activity's
+// own replies cannot make it stale.
+type Others<Row, K> = Lands<Row[Exclude<keyof Row & string, K>]>
+// A shared activity also survives moves between its owners, including re-entry.
+type Siblings<T, F, K extends string, P extends string> = {
+  [G in keyof T]: T[G] extends { readonly [J in K]: Scope<P> } ? Extract<Others<T[G], K>, F> : never
+}[keyof T]
+type Changes<T, F extends keyof T, K extends string, C> =
+  | Extract<Others<T[F], K>, null>
+  | (C extends Scope<infer P> ? Siblings<T, F, K, P> : never)
+type Stale<T, F extends keyof T, K extends string, C, From> = C extends {
+  readonly kind: "task" | "watch"
+  readonly spec: infer J
+}
+  ? Restarts<J> extends true
+    ? false
+    : [Exclude<Keys<From>, "_tag">] extends [never]
+      ? false
+      : [Changes<T, F, K, C>] extends [never]
+        ? false
+        : true
+  : false
+type StaleProblem<
+  F extends string,
+  K extends string,
+> = Problem<`Declare input or key at ${F}.${K}. Its state can change while it runs`>
 // Both authoring forms share declaration ownership and destination checks.
 type CheckDeclaration<
   T,
@@ -411,7 +463,9 @@ type CheckDeclaration<
           : never
         : CheckName<T, F, K, C> extends infer U
           ? unknown extends U
-            ? CheckActivity<Map, F, From, C, O, R>
+            ? Stale<T, F, K, C, From> extends true
+              ? StaleProblem<F, K>
+              : CheckActivity<Map, F, From, C, O, R>
             : U
           : never
 
@@ -468,22 +522,25 @@ type TableInvalid<T, Map, N, Pub, Rep extends string> = {
 }[keyof T & keyof N & string]
 type Explain<
   T,
-  F extends string,
+  F extends keyof T & string,
   J extends string,
   C,
+  From,
   Missing = Exclude<Destinations<C, never>, keyof T>,
 > = [J, C] extends [PromiseMethod, { kind: "task" }]
   ? PromiseConflict<J>
   : C extends { invalidRequest: true }
     ? Problem<`Choose valid completion states at ${F}.${J}`>
     : [Missing] extends [never]
-      ? Problem<`Check input and destination fields at ${F}.${J}`>
+      ? Stale<T, F, J, C, From> extends true
+        ? StaleProblem<F, J>
+        : Problem<`Check input and destination fields at ${F}.${J}`>
       : Problem<`Unknown destination "${Missing & string}" at ${F}.${J}`>
 type Diagnose<T, Map, N, Pub, Rep extends string> = {
   [F in keyof T & keyof N & string]: {
     [J in keyof N[F] & string]: CellOk<T, Map, Pub, Rep, F, J, N[F][J], StateAt<T[F], F>> extends true
       ? unknown
-      : Explain<T, F, J, N[F][J]>
+      : Explain<T, F, J, N[F][J], StateAt<T[F], F>>
   }
 }
 export type InvalidRows<T> = {
@@ -576,7 +633,7 @@ export type Exact<
               : J extends E["_tag"]
                 ? ChoiceOk<Map, F, From, Variant<E, J>, O, R, Exclude<N[F][J], undefined>> extends true
                   ? unknown
-                  : Explain<T, F, J, N[F][J]>
+                  : Explain<T, F, J, N[F][J], From>
                 : Problem<`Unknown event at ${F}.${J}`>
           }
         : never

@@ -15,6 +15,7 @@ function manualScores(follow: Parameters<typeof liveScores>[0]) {
           return { games: [...games], scores: new Map([...scores].filter(([game]) => keep.has(game))) }
         }),
         feed: watch<{ game: string; points: number }>()({
+          key: () => 0,
           each: stay(({ games, scores }, { game, points }) => ({
             games,
             scores: new Map(scores).set(game, points),

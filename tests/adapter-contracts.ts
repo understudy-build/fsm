@@ -17,7 +17,7 @@ const session = actor(drafts, { tasks })
 export function useEditors(draft: ChildOf<typeof drafts>) {
   const local = react.useMachine(drafts, {
     tasks: {
-      async save({ current }, { signal }) {
+      async save(current, { signal }) {
         current.toUpperCase()
         signal.throwIfAborted()
         // @ts-expect-error a draft is text
@@ -355,7 +355,7 @@ export const monitor: f.WatchOf<typeof monitoredPlayer, "feed"> = (state, channe
   // @ts-expect-error only declared match arms are accepted
   channel.push("timeout")
 }
-export const saveDraft: f.TaskOf<typeof drafts, "save"> = async ({ current }) => {
+export const saveDraft: f.TaskOf<typeof drafts, "save"> = async (current) => {
   current.trim()
 }
 // @ts-expect-error the named service must be part of the machine

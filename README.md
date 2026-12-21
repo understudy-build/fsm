@@ -47,23 +47,23 @@ const app = f
 
 try {
   const send = app.at("idle")!
-  const result = await send.search({ city: "Paris" })
-  if (result._tag === "done") console.log(result.value.place) // Eiffel Tower
+  const { lookup } = await send.search({ city: "Paris" })
+  if (lookup._tag === "done") console.log(lookup.value.place) // Eiffel Tower
   console.log(app.get()) // { place: "Eiffel Tower", _tag: "ready" }
 } finally {
   app.stop()
 }
 ```
 
-The transition to `loading` happens immediately. Its single task makes `send.search` awaitable. TypeScript infers the service input from `city` and the result from `ready`. A rejected lookup takes the `fail` route and resolves the send with `{ _tag: "failed", error }`.
+The transition to `loading` happens immediately. Its `lookup` task makes `send.search` awaitable, and the results are keyed by task name. TypeScript infers the service input from `city` and the result from `ready`. A rejected lookup takes the `fail` route and resolves `lookup` with `{ _tag: "failed", error }`.
 
-Each entry into a state starts a **visit**. [Search again before Paris finishes](docs/work.md#read-a-task-outcome) and the first send resolves with `{ _tag: "cancelled" }`. The actor ignores late replies.
+Each entry into a state starts a **visit**. [Search again before Paris finishes](docs/work.md#read-a-task-outcome) and the first `lookup` resolves with `{ _tag: "cancelled" }`. The actor ignores late replies.
 
 Use `f.state<T>()` for trusted data. For external input, [validate fields with a schema](docs/persistence.md#validate-state-fields).
 
 ## Await only what you need
 
-When a state starts several tasks, call the action once. Each task has its own promise.
+Call the action once. Each task the state starts has its own promise.
 
 | What the caller needs               | Code                                                                                                           |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -102,7 +102,7 @@ export function Upload({ file, transfer, onUploaded }: Props) {
   return view.match({
     idle: ({ send }) => {
       async function submit() {
-        const result = await send.start({ file })
+        const result = await send.start({ file }).transfer
         if (result._tag === "done") onUploaded(result.value.url)
       }
       return <button onClick={submit}>Upload</button>

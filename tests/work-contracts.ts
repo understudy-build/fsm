@@ -248,3 +248,127 @@ f.machine("open", {
   open: { events: extended },
   end: {},
 })
+
+// Without input or key, work keeps the data it read at the start. Another edge that can
+// change that data has to say what happens to the running request.
+type Query = { query: string }
+const query = f.state<Query>()
+const typing = f.stay((_, { query }: Query) => ({ query }))
+const answer = f.state<Query & { hit: string }>()({})
+const found = f.to("ready", ({ query }: Query, hit: string) => ({ query, hit }))
+const outcome = { done: found, fail: "idle" } as const
+f.machine("idle", {
+  idle: { search: "loading" },
+  // @ts-expect-error a late Rome answer could land on a Paris query
+  loading: query({ search: typing, lookup: f.task<string>()(outcome) }),
+  ready: answer,
+})
+f.machine("idle", {
+  idle: { search: "loading" },
+  loading: query({ search: "loading", lookup: f.task<string>()(outcome) }),
+  ready: answer,
+})
+const pinned = { key: () => 0, ...outcome } as const
+f.machine("idle", {
+  idle: { search: "loading" },
+  loading: query({ search: typing, lookup: f.task<string>()(pinned) }),
+  ready: answer,
+})
+const same = f.stay(({ query }: Query) => ({ query }))
+f.machine("idle", {
+  idle: { search: "loading" },
+  // Its own replies cannot make a request stale, and a watch without replies stores nothing.
+  loading: query({
+    load: f.task<string, number>()({ each: same, done: same, fail: same }),
+    title: f.watch({}),
+  }),
+})
+f.machine("idle", {
+  idle: { search: "loading" },
+  // @ts-expect-error a sibling task can change the query
+  loading: query({
+    lookup: f.task<string>()(outcome),
+    suggest: f.task({ input: "query", done: same, fail: "idle" }),
+  }),
+  ready: answer,
+})
+f.machine("idle", {
+  idle: { search: "loading" },
+  // @ts-expect-error a timer can change the query
+  loading: query({ lookup: f.task<string>()(outcome), tick: f.after(10, same) }),
+  ready: answer,
+})
+f.machine("idle", {
+  idle: { search: "loading" },
+  // @ts-expect-error a stream can change the query
+  loading: query({
+    lookup: f.task<string>()(outcome),
+    feed: f.watch<string>()({ input: "query", each: same }),
+  }),
+  ready: answer,
+})
+f.machine("idle", {
+  idle: { search: "loading" },
+  // @ts-expect-error an awaited stay can change the query
+  loading: query({
+    lookup: f.task<string>()(outcome),
+    search: f.request(typing, { until: ["ready"] }),
+  }),
+  ready: answer,
+})
+f.machine("idle", {
+  idle: { search: "loading" },
+  // @ts-expect-error a child result can change the query
+  loading: query({
+    lookup: f.task<string>()(outcome),
+    picker: f.child(retry, { done: { ready: same } }),
+  }),
+  ready: answer,
+})
+f.machine("idle", {
+  idle: { search: "loading" },
+  // @ts-expect-error a resource keeps the receipt for its first query
+  loading: query({ search: typing, room: f.resource<string>()({ done: same, fail: "idle" }) }),
+})
+f.machine("idle", {
+  idle: { search: "loading" },
+  // @ts-expect-error a subscription keeps reporting on its first query
+  loading: query({ search: typing, feed: f.watch<string>()({ each: same }) }),
+})
+const row = query({ lookup: f.task<string>()(outcome) })
+const page = f.group({ loading: row }, { search: typing })
+// @ts-expect-error the group's handler can change the query
+f.machine("idle", { idle: { search: "loading" }, ...page.states, ready: answer })
+const results = f.group(
+  { list: query({ map: "map" }), map: query({}) },
+  { lookup: f.task<string>()(outcome) },
+)
+// @ts-expect-error a shared task outlives the move to its sibling
+f.machine("idle", { idle: { search: "list" }, ...results.states, ready: answer })
+const tabs = { list: query({ map: "map" }), map: query({ list: "list" }) }
+// @ts-expect-error a nested task outlives moves inside its group
+f.machine("idle", {
+  idle: { search: "results" },
+  results: f.nest("list", tabs)({ lookup: f.task<string>()(outcome) }),
+  ready: answer,
+})
+f.machine("idle", {
+  idle: { search: "results" },
+  results: f.nest("list", tabs)({ lookup: f.task<string>()(pinned) }),
+  ready: answer,
+})
+f.machine<{
+  state: f.Cases<{ idle: void; loading: Query; ready: Query & { hit: string } }>
+  event: f.Cases<{ search: Query }>
+}>()({
+  initial: "idle",
+  states: {
+    idle: { search: f.to("loading", (_, { query }) => ({ query })) },
+    loading: {
+      search: typing,
+      // @ts-expect-error explicit contracts follow the same rule
+      lookup: f.task<string>()({ done: found, fail: "idle" }),
+    },
+    ready: {},
+  },
+})

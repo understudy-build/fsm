@@ -42,6 +42,7 @@ test("repeated identical edits reset debounce and private updates retain the lat
     writing: f.state<{ text: string; progress: number }>()({
       edit: f.stay((_, e: { text: string; progress: number }) => e),
       report: f.task<number>()({
+        key: () => 0,
         done: f.stay(({ text }, progress) => ({ text, progress })),
         fail: "idle",
       }),

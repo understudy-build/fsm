@@ -11,8 +11,8 @@ export function Search({
 }) {
   const { send, state } = useMachine(search, { tasks: { lookup } })
   async function submit(city: string) {
-    const result = await send.search({ city })
-    if (result._tag === "done") onSelect(result.value.place)
+    const { lookup } = await send.search({ city })
+    if (lookup._tag === "done") onSelect(lookup.value.place)
   }
   return (
     <section>

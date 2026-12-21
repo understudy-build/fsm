@@ -14,6 +14,8 @@ import { join, resolve } from "node:path"
 const dir = mkdtempSync(join(tmpdir(), "fsm-consumer-"))
 const read = (file) => readFileSync(file, "utf8")
 const write = (name, body) => writeFileSync(join(dir, name), body)
+// Instantiations for benchmarks/types.ts, about 3% above the measured counts.
+const budgets = { ts5: 17900, ts6: 17900, typescript: 17400 }
 const run = (binary, args) => execFileSync(binary, args, { cwd: dir, stdio: "inherit" })
 
 try {
@@ -352,15 +354,27 @@ try {
     void widerChild
   `,
   )
+  mkdirSync(join(dir, "types"))
+  write("types/tsconfig.json", read(join(dir, "downstream/tsconfig.json")))
+  write("types/search.ts", read("benchmarks/types.ts"))
   mkdirSync(join(dir, "diagnostics"))
   write("diagnostics/tsconfig.json", read(join(dir, "downstream/tsconfig.json")))
   write(
     "diagnostics/wrong.ts",
     `
-    import { machine, type Cases } from "@local/fsm"
+    import { machine, state, stay, task, to, type Cases } from "@local/fsm"
     machine("idle",{idle:{pay:"pyaing"},paying:{}})
     machine<{state:Cases<{idle:void;paid:{amount:number}}>;event:Cases<{charge:void}>}>()({
       initial:"idle", states:{idle:{charge:"paid"},paid:{}}
+    })
+    const query=state<{query:string}>()
+    machine("idle",{
+      idle:{search:"loading"},
+      loading:query({
+        search:stay((_,{query}:{query:string})=>({query})),
+        lookup:task<string>()({done:to("ready",({query},hit)=>({query,hit})),fail:"idle"}),
+      }),
+      ready:state<{query:string;hit:string}>()({}),
     })
   `,
   )
@@ -395,6 +409,17 @@ try {
     }
     run(process.execPath, [tsc, "--project", "downstream"])
     run(process.execPath, [tsc, "--project", "loose"])
+    // Parallel checkers repeat work, so TypeScript 7 counts with one.
+    const serial = compiler === "typescript" ? ["--singleThreaded"] : []
+    const cost = execFileSync(
+      process.execPath,
+      [tsc, "--project", "types", "--skipLibCheck", "--extendedDiagnostics", ...serial],
+      { cwd: dir, encoding: "utf8" },
+    )
+    const count = Number(/Instantiations:\s+(\d+)/.exec(cost)?.[1])
+    console.log("Search workflow", count, "type instantiations")
+    if (!(count <= budgets[compiler]))
+      throw Error(count + " type instantiations exceed " + budgets[compiler] + " on " + compiler)
     const bad = spawnSync(process.execPath, [tsc, "--project", "diagnostics", "--pretty", "false"], {
       cwd: dir,
       encoding: "utf8",
@@ -402,11 +427,12 @@ try {
     if (
       bad.status === 0 ||
       !/Unknown destination.*pyaing.*at idle.pay/.test(bad.stdout) ||
-      !bad.stdout.includes("Check input and destination fields at idle.charge")
+      !bad.stdout.includes("Check input and destination fields at idle.charge") ||
+      !bad.stdout.includes("Declare input or key at loading.lookup. Its state can change while it runs")
     ) {
       throw Error("Missing edge diagnostic: " + bad.stdout + bad.stderr)
     }
-    console.log("Downstream declarations, 320-state workflow and targeted diagnostic passed")
+    console.log("Downstream declarations, 320-state workflow and targeted diagnostics passed")
     run(process.execPath, ["lib/consumer.js"])
     run(process.execPath, ["check-corpus.mjs"])
     for (const name of snippets) run(process.execPath, ["lib/" + name + ".js"])

@@ -4,7 +4,7 @@ Use [named tasks](work.md#await-a-subset-of-tasks) for a fixed set of independen
 
 ## Batches and automatic transitions
 
-Import `batch` from `@local/fsm/batch`. A send that starts a batch gets one task promise for the entire list. Each ID uses the same service. Here `f.when` skips the review screen when every check passes.
+Import `batch` from `@local/fsm/batch`. A send that starts a batch gets one named promise for the entire list, such as `send.retry().check`. Each ID uses the same service. Here `f.when` skips the review screen when every check passes.
 
 ```ts
 import { batch, type Item } from "@local/fsm/batch"
@@ -129,7 +129,7 @@ console.log(app.get().points) // { A: 3 }
 app.stop()
 ```
 
-- Single watches (`f.watch<Value>()({ when?, key?, input?, each | match, fail? })`) receive `(input, { signal, get, push, after, fail })` and return an optional cleanup function.
+- Single watches (`f.watch<Value>()({ when?, key?, input?, each | match, fail? })`) receive `(input, { signal, get, push, after, fail })` and return an optional cleanup function. Like tasks, they [need `input` or `key`](work.md#choose-when-work-restarts) when another edge can change their state.
 - Keyed watches (`f.watch<Value>()(keys, { when?, each?, fail? })`) run one subscription per distinct `string`, finite `number`, or `bigint` key, passing `{ id, value }` to `each` and `{ id, cause }` to `fail`. Removing and re-adding a key starts a fresh scope and drops stale messages.
 - Share a `f.watch`, `f.task`, or `f.after` across sibling states with [`f.group(rows, common)` or `f.nest`](composition.md#nest-states-and-restore-history).
 

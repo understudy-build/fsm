@@ -181,7 +181,7 @@ it("a rerender updates the next save handler without restarting the debounce", a
     const { state, actions } = useMachine(drafts, {
       key: "notes",
       tasks: {
-        async save({ current }) {
+        async save(current) {
           saved.push(prefix + current)
         },
       },

@@ -453,7 +453,7 @@ it("keeps named children cold on the server and uses the latest save callback af
       children: {
         draft: {
           tasks: {
-            async save({ current }) {
+            async save(current) {
               writes.push(prefix + current)
             },
           },

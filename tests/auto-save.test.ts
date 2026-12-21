@@ -32,6 +32,7 @@ it("resets the debounce for equal text, coalesces edits and saves identical draf
   app.attempt(edit("B"))
   app.attempt(edit("A"))
   expect(writes.map((w) => w.draft)).toEqual(["A"])
+  expect(writes[0]!.signal.aborted).toBe(false)
   const next = new Promise<void>((resolve) => {
     app.subscribe((s) => {
       if (s._tag === "saving" && s.queued === undefined) resolve()

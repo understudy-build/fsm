@@ -66,7 +66,7 @@ export const editor = f.machine("writing", {
 
 const screen = f
   .actor(editor, {
-    children: { draft: { tasks: { save: async ({ current }) => console.log(current) } } },
+    children: { draft: { tasks: { save: async (current) => console.log(current) } } },
   })
   .start()
 

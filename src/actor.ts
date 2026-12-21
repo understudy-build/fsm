@@ -56,7 +56,14 @@ export class FeedbackLoop extends Error {
 export { observers, stale }
 const queued = Object.freeze({ _tag: "queued" } as const)
 
-export type Actions<S extends Tagged, E extends Tagged, K extends string, Row, T = {}> = {
+// The event is the cheapest parameter to measure. The modifiers spare the compiler the rest.
+export type Actions<
+  out S extends Tagged,
+  E extends Tagged,
+  in out K extends string,
+  in out Row,
+  in out T = {},
+> = {
   readonly [J in RequiredEvents<Row> & E["_tag"]]: (
     ...args: Args<Variant<E, J>>
   ) => Dispatch<S, T, Row[J], Strict<S, K, Row[J], AutoTable<T>> | typeof queued | typeof stale>
@@ -64,9 +71,9 @@ export type Actions<S extends Tagged, E extends Tagged, K extends string, Row, T
 
 /** A borrowed actor can receive events but only its owner controls its lifetime. */
 export interface ActorRef<
-  S extends Tagged,
+  out S extends Tagged,
   E extends Tagged,
-  T,
+  in out T,
   out O extends Tagged,
   out R,
 > extends Readable<S> {
@@ -89,9 +96,9 @@ export interface Observable<S> {
 }
 
 export interface Actor<
-  S extends Tagged,
+  out S extends Tagged,
   E extends Tagged,
-  T,
+  in out T,
   out O extends Tagged,
   out R,
 > extends ActorRef<S, E, T, O, R> {

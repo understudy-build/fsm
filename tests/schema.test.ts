@@ -196,6 +196,7 @@ test("mapped entries and updates validate once before committing or delivering o
         value === "locked" ? f.refuse("locked") : emit({ reading: value }, { _tag: "updated" }),
       ),
       poll: f.task<string>()({
+        key: () => 0,
         done: f.to("active", (_, reading) => ({ reading })),
         fail: "idle",
       }),

@@ -181,7 +181,7 @@ test("the last unsubscribe and stop revoke a draft, including a retained reader"
     children: {
       draft: {
         tasks: {
-          save: async ({ current }, { signal }) => {
+          save: async (current, { signal }) => {
             expectTypeOf(current).toEqualTypeOf<string>()
             expectTypeOf(signal).toEqualTypeOf<AbortSignal>()
           },
@@ -214,7 +214,7 @@ test("simulation shares virtual time and replays across the editor group", () =>
   page.send("preview")
   page.advance(1500)
   const job = page.children.draft!.job("save")
-  expect(job.input.current).toBe("A")
+  expect(job.input).toBe("A")
   job.resolve()
   expect(simulate(editor, page.trace).children.draft!.get()).toEqual({ _tag: "idle" })
 })

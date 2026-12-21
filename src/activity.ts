@@ -354,33 +354,29 @@ export type RowOf<R> =
           ("when" extends D["kind"] ? WhenReplies<R> : unknown)
     : R
 export type RowAt<T, F> = F extends keyof T ? RowOf<T[F]> : never
-type CellDecisions<C, IncludeWhen extends boolean> = C extends string
-  ? never
-  : C extends {
-        readonly kind: "task"
-        readonly spec: infer J
-      }
-    ? Mapped<
-        One<
-          | Success<J>
-          | (J extends { each: infer Ep } ? Ep : never)
-          | (J extends { fail: infer X } ? X : never)
-        >
-      >
-    : C extends {
-          readonly kind: "watch"
-          readonly spec: infer J
-        }
-      ? Mapped<One<WatchSuccess<J> | (J extends { fail: infer X } ? X : never)>>
+/** The branches an event or activity can take. */
+export type Branches<C, IncludeWhen extends boolean> = One<
+  C extends { readonly kind: "task"; readonly spec: infer J }
+    ? | Success<J>
+      | (J extends { each: infer Ep } ? Ep : never)
+      | (J extends { fail: infer X } ? X : never)
+    : C extends { readonly kind: "watch"; readonly spec: infer J }
+      ? WatchSuccess<J> | (J extends { fail: infer X } ? X : never)
       : C extends { readonly kind: "timer"; readonly next: infer D }
-        ? Mapped<One<D>>
+        ? D
         : C extends { readonly kind: "when"; readonly next: infer D }
           ? IncludeWhen extends true
-            ? Mapped<One<D>>
+            ? D
             : never
-          : C extends Child<infer _M, infer D, infer _S, infer _K, boolean>
-            ? Mapped<One<D[keyof D]>>
-            : Mapped<One<C>>
+          : C extends { readonly kind: "child"; readonly done: infer D }
+            ? D[keyof D]
+            : C extends { readonly kind: "join"; readonly done: infer D }
+              ? D
+              : C
+>
+type CellDecisions<C, IncludeWhen extends boolean> = C extends string
+  ? never
+  : Mapped<Branches<C, IncludeWhen>>
 export type AllDecisions<T, IncludeWhen extends boolean> = CellDecisions<CellValues<T>, IncludeWhen>
 // A rejected rule tries the next rule. Only dispatched edges can refuse the input.
 export type Refusals<T> = Reasons<AllDecisions<T, false>>

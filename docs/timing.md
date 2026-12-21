@@ -4,7 +4,7 @@ Use `f.after` for a delay from state entry. For a fixed expiry time or a quiet p
 
 ## Auto-save while the user keeps typing
 
-Re-entering `editing` resets the debounce timer. In `saving`, `f.stay` keeps the active write alive and retains only the latest queued text.
+Re-entering `editing` resets the debounce timer. In `saving`, `f.stay` keeps the active write alive and retains only the latest queued text. The write reads `input: "current"`, which queued edits leave unchanged.
 
 ```mermaid
 sequenceDiagram
@@ -44,6 +44,7 @@ export const drafts = f.machine("idle", {
   saving: saving({
     edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({ current, queued: draft })),
     save: f.task({
+      input: "current",
       onUnsubscribe: "finish",
       done: [
         f.to("saving", ({ queued }) => (queued === undefined ? f.skip : { current: queued })),
@@ -66,10 +67,10 @@ import type { drafts } from "./auto-save.js"
 
 export function draftWork(id: string): f.TasksOf<typeof drafts> {
   return {
-    async save({ current }, { signal }) {
+    async save(draft, { signal }) {
       const response = await fetch(`/api/documents/${encodeURIComponent(id)}/draft`, {
         method: "PUT",
-        body: current,
+        body: draft,
         signal,
       })
       if (!response.ok) throw new Error(`Save failed (HTTP ${response.status})`)

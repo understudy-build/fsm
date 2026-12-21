@@ -12,6 +12,7 @@ export const drafts = f.machine("idle", {
   saving: saving({
     edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({ current, queued: draft })),
     save: f.task({
+      input: "current",
       onUnsubscribe: "finish",
       done: [
         f.to("saving", ({ queued }) => (queued === undefined ? f.skip : { current: queued })),
@@ -28,6 +29,6 @@ type Save = (draft: string, signal: AbortSignal) => Promise<void>
 export function autoSave(save: Save, options: { clock?: f.Clock } = {}) {
   return f.actor(drafts, {
     ...options,
-    tasks: { save: ({ current }, { signal }) => save(current, signal) },
+    tasks: { save: (current, { signal }) => save(current, signal) },
   })
 }

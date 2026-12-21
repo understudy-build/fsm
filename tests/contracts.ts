@@ -699,7 +699,7 @@ actor(composed, {
   children: {
     draft: {
       tasks: {
-        save: async ({ current }, { signal }) => {
+        save: async (current, { signal }) => {
           current.trim()
           signal.throwIfAborted()
           // @ts-expect-error current is a string
@@ -729,7 +729,7 @@ actor(nestedEditor, {
       children: {
         draft: {
           tasks: {
-            save: async ({ current }) => {
+            save: async (current) => {
               current.trim()
             },
           },

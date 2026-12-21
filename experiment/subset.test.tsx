@@ -280,3 +280,16 @@ it("the aggregate shares each individual outcome", async () => {
   expect(await run.lookup).toBe((await run).lookup)
   app.stop()
 })
+
+it("keys a lone task by name and hands out the same outcome", async () => {
+  const model = f.machine("idle", {
+    idle: { go: "saving" },
+    saving: { save: f.task<number>()({ done: "idle", fail: "idle" }) },
+  })
+  const app = f.actor(model, { tasks: { save: async () => 1 } }).start()
+  const run = app.at("idle")!.go()
+  const results = await run
+  expect(results).toEqual({ save: { _tag: "done", value: 1 } })
+  expect(results.save).toBe(await run.save)
+  app.stop()
+})

@@ -41,8 +41,11 @@ test("the two authoring forms produce the same graph, effects and decisions", ()
   }
   expect(compare(paymentMachine)).toEqual(compare(previousPayment))
   expect(drafts.edges).toEqual(previousDrafts.edges)
-  expect(drafts.plans).toEqual(previousDrafts.plans)
   const saving = { _tag: "saving", current: "A", queued: "" } as const
+  // Each form creates its own key selector.
+  const plans = (model: typeof drafts | typeof previousDrafts) =>
+    model.plans.map((plan) => ("key" in plan ? { ...plan, key: plan.key?.(saving) } : plan))
+  expect(plans(drafts)).toEqual(plans(previousDrafts))
   expect(drafts.step(saving, "save.done")).toEqual(previousDrafts.step(saving, "save.done"))
   expect(drafts.step(saving, { _tag: "save.fail", error: "offline" })).toEqual(
     previousDrafts.step(saving, { _tag: "save.fail", error: "offline" }),

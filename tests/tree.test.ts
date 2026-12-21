@@ -20,7 +20,7 @@ test("live descendants inherit the clock and release all service bindings on exi
           children: {
             draft: {
               tasks: {
-                save: async ({ current }) => {
+                save: async (current) => {
                   text.push(current)
                 },
               },

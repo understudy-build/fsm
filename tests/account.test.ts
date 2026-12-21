@@ -255,7 +255,7 @@ test("selected inputs restart independently, including a missing field, unless a
       change: stay((_, fields: { team?: string }) => ({ ...(fields.team && { team: fields.team }) })),
       read: task({ input: "team", done: "closed", fail: "closed" }),
       write: task({ input: "team", key: () => 0, done: "closed", fail: "closed" }),
-      stream: task({ done: "closed", fail: "closed" }),
+      stream: task({ key: () => 0, done: "closed", fail: "closed" }),
     }),
     closed: {},
   })

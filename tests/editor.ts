@@ -8,7 +8,7 @@ export function documentWork() {
   const clock = virtualClock()
   const writes: { text: string; signal: AbortSignal; done: () => void }[] = []
   const tasks: TasksOf<typeof drafts> = {
-    save({ current }, { signal }) {
+    save(current, { signal }) {
       return new Promise<void>((done) => writes.push({ text: current, signal, done }))
     },
   }

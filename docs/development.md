@@ -4,15 +4,15 @@ Use Node 24 and pnpm 12 from the repository root. The packed tarball ships `dist
 
 ## Commands
 
-| Command              | What it checks                                                                                                                                            |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm run consumer`  | Packs the library, typechecks every TS/TSX snippet across `README.md` and `docs/*.md`, and executes every TS snippet on TS 5.9, 6.0, 7.0.                 |
-| `pnpm run check`     | Runs format, lint, typecheck, unit tests, build, consumer check, bundle checks, benchmarks, authoring count, and offline demo.                            |
-| `pnpm run size`      | Measures [bundle sizes](design.md#bundle-costs) and verifies tree-shaking boundaries across esbuild and Vite (Rolldown).                                  |
-| `pnpm run benchmark` | Builds and executes toggle, actor, request, payment, and auto-save consumers (`--baseline` adds [historical commits](design.md#historical-measurements)). |
-| `pnpm run demo`      | Generates `artifacts/autosave.html` for offline testing of debounce, retries, delays, and cancellation.                                                   |
-| `pnpm run corpus`    | Verifies source digests and replays [725 corpus runs](corpus.md#reproduce-a-case) into `artifacts/corpus.html` (needs sibling corpus).                    |
-| `pnpm run compare`   | Compares behavior against sibling checkouts (`mini-fsm`, `blog`, `turn-v1`, `turn-v2`, `waystate`; override parent via `FSM_PROJECTS`).                   |
+| Command              | What it checks                                                                                                                                                                                                    |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm run consumer`  | Packs the library, typechecks every TS/TSX snippet across `README.md` and `docs/*.md`, executes every TS snippet, and enforces the [type instantiation budget](design.md#type-checking-cost) on TS 5.9, 6.0, 7.0. |
+| `pnpm run check`     | Runs format, lint, typecheck, unit tests, build, consumer check, bundle checks, benchmarks, authoring count, and offline demo.                                                                                    |
+| `pnpm run size`      | Measures [bundle sizes](design.md#bundle-costs) and verifies tree-shaking boundaries across esbuild and Vite (Rolldown).                                                                                          |
+| `pnpm run benchmark` | Builds and executes toggle, actor, request, payment, and auto-save consumers (`--baseline` adds [historical commits](design.md#historical-measurements)).                                                         |
+| `pnpm run demo`      | Generates `artifacts/autosave.html` for offline testing of debounce, retries, delays, and cancellation.                                                                                                           |
+| `pnpm run corpus`    | Verifies source digests and replays [725 corpus runs](corpus.md#reproduce-a-case) into `artifacts/corpus.html` (needs sibling corpus).                                                                            |
+| `pnpm run compare`   | Compares behavior against sibling checkouts (`mini-fsm`, `blog`, `turn-v1`, `turn-v2`, `waystate`; override parent via `FSM_PROJECTS`).                                                                           |
 
 To compare dispatch throughput, build both revisions with the same compiler, then run `node scripts/dispatch.mjs /path/to/reference/dist` from the current checkout on an idle host. The script alternates the two minified builds for each workload. It discards four warmups, reports the median of 15 samples, and exits with an error if throughput falls by more than 5%. Run it separately from `pnpm run check` to avoid timing test workers.
 

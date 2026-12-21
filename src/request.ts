@@ -1,7 +1,7 @@
 import type { Keys as UnionKeys, Target } from "./edge.js"
 import { choices, expand } from "./graph.js"
 import type { Context, Outcome, Keys, Request, Failure as TaskFailure } from "./activity.js"
-import { cancelled, deferred, type Tagged, type Variant, type Single } from "./model.js"
+import { cancelled, deferred, type Tagged, type Variant } from "./model.js"
 
 declare const asking: unique symbol
 type Options = { readonly until: readonly [string, ...string[]] }
@@ -72,7 +72,7 @@ type Handle<Results, Value> = Promise<Value> & {
 }
 type Automatic<R, Sync, Results = Tasks<R, Sync>> = [keyof Results] extends [never]
   ? Sync
-  : Handle<Results, [Single<keyof Results>] extends [never] ? Results : Results[keyof Results]>
+  : Handle<Results, Results>
 // A single mapper can target both synchronous and task-bearing rows.
 type ByTarget<T, K, Sync> = [K] extends [never]
   ? Sync
@@ -162,7 +162,7 @@ function open(tasks: ReadonlyMap<string | null, string[]>, { to, until }: import
   const promise =
     workflow?.promise ??
     Promise.all(promises).then((values) =>
-      values.length === 1 ? values[0]! : Object.fromEntries(names.map((name, i) => [name, values[i]])),
+      Object.fromEntries(names.map((name, i) => [name, values[i]])),
     )
   names.forEach((name, i) =>
     Object.defineProperty(promise, name, { value: promises[i], enumerable: true }),

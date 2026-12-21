@@ -19,7 +19,7 @@ import { invalid, type StateOf, type Tagged, type Untagged, type Variant } from 
 import type { Tasks, Watches } from "./work.js"
 
 /** Borrowed handles expose declared children at every depth. */
-export interface ChildRef<S extends Tagged, E extends Tagged, T, out O extends Tagged, out R>
+export interface ChildRef<out S extends Tagged, E extends Tagged, in out T, out O extends Tagged, out R>
   extends ActorRef<S, E, T, O, R>, Observable<S> {
   readonly children: Children<T>
 }

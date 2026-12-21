@@ -29,7 +29,7 @@ test("the latest city owns the only live lookup and its plain outcome replays", 
   app.at("idle")!.search({ city: "Paris" })
   const old = app.at("loading")!.search
   old({ city: "Lyon" })
-  expect(await old({ city: "stale" })).toEqual({ _tag: "stale" })
+  expect(await old({ city: "stale" })).toEqual({ lookup: { _tag: "stale" } })
   expect(Array.from(requests.keys())).toEqual(["Paris", "Lyon"])
   expect(requests.get("Paris")!.signal.aborted).toBe(true)
   requests.get("Paris")!.job.resolve({ place: "Eiffel Tower" })

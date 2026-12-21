@@ -22,7 +22,7 @@ test("the draft survives preview, uses the editor clock and is revoked when the 
   const writes: { text: string; signal: AbortSignal }[] = []
   const pending = Promise.withResolvers<void>()
   const fresh = Promise.withResolvers<void>()
-  const screen = openEditor(({ current }, { signal }) => {
+  const screen = openEditor((current, { signal }) => {
     writes.push({ text: current, signal })
     return writes.length === 1 ? pending.promise : fresh.promise
   }, clock)

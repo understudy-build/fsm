@@ -15,7 +15,7 @@ it("keeps a pending send when a different action throws before commit", async ()
   const app = f.actor(model, { tasks: { read: async () => {} } }).start()
   const run = app.at("idle")!.load()
   expect(() => app.at("busy")!.edit()).toThrow("invalid edit")
-  expect((await run)._tag).toBe("done")
+  expect(await run).toEqual({ read: { _tag: "done", value: undefined } })
   expect(app.get()._tag).toBe("ready")
   app.stop()
 })
@@ -46,12 +46,12 @@ it("shares an activation before and after its reply, and starts fresh on re-entr
   const app = f.actor(model, { tasks: { read: async () => ++count } }).start()
   const first = app.at("idle")!.open()
   const second = app.at("one")!.next()
-  expect(await first).toEqual({ _tag: "done", value: 1 })
+  expect(await first).toEqual({ read: { _tag: "done", value: 1 } })
   expect(await second).toEqual(await first)
   expect(await app.at("two")!.back()).toEqual(await first)
   await app.at("one")!.next()
   app.at("two")!.close()
-  expect(await app.at("idle")!.open()).toEqual({ _tag: "done", value: 2 })
+  expect(await app.at("idle")!.open()).toEqual({ read: { _tag: "done", value: 2 } })
   app.stop()
 })
 
@@ -93,10 +93,10 @@ it("infers direct task values from explicit contracts", async () => {
     },
   })
   const app = f.actor(model, { tasks: { read: async () => ({ amount: 42 }) } }).start()
-  const result = await app.at("idle")!.open()
-  if (result._tag !== "done") throw Error(result._tag)
-  expectTypeOf(result.value.amount).toEqualTypeOf<number>()
-  expect(result.value).toEqual({ amount: 42 })
+  const { read } = await app.at("idle")!.open()
+  if (read._tag !== "done") throw Error(read._tag)
+  expectTypeOf(read.value.amount).toEqualTypeOf<number>()
+  expect(read.value).toEqual({ amount: 42 })
   app.stop()
 })
 
@@ -107,9 +107,9 @@ it("includes skipped for conditionally supplied guards", async () => {
     busy: { read: f.task({ ...guard(true), done: "idle", fail: "idle" }) },
   })
   const app = f.actor(model, { tasks: { read: async () => {} } }).start()
-  const result = await app.at("idle")!.open()
-  expectTypeOf<"skipped">().toExtend<typeof result._tag>()
-  expect(result._tag).toBe("skipped")
+  const { read } = await app.at("idle")!.open()
+  expectTypeOf<"skipped">().toExtend<typeof read._tag>()
+  expect(read._tag).toBe("skipped")
   app.stop()
 })
 
@@ -165,7 +165,7 @@ it("cancels a queued send when feedback interrupts entry before its task starts"
     if (state._tag === "busy") app.at("busy")!.change()
   })
   expect(() => app.at("idle")!.open()).toThrow(f.FeedbackLoop)
-  expect(await run).toEqual({ _tag: "cancelled" })
+  expect(await run).toEqual({ read: { _tag: "cancelled" } })
   app.stop()
 })
 
@@ -185,8 +185,8 @@ it("binds a sibling send to the retained task before subscribers can change its 
   })
   const open = app.at("idle")!.open({ city: "Paris" })
   const next = app.at("one")!.next({ city: "Paris" })
-  expect(await open).toEqual({ _tag: "cancelled" })
-  expect(await next).toEqual({ _tag: "cancelled" })
+  expect(await open).toEqual({ read: { _tag: "cancelled" } })
+  expect(await next).toEqual({ read: { _tag: "cancelled" } })
   app.stop()
 })
 
@@ -212,9 +212,61 @@ it("cancels the original send when a subscriber rekeys work before startup", asy
   app.subscribe((state) => {
     if (state._tag === "busy" && state.city === "Paris") app.at("busy")!.edit({ city: "Lyon" })
   })
-  expect(await app.at("idle")!.open({ city: "Paris" })).toEqual({ _tag: "cancelled" })
+  expect(await app.at("idle")!.open({ city: "Paris" })).toEqual({ read: { _tag: "cancelled" } })
   expect(searches).toEqual(["Lyon"])
   app.stop()
+})
+
+it("answers the latest query, unless the author pins the first request", async () => {
+  const query = f.state<{ query: string }>()
+  const typing = f.stay((_, { query }: { query: string }) => ({ query }))
+  const found = f.to("ready", ({ query }: { query: string }, hit: string) => ({ query, hit }))
+  const ready = f.state<{ query: string; hit: string }>()({})
+  const follow = f.machine("idle", {
+    idle: { search: "loading" },
+    loading: query({
+      search: typing,
+      lookup: f.task<string>()({ input: "query", done: found, fail: "idle" }),
+    }),
+    ready,
+  })
+  const pin = f.machine("idle", {
+    idle: { search: "loading" },
+    loading: query({
+      search: typing,
+      lookup: f.task<string>()({ input: "query", key: () => 0, done: found, fail: "idle" }),
+    }),
+    ready,
+  })
+  async function type(model: typeof follow | typeof pin) {
+    const calls: { query: string; signal: AbortSignal; reply: (hit: string) => void }[] = []
+    const app = f
+      .actor(model, {
+        tasks: {
+          lookup: (query, { signal }) =>
+            new Promise<string>((reply) => calls.push({ query, signal, reply })),
+        },
+      })
+      .start()
+    app.at("idle")!.search({ query: "Rome" })
+    app.at("loading")!.search({ query: "Paris" })
+    const aborted = calls.map(({ signal }) => signal.aborted)
+    calls[0]!.reply("Forum")
+    calls[1]?.reply("Louvre")
+    await expect.poll(() => app.get()._tag).toBe("ready")
+    app.stop()
+    return { asked: calls.map(({ query }) => query), aborted, state: app.get() }
+  }
+  expect(await type(follow)).toEqual({
+    asked: ["Rome", "Paris"],
+    aborted: [true, false],
+    state: { _tag: "ready", query: "Paris", hit: "Louvre" },
+  })
+  expect(await type(pin)).toEqual({
+    asked: ["Rome"],
+    aborted: [false],
+    state: { _tag: "ready", query: "Paris", hit: "Forum" },
+  })
 })
 
 it("settles a discarded service reply at the feedback limit", async () => {
@@ -251,7 +303,7 @@ it("captures ordinary destinations without treating extra fields as workflow opt
   const run = app.at("idle")!.go()
   expect((await run.read)._tag).toBe("done")
   app.stop()
-  expect((await run)._tag).toBe("done")
+  expect(await run).toEqual({ read: { _tag: "done", value: undefined } })
 })
 
 it("snapshots completion states when compiling a workflow", async () => {
@@ -291,8 +343,11 @@ it.each(["idle", "busy"] as const)("types and dispatches a union destination of 
   // @ts-expect-error a task destination must be awaited before inspecting its tag
   void run._tag
   const result = await run
-  expectTypeOf<"done" | "accepted">().toExtend<typeof result._tag>()
-  expect(result._tag).toBe(target === "busy" ? "done" : "accepted")
+  // @ts-expect-error the send may have entered the task state
+  void result._tag
+  const { _tag } = "read" in result ? result.read : result
+  expectTypeOf<"done" | "accepted">().toExtend<typeof _tag>()
+  expect(_tag).toBe(target === "busy" ? "done" : "accepted")
   app.stop()
 })
 
@@ -314,7 +369,7 @@ it("does not start a write when the guard lookup misses", async () => {
       },
     })
     .start()
-  expect(await app.at("idle")!.go({ user: "missing" })).toEqual({ _tag: "skipped" })
+  expect(await app.at("idle")!.go({ user: "missing" })).toEqual({ write: { _tag: "skipped" } })
   expect(writes).toEqual([])
   app.stop()
 })
@@ -330,8 +385,8 @@ it("follows a shared task through an automatic sibling transition", async () => 
   const first = app.at("idle")!.open()
   const second = app.at("one")!.next()
   expect(app.get()._tag).toBe("three")
-  expect(await first).toEqual({ _tag: "done", value: 1 })
-  expect(await second.read).toEqual(await first)
+  expect(await first).toEqual({ read: { _tag: "done", value: 1 } })
+  expect(await second.read).toEqual({ _tag: "done", value: 1 })
   expect(await second).toEqual(await first)
   expect(reads).toBe(1)
   app.stop()
@@ -362,7 +417,7 @@ it("cancels work on a child exit before the task can start", async () => {
     .start()
   const run = app.children.form!.at("idle")!.finish()
   expect(await run.save).toEqual({ _tag: "cancelled" })
-  expect(await run).toEqual(await run.save)
+  expect(await run).toEqual({ save: { _tag: "cancelled" } })
   expect(app.get()._tag).toBe("closed")
   expect(writes).toBe(0)
   app.stop()
@@ -379,8 +434,9 @@ it.each([true, false])("preserves task alternatives alongside history (resume %s
   // @ts-expect-error a task send has no synchronous tag
   void run._tag
   const result = await run
-  expectTypeOf<"done" | "accepted">().toExtend<typeof result._tag>()
-  expect(result._tag).toBe(resume ? "accepted" : "done")
+  const { _tag } = "read" in result ? result.read : result
+  expectTypeOf<"done" | "accepted">().toExtend<typeof _tag>()
+  expect(_tag).toBe(resume ? "accepted" : "done")
   app.stop()
 })
 
@@ -397,8 +453,9 @@ it.each([true, false])("preserves task alternatives alongside stay (stay %s)", a
   // @ts-expect-error a task send has no synchronous tag
   void run._tag
   const result = await run
-  expectTypeOf<"done" | "accepted">().toExtend<typeof result._tag>()
-  expect(result._tag).toBe(stay ? "accepted" : "done")
+  const { _tag } = "read" in result ? result.read : result
+  expectTypeOf<"done" | "accepted">().toExtend<typeof _tag>()
+  expect(_tag).toBe(stay ? "accepted" : "done")
   app.stop()
 })
 
@@ -412,9 +469,9 @@ it("includes skipped when just one specification in a union has a guard", async 
     return f.actor(model, { tasks: { read: async () => {} } }).start()
   }
   const app = load({ when: () => false, done: "idle", fail: "idle" })
-  const result = await app.at("idle")!.go()
-  expectTypeOf<"skipped">().toExtend<typeof result._tag>()
-  expect(result._tag).toBe("skipped")
+  const { read } = await app.at("idle")!.go()
+  expectTypeOf<"skipped">().toExtend<typeof read._tag>()
+  expect(read._tag).toBe("skipped")
   app.stop()
 })
 
@@ -440,7 +497,7 @@ it("rejects a callable then before committing a workflow result", async () => {
   expect(app.get()).toEqual({ _tag: "editing" })
   const valid = completion("later")
   expect(await send.go(valid)).toEqual({ _tag: "done", ...valid })
-  expect(await pending).toEqual({ _tag: "cancelled" })
+  expect(await pending).toEqual({ read: { _tag: "cancelled" } })
   app.stop()
 })
 

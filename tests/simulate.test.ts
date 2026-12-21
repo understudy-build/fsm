@@ -202,7 +202,7 @@ test("a detached write finishes, a paused successor waits and stop revokes it on
   expect(sim.pending).toHaveLength(0)
   sim.resume()
   const b = sim.job("save")
-  expect(b.input).toMatchObject({ current: "B" })
+  expect(b.input).toBe("B")
   sim.stop()
   sim.start()
   expect(b.reject("late")).toBe(false)

@@ -134,43 +134,33 @@ type Method<
     : (...args: Args<Variant<E, J>>) => Follow<S, E, T, F, C, A>
   : (...args: Args<Variant<E, J>>) => Follow<S, E, T, F, C, A>
 
-type NextRow<S extends Tagged, E extends Tagged, T, F extends string, R, A> = {
-  readonly [J in RequiredEvents<R> & E["_tag"]]: Method<
+/** A pure cursor. Each method computes one step, retaining its exact possible destinations. */
+export type Next<out S extends Tagged, E extends Tagged, in out T, in out F extends string> = {
+  readonly [J in RequiredEvents<RowAt<T, F>> & E["_tag"]]: Method<
     S,
     E,
     T,
     F,
     J,
-    J extends keyof R ? R[J] : never,
-    A
+    J extends keyof RowAt<T, F> ? RowAt<T, F>[J] : never,
+    AutoTable<T>
   >
 }
-type NextWith<S extends Tagged, E extends Tagged, T, F extends string, A> = NextRow<
-  S,
-  E,
-  T,
-  F,
-  RowAt<T, F>,
-  A
->
-/** A pure cursor. Each method computes one step, retaining its exact possible destinations. */
-export type Next<S extends Tagged, E extends Tagged, T, F extends string> = NextWith<
-  S,
-  E,
-  T,
-  F,
-  AutoTable<T>
->
 
+declare const measured: unique symbol
+// TypeScript compares every member twice to measure a parameter without a variance modifier.
+// Only the output is measured here. Its optional keys keep that comparison inconclusive, so
+// machines with different arguments are still compared member by member.
 export interface Machine<
-  S extends Tagged,
-  E extends Tagged,
-  out O extends Tagged,
+  in out S extends Tagged,
+  in out E extends Tagged,
+  O extends Tagged,
   out R,
-  T,
-  I,
+  in out T,
+  in out I,
   out P extends string,
 > extends Model<S, E, O, R> {
+  readonly [measured]?: { readonly [K in O["_tag"]]?: never }
   readonly initial: Variant<S, Reach<AutoTable<T>, Tag<I>>>
   readonly [runtime]: import("./automatic.js").Flow
   readonly [startup]: (state?: S) => Entry<S>

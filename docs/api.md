@@ -92,7 +92,7 @@ const count = f.machine("idle", {
 })
 const lookup: f.TaskOf<typeof count, "lookup"> = async (text) => text.length
 const app = f.actor(count, { tasks: { lookup } }).start()
-const result = await app.at("idle")!.search("Paris")
+const result = await app.at("idle")!.search("Paris").lookup
 if (result._tag === "done") console.log(result.value) // 5
 app.stop()
 ```

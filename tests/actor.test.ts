@@ -520,12 +520,12 @@ test("a public method belongs to one visit and survives a progress update", asyn
   expect(Object.keys(buttons).sort()).toEqual(["cancel", "search"])
   calls[0]!.progress(1)
   const second = buttons.search({ query: "B" })
-  expect(await first).toEqual({ _tag: "cancelled" })
+  expect(await first).toEqual({ fetch: { _tag: "cancelled" } })
   expect(buttons.cancel()).toEqual({ _tag: "stale" })
   expect(box.get()).toMatchObject({ _tag: "loading", query: "B" })
   const cancel = box.at("loading")!.cancel
   box.stop()
-  expect(await second).toEqual({ _tag: "stopped" })
+  expect(await second).toEqual({ fetch: { _tag: "stopped" } })
   expect(cancel()).toEqual({ _tag: "stale" })
 })
 
@@ -565,14 +565,14 @@ test("the public action returns its typed refusal or result, even if work replie
   }).start()
   expectTypeOf(box).toEqualTypeOf<ActorOf<typeof search>>()
   const submit = box.at("idle")!.search
-  const refused = await submit({ query: " " })
+  const { fetch: refused } = await submit({ query: " " })
   if (refused._tag !== "refused") throw Error(refused._tag)
   expectTypeOf(refused.reason).toEqualTypeOf<"empty" | "pending">()
   expect(refused.reason).toBe("empty")
   const task = submit({ query: "Paris" })
   expect(box.get()).toMatchObject({ _tag: "loading", query: "Paris" })
   expect(box.attempt("retry")).toEqual({ _tag: "ignored" })
-  const step = await task
+  const { fetch: step } = await task
   if (step._tag !== "done") throw Error(step._tag)
   expectTypeOf(step.value).toEqualTypeOf<readonly string[]>()
   expect(step.value).toEqual(["Paris"])

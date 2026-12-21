@@ -3,11 +3,13 @@ import { search } from "./cases.js"
 declare const view: f.ViewOf<typeof search>
 declare const session: f.ActorOf<typeof search>
 const result = await view.send.search({ city: "Paris" })
-if (result._tag === "done") {
-  const _place: string = result.value.place
+if (result.lookup._tag === "done") {
+  const _place: string = result.lookup.value.place
   // @ts-expect-error no other result field
-  void result.value.name
+  void result.lookup.value.name
 }
+// @ts-expect-error one task is keyed by name, like several
+void result._tag
 const _pending: Promise<typeof result> = session.at("idle")!.search({ city: "Paris" })
 // @ts-expect-error city required
 view.send.search({ query: "Paris" })
@@ -68,11 +70,11 @@ if (profile._tag === "done") {
 void user.send.load({ user: "Eli", team: "B" }).deadline
 // @ts-expect-error unknown task
 void parallelRun.missing
-const _only = await view.send.search({ city: "Lyon" }).lookup
+const _only: typeof result.lookup = await view.send.search({ city: "Lyon" }).lookup
 const _onlyLookup: Promise<typeof lookup> = parallelRun.lookup
 const guardedResult = await guardedView.send.search({ city: "" })
-if (guardedResult._tag === "refused") {
-  const _why: "empty" = guardedResult.reason
+if (guardedResult.lookup._tag === "refused") {
+  const _why: "empty" = guardedResult.lookup.reason
 }
 // @ts-expect-error a workflow must name at least one terminal state
 f.request("busy", { until: [] })

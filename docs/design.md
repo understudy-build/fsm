@@ -36,7 +36,7 @@ Tasks, timers, watches and children reserve private reply tags (`<name>.done`, `
 - Relative timers (`after`), absolute timestamps (`deadline`), and quiet periods (`debounce`) share one timer scheduler. Accepted public events reset `debounce` even on equal-field `stay` updates; private replies do not.
 - `batch` evaluates its ID selector once per commit, compares ordered IDs for restarts, runs one service per distinct ID under a shared `AbortController`, and aborts siblings on the first rejection without relying on `AbortSignal.any` ([`tests/batch.test.ts`](../tests/batch.test.ts)).
 - `resource` releases its acquired receipt whenever the owning visit ends, its key changes, or the actor pauses or stops. Late acquisitions go straight to release on an independent `AbortSignal`. Release failures report `ReleaseFailed` with a single-use `retry()` callback that must stay outside persisted snapshots.
-- On `task`, selecting `input: "field"` also makes that field the default restart key (`Object.is` comparison, missing fields read as `undefined`). Pass an explicit `key` to override, or omit both to keep the task bound to the visit.
+- On `task`, selecting `input: "field"` also makes that field the default restart key (`Object.is` comparison, missing fields read as `undefined`). Pass an explicit `key` to override, or `key: () => 0` to keep one request for the visit. Omitting both is a type error on a `task`, `resource` or replying `watch` whose data another edge can change, because the late reply would land on data it was not computed from. The check runs only for activities that omit both, and it cannot see tables built from widened or cast types.
 
 | Input while active                   | Visit effect         | Work effect                                                                         |
 | ------------------------------------ | -------------------- | ----------------------------------------------------------------------------------- |
@@ -108,15 +108,15 @@ Each row measures a separate production bundle. The optional helper rows include
 | ---------------------------------------------------- | -------: | -------: | -------: |
 | `machine`                                            |  2,540 B |  1,295 B |  1,174 B |
 | `machine`, `actor`                                   |  5,163 B |  2,514 B |  2,298 B |
-| `machine`, `actor`, `task`                           |  9,418 B |  4,529 B |  4,123 B |
-| `machine`, `actor`, `request`                        |  6,672 B |  3,216 B |  2,920 B |
-| `machine`, `actor`, `task`, `request`                | 10,368 B |  4,928 B |  4,512 B |
-| `machine`, `actor`, `task`, `after`                  | 10,586 B |  5,016 B |  4,552 B |
+| `machine`, `actor`, `task`                           |  9,400 B |  4,516 B |  4,112 B |
+| `machine`, `actor`, `request`                        |  6,654 B |  3,207 B |  2,923 B |
+| `machine`, `actor`, `task`, `request`                | 10,350 B |  4,916 B |  4,469 B |
+| `machine`, `actor`, `task`, `after`                  | 10,570 B |  5,005 B |  4,539 B |
 | `machine`, `actor`, `watch`                          | 11,279 B |  5,204 B |  4,754 B |
 | `machine`, `actor`, `waitFor` from `@local/fsm/wait` |  5,687 B |  2,741 B |  2,501 B |
 | `machine`, `actor`, `emit` from `@local/fsm/output`  |  5,498 B |  2,644 B |  2,421 B |
-| `machine`, `actor`, `batch` from `@local/fsm/batch`  | 10,144 B |  4,815 B |  4,387 B |
-| `benchmarks/request.ts`                              |  9,793 B |  4,691 B |  4,273 B |
+| `machine`, `actor`, `batch` from `@local/fsm/batch`  | 10,126 B |  4,802 B |  4,370 B |
+| `benchmarks/request.ts`                              |  9,775 B |  4,678 B |  4,260 B |
 | Review child via `position`                          | 13,858 B |  5,837 B |  5,326 B |
 | Review child via `actor`                             | 13,316 B |  5,875 B |  5,342 B |
 | Review child via both APIs                           | 16,277 B |  6,921 B |  6,308 B |
@@ -128,11 +128,11 @@ Each row measures a separate production bundle. The optional helper rows include
 | Svelte `machine` + `useMachine`                      |  6,224 B |  2,950 B |  2,691 B |
 | Vue `machine` + `useMachine`                         |  6,295 B |  2,997 B |  2,735 B |
 | React `machine` + `useMachine`                       |  6,860 B |  3,209 B |  2,934 B |
-| `examples/auto-save.ts` (incl. Valibot)              | 15,577 B |  6,799 B |  6,224 B |
-| `examples/payment.ts` (incl. Valibot)                | 15,919 B |  6,948 B |  6,329 B |
-| React autosave editor (incl. Valibot)                | 18,256 B |  7,877 B |  7,143 B |
-| React editor with child (incl. Valibot)              | 26,275 B | 10,975 B |  9,980 B |
-| All `@local/fsm` core exports                        | 34,428 B | 13,689 B | 12,395 B |
+| `examples/auto-save.ts` (incl. Valibot)              | 15,563 B |  6,788 B |  6,223 B |
+| `examples/payment.ts` (incl. Valibot)                | 15,899 B |  6,937 B |  6,303 B |
+| React autosave editor (incl. Valibot)                | 18,244 B |  7,868 B |  7,151 B |
+| React editor with child (incl. Valibot)              | 26,263 B | 10,966 B |  9,953 B |
+| All `@local/fsm` core exports                        | 34,410 B | 13,679 B | 12,367 B |
 | All `@local/fsm/verify` exports                      | 17,084 B |  6,784 B |  6,160 B |
 | `@local/fsm/persist` `snapshot`                      |  5,997 B |  2,302 B |  2,102 B |
 | `@local/fsm/persist` `snapshot` + `persister`        |  7,304 B |  2,832 B |  2,572 B |
@@ -150,9 +150,9 @@ Run `pnpm run benchmark --baseline` to rebuild `14b14d6`, `c746100`, `e298929`, 
 | ------------------- | -------------------: | -------------------: | ---------------------: | --------------------------: | -------------------: | -------------: | -------------: |
 | Toggle              |        3,400 / 1,512 |        3,205 / 1,474 |          2,801 / 1,402 |               2,848 / 1,432 |        2,925 / 1,472 |  2,976 / 1,524 |  2,646 / 1,347 |
 | Toggle with actor   |        9,606 / 4,129 |        6,921 / 3,101 |          5,979 / 2,829 |               6,026 / 2,863 |        6,444 / 3,020 |  5,530 / 2,698 |  5,288 / 2,575 |
-| Cancellable request |       11,526 / 4,850 |        8,231 / 3,626 |          7,203 / 3,330 |               7,963 / 3,627 |        7,765 / 3,556 |  9,597 / 4,430 |  9,793 / 4,691 |
-| Payment (Valibot)   |       12,432 / 5,148 |        9,871 / 4,233 |          9,241 / 4,100 |              12,397 / 5,208 |       12,988 / 5,453 | 15,677 / 6,626 | 15,919 / 6,948 |
-| Auto-save (Valibot) |       12,307 / 5,104 |        9,698 / 4,168 |          8,710 / 3,903 |              12,086 / 5,093 |       12,677 / 5,329 | 15,374 / 6,508 | 15,577 / 6,799 |
+| Cancellable request |       11,526 / 4,850 |        8,231 / 3,626 |          7,203 / 3,330 |               7,963 / 3,627 |        7,765 / 3,556 |  9,597 / 4,430 |  9,775 / 4,678 |
+| Payment (Valibot)   |       12,432 / 5,148 |        9,871 / 4,233 |          9,241 / 4,100 |              12,397 / 5,208 |       12,988 / 5,453 | 15,677 / 6,626 | 15,899 / 6,937 |
+| Auto-save (Valibot) |       12,307 / 5,104 |        9,698 / 4,168 |          8,710 / 3,903 |              12,086 / 5,093 |       12,677 / 5,329 | 15,374 / 6,508 | 15,563 / 6,788 |
 
 The synchronous actor excludes the scheduler. Keyed watches use `family.js`, while keyed children share the selection and completion logic in `branches.js` with ordinary children and joins.
 
@@ -160,7 +160,7 @@ The synchronous actor excludes the scheduler. Keyed watches use `family.js`, whi
 
 ### Authoring cost
 
-`node scripts/authoring.mjs --baseline` counts non-whitespace characters across the complete `payment` and `auto-save` modules (imports, services, and outputs included). Inferred tables (`examples/`) take 2,228 combined characters and 7,224 gzip bytes. Explicit contract tables (`benchmarks/table-*`) take 2,385 characters and 5,620 gzip bytes.
+`node scripts/authoring.mjs --baseline` counts non-whitespace characters across the complete `payment` and `auto-save` modules (imports, services, and outputs included). Inferred tables (`examples/`) take 2,242 combined characters and 7,213 gzip bytes. Explicit contract tables (`benchmarks/table-*`) take 2,399 characters and 5,611 gzip bytes.
 
 | Field declaration style           | Payment | Auto-save | Combined |
 | --------------------------------- | ------: | --------: | -------: |
@@ -168,7 +168,21 @@ The synchronous actor excludes the scheduler. Keyed watches use `family.js`, whi
 | Projectors `c746100`              |   1,249 |       930 |    2,179 |
 | String helper `e298929`           |   1,153 |       849 |    2,002 |
 | Shared `state` overload `ceb6286` |   1,189 |       950 |    2,139 |
-| Automatic task promises (current) |   1,293 |       935 |    2,228 |
+| Automatic task promises (current) |   1,293 |       949 |    2,242 |
+
+### Type checking cost
+
+[`benchmarks/types.ts`](../benchmarks/types.ts) declares a search machine, starts an actor and matches its view. `pnpm run consumer` counts its type instantiations against the packed declarations with `skipLibCheck`, and fails when a compiler exceeds its budget. TypeScript 7 counts with `--singleThreaded`, since parallel checkers repeat work.
+
+| Compiler       | `f25379a` | Current | Budget |
+| -------------- | --------: | ------: | -----: |
+| TypeScript 5.9 |    57,076 |  17,224 | 17,900 |
+| TypeScript 6.0 |    57,557 |  17,435 | 17,900 |
+| TypeScript 7.0 |    65,679 |  16,704 | 17,400 |
+
+TypeScript compares every member of a generic type twice per parameter to learn how it varies. For `Machine`, that expanded the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` now carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members.
+
+The first actor created from a nested machine adds about 11,000 instantiations per program. A nested chart extends `Machine`, so the compiler infers through its members and measures `Next`.
 
 ## Design comparisons
 
