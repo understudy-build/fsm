@@ -1,4 +1,29 @@
 import type { Scalar } from "./author.js"
+
+declare const process: { env: { NODE_ENV?: string } }
+
+// A browser bundler can replace process.env.NODE_ENV without defining process.
+// Probe that exact expression so a raw ESM import still defaults to production.
+export const rawBrowser = /* @__PURE__ */ (() => {
+  try {
+    void process.env.NODE_ENV
+    return false
+  } catch {
+    return true
+  }
+})()
+
+export const cancelled = /* @__PURE__ */ Object.freeze({ _tag: "cancelled" })
+export const stopped = /* @__PURE__ */ Object.freeze({ _tag: "stopped" })
+
+export function deferred() {
+  let complete!: (reply: (Tagged & { value?: unknown; error?: unknown }) | Promise<Tagged>) => void
+  const promise = new Promise<Tagged>((resolve) => {
+    complete = resolve
+  })
+  return { promise, complete }
+}
+
 export function invalid(message: string): never {
   throw new TypeError(message)
 }
@@ -13,7 +38,11 @@ export function payload(value: unknown): Record<PropertyKey, unknown> {
   if (value === null || typeof value !== "object") return { value }
   return plain(value) && Reflect.ownKeys(value).every({}.propertyIsEnumerable, value)
     ? value
-    : invalid("Expected plain fields with enumerable keys")
+    : invalid(
+        (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
+          ? "FSM6"
+          : "Expected plain fields with enumerable keys",
+      )
 }
 
 export type Tagged = { readonly _tag: string }
@@ -68,8 +97,9 @@ export type Args<E extends Tagged> = E extends Tagged
       : [value: Scalar<E>]
   : never
 
-export const trail = Symbol("automatic")
+export const trail = Symbol()
 export const bind = Symbol()
+export const runtime = Symbol()
 export const startup = Symbol()
 export type Path = { [trail]?: { path: Edge<Tagged, Tagged>[]; kind: Edge<Tagged, Tagged>["kind"] } }
 export type Entry<S> = { readonly state: S } & Path
@@ -79,7 +109,10 @@ export type Single<K, All = K> = K extends unknown ? ([All] extends [K] ? K : ne
 
 export type Bind = (
   state: Tagged,
-  options: { send: (event: Tagged) => unknown; internal?: Set<string> },
+  options: {
+    send: (event: Tagged, route?: import("./graph.js").Target) => unknown
+    internal?: Set<string>
+  },
 ) => object
 
 export interface Model<

@@ -1,0 +1,29 @@
+import * as f from "@local/fsm"
+import { waitFor, Stopped } from "@local/fsm/wait"
+import { batch, type Item, type BatchFailure } from "@local/fsm/batch"
+
+export const build = f.machine("idle", {
+  idle: { start: "testing" },
+  testing: {
+    check: batch<number>()(["unit", "api"], {
+      done: f.to("ready", (_, results) => ({ results })),
+      fail: f.to("failed", (_, failure) => ({ failure })),
+    }),
+  },
+  ready: f.state<{ results: readonly Item<string, number>[] }>()({}),
+  failed: f.state<{ failure: BatchFailure<string> }>()({}),
+})
+export async function run() {
+  const app = f.actor(build, { tasks: { check: async (id) => (id === "api" ? 1 : 2) } }).start()
+  const waiting = waitFor(app, "ready")
+  const job = app.at("idle")!.start()
+  const [result, state] = await Promise.all([job, waiting])
+  if (result._tag !== "done" || state.results.map((item) => item.value).join(",") !== "2,1")
+    throw Error("Batch result out of order")
+  const stopped = waitFor(app, "idle").then(
+    () => false,
+    (e) => e instanceof Stopped,
+  )
+  app.stop()
+  if (!(await stopped)) throw Error("Missing stop notification")
+}

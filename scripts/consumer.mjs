@@ -29,7 +29,7 @@ try {
   const consumerSource = (file) =>
     read(file)
       .replaceAll("../src/index.js", "@local/fsm")
-      .replace(/\.\.\/src\/(react|solid|vue|svelte)\.js/g, "@local/fsm/$1")
+      .replace(/\.\.\/src\/(react|solid|vue|svelte|output|wait|batch)\.js/g, "@local/fsm/$1")
       .replaceAll("../src/verify.js", "@local/fsm/verify")
       .replaceAll("../src/persist.js", "@local/fsm/persist")
       .replaceAll("../examples/", "./")
@@ -47,7 +47,7 @@ try {
         outDir: "lib",
         types: [],
       },
-      include: ["*.ts", "*.tsx"],
+      include: ["*.ts", "*.tsx", "requests"],
     }),
   )
   for (const name of readdirSync("examples").filter((name) => /\.tsx?$/.test(name))) {
@@ -60,6 +60,7 @@ try {
       "corpus/" + name,
       read("corpus/" + name)
         .replaceAll("../src/index.js", "@local/fsm")
+        .replaceAll("../src/output.js", "@local/fsm/output")
         .replaceAll("../examples/", "../"),
     )
   }
@@ -82,6 +83,11 @@ try {
     console.log("Packed corpus",corpus.length,"cases,",runs,"runs,",rows,"observations")
   `,
   )
+  mkdirSync(join(dir, "requests"))
+  for (const name of readdirSync("experiment")) {
+    if (/\.tsx?$/.test(name) && !name.includes(".test."))
+      write("requests/" + name, read("experiment/" + name))
+  }
   write("request.ts", read("benchmarks/request.ts"))
   write("contracts.ts", consumerSource("tests/contracts.ts"))
   write("compatibility.ts", consumerSource("tests/compatibility.ts"))
@@ -93,10 +99,17 @@ try {
     import "./corpus/index.js"
     import {searchBox} from "./search.js"
     import {drafts} from "./auto-save.js"
-    import {waitFor} from "@local/fsm"
+    import {waitFor} from "@local/fsm/wait"
     import {verify, replay} from "@local/fsm/verify"
     import {snapshot} from "@local/fsm/persist"
 
+    const plan=drafts.plans.find(p=>p.kind==="task")
+    if (!plan || plan.name!=="save" || plan.done!=="save.done") throw Error("task plan metadata")
+    // @ts-expect-error scheduler entry points are private
+    void plan.bind
+    // @ts-expect-error the runtime owns service registration
+    void plan.manage
+    if ("bind" in plan || "manage" in plan) throw Error("public scheduler method")
     const box=searchBox(async query=>[query],()=>{}).start()
     box.at("idle")?.search({query:"lake"})
     const {hits}=await waitFor(box,{tag:"ready",signal:AbortSignal.timeout(1000)})
@@ -160,7 +173,7 @@ try {
     selected.next.run({ids:["docs"]})
     // @ts-expect-error automatic refusals stay inside the rule chain
     const refused:f.ReasonOf<typeof pipeline>="skip"
-    const finished:f.OutputOf<typeof pipeline>={_tag:"finished"}
+    const finished:import("@local/fsm/output").OutputOf<typeof pipeline>={_tag:"finished"}
     void feedRunner
     run.send({_tag:"run",ids:["lint"]})
     run.job("check","lint").resolve(1)
@@ -229,9 +242,10 @@ try {
     // @ts-expect-error a codec only captures its own model
     store.save(openCheckout())
     const order = openCheckout()
-    const approved: Promise<{amount:number}> = f.waitFor(order.children.approval!, "approved")
+    import {waitFor} from "@local/fsm/wait"
+    const approved: Promise<{amount:number}> = waitFor(order.children.approval!, "approved")
     // @ts-expect-error a child cannot wait for a parent state
-    f.waitFor(order.children.approval!, "paid")
+    waitFor(order.children.approval!, "paid")
     order.children.approval?.at("asking")?.approve({amount:42})
     // @ts-expect-error a child approval needs a number across declaration emit
     order.children.approval?.at("asking")?.approve({amount:"42"})

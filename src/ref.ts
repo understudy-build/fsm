@@ -2,7 +2,7 @@ import type { Actor, session } from "./actor.js"
 import type { Machine } from "./machine.js"
 import { invalid, tagged, type Input, type Tagged } from "./model.js"
 
-export const observers = Symbol("observers")
+export const observers = Symbol()
 export const stale = Object.freeze({ _tag: "stale" } as const)
 
 /** Expose dynamic dispatch only for actor handles. Component sessions need only bound actions. */

@@ -1,3 +1,4 @@
+import type { Start as Begin, ValidStart } from "./request.js"
 import type { Schema } from "./schema.js"
 import type { Rule } from "./automatic.js"
 import type { Shared } from "./hierarchy.js"
@@ -10,6 +11,7 @@ import type {
   CheckActivity,
   Handler,
   Local,
+  PromiseMethod,
   Provider,
   Request,
   RowEventKeys,
@@ -125,19 +127,22 @@ type StateAt<R, F extends string> = { readonly _tag: F } & (R extends StateRow<i
 type States<T> = { [K in keyof T & string]: StateAt<T[K], K> }[keyof T & string]
 export type Fallbacks<T, S = States<T>> = Record<
   string,
-  Handler<S> | readonly Handler<S>[] | Scheduled<S> | Child<unknown, unknown, S> | Join
+  Begin | Handler<S> | readonly Handler<S>[] | Scheduled<S> | Child<unknown, unknown, S> | Join
 >
-type EventData<T, C> = C extends string
-  ? C extends keyof T
-    ? InputOf<T[C]>
-    : never
-  : C extends Route<infer _S, infer E, infer _K, infer _D>
-    ? E extends object
-      ? E
-      : never
-    : C extends readonly (infer B)[]
-      ? EventData<T, B>
-      : never
+type EventData<T, C> =
+  C extends Begin<infer B>
+    ? EventData<T, B>
+    : C extends string
+      ? C extends keyof T
+        ? InputOf<T[C]>
+        : never
+      : C extends Route<infer _S, infer E, infer _K, infer _D>
+        ? E extends object
+          ? E
+          : never
+        : C extends readonly (infer B)[]
+          ? EventData<T, B>
+          : never
 type Site<T, R, J> = R extends unknown ? (J extends keyof R ? EventData<T, R[J]> : never) : never
 type PublicKeys<R> = R extends unknown ? RowEventKeys<R> : never
 type PublicMap<T, R = T[keyof T]> = {
@@ -202,40 +207,49 @@ type Routes<T, J, V> = {
         ? Edge<T, J[K], true>
         : J[K]
 } & (J extends Provider<infer P> ? Provider<P> : {})
-type Cell<T, C, HasSchema extends boolean> = C extends { readonly to: string | null }
-  ? C
-  : C extends Declaration
-    ? C extends Request<infer S, infer V, infer J, infer P>
-      ? HasSchema extends false
-        ? [Direct<T, J>] extends [never]
-          ? [V] extends [never]
-            ? Request<S, void, J, P>
-            : C
-          : Value<T, J, V> extends infer Val
-            ? Request<S, Reply<T, J, Val>, Routes<T, J, Val>, P>
-            : never
-        : Value<T, J, V> extends infer Val
-          ? Request<S, Reply<T, J, Val>, Routes<T, J, Val>, P>
-          : never
-      : HasSchema extends false
-        ? C
-        : C extends Stream<infer S, infer V, infer J>
-          ? Stream<S, V, Routes<T, J, V>>
-          : C extends Rule<infer D, infer S>
-            ? Rule<Edge<T, D, true>, S>
-            : C extends Timer<infer D, infer S>
-              ? Timer<Edge<T, D, true>, S>
-              : C
-    : Edge<T, C>
+type Mark<T, B> =
+  Edge<T, B> extends infer E ? (E extends string ? Route<unknown, unknown, E, {}> : E) : never
+type Cell<T, C, HasSchema extends boolean> =
+  C extends Begin<infer B, infer P>
+    ? ValidStart<T, P> extends true
+      ? Mark<T, B> & C
+      : { invalidRequest: true }
+    : C extends { readonly to: string | null }
+      ? C
+      : C extends Declaration
+        ? C extends Request<infer S, infer V, infer J, infer P>
+          ? HasSchema extends false
+            ? [Direct<T, J>] extends [never]
+              ? [V] extends [never]
+                ? Request<S, void, J, P>
+                : C
+              : Value<T, J, V> extends infer Val
+                ? Request<S, Reply<T, J, Val>, Routes<T, J, Val>, P>
+                : never
+            : Value<T, J, V> extends infer Val
+              ? Request<S, Reply<T, J, Val>, Routes<T, J, Val>, P>
+              : never
+          : HasSchema extends false
+            ? C
+            : C extends Stream<infer S, infer V, infer J>
+              ? Stream<S, V, Routes<T, J, V>>
+              : C extends Rule<infer D, infer S>
+                ? Rule<Edge<T, D, true>, S>
+                : C extends Timer<infer D, infer S>
+                  ? Timer<Edge<T, D, true>, S>
+                  : C
+        : Edge<T, C>
 type NeedsNormal<T> =
+  | Extract<CellValues<T>, Begin>
   | Extract<T[keyof T], StateRow<unknown, unknown>>
   | Extract<CellValues<T>, { readonly kind: "task"; readonly result?: (source: never) => never }>
 type NormalRow<T, R, HasSchema extends boolean> = [
   Extract<
     R[keyof R & string],
-    HasSchema extends false
-      ? string | readonly unknown[] | { readonly kind: "task" }
-      : string | readonly unknown[] | { readonly kind: "task" | "watch" | "when" | "timer" }
+    | Begin
+    | (HasSchema extends false
+        ? string | readonly unknown[] | { readonly kind: "task" }
+        : string | readonly unknown[] | { readonly kind: "task" | "watch" | "when" | "timer" })
   >,
 ] extends [never]
   ? R
@@ -269,13 +283,19 @@ type CheckUnique<T, F extends keyof T, K extends string, C extends Declaration> 
         ? unknown
         : Problem<"Duplicate activity name">
 // Automatic rules belong to a row. A running activity name identifies one owner.
-type CheckName<T, F extends keyof T, K extends string, C extends Declaration> = C extends {
-  readonly spec: Provider<{ readonly release: unknown }>
-}
-  ? `${K}.release` extends Names<T>
-    ? Problem<"Release name already taken">
+type PromiseConflict<K extends string> = Problem<`Task "${K}" conflicts with a Promise method`>
+type CheckName<T, F extends keyof T, K extends string, C extends Declaration> = [K, C] extends [
+  PromiseMethod,
+  { kind: "task" },
+]
+  ? PromiseConflict<K>
+  : C extends {
+        readonly spec: Provider<{ readonly release: unknown }>
+      }
+    ? `${K}.release` extends Names<T>
+      ? Problem<"Release name already taken">
+      : CheckUnique<T, F, K, C>
     : CheckUnique<T, F, K, C>
-  : CheckUnique<T, F, K, C>
 type EntryMap<T> = { [K in keyof T]: EntryFields<T[K]> }
 type UntaggedEach<V> = V extends Tagged ? Untagged<V> : never
 type ExplicitMap<T, S extends Tagged> = {
@@ -452,9 +472,13 @@ type Explain<
   J extends string,
   C,
   Missing = Exclude<Destinations<C, never>, keyof T>,
-> = [Missing] extends [never]
-  ? Problem<`Check input and destination fields at ${F}.${J}`>
-  : Problem<`Unknown destination "${Missing & string}" at ${F}.${J}`>
+> = [J, C] extends [PromiseMethod, { kind: "task" }]
+  ? PromiseConflict<J>
+  : C extends { invalidRequest: true }
+    ? Problem<`Choose valid completion states at ${F}.${J}`>
+    : [Missing] extends [never]
+      ? Problem<`Check input and destination fields at ${F}.${J}`>
+      : Problem<`Unknown destination "${Missing & string}" at ${F}.${J}`>
 type Diagnose<T, Map, N, Pub, Rep extends string> = {
   [F in keyof T & keyof N & string]: {
     [J in keyof N[F] & string]: CellOk<T, Map, Pub, Rep, F, J, N[F][J], StateAt<T[F], F>> extends true
@@ -482,7 +506,7 @@ export type Valid<T> = [
     ? ValidWith<T, FastEntryMap<T>, N, PublicMap<T>, Replies<N>["_tag"]>
     : never
   : InvalidRows<T>
-type WithShapes<T, N> = [NeedsNormal<T>] extends [never]
+export type WithShapes<T, N = Normal<T>> = [NeedsNormal<T>] extends [never]
   ? T
   : {
       [F in keyof T]: T[F] extends StateRow<infer Fields, infer Input>

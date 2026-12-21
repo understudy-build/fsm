@@ -38,15 +38,27 @@
     "./svelte": {
       "types": "./dist/svelte.d.ts",
       "default": "./dist/svelte.js"
+    },
+    "./wait": {
+      "types": "./dist/wait.d.ts",
+      "default": "./dist/wait.js"
+    },
+    "./batch": {
+      "types": "./dist/batch.d.ts",
+      "default": "./dist/batch.js"
+    },
+    "./output": {
+      "types": "./dist/output.d.ts",
+      "default": "./dist/output.js"
     }
   },
   "scripts": {
-    "build": "node -e 'require(\"node:fs\").rmSync(\"dist\", { recursive: true, force: true })' && tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "build": "node -e 'require(\"node:fs\").rmSync(\"dist\", { recursive: true, force: true })' && tsc -p tsconfig.build.json && node scripts/compact.mjs",
+    "typecheck": "tsc --noEmit && tsc -p experiment/tests.json",
+    "test": "pnpm build && vitest run",
     "format": "oxfmt",
     "lint": "oxlint --deny-warnings",
-    "check": "pnpm format --check && pnpm lint && pnpm typecheck && pnpm test && pnpm build && node scripts/consumer.mjs && node scripts/size.mjs && node scripts/benchmark.mjs && node scripts/authoring.mjs && pnpm demo",
+    "check": "pnpm format --check && pnpm lint && pnpm typecheck && pnpm test && node scripts/consumer.mjs && node scripts/size.mjs && node scripts/benchmark.mjs && node scripts/authoring.mjs && pnpm demo",
     "consumer": "pnpm build && node scripts/consumer.mjs",
     "size": "pnpm build && node scripts/size.mjs && node scripts/authoring.mjs",
     "benchmark": "pnpm build && node scripts/benchmark.mjs",

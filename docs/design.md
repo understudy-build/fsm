@@ -15,7 +15,7 @@
 
 `machine(initial, rows)` compiles one row format across flat, nested, and explicit-contract machines (`machine<Contract>()({ initial, states, internal })`). String values name destinations, `to` maps fields, and `stay` preserves the current visit. Row entries holding a private declaration symbol compile as activities (`task`, `after`, `deadline`, `debounce`, `batch`, `resource`, `watch`, `when`, `child`, `join`), so ordinary events never collide with property names such as `expand`, `task`, `after`, or `done`.
 
-Each activity reserves deterministic private outcome tags (`<name>.done`, `<name>.each`, `<name>.fail`, `<name>.after`, or `<child>.done.<state>`) so pure replay and simulation share one graph. Live actors make state-scoped, visit-bound dispatch (`at(tag)` and live views) primary and gate dynamic dispatch on `attempt(event)`, rejecting reserved or `internal` tags. Renaming an activity changes its recorded replay tags.
+Tasks, timers, watches and children reserve private reply tags (`<name>.done`, `<name>.each`, `<name>.fail`, `<name>.after`, or `<child>.done.<state>`) so pure replay and simulation share one graph. Live actors make state-scoped, visit-bound dispatch (`at(tag)` and live views) primary and gate dynamic dispatch on `attempt(event)`, rejecting reserved or `internal` tags. Renaming an activity changes its recorded replay tags.
 
 ### Field propagation and schema boundaries
 
@@ -50,20 +50,20 @@ Each activity reserves deterministic private outcome tags (`<name>.done`, `<name
 
 ### Commit and delivery order
 
-Nested dispatches return `{ _tag: "queued" }` so earlier observers and outputs finish first. At delivery, bound actions re-check visit identity and activity replies re-check activation identity.
+The actor queues nested sends until the current observers and outputs finish. Synchronous actions return `{ _tag: "queued" }`. [Awaitable actions](work.md) return their promises immediately. At delivery, bound actions re-check visit identity and activity replies re-check activation identity.
 
 ```mermaid
 flowchart LR
   Input["Send / Reply"] --> Decide["Mapper + schema + work guards and keys"]
   Decide -.->|invalid or throws| AbortCommit["Keep current visit (throw or onError)"]
-  Decide -.->|refused or ignored| StepHook["onStep only"]
+  Decide -.->|refused or ignored| Result["Return the result"]
   Decide -->|accepted| Publish["Detach old scopes, publish state, abort old work"]
-  Publish --> Notify["waitFor -> onStep -> subscribers -> onOutput -> child done"]
+  Publish --> Notify["waitFor -> subscribers -> onOutput -> child done"]
   Notify --> Drain["Drain queued messages"]
   Drain --> StartWork["Start work for surviving state"]
 ```
 
-The actor checks work guards and restart keys once before committing a transition. A direct mapper, schema, guard or key error reaches the caller and preserves the current visit. Queued, worker and observer errors go to `onError`. If `onError` itself throws, the actor finishes notifying remaining observers and starting entry work, then rethrows the reporter error in a microtask.
+The actor checks work guards and restart keys once before committing a transition. The scheduler uses that selection to start work and settle sends. A matching live visit keeps its result, a new visit reserves a promise, a declined guard yields `skipped`, and loss of ownership yields `cancelled`. A direct mapper, schema, guard or key error reaches the caller and preserves the current visit. Queued, worker and observer errors go to `onError`. If `onError` itself throws, the actor finishes notifying remaining observers and starting entry work, then rethrows the reporter error in a microtask.
 
 ### Views, groups, and child trees
 
@@ -71,7 +71,7 @@ The actor checks work guards and restart keys once before committing a transitio
 - React starts `useMachine` on its first committed subscription, survives Strict Mode subscription replay without duplicating requests, keeps SSR and discarded renders cold, and uses `useInsertionEffect` so real unmounts stop synchronously while transient `<Activity>` hides release on a microtask if no subscriber returns.
 - `nest(initial, rows)(common)` resolves targets outward into qualified dotted leaf paths so pure replay, verification, and simulation share one flat edge representation. Flat `group(rows, common)` shares `task`, `after`, `watch`, `child`, and `join` lifetimes across member rows without importing `scope.js`.
 - `position` and the actor use the same compiled child plans and visit slots. [The shared functions](../src/branches.ts) select children, start work in declaration order, record exits and submit one private reply when the last join member finishes. A reply runs before the next sibling starts. A slot survives a stay or a move inside its owning group, unless its key disappears or its condition becomes false. Keyed views follow the selected order and keep the snapshots of unchanged children.
-- A child skips descendant selectors and work guards on an exit claimed by its parent. It commits the exit and delivers its final outputs before the parent processes the completion. A parent refusal leaves the child closed. Pure steps collect completion reasons in `refusals`, and actors report each refusal through `onStep`.
+- A child skips descendant selectors and work guards on an exit claimed by its parent. It commits the exit and delivers its final outputs before the parent processes the completion. A parent refusal leaves the child closed. Pure steps collect completion reasons in `refusals`, and simulations record the refused step.
 - An immutable step copies only the changed path. [The live adapter](../src/mount.ts) detaches every departing session before running cleanup. Pausing captures child positions, while stopping discards them. Simulation runs the same sessions and reports startup errors on the command that triggered them.
 - `persist.tree` captures active single, conditional, and keyed children plus completed join members synchronously and validates them in one versioned envelope (for both live actors and pure `f.position` trees). Restoring seeds the first visit and partial join results, restarts active tasks and relative delays, preserves absolute deadline timestamps, and skips re-running completed members.
 
@@ -88,54 +88,59 @@ The actor checks work guards and restart keys once before committing a transitio
 
 `pnpm run size` bundles compiled ESM for ES2022 browsers (`esbuild` 0.28.2, production minification, gzip level 9, framework peers external) and verifies tree-shaking boundaries in both esbuild and Vite (Rolldown).
 
-| Consumer                         | Included modules and boundaries                                                                                                                                            |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `machine` (no activities)        | Compiled rows and bound `next` actions; omits scheduler, validation, groups, children, and actors.                                                                         |
-| `machine` + `actor` (sync)       | Adds queue, subscriptions, and visit checks; omits views (`view.js`) and the async scheduler.                                                                              |
-| `machine` with `task` or `after` | Pulls in only the imported activity compiler and shared scheduler.                                                                                                         |
-| Trusted `state<Fields>()`        | Separate from `schema`; keeps Standard Schema adapter and `ValidationError` out of trusted bundles.                                                                        |
-| Optional features                | `when`, `deadline`/`debounce`, `resource`, `batch`, `watch`, `emit`, `waitFor`, `observe`, `position`, `group`, `nest`/`history`, and `child` each tree-shake when unused. |
-| `child` with `position`          | Includes child declarations, the live adapter and view helpers. A child-only tree omits the actor session and task scheduler.                                              |
-| Framework `useActor`             | Observes an existing actor without pulling in actor creation or work scheduling.                                                                                           |
-| React `useMachine`               | Adds committed-render callback forwarding (`follow.js`); Vue, Svelte, and Solid omit it.                                                                                   |
-| `@local/fsm/persist`             | `snapshot`, `tree`, `persister`, `asyncPersister`, and `decode` each tree-shake independently; framework adapters never import `persist.js`.                               |
+| Consumer                         | Included modules and boundaries                                                                                                                                                                                                                                 |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `machine` (no activities)        | Compiled rows and bound `next` actions; omits scheduler, validation, groups, children, and actors.                                                                                                                                                              |
+| `machine` + `actor` (sync)       | Adds queue, subscriptions, and visit checks; omits views (`view.js`) and the async scheduler.                                                                                                                                                                   |
+| `machine` with `task` or `after` | Both use the scheduler. Only `task` adds automatic promise tracking.                                                                                                                                                                                            |
+| Trusted `state<Fields>()`        | Separate from `schema`; keeps Standard Schema adapter and `ValidationError` out of trusted bundles.                                                                                                                                                             |
+| Optional subpaths                | [`@local/fsm/wait`](workflows.md#observe-a-state-reached-elsewhere), [`@local/fsm/output`](workflows.md#report-a-transition-without-a-caller) and [`@local/fsm/batch`](activities.md#batches-and-automatic-transitions) keep these helpers out of core imports. |
+| `child` with `position`          | Includes child declarations, the live adapter and view helpers. A child-only tree omits the actor session and task scheduler.                                                                                                                                   |
+| Framework `useActor`             | Observes an existing actor without pulling in actor creation or work scheduling.                                                                                                                                                                                |
+| React `useMachine`               | Adds committed-render callback forwarding (`follow.js`); Vue, Svelte, and Solid omit it.                                                                                                                                                                        |
+| `@local/fsm/persist`             | `snapshot`, `tree`, `persister`, `asyncPersister`, and `decode` each tree-shake independently; framework adapters never import `persist.js`.                                                                                                                    |
 
 ### Entry points and example workloads
 
-All sizes are browser ES2022 ESM in bytes (`esbuild` 0.28.2, minified, gzip level 9, default Brotli, framework peers external).
+Each row measures a separate production bundle. The optional helper rows include both `machine` and `actor`. Brotli uses the Node default settings.
 
-| Import or workload                            | Minified |     Gzip |   Brotli |
-| --------------------------------------------- | -------: | -------: | -------: |
-| `machine`                                     |  3,037 B |  1,514 B |  1,349 B |
-| `machine`, `actor`                            |  5,633 B |  2,689 B |  2,427 B |
-| `machine`, `actor`, `task`                    |  9,821 B |  4,451 B |  4,031 B |
-| `machine`, `actor`, `task`, `after`           | 11,073 B |  4,939 B |  4,452 B |
-| `machine`, `actor`, `watch`                   | 12,350 B |  5,404 B |  4,894 B |
-| `benchmarks/request.ts`                       | 10,205 B |  4,618 B |  4,195 B |
-| Review child via `position`                   | 14,758 B |  6,135 B |  5,587 B |
-| Review child via `actor`                      | 14,146 B |  6,106 B |  5,537 B |
-| Review child via both APIs                    | 17,129 B |  7,129 B |  6,500 B |
-| React `useActor`                              |  1,144 B |    625 B |    550 B |
-| Solid `useActor`                              |  1,152 B |    624 B |    550 B |
-| Svelte `useActor`                             |  1,272 B |    667 B |    595 B |
-| Vue `useActor`                                |  1,254 B |    682 B |    599 B |
-| Solid `machine` + `useMachine`                |  6,658 B |  3,114 B |  2,817 B |
-| Svelte `machine` + `useMachine`               |  6,694 B |  3,119 B |  2,827 B |
-| Vue `machine` + `useMachine`                  |  6,763 B |  3,162 B |  2,862 B |
-| React `machine` + `useMachine`                |  7,361 B |  3,384 B |  3,061 B |
-| `examples/auto-save.ts` (incl. Valibot)       | 16,065 B |  6,691 B |  6,082 B |
-| `examples/payment.ts` (incl. Valibot)         | 16,368 B |  6,825 B |  6,204 B |
-| React autosave editor (incl. Valibot)         | 18,768 B |  7,801 B |  7,097 B |
-| React editor with child (incl. Valibot)       | 26,874 B | 10,848 B |  9,837 B |
-| All `@local/fsm` core exports                 | 36,553 B | 13,887 B | 12,628 B |
-| All `@local/fsm/verify` exports               | 17,100 B |  6,735 B |  6,075 B |
-| `@local/fsm/persist` `snapshot`               |  5,997 B |  2,300 B |  2,121 B |
-| `@local/fsm/persist` `snapshot` + `persister` |  7,315 B |  2,840 B |  2,597 B |
-| All `@local/fsm/persist` exports              | 12,907 B |  4,582 B |  4,147 B |
+| Import or workload                                   | Minified |     Gzip |   Brotli |
+| ---------------------------------------------------- | -------: | -------: | -------: |
+| `machine`                                            |  2,540 B |  1,295 B |  1,174 B |
+| `machine`, `actor`                                   |  5,163 B |  2,514 B |  2,298 B |
+| `machine`, `actor`, `task`                           |  9,418 B |  4,529 B |  4,123 B |
+| `machine`, `actor`, `request`                        |  6,672 B |  3,216 B |  2,920 B |
+| `machine`, `actor`, `task`, `request`                | 10,368 B |  4,928 B |  4,512 B |
+| `machine`, `actor`, `task`, `after`                  | 10,586 B |  5,016 B |  4,552 B |
+| `machine`, `actor`, `watch`                          | 11,279 B |  5,204 B |  4,754 B |
+| `machine`, `actor`, `waitFor` from `@local/fsm/wait` |  5,687 B |  2,741 B |  2,501 B |
+| `machine`, `actor`, `emit` from `@local/fsm/output`  |  5,498 B |  2,644 B |  2,421 B |
+| `machine`, `actor`, `batch` from `@local/fsm/batch`  | 10,144 B |  4,815 B |  4,387 B |
+| `benchmarks/request.ts`                              |  9,793 B |  4,691 B |  4,273 B |
+| Review child via `position`                          | 13,858 B |  5,837 B |  5,326 B |
+| Review child via `actor`                             | 13,316 B |  5,875 B |  5,342 B |
+| Review child via both APIs                           | 16,277 B |  6,921 B |  6,308 B |
+| React `useActor`                                     |  1,144 B |    625 B |    550 B |
+| Solid `useActor`                                     |  1,152 B |    623 B |    564 B |
+| Svelte `useActor`                                    |  1,272 B |    666 B |    600 B |
+| Vue `useActor`                                       |  1,254 B |    680 B |    602 B |
+| Solid `machine` + `useMachine`                       |  6,188 B |  2,946 B |  2,687 B |
+| Svelte `machine` + `useMachine`                      |  6,224 B |  2,950 B |  2,691 B |
+| Vue `machine` + `useMachine`                         |  6,295 B |  2,997 B |  2,735 B |
+| React `machine` + `useMachine`                       |  6,860 B |  3,209 B |  2,934 B |
+| `examples/auto-save.ts` (incl. Valibot)              | 15,577 B |  6,799 B |  6,224 B |
+| `examples/payment.ts` (incl. Valibot)                | 15,919 B |  6,948 B |  6,329 B |
+| React autosave editor (incl. Valibot)                | 18,256 B |  7,877 B |  7,143 B |
+| React editor with child (incl. Valibot)              | 26,275 B | 10,975 B |  9,980 B |
+| All `@local/fsm` core exports                        | 34,428 B | 13,689 B | 12,395 B |
+| All `@local/fsm/verify` exports                      | 17,084 B |  6,784 B |  6,160 B |
+| `@local/fsm/persist` `snapshot`                      |  5,997 B |  2,302 B |  2,102 B |
+| `@local/fsm/persist` `snapshot` + `persister`        |  7,304 B |  2,832 B |  2,572 B |
+| All `@local/fsm/persist` exports                     | 12,896 B |  4,575 B |  4,143 B |
 
 The [review child fixture](../scripts/size.mjs) finishes one child and reads the resulting parent state. The size check enforces a 6 KiB gzip limit for either API alone and 7 KiB for both. It also checks the previous gzip sizes of the flat machine, actor, task and timer bundles as upper bounds.
 
-The flat player weighs 3,591 B gzip. The nested player adds 1,002 B for `nest` and `history`. A flat `group` excludes `scope.js`.
+The flat player weighs 3,388 B gzip. The nested player adds 1,037 B for `nest` and `history`. A flat `group` excludes `scope.js`.
 
 ### Historical measurements
 
@@ -143,11 +148,11 @@ Run `pnpm run benchmark --baseline` to rebuild `14b14d6`, `c746100`, `e298929`, 
 
 | Consumer            | `14b14d6` (original) | `c746100` (reviewed) | `e298929` (pre-schema) | `ceb6286` (shared overload) | `9e00d86` (children) |      `0bbdc27` |        Current |
 | ------------------- | -------------------: | -------------------: | ---------------------: | --------------------------: | -------------------: | -------------: | -------------: |
-| Toggle              |        3,400 / 1,512 |        3,205 / 1,474 |          2,801 / 1,402 |               2,848 / 1,432 |        2,925 / 1,472 |  2,976 / 1,524 |  3,138 / 1,565 |
-| Toggle with actor   |        9,606 / 4,129 |        6,921 / 3,101 |          5,979 / 2,829 |               6,026 / 2,863 |        6,444 / 3,020 |  5,530 / 2,698 |  5,749 / 2,744 |
-| Cancellable request |       11,526 / 4,850 |        8,231 / 3,626 |          7,203 / 3,330 |               7,963 / 3,627 |        7,765 / 3,556 |  9,597 / 4,430 | 10,199 / 4,615 |
-| Payment (Valibot)   |       12,432 / 5,148 |        9,871 / 4,233 |          9,241 / 4,100 |              12,397 / 5,208 |       12,988 / 5,453 | 15,677 / 6,626 | 16,346 / 6,826 |
-| Auto-save (Valibot) |       12,307 / 5,104 |        9,698 / 4,168 |          8,710 / 3,903 |              12,086 / 5,093 |       12,677 / 5,329 | 15,374 / 6,508 | 16,043 / 6,693 |
+| Toggle              |        3,400 / 1,512 |        3,205 / 1,474 |          2,801 / 1,402 |               2,848 / 1,432 |        2,925 / 1,472 |  2,976 / 1,524 |  2,646 / 1,347 |
+| Toggle with actor   |        9,606 / 4,129 |        6,921 / 3,101 |          5,979 / 2,829 |               6,026 / 2,863 |        6,444 / 3,020 |  5,530 / 2,698 |  5,288 / 2,575 |
+| Cancellable request |       11,526 / 4,850 |        8,231 / 3,626 |          7,203 / 3,330 |               7,963 / 3,627 |        7,765 / 3,556 |  9,597 / 4,430 |  9,793 / 4,691 |
+| Payment (Valibot)   |       12,432 / 5,148 |        9,871 / 4,233 |          9,241 / 4,100 |              12,397 / 5,208 |       12,988 / 5,453 | 15,677 / 6,626 | 15,919 / 6,948 |
+| Auto-save (Valibot) |       12,307 / 5,104 |        9,698 / 4,168 |          8,710 / 3,903 |              12,086 / 5,093 |       12,677 / 5,329 | 15,374 / 6,508 | 15,577 / 6,799 |
 
 The synchronous actor excludes the scheduler. Keyed watches use `family.js`, while keyed children share the selection and completion logic in `branches.js` with ordinary children and joins.
 
@@ -155,7 +160,7 @@ The synchronous actor excludes the scheduler. Keyed watches use `family.js`, whi
 
 ### Authoring cost
 
-`node scripts/authoring.mjs --baseline` counts non-whitespace characters across the complete `payment` and `auto-save` modules (imports, services, and outputs included). Inferred tables (`examples/`) take 2,142 combined characters (1,190 payment + 952 auto-save; 7,100 combined gzip bytes) versus 2,299 characters for explicit contract tables (`benchmarks/table-*`; 5,553 combined gzip bytes).
+`node scripts/authoring.mjs --baseline` counts non-whitespace characters across the complete `payment` and `auto-save` modules (imports, services, and outputs included). Inferred tables (`examples/`) take 2,228 combined characters and 7,224 gzip bytes. Explicit contract tables (`benchmarks/table-*`) take 2,385 characters and 5,620 gzip bytes.
 
 | Field declaration style           | Payment | Auto-save | Combined |
 | --------------------------------- | ------: | --------: | -------: |
@@ -163,7 +168,7 @@ The synchronous actor excludes the scheduler. Keyed watches use `family.js`, whi
 | Projectors `c746100`              |   1,249 |       930 |    2,179 |
 | String helper `e298929`           |   1,153 |       849 |    2,002 |
 | Shared `state` overload `ceb6286` |   1,189 |       950 |    2,139 |
-| Separate `schema` export (HEAD)   |   1,190 |       952 |    2,142 |
+| Automatic task promises (current) |   1,293 |       935 |    2,228 |
 
 ## Design comparisons
 

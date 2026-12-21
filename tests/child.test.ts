@@ -1,10 +1,11 @@
+import { emit } from "../src/output.js"
+import { waitFor } from "../src/wait.js"
+import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
 import {
-  waitFor,
   actor,
   after,
   child,
-  emit,
   machine,
   state,
   stay,
@@ -136,11 +137,13 @@ test("a child delivers its final outputs before its result, and cannot start wor
     },
   })
   const clock = virtualClock()
-  const app = actor(checkout, {
-    clock,
-    children: { transfer: { onOutput: { receipt: () => trace.push("receipt") } } },
-    onStep: ({ event }) => trace.push(event._tag),
-  }).start()
+  const app = actor(
+    record(checkout, ({ event }) => trace.push(event._tag)),
+    {
+      clock,
+      children: { transfer: { onOutput: () => trace.push("receipt") } },
+    },
+  ).start()
   app.children.transfer!.attempt("send")
   expect(trace).toEqual(["receipt", "transfer.done.done"])
   expect(clock.pending).toBe(0)
@@ -300,13 +303,12 @@ test("a result queued after an exit cannot target a replacement visit", () => {
     },
     closed: {},
   })
-  const app = actor(checkout, {
-    onStep: ({ event }) => {
-      if (event._tag !== "update") return
-      app.attempt("replace")
-      app.children.review!.attempt("reject")
-    },
-  }).start()
+  const app = actor(checkout).start()
+  const off = app.subscribe(() => {
+    off()
+    app.attempt("replace")
+    app.children.review!.attempt("reject")
+  })
   const first = app.children.review!
   app.attempt("update")
   expect(app.get()._tag).toBe("review")

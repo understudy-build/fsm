@@ -2,7 +2,6 @@ import type { GroupCheck } from "./hierarchy.js"
 import type { Notify } from "./work.js"
 import { tree, type Branch } from "./tree.js"
 import type { Actions } from "./actor.js"
-import type { AutoTable } from "./machine.js"
 import type { Single, Tagged, Variant } from "./model.js"
 
 // Adapters can re-read the final snapshot of a revoked child. Its actions always return stale.
@@ -45,7 +44,7 @@ type CaseRow<S extends Tagged, E extends Tagged, K extends string, R, C extends 
         } & Family<C, K>
     : never
 
-type Cases<S extends Tagged, E extends Tagged, T, C extends Child, A = AutoTable<T>> = {
+type Cases<S extends Tagged, E extends Tagged, T, C extends Child, A = T> = {
   [K in S["_tag"]]: CaseRow<S, E, K, T[K & keyof T], C, A>
 }
 

@@ -1,6 +1,7 @@
 import * as v from "valibot"
 import assert from "node:assert/strict"
 import { resolve } from "node:path"
+import { runInNewContext } from "node:vm"
 import { version } from "esbuild"
 import { build as vite, rolldownVersion } from "vite"
 import { bundle, target } from "./bundle.mjs"
@@ -93,6 +94,14 @@ async function exercise(code, names) {
   }
 }
 
+// Browser builds can replace NODE_ENV without installing a Node process global.
+const malformed = 'import {machine} from "@local/fsm"; machine("a",{a:{x:["a","a"]}})'
+const development = await bundle(malformed, { mode: "development" })
+assert.throws(() => runInNewContext(development.code), /Early fallback at a.x/)
+const production = await bundle(malformed)
+assert.doesNotMatch(production.code, /Early fallback/)
+runInNewContext(production.code)
+
 console.log("esbuild", version, "browser ESM, ES2022, gzip -9, framework peers external")
 for (const names of ["machine", "machine,after", "machine,task", "machine,task,after"]) {
   const contents = "export {" + names + '} from "@local/fsm"'
@@ -115,6 +124,18 @@ for (const names of ["machine", "machine,after", "machine,task", "machine,task,a
 console.log("Activity bundles passed in esbuild and Vite (Rolldown", rolldownVersion + ")")
 
 // A declaration imports only the compiler and runner that implement it.
+const subpaths = { batch: "batch", emit: "output", waitFor: "wait" }
+function exportsFor(names) {
+  if (!names.split(",").some((name) => name in subpaths))
+    return "export {" + names + '} from "@local/fsm"'
+  return names
+    .split(",")
+    .map((name) => {
+      const path = subpaths[name]
+      return `export {${name}} from "@local/fsm${path ? "/" + path : ""}"`
+    })
+    .join("\n")
+}
 const optional = {
   when: "automatic.js",
   deadline: "time.js",
@@ -125,7 +146,7 @@ const optional = {
 }
 for (const [feature, file] of Object.entries(optional)) {
   const names = "machine,actor," + feature
-  const { modules } = await measure(names, "export {" + names + '} from "@local/fsm"')
+  const { modules } = await measure(names, exportsFor(names))
   for (const other of new Set(Object.values(optional)))
     assert.equal(modules.includes(other), other === file, names + " / " + other)
   assert.equal(modules.includes("lifetime.js"), feature !== "when", names)
@@ -157,10 +178,11 @@ for (const source of [plain.code, await roll(trusted)]) {
 // These diagnostics belong to the implementations, so they also catch accidental
 // retention of one optional feature by another in the same source module.
 const features = {
-  emit: "No output handler",
+  emit: "Missing output handler",
   schema: "~standard",
   waitFor: "Actor stopped",
   task: "Missing task for",
+  request: "Request needs valid completion states",
   after: "Deadline needs",
 }
 for (const names of [
@@ -169,9 +191,10 @@ for (const names of [
   "machine,actor,state",
   ...Object.keys(features).map((name) => "machine,actor," + name),
   "machine,after,task,actor",
+  "machine,actor,task,request",
   "machine,actor,to,schema,emit,refuse,ValidationError",
 ]) {
-  const contents = "export {" + names + '} from "@local/fsm"'
+  const contents = exportsFor(names)
   const { code, modules } = await measure(names, contents)
   assert(
     !modules.includes("group.js") &&
@@ -184,12 +207,58 @@ for (const names of [
   const imports = new Set(names.split(","))
   for (const file of Object.values(optional)) assert(!modules.includes(file), names + " / " + file)
   assert.equal(modules.includes("lifetime.js"), imports.has("task") || imports.has("after"), names)
+  assert.equal(modules.includes("request.js"), imports.has("task") || imports.has("request"), names)
   assert(!modules.includes("follow.js") && !modules.includes("view.js"), names)
   assert.equal(modules.includes("schema.js"), imports.has("schema"), names)
   for (const source of [code, await roll(contents)]) {
     assert.doesNotMatch(source, /~run|~types|ZodError/)
     for (const [feature, diagnostic] of Object.entries(features))
       assert.equal(source.includes(diagnostic), imports.has(feature), names + " / " + feature)
+    if (imports.has("request")) {
+      const { actor, machine, task, request } = await import(
+        "data:text/javascript;base64," + Buffer.from(source).toString("base64")
+      )
+      const model = machine("idle", {
+        idle: { load: request("busy", { until: ["done"] }) },
+        busy: task ? { read: task({ done: "done", fail: "done" }) } : { finish: "done" },
+        done: {},
+      })
+      const app = actor(model, task ? { tasks: { read: async () => 42 } } : {}).start()
+      const run = app.at("idle").load()
+      if (task) assert.deepEqual(await run.read, { _tag: "done", value: 42 })
+      else app.at("busy").finish()
+      assert.deepEqual(await run, { _tag: "done" })
+      app.stop()
+    }
+    if (imports.has("task")) {
+      const { actor, machine, task } = await import(
+        "data:text/javascript;base64," + Buffer.from(source).toString("base64")
+      )
+      // User keys can coincide with private compiler and scheduler fields.
+      const model = machine("idle", {
+        idle: { load: "busy" },
+        busy: {
+          cancel: "idle",
+          queue: task({ done: "idle", fail: "idle" }),
+          owner: task({ done: "idle", fail: "idle" }),
+        },
+      })
+      const first = Promise.withResolvers()
+      const app = actor(model, {
+        tasks: { queue: () => first.promise, owner: () => new Promise(() => {}) },
+      }).start()
+      const { load } = app.at("idle")
+      const run = load()
+      assert.deepEqual(await load().owner, { _tag: "stale" })
+      const value = { jobs: 1, status: "done", entry: "ok", project: "x", a: 2 }
+      first.resolve(value)
+      assert.deepEqual(await run.queue, { _tag: "done", value })
+      assert.deepEqual(await run, { queue: await run.queue, owner: { _tag: "cancelled" } })
+      const stopped = app.at("idle").load()
+      app.stop()
+      assert.deepEqual(await stopped.queue, { _tag: "stopped" })
+      assert.deepEqual(await stopped.owner, { _tag: "stopped" })
+    }
     if (imports.has("refuse")) {
       const { machine, actor, to, schema, emit, refuse, ValidationError } = await import(
         "data:text/javascript;base64," + Buffer.from(source).toString("base64")
@@ -259,7 +328,7 @@ for (const [name, entry] of [
   for (const id of ["lifetime.js", "family.js"]) assert(!modules.includes(id), name + " / " + id)
   for (const source of [code, await roll(contents)]) {
     assert.equal(source.includes("Invalid maxSteps"), entry.includes(live), name)
-    assert.doesNotMatch(source, /\bAbortController\b/)
+    assert.doesNotMatch(source, /\bAbortController\b|Unknown (task|watch|child) binding/)
     const api = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"))
     if (entry.includes(pure)) {
       assert.equal(api.advance(api.initial).state._tag, "accepted")

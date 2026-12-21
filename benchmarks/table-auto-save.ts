@@ -34,7 +34,7 @@ export const drafts = f.machine<{ state: State; event: Event }>()({
 
 type Save = (draft: string, signal: AbortSignal) => Promise<void>
 
-export function autoSave(save: Save, options: { clock?: f.Clock; onStep?: () => void } = {}) {
+export function autoSave(save: Save, options: { clock?: f.Clock } = {}) {
   return f.actor(drafts, {
     ...options,
     tasks: { save: ({ current }, { signal }) => save(current, signal) },

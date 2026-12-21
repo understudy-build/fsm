@@ -17,7 +17,7 @@ import type { BatchFailure, Item } from "./batch.js"
 import { keyedRunner } from "./family.js"
 import { expand } from "./graph.js"
 import { manage } from "./lifetime.js"
-import { invalid, type Tagged } from "./model.js"
+import { bind, runtime, invalid, type Tagged } from "./model.js"
 import type { Key } from "./actor.js"
 import { schedule, type Launch, type Runner } from "./work.js"
 
@@ -341,8 +341,8 @@ export function watch(first?: unknown, second?: unknown): unknown {
           ...(scope ? { keep: (tag: string) => scope.has(tag) } : { state }),
           name,
           kind: "watch",
-          manage,
-          bind: keys ? bindKeyed : bindSingle,
+          [runtime]: manage,
+          [bind]: keys ? bindKeyed : bindSingle,
           input,
           key,
           when,

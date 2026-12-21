@@ -530,14 +530,13 @@ function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P e
   )
   const opts = {
     clock,
-    onStep: root.control.onStep,
     onOutput: root.control.onOutput,
   }
   const app = expose(
     model,
     createSession(model, {
       control: root.control,
-      opts: opts as unknown as Options<S, E, O, R, T>,
+      opts: opts as unknown as Options<S, E, O, T>,
     }),
   )
   let leave: (() => void) | undefined = app.subscribe(() => {})

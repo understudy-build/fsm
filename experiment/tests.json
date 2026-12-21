@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "paths": {
+      "@local/fsm": ["../src/index.ts"],
+      "@local/fsm/*": ["../src/*.ts"]
+    }
+  },
+  "include": ["./*.ts", "./*.tsx"]
+}

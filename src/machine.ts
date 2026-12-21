@@ -5,10 +5,18 @@ import type {
   CheckTree,
   Table as FlatTable,
 } from "./hierarchy.js"
-import type { Outcomes, Definition as Layout, EventNames, Exact, StateRow } from "./author.js"
+import type {
+  Outcomes,
+  Definition as Layout,
+  EventNames,
+  Exact,
+  StateRow,
+  WithShapes,
+} from "./author.js"
 import type {
   bind,
   Bind,
+  runtime,
   startup,
   Entry,
   Accepted,
@@ -51,8 +59,10 @@ type Denied<C> =
     : never
 type Kind<C> = C extends string
   ? "enter"
-  : C extends { to: null }
-    ? "stay"
+  : C extends { to: infer K extends string | null }
+    ? K extends null
+      ? "stay"
+      : "enter"
     : C extends readonly (infer B)[]
       ? Kind<B>
       : "enter"
@@ -162,6 +172,7 @@ export interface Machine<
   out P extends string,
 > extends Model<S, E, O, R> {
   readonly initial: Variant<S, Reach<AutoTable<T>, Tag<I>>>
+  readonly [runtime]: import("./automatic.js").Flow
   readonly [startup]: (state?: S) => Entry<S>
   readonly next: Next<S, E, T, Reach<AutoTable<T>, Tag<I>>>
   readonly internal: readonly (P & E["_tag"])[]
@@ -266,9 +277,9 @@ type Define<A extends Spec, S extends Tagged = A["state"], E extends Tagged = A[
 }) => Machine<
   S,
   E | Outcomes<T>,
-  A extends { output: infer O extends Tagged } ? O : Outputs<AllDecisions<T, true>>,
-  A extends { reason: infer R } ? R : Refusals<T>,
-  T,
+  A extends { output: infer O extends Tagged } ? O : Outputs<AllDecisions<WithShapes<T>, true>>,
+  A extends { reason: infer R } ? R : Refusals<WithShapes<T>>,
+  WithShapes<T>,
   I,
   P | ReplyTags<T>
 >

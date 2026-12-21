@@ -1,3 +1,4 @@
+import { waitFor } from "../src/wait.js"
 import { expect, expectTypeOf, test } from "vitest"
 import * as f from "../src/index.js"
 import { simulate, replay } from "../src/verify.js"
@@ -28,7 +29,7 @@ test("primitive actions and task replies preserve plain tagged wire records", as
   ).toMatchObject({ state: sim.get() })
   const app = f.actor(search, { tasks: { lookup: async (city) => city.length } }).start()
   app.at("idle")!.search("Paris")
-  expect(await f.waitFor(app, "ready")).toEqual(sim.get())
+  expect(await waitFor(app, "ready")).toEqual(sim.get())
   app.stop()
 })
 test("false, zero and null are payloads and object rows keep their named arguments", () => {

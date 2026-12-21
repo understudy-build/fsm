@@ -1,10 +1,12 @@
+import { emit } from "../src/output.js"
+import { match as matchOutput } from "../src/index.js"
 import * as v from "valibot"
 import * as f from "../src/index.js"
 
 const charge = f.task<"paid" | "challenged">()
 const confirm = f.task<f.Cases<{ paid: void; redirect: { url: string } }>>()
 const invoice = f.schema(v.object({ invoice: v.string() }))
-const fail = f.to("idle", (_, error: unknown) => f.emit({}, { _tag: "payFailed", error }))
+const fail = f.to("idle", (_, error: unknown) => emit({}, { _tag: "payFailed", error }))
 
 export const paymentMachine = f.machine("idle", {
   idle: { pay: "paying" },
@@ -18,7 +20,7 @@ export const paymentMachine = f.machine("idle", {
       input: "invoice",
       match: {
         paid: "idle",
-        redirect: f.to("redirecting", ({ invoice }, result) => f.emit({ invoice }, result)),
+        redirect: f.to("redirecting", ({ invoice }, result) => emit({ invoice }, result)),
       },
       fail,
     }),
@@ -39,10 +41,11 @@ type Options = {
 export function createPayment(tasks: PaymentDeps, { redirect, payFailed, ...options }: Options) {
   return f.actor(paymentMachine, {
     ...options,
-    onOutput: {
-      redirect: ({ url }) => redirect(url),
-      payFailed: ({ error }) => payFailed(error),
-    },
+    onOutput: (item) =>
+      matchOutput(item, {
+        redirect: ({ url }) => redirect(url),
+        payFailed: ({ error }) => payFailed(error),
+      }),
     tasks,
   })
 }

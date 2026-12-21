@@ -1,0 +1,87 @@
+// @vitest-environment happy-dom
+import { it, expect, vi } from "vitest"
+import { fireEvent, render, act } from "@testing-library/react"
+import { StrictMode } from "react"
+import * as f from "@local/fsm"
+import { search } from "./cases.js"
+import { Search } from "./consumer.js"
+
+function setup() {
+  const paris = Promise.withResolvers<{ place: string }>()
+  const lyon = Promise.withResolvers<{ place: string }>()
+  const lookup: f.TaskOf<typeof search, "lookup"> = (city) =>
+    city === "Paris" ? paris.promise : lyon.promise
+  return { paris, lyon, lookup }
+}
+it("correlates requests and rejects stale actions even across same-tag reentry", async () => {
+  const { lookup, paris, lyon } = setup()
+  const app = f.actor(search, { tasks: { lookup } }).start()
+  const submit = app.at("idle")!.search
+  const first = submit({ city: "Paris" })
+  expect(app.get()._tag).toBe("loading")
+  const second = app.at("loading")!.search({ city: "Lyon" })
+  expect(await first).toEqual({ _tag: "cancelled" })
+  expect(await submit({ city: "Paris" })).toEqual({ _tag: "stale" })
+  paris.resolve({ place: "Paris" })
+  lyon.resolve({ place: "Lyon" })
+  expect(await second).toEqual({ _tag: "done", value: { place: "Lyon" } })
+  expect(app.get()).toEqual({ _tag: "ready", place: "Lyon" })
+  app.stop()
+})
+it("settles on cancellation, failure, and actor stop", async () => {
+  const { lookup, lyon } = setup()
+  const app = f.actor(search, { tasks: { lookup } }).start()
+  const first = app.at("idle")!.search({ city: "Paris" })
+  expect(app.at("loading")!.cancel()._tag).toBe("accepted")
+  expect(await first).toEqual({ _tag: "cancelled" })
+  const second = app.at("idle")!.search({ city: "Lyon" })
+  lyon.reject("offline")
+  expect(await second).toEqual({ _tag: "failed", error: "offline" })
+  expect(app.get()._tag).toBe("failed")
+  const third = app.at("failed")!.search({ city: "Paris" })
+  app.stop()
+  expect(await third).toEqual({ _tag: "stopped" })
+})
+it("handles reentrant replacement before first service starts", async () => {
+  const { lookup, lyon } = setup()
+  let nested: unknown
+  const app = f.actor(search, { tasks: { lookup } }).start()
+  app.subscribe((state) => {
+    if (state._tag === "loading" && state.city === "Paris")
+      nested = app.at("loading")!.search({ city: "Lyon" })
+  })
+  const first = app.at("idle")!.search({ city: "Paris" })
+  lyon.resolve({ place: "Lyon" })
+  expect(await first).toEqual({ _tag: "cancelled" })
+  expect(await nested).toEqual({ _tag: "done", value: { place: "Lyon" } })
+  app.stop()
+})
+it("selects only the latest city under Strict Mode", async () => {
+  const { lookup, paris, lyon } = setup()
+  const selections: string[] = []
+  const ui = render(
+    <StrictMode>
+      <Search lookup={lookup} onSelect={(place) => selections.push(place)} />
+    </StrictMode>,
+  )
+  fireEvent.click(ui.getByRole("button", { name: "Paris" }))
+  fireEvent.click(ui.getByRole("button", { name: "Lyon" }))
+  await act(async () => {
+    paris.resolve({ place: "Paris" })
+    lyon.resolve({ place: "Lyon" })
+  })
+  expect(ui.getByRole("status").textContent).toBe("ready")
+  expect(selections).toEqual(["Lyon"])
+  ui.unmount()
+})
+it("revokes a request when its owner unmounts", async () => {
+  const { lookup, paris } = setup()
+  const onSelect = vi.fn()
+  const ui = render(<Search lookup={lookup} onSelect={onSelect} />)
+  fireEvent.click(ui.getByRole("button", { name: "Paris" }))
+  ui.unmount()
+  await act(async () => {
+    paris.resolve({ place: "Paris" })
+  })
+  expect(onSelect).not.toHaveBeenCalled()
+})

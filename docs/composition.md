@@ -49,7 +49,7 @@ export function describe(view: f.ViewOf<typeof player>) {
 
 ## Share a child across states
 
-The editor keeps its draft across writing and preview, then discards it on close. Save the [draft machine](work.md#auto-save-while-the-user-keeps-typing) as `auto-save.ts` beside this snippet.
+The editor keeps its draft across writing and preview, then discards it on close. Save the [draft machine](timing.md#auto-save-while-the-user-keeps-typing) as `auto-save.ts` beside this snippet.
 
 ```ts
 import * as f from "@local/fsm"
@@ -85,9 +85,10 @@ Children inherit the parent's clock, and only the parent controls startup and sh
 
 ## Return a child result to its parent
 
-Map terminal child states to parent destinations with `done` ([`examples/checkout.ts`](../examples/checkout.ts)). Register `f.waitFor` before triggering completion because the child closes in the same turn.
+Map terminal child states to parent destinations with `done` ([`examples/checkout.ts`](../examples/checkout.ts)). Register [`waitFor`](workflows.md#observe-a-state-reached-elsewhere) before triggering completion because the child closes in the same turn.
 
 ```ts
+import { waitFor } from "@local/fsm/wait"
 import * as f from "@local/fsm"
 
 const price = f.state<{ amount: number }>()
@@ -108,16 +109,16 @@ const checkout = f.machine("review", {
 
 const order = f.actor(checkout).start()
 const review = order.children.approval!
-const approved = f.waitFor(review, "approved")
+const approved = waitFor(review, "approved")
 review.at("asking")!.approve({ amount: 42 })
 console.log((await approved).amount) // 42
 console.log(order.get()) // { amount: 42, _tag: "paid" }
 order.stop()
 ```
 
-On completion, the child delivers its final outputs, closes before starting work for that terminal state, and queues `approval.done.approved` for the parent. Unmatched or subsequent waits on the closed handle reject with `f.Stopped`. Each `done` arm accepts a bare target tag or a full choice (`f.to`, `f.stay`, or branch array). A direct exit into `f.state<T>()` copies the child’s final fields. A schema parses those fields and a plain row discards them. Use `f.to` to select a subset.
+On completion, the child delivers its final outputs, closes before starting work for that terminal state, and queues `approval.done.approved` for the parent. Unmatched or subsequent waits on the closed handle reject with `Stopped`. Each `done` arm accepts a bare target tag or a full choice (`f.to`, `f.stay`, or branch array). A direct exit into `f.state<T>()` copies the child’s final fields. A schema parses those fields and a plain row discards them. Use `f.to` to select a subset.
 
-If a `done` mapper returns `f.refuse(reason)`, the parent stays in its current state. Its `onStep` receives the refusal. The child stays closed, and its final outputs have already been delivered.
+If a `done` mapper returns `f.refuse(reason)`, the parent stays in its current state. The child stays closed, and its final outputs have already been delivered.
 
 Declare the same exit names in every variant of the child options, or omit `done` entirely. Use `when` to decide whether to start the child. An optional `done` map would leave the parent unable to tell which replies exist.
 
@@ -170,7 +171,7 @@ Pass `when: (state) => boolean` to `f.child(model, { when, done })` to mount a c
 
 - Conditional children narrow soundly with `view.hasChild(name)` without excluding declaring states in the `else` branch.
 - Keyed children appear as `ReadonlyMap<Key, ChildRef>` on `actor.children.<name>` and `ReadonlyMap<Key, View>` on live views; `done` mappers and data-bearing destinations receive `{ id, value }` (where `value` is the child's exit state).
-- Static child bindings (`tasks`, `watch`, `onOutput`, `onStep`, `onError`, `children`) are configured under `children.<name>`, while `initial` also accepts a function `(parentState) => initial` (or `(id) => initial` for keyed children; see [`tests/child.test.ts`](../tests/child.test.ts)).
+- Static child bindings (`tasks`, `watch`, `onOutput`, `onError`, `children`) are configured under `children.<name>`, while `initial` also accepts a function `(parentState) => initial` (or `(id) => initial` for keyed children; see [`tests/child.test.ts`](../tests/child.test.ts)).
 
 ## Step a child tree without an actor
 

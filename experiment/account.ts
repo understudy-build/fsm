@@ -1,0 +1,53 @@
+import * as f from "@local/fsm"
+
+type Profile = { name: string }
+export type Permissions = readonly ("read" | "write")[]
+type Account = { user: string; team: string }
+type Loading = Account & { profile?: Profile; permissions?: Permissions; slow: boolean }
+type Failure = { reason: "profile" | "permissions" | "timeout" }
+
+const load = f.request(
+  f.to("loading", (_, { user, team }: Account) => ({ user, team, slow: false })),
+  { until: ["ready", "failed", "idle"] },
+)
+
+export const account = f.machine("idle", {
+  idle: { load },
+  loading: f.state<Loading>()({
+    load,
+    cancel: "idle",
+    switchTeam: f.stay(({ user, profile, slow, team: current }, { team }: { team: string }) =>
+      team === current ? f.refuse("current team") : { user, team, slow, ...(profile && { profile }) },
+    ),
+    profile: f.task<Profile>()({
+      input: "user",
+      done: [
+        f.to("ready", ({ permissions }, profile) => (permissions ? { profile, permissions } : f.skip)),
+        f.stay(({ user, team, slow }, profile) => ({ user, team, slow, profile })),
+      ],
+      fail: f.to("failed", () => ({ reason: "profile" })),
+    }),
+    permissions: f.task<Permissions>()({
+      input: "team",
+      done: [
+        f.to("ready", ({ profile }, permissions) => (profile ? { profile, permissions } : f.skip)),
+        f.stay(({ user, team, slow }, permissions) => ({ user, team, slow, permissions })),
+      ],
+      fail: f.to("failed", () => ({ reason: "permissions" })),
+    }),
+    hint: f.after(
+      500,
+      f.stay((state) => ({ ...state, slow: true })),
+    ),
+    deadline: f.after(
+      2000,
+      f.to("failed", () => ({ reason: "timeout" })),
+    ),
+  }),
+  ready: f.state<{ profile: Profile; permissions: Permissions }>()({ load }),
+  failed: f.state<Failure>()({ load }),
+})
+
+export function loadAccount(tasks: f.TasksOf<typeof account>, options: { clock?: f.Clock } = {}) {
+  return f.actor(account, { ...options, tasks }).start()
+}

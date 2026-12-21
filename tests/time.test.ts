@@ -1,3 +1,4 @@
+import { record } from "./record.js"
 import { expect, test } from "vitest"
 import * as f from "../src/index.js"
 import { simulate, virtualClock } from "../src/verify.js"
@@ -205,12 +206,14 @@ test("repeated timer fires deliver distinct event objects", () => {
   const clock = virtualClock()
   const fires: unknown[] = []
   const app = f
-    .actor(m, {
-      clock,
-      onStep: ({ event }) => {
+    .actor(
+      record(m, ({ event }) => {
         if (event._tag === "tick.after") fires.push(event)
+      }),
+      {
+        clock,
       },
-    })
+    )
     .start()
   clock.advance(10)
   app.attempt("back")

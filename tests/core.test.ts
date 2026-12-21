@@ -1,9 +1,9 @@
+import { emit, type OutputOf } from "../src/output.js"
 import { expect, expectTypeOf, test } from "vitest"
 import {
   actor,
   after,
   match,
-  emit,
   machine,
   refuse,
   skip,
@@ -14,7 +14,6 @@ import {
   type EventOf,
   type StateOf,
   type ReasonOf,
-  type OutputOf,
 } from "../src/index.js"
 import { replay } from "../src/verify.js"
 

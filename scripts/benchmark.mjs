@@ -138,7 +138,7 @@ async function measure({ root, revision = "current" } = {}) {
         assert(!modules.includes(id + ".js"), id + " included in request")
       assert.doesNotMatch(
         code,
-        /setTimeout|waitFor|No output handler|~standard|ValidationError|~run|ZodError/,
+        /setTimeout|waitFor|Missing output handler|~standard|ValidationError|~run|ZodError/,
       )
     }
     // Identical bundles still need independent module-level actors in Node's ESM cache.

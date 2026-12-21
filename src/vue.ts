@@ -64,7 +64,7 @@ export function useMachine<
   const C extends object = {},
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  options: OwnOptions<S, E, O, R, T> & C & NoInfer<CheckOptions<C, T, O, "persist">>,
+  options: OwnOptions<S, E, O, T> & C & NoInfer<CheckOptions<C, T, "persist">>,
 ): ComputedRef<MachineView<S, Exclude<E, { _tag: P }>, T>>
 export function useMachine<S extends Tagged, E extends Tagged, R, T, I, P extends E["_tag"]>(
   model: Machine<S, E, never, R, T, I, P> &
@@ -80,7 +80,7 @@ export function useMachine<
   P extends E["_tag"],
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  options?: OwnOptions<S, E, O, R, T>,
+  options?: OwnOptions<S, E, O, T>,
 ): ComputedRef<MachineView<S, Exclude<E, { _tag: P }>, T>> {
   return mounted(own<S, E, O, R, T, I, P>(model, options))
 }

@@ -69,6 +69,7 @@ export function batch(ids?: string | Items<Tagged>, options?: object): unknown {
     const service = control ? undefined : takeTask(services, name)
     return {
       ...lifetime(this),
+      taskName: name,
       key: this.key,
       when: this.when,
       onUnsubscribe: this.onUnsubscribe,

@@ -1,3 +1,5 @@
+import { emit, type OutputOf } from "../src/output.js"
+import { batch, type Item } from "../src/batch.js"
 import * as f from "../src/index.js"
 import { simulate } from "../src/verify.js"
 
@@ -24,12 +26,12 @@ f.state<undefined>()
 
 export const build = f.machine("checking", {
   checking: {
-    suite: f.batch<number>()(["api", "ui"], {
+    suite: batch<number>()(["api", "ui"], {
       done: f.to("review", (_, items) => ({ items })),
       fail: f.to("failed", (_, error) => ({ id: error.id })),
     }),
   },
-  review: f.state<{ items: readonly f.Item<string, number>[] }>()({
+  review: f.state<{ items: readonly Item<string, number>[] }>()({
     pass: f.when(({ items }) => items.every(({ value }) => value === 0), "passed"),
     expire: f.debounce(500, "passed"),
   }),
@@ -82,7 +84,7 @@ f.machine("idle", {
   },
 })
 // @ts-expect-error batches receive one ID per item
-f.batch(["a"], { input: "ignored", done: "idle", fail: "idle" })
+batch(["a"], { input: "ignored", done: "idle", fail: "idle" })
 // @ts-expect-error resources compensate on unsubscribe
 f.resource<number>()({ onUnsubscribe: "finish", done: "idle", fail: "idle" })
 const saved = f.machine("idle", {
@@ -107,7 +109,7 @@ export const pipeline = f.machine<{
       ),
       advance: f.when(
         () => true,
-        f.to("done", () => f.emit({}, { _tag: "finished" })),
+        f.to("done", () => emit({}, { _tag: "finished" })),
       ),
     },
     done: {},
@@ -115,19 +117,19 @@ export const pipeline = f.machine<{
 })
 // @ts-expect-error a refusal inside an automatic chain never reaches the caller
 export const impossible: f.ReasonOf<typeof pipeline> = "skip"
-export const completed: f.OutputOf<typeof pipeline> = { _tag: "finished" }
+export const completed: OutputOf<typeof pipeline> = { _tag: "finished" }
 
 type Suite = "lint" | "types"
 export const selected = f.machine("idle", {
   idle: { run: "testing", sample: "sampling" },
   testing: f.state<{ ids: readonly Suite[] }>()({
-    check: f.batch<number>()("ids", {
+    check: batch<number>()("ids", {
       done: f.to("done", (_, items) => ({ counts: items.map((item) => item.value) })),
       fail: f.to("failed", (_, error) => ({ id: error.id })),
     }),
   }),
   sampling: f.state<{ cases: readonly { label: Suite }[]; ids: number[] }>()({
-    sample: f.batch(
+    sample: batch(
       ({ cases }) => cases.map(({ label }) => label),
       ({ to }) => ({
         done: to("done", (_, items) => ({
@@ -166,7 +168,7 @@ export function selectionChecks() {
 }
 f.state<{ label: string }>()({
   // @ts-expect-error the selected field must contain a list of IDs
-  check: f.batch<number>()("label", { done: "ready", fail: "failed" }),
+  check: batch<number>()("label", { done: "ready", fail: "failed" }),
 })
 
 const form = f.machine("draft", { draft: { send: "sent" }, sent: {} })

@@ -1,3 +1,4 @@
+import { install } from "./request.js"
 import type { Rule, Flow } from "./automatic.js"
 import { expand, choices, type Target } from "./graph.js"
 import { manage } from "./lifetime.js"
@@ -23,9 +24,11 @@ import {
   type Route,
   type Reasons,
 } from "./edge.js"
-import { invalid, type StateOf, type Tagged, type Variant } from "./model.js"
+import { bind, runtime, rawBrowser, invalid, type StateOf, type Tagged, type Variant } from "./model.js"
 import type { Child, Join, Completions, Results } from "./child.js"
 import type { Shape } from "./author.js"
+
+declare const process: { env: { NODE_ENV?: string } }
 
 type Lifetime = "cancel" | "finish"
 export type Label<V> = V extends string ? V : V extends Tagged ? V["_tag"] : never
@@ -54,7 +57,7 @@ export type Operation<S, V, P = never> = {
 declare const service: unique symbol
 export type Provider<Spec> = { readonly [service]: Spec }
 export type ProviderOf<J> = J extends { spec: Provider<infer P> } ? P : {}
-type Failure<J> = J extends Provider<{ failure: infer E }> ? E : unknown
+export type Failure<J> = J extends Provider<{ failure: infer E }> ? E : unknown
 
 export interface Request<S, V, R = unknown, P = never> {
   readonly [expand]: (context: never) => void
@@ -78,6 +81,7 @@ export type Scheduled<S> =
 export type Handler<S> = string | { readonly to: string | null; map(state: S, event: unknown): Body }
 export type Local<S> = Record<
   string,
+  | import("./request.js").Start
   | Handler<S>
   | readonly Handler<S>[]
   | Scheduled<S>
@@ -86,7 +90,11 @@ export type Local<S> = Record<
   | History
 >
 type TableRow<S extends Tagged, E extends Tagged, From extends Tagged> = {
-  readonly [T in E["_tag"]]?: Choice<From, Variant<E, T>> | S["_tag"] | Scheduled<From>
+  readonly [T in E["_tag"]]?:
+    | Choice<From, Variant<E, T>>
+    | S["_tag"]
+    | Scheduled<From>
+    | import("./request.js").Start
 } & Local<From>
 export type Table<S extends Tagged, E extends Tagged> = {
   readonly [F in S["_tag"]]: TableRow<S, E, Variant<S, F>>
@@ -394,8 +402,8 @@ export type Select<Row, Event, Fallback> = Event extends {
     : Fallback
 
 type Job = Owner & {
-  readonly manage: typeof manage
-  readonly bind: (options: Bindings) => Runner
+  readonly [runtime]: typeof manage
+  readonly [bind]: (options: Bindings) => Runner
   readonly name: string
   readonly key: ((state: Tagged) => unknown) | undefined
   readonly when?: ((state: Tagged) => boolean) | undefined
@@ -437,7 +445,7 @@ export type ChildPlan = {
   readonly replies: readonly string[]
   readonly finish: (results: Record<string, Node>, key?: Key) => Tagged
   readonly name: string
-  readonly manage: typeof manage
+  readonly [runtime]?: never
 }
 export type Plan = TaskPlan | WatchPlan | TimerPlan | ChildPlan
 
@@ -455,6 +463,7 @@ type Entry = { event: string; owner?: object; data?: "child" | "result" } & (
 )
 export type Context = {
   flow: Flow
+  events: Set<string>
   route: (
     event: string,
     branches: readonly Target[],
@@ -479,40 +488,41 @@ export function lifetime(plan: Owner): Owner {
 // A declaration owns its reply names. Lower them to ordinary routes here so
 // pure machines never load service result matching or ownership checks.
 export function reply(context: Context, entry: Entry) {
+  const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
   const { replies, scope, states, resolve, source: leaf, state, add } = context
   const { event, field, choice, match } = entry
-  const owner = entry.owner ?? scope ?? entry
-  const prev = replies.get(event)
-  if (prev && prev !== owner) invalid(`Duplicate activity "${event}"`)
-  replies.set(event, owner)
+  if (!production) {
+    const owner = entry.owner ?? scope ?? entry
+    const prev = replies.get(event)
+    if (prev && prev !== owner) invalid(`Duplicate activity "${event}"`)
+    replies.set(event, owner)
+  } else replies.set(event, entry)
   const cases = match ? Object.entries(match) : [[undefined, choice] as const]
-  if (!cases.length) invalid(`No targets at ${state}.${event}`)
+  if (!production && !cases.length) invalid(`No targets at ${state}.${event}`)
   add(
     event,
     cases.flatMap(([label, outcome]) =>
-      choices(outcome, state + "." + event).map<Target>(({ to: dest, map: reduce }) => {
-        const to = dest === null ? null : (resolve?.(dest) ?? dest)
-        const fields = states.get(to ?? state)?.[shape]
-        return {
-          to,
-          map(position, input) {
-            const event = input as Tagged & { value?: unknown; error?: unknown }
-            const arg = field === null ? undefined : field ? event[field] : event
-            if (
-              label !== undefined &&
-              (arg && typeof arg === "object" && "_tag" in arg ? arg._tag : arg) !== label
-            )
-              return skip
-            const source = leaf?.(position) ?? position
-            if (reduce) return reduce(source, arg)
-            if (!fields) return {}
-            // Child exits carry fields for both row kinds. A bare schema on other
-            // activities parses the latest source, even when a task has a result.
-            if (fields.parse && entry.data !== "child") return fields.project(source)
-            return entry.data ? fields.project(arg) : {}
-          },
-        }
-      }),
+      choices(outcome, production ? "" : state + "." + event).map<Target>(
+        ({ to: dest, map: reduce }) => {
+          const to = dest === null ? null : (resolve?.(dest) ?? dest)
+          const fields = states.get(to ?? state)?.[shape]
+          return {
+            to,
+            map(position, input) {
+              const event = input as Tagged & { value?: unknown; error?: unknown }
+              const arg = field === null ? undefined : field ? event[field] : event
+              if (label !== undefined && ((arg as Tagged | null)?._tag ?? arg) !== label) return skip
+              const source = leaf?.(position) ?? position
+              if (reduce) return reduce(source, arg)
+              if (!fields) return {}
+              // Child exits carry fields for both row kinds. A bare schema on other
+              // activities parses the latest source, even when a task has a result.
+              if (fields.parse && entry.data !== "child") return fields.project(source)
+              return entry.data ? fields.project(arg) : {}
+            },
+          }
+        },
+      ),
     ),
   )
 }
@@ -528,17 +538,23 @@ export function task<V, P = never>(): Declare<V, P>
 export function task<S, const R extends Operation<S, void>>(spec: R): Request<S, never, R>
 export function task(spec?: unknown): unknown {
   if (spec === undefined) return task
+  const has = Object.hasOwn
   if (
     !spec ||
     typeof spec !== "object" ||
-    !Object.hasOwn(spec, "fail") ||
-    Object.hasOwn(spec, "done") === Object.hasOwn(spec, "match")
+    !has(spec, "fail") ||
+    has(spec, "done") === has(spec, "match")
   )
     invalid("Task needs fail and exactly one of done or match")
   return request(spec, { bind: bindTask })
 }
 
-export function request(spec: object, options: { bind: TaskPlan["bind"]; release?: true }) {
+// A task name becomes an own property of the promise returned to the caller.
+const promiseMethods = ["then", "catch", "finally"] as const
+export type PromiseMethod = (typeof promiseMethods)[number]
+
+export function request(spec: object, options: { bind: TaskPlan[typeof bind]; release?: true }) {
+  const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
   const job = spec as {
     when?: (state: Tagged) => boolean
     key?: (state: Tagged) => unknown
@@ -552,6 +568,9 @@ export function request(spec: object, options: { bind: TaskPlan["bind"]; release
     spec,
     [expand](context: Context) {
       const { name, jobs, state, scope } = context
+      install(context, name)
+      if (promiseMethods.includes(name as PromiseMethod))
+        invalid(production ? "FSM7" : `Task "${name}" conflicts with a Promise method`)
       const {
         input,
         when,
@@ -574,8 +593,8 @@ export function request(spec: object, options: { bind: TaskPlan["bind"]; release
           ...(scope ? { keep: (tag: string) => scope.has(tag) } : { state }),
           name,
           kind: "task",
-          manage,
-          bind: options.bind,
+          [runtime]: manage,
+          [bind]: options.bind,
           ...(options.release && { release: name + ".release" }),
           input,
           when,
@@ -623,10 +642,7 @@ type Delay = Pick<TimerPlan, "key" | "when" | "debounce"> & { ms: number }
 function bindTimer(this: TimerPlan & Delay): Runner {
   const { event, ms } = this
   return {
-    ...lifetime(this),
-    key: this.key,
-    when: this.when,
-    debounce: this.debounce,
+    ...this,
     onUnsubscribe: "cancel",
     run(_, { signal, parent, send }) {
       schedule(ms, { signal, clock: parent.clock, fire: () => send({ _tag: event }) })
@@ -637,12 +653,12 @@ function bindTimer(this: TimerPlan & Delay): Runner {
 export function delay(next: Outcome, spec: Delay) {
   const { ms } = spec
   if (!Number.isFinite(ms) || ms < 0) throw new RangeError(`Invalid delay: ${ms} ms`)
-  return timer(next, { ...spec, bind: bindTimer })
+  return timer(next, { ...spec, [bind]: bindTimer })
 }
 
 export function timer(
   next: Outcome,
-  spec: Pick<TimerPlan, "bind" | "key" | "when" | "debounce" | "ms">,
+  spec: Pick<TimerPlan, typeof bind | "key" | "when" | "debounce" | "ms">,
 ) {
   if (next === undefined) invalid("Deadline needs a delay and a destination")
   return {
@@ -658,7 +674,7 @@ export function timer(
           ...(scope ? { keep: (tag: string) => scope.has(tag) } : { state }),
           name,
           kind: "timer",
-          manage,
+          [runtime]: manage,
           ...spec,
           event,
         }),
@@ -672,7 +688,6 @@ export type Services = {
   readonly tasks?: object | undefined
   readonly watch?: object | undefined
   readonly onOutput?: unknown
-  readonly onStep?: unknown
   readonly onError?: unknown
   readonly children?: Readonly<Record<string, Services | undefined>> | undefined
 }
@@ -732,18 +747,15 @@ function bindTask(this: TaskPlan, { services, control }: Bindings): Runner {
   const { name, input, done, fail, each } = this
   const service = control ? undefined : takeTask(services, name)
   return {
-    ...lifetime(this),
-    key: this.key,
-    when: this.when,
-    onUnsubscribe: this.onUnsubscribe,
-    run(source, { signal, send, parent, current }) {
+    ...this,
+    taskName: name,
+    run(source, { signal, send, parent }) {
       const data = input === undefined ? source : select(source, input)
       const resolve = (value: unknown) => send({ _tag: done, ...(value !== undefined && { value }) })
       const reject = (error: unknown) => send({ _tag: fail, error } as Tagged)
       const push = each
-        ? (value?: unknown) => {
-            if (current()) send({ _tag: each, ...(value !== undefined && { value }) }, { stream: true })
-          }
+        ? (value?: unknown) =>
+            send({ _tag: each, ...(value !== undefined && { value }) }, { stream: true })
         : undefined
       if (control) return control.task({ name, input: data, signal, push, resolve, reject })
       const scope = push ? { signal, push } : { signal }

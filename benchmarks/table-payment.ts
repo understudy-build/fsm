@@ -1,3 +1,5 @@
+import { emit } from "../src/output.js"
+import { match as matchOutput } from "../src/index.js"
 import * as f from "../src/index.js"
 
 type Invoice = { invoice: string }
@@ -13,7 +15,7 @@ type Confirmation = f.Cases<{ paid: void; redirect: { url: string } }>
 
 export const isPaymentBusy = (state: Payment) => state._tag === "paying" || state._tag === "confirming"
 
-const fail = f.to("idle", (_, error: unknown) => f.emit({}, { _tag: "payFailed", error }))
+const fail = f.to("idle", (_, error: unknown) => emit({}, { _tag: "payFailed", error }))
 
 export const paymentMachine = f.machine<{
   state: Payment
@@ -35,7 +37,7 @@ export const paymentMachine = f.machine<{
       confirm: f.task<Confirmation>()({
         match: {
           paid: "idle",
-          redirect: f.to("redirecting", ({ invoice }, result) => f.emit({ invoice }, result)),
+          redirect: f.to("redirecting", ({ invoice }, result) => emit({ invoice }, result)),
         },
         input: "invoice",
         fail,
@@ -55,10 +57,11 @@ type Options = {
 export function createPayment(tasks: PaymentDeps, { redirect, payFailed, ...options }: Options) {
   return f.actor(paymentMachine, {
     ...options,
-    onOutput: {
-      redirect: ({ url }) => redirect(url),
-      payFailed: ({ error }) => payFailed(error),
-    },
+    onOutput: (item) =>
+      matchOutput(item, {
+        redirect: ({ url }) => redirect(url),
+        payFailed: ({ error }) => payFailed(error),
+      }),
     tasks,
   })
 }

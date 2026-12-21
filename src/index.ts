@@ -1,3 +1,4 @@
+export { request, type Start } from "./request.js"
 export { schema, ValidationError, type Issue } from "./schema.js"
 export {
   state,
@@ -23,7 +24,7 @@ export {
   type ChildOf,
 } from "./child.js"
 export { position, type TreeNode, type TreeOf, type TreePosition } from "./position.js"
-export { emit, refuse, skip, stay, to, type Route, type Refusal, type Emission } from "./edge.js"
+export { refuse, skip, stay, to, type Route, type Refusal } from "./edge.js"
 export type {
   Bare,
   Accepted,
@@ -32,7 +33,6 @@ export type {
   EventOf,
   Input,
   Model,
-  OutputOf,
   Readable,
   ReasonOf,
   Single,
@@ -56,9 +56,7 @@ export type { Clock, Task, TaskScope, Tasks, TasksOf, Watches, WatchesOf } from 
 export { match } from "./model.js"
 export { observe, type ViewOf, type Source } from "./binding.js"
 export type { View, ViewMethods } from "./view.js"
-export { waitFor, Stopped } from "./wait.js"
 export type { DataOf, InputOf, TaskOf, WatchOf } from "./derive.js"
 export { when, type Rule } from "./automatic.js"
 export { deadline, debounce } from "./time.js"
-export { batch, type BatchFailure, type Item } from "./batch.js"
 export { resource, ReleaseFailed } from "./resource.js"

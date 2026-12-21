@@ -8,7 +8,10 @@ export const target = "es2022"
 export const ranking = "14b14d6"
 export const baselines = [ranking, "c746100", "e298929", "ceb6286"]
 
-export async function bundle(contents, { root = process.cwd(), loader = "js" } = {}) {
+export async function bundle(
+  contents,
+  { root = process.cwd(), loader = "js", mode = "production" } = {},
+) {
   const result = await build({
     stdin: { contents, resolveDir: root, loader },
     bundle: true,
@@ -17,7 +20,7 @@ export async function bundle(contents, { root = process.cwd(), loader = "js" } =
     target,
     platform: "browser",
     legalComments: "none",
-    define: { "process.env.NODE_ENV": '"production"' },
+    define: { "process.env.NODE_ENV": JSON.stringify(mode) },
     jsx: "automatic",
     external: peers,
     write: false,

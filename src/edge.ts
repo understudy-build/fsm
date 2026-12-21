@@ -1,20 +1,17 @@
-import type { Accepted, Tagged, Variant } from "./model.js"
+import type { Accepted, Tagged } from "./model.js"
 
 /** Try the next edge of an ordered choice. Its final edge must decide. */
-export const skip = Symbol("skip")
+export const skip = Symbol()
 export const decision = Symbol()
 export const shape = Symbol()
 
-type Handler<O> = (output: O) => void
-export type Delivery<O extends Tagged> =
-  | Handler<O>
-  | (string extends O["_tag"] ? never : { readonly [K in O["_tag"]]: Handler<Variant<O, K>> })
+export type Delivery<O extends Tagged> = (output: O) => void
 
-export const deliver = Symbol("deliver")
+export const deliver = Symbol()
 type Context<O extends Tagged> = {
   output: Delivery<O> | undefined
   current: () => boolean
-  notify: (handle: Handler<O>, value: O) => void
+  notify: (handle: Delivery<O>, value: O) => void
 }
 
 export type Batch<O extends Tagged> = {
@@ -46,12 +43,8 @@ export function refuse<const R>(reason: R): Refusal<R> {
 function send<O extends Tagged>(this: Accepted<Tagged, O>, { output, current, notify }: Context<O>) {
   for (const item of this.outputs) {
     if (!current()) break
-    if (typeof output === "function") notify(output, item)
-    else if (output && Object.hasOwn(output, item._tag)) {
-      // The output's tag selects exactly this variant.
-      const handle = (output as unknown as Record<string, Handler<O>>)[item._tag]!
-      notify(handle, item)
-    } else throw new TypeError(`No output handler for "${item._tag}"`)
+    if (!output) throw new TypeError("Missing output handler")
+    notify(output, item)
   }
 }
 
@@ -181,13 +174,13 @@ export type ChoiceOk<Map, F extends string, From extends Tagged, Event, O, R, C>
   : false
 
 type One<C> = C extends readonly unknown[] ? C[number] : C
-type Target<C, F> = C extends string
+export type Target<C, F = null> = C extends string
   ? C
-  : C extends { to: null }
-    ? F
-    : C extends { to: infer K extends string }
-      ? K
-      : never
+  : C extends { to: infer K extends string | null }
+    ? K extends null
+      ? F
+      : K
+    : never
 export type Destinations<C, F extends string> = Target<One<C>, F>
 export type Mapped<C> = C extends { map: (...args: never[]) => infer D } ? D : never
 export type Outputs<D> = D extends Emission<unknown, infer O extends Tagged> ? O : never

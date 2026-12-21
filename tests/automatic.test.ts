@@ -1,3 +1,5 @@
+import { emit, type OutputOf } from "../src/output.js"
+import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
 import * as f from "../src/index.js"
 import { analyze, verify, simulate, replay } from "../src/verify.js"
@@ -8,7 +10,7 @@ const model = f.machine("idle", {
     discard: f.when(({ amount }) => amount < 0, "failed"),
     accept: f.when(
       ({ amount }) => amount > 0,
-      f.to("logging", ({ amount }) => f.emit({ amount }, { _tag: "log" })),
+      f.to("logging", ({ amount }) => emit({ amount }, { _tag: "log" })),
     ),
     later: f.when(() => true, "failed"),
     job: f.task({ done: "ready", fail: "failed" }),
@@ -56,20 +58,22 @@ test("a refused automatic rule falls through without publishing a refusal", () =
       ),
       fallback: f.when(
         () => true,
-        f.to("ready", () => f.emit({}, { _tag: "approved" })),
+        f.to("ready", () => emit({}, { _tag: "approved" })),
       ),
     },
     ready: {},
     failed: {},
   })
   expectTypeOf<f.ReasonOf<typeof approval>>().toEqualTypeOf<"denied">()
-  expectTypeOf<f.OutputOf<typeof approval>["_tag"]>().toEqualTypeOf<"approved">()
+  expectTypeOf<OutputOf<typeof approval>["_tag"]>().toEqualTypeOf<"approved">()
   expect(approval.attempt("idle", "deny")).toEqual({ _tag: "refused", reason: "denied" })
   const steps: string[] = []
-  const app = f.actor(approval, {
-    onStep: ({ step }) => steps.push(step._tag),
-    onOutput: ({ _tag }) => steps.push(_tag),
-  })
+  const app = f.actor(
+    record(approval, ({ step }) => steps.push(step._tag)),
+    {
+      onOutput: ({ _tag }) => steps.push(_tag),
+    },
+  )
   app.attempt("submit")
   expect(app.get()._tag).toBe("ready")
   expect(steps).toEqual(["accepted", "approved"])
@@ -97,7 +101,7 @@ test("the first activation delivers initial outputs once, before settled work", 
     start: {
       init: f.when(
         () => true,
-        f.to("ready", () => f.emit({}, { _tag: "loaded" })),
+        f.to("ready", () => emit({}, { _tag: "loaded" })),
       ),
     },
     ready: { load: f.task({ done: "done", fail: "done" }) },
@@ -167,7 +171,7 @@ test("an initially completed child delivers its automatic output before replying
     start: {
       init: f.when(
         () => true,
-        f.to("ready", () => f.emit({}, { _tag: "loaded" })),
+        f.to("ready", () => emit({}, { _tag: "loaded" })),
       ),
     },
     ready: { load: f.task({ done: "done", fail: "done" }) },
@@ -200,7 +204,7 @@ test("stop() during initial output delivery drops the triggering first send", ()
     start: {
       init: f.when(
         () => true,
-        f.to("ready", () => f.emit({}, { _tag: "loaded" })),
+        f.to("ready", () => emit({}, { _tag: "loaded" })),
       ),
     },
     ready: { go: "sent" },

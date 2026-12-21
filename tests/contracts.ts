@@ -1,3 +1,5 @@
+import { emit } from "../src/output.js"
+import { match as matchOutput } from "../src/index.js"
 import { search as city } from "../examples/city.js"
 import { player } from "../examples/player.js"
 import { socket } from "../examples/socket.js"
@@ -20,7 +22,6 @@ import {
   task,
   after,
   actor,
-  emit,
   refuse,
   machine,
   state,
@@ -219,15 +220,16 @@ actor(service)
 // @ts-expect-error each emitted output needs a handler
 actor(service, { onOutput: {} })
 const client = actor(service, {
-  onOutput: {
-    request: ({ n }) => n.toFixed(),
-    clear: () => {},
-    done: () => {},
-    update: ({ count }) => count.toFixed(),
-  },
+  onOutput: (item) =>
+    matchOutput(item, {
+      request: ({ n }) => n.toFixed(),
+      clear: () => {},
+      done: () => {},
+      update: ({ count }) => count.toFixed(),
+    }),
 })
 // @ts-expect-error a tag inferred directly from an inline return remains a literal
-const badOutput: import("../src/index.js").OutputOf<typeof service> = { _tag: "bad" }
+const badOutput: import("../src/output.js").OutputOf<typeof service> = { _tag: "bad" }
 void badOutput
 
 // @ts-expect-error the worker owns the response

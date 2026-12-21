@@ -4,7 +4,6 @@ export type Settings = {
   readonly initial?: unknown
   readonly tasks?: Readonly<Record<string, Callback>> | undefined
   readonly watch?: Readonly<Record<string, Callback>> | undefined
-  readonly onStep?: unknown
   readonly onOutput?: unknown
   readonly onError?: unknown
 }
@@ -40,9 +39,6 @@ export function callbacks(read: () => Settings | undefined): Settings {
     watch: table(options?.watch, () => read()?.watch),
     get initial() {
       return read()?.initial
-    },
-    get onStep() {
-      return read()?.onStep
     },
     get onOutput() {
       return read()?.onOutput

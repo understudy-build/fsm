@@ -1,6 +1,8 @@
+import { waitFor } from "../src/wait.js"
+import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
 import { account, loadAccount, type Permissions } from "../examples/account.js"
-import { waitFor, actor, after, to, machine, state, stay, task, type EventOf } from "../src/index.js"
+import { actor, after, to, machine, state, stay, task, type EventOf } from "../src/index.js"
 import { explore, simulate, virtualClock } from "../src/verify.js"
 
 const load = { _tag: "load", user: "Ada", team: "A" } as const
@@ -166,22 +168,24 @@ test("a pause cancels one pending read, lets a write finish and keeps spent jobs
   const result = Promise.withResolvers<void>()
   const saved = Promise.withResolvers<void>()
   const loaded = Promise.withResolvers<void>()
-  const app = actor(m, {
-    tasks: {
-      read(_, { signal }) {
-        reads.push(signal)
-        return result.promise
-      },
-      write(_, { signal }) {
-        writes.push(signal)
-        return result.promise
-      },
-    },
-    onStep({ event }) {
+  const app = actor(
+    record(m, ({ event }) => {
       if (event._tag === "write.done") saved.resolve()
       if (event._tag === "read.done") loaded.resolve()
+    }),
+    {
+      tasks: {
+        read(_, { signal }) {
+          reads.push(signal)
+          return result.promise
+        },
+        write(_, { signal }) {
+          writes.push(signal)
+          return result.promise
+        },
+      },
     },
-  })
+  )
   const sim = simulate(m)
   const unmount = app.subscribe(() => {})
   const read = sim.job("read")

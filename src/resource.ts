@@ -48,6 +48,7 @@ export function resource(): unknown {
     // Streams stay live after the acquisition reply, including a stay in the owner.
     return {
       ...lifetime(this),
+      taskName: name,
       key: this.key,
       when: this.when,
       run(state, { signal, send, parent }) {

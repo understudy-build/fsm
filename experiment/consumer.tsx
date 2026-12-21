@@ -1,0 +1,24 @@
+import { useMachine } from "@local/fsm/react"
+import type { TaskOf } from "@local/fsm"
+import { search } from "./cases.js"
+
+export function Search({
+  lookup,
+  onSelect,
+}: {
+  lookup: TaskOf<typeof search, "lookup">
+  onSelect: (place: string) => void
+}) {
+  const { send, state } = useMachine(search, { tasks: { lookup } })
+  async function submit(city: string) {
+    const result = await send.search({ city })
+    if (result._tag === "done") onSelect(result.value.place)
+  }
+  return (
+    <section>
+      <button onClick={() => void submit("Paris")}>Paris</button>
+      <button onClick={() => void submit("Lyon")}>Lyon</button>
+      <output>{state._tag}</output>
+    </section>
+  )
+}

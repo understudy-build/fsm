@@ -41,11 +41,12 @@ function qualify(choice: Outcome, { resolve, source }: Scope): Outcome {
 
 // Resolve private outcomes at their declaration site too. Collect a parent's
 // work once while exposing its private routes on every descendant.
-function activity(run: (context: Context) => void, { resolve, shared, source }: Scope) {
-  const scope = shared ? new Set<string>() : undefined
+function scoped(value: { [expand]: (context: Context) => void }, { resolve, shared, source }: Scope) {
+  const scope = shared && "kind" in value ? new Set<string>() : undefined
   return {
+    ...value,
     [expand](context: Context) {
-      run({ ...context, resolve, source, scope })
+      value[expand]({ ...context, resolve, source, scope })
       scope?.add(context.state)
     },
   }
@@ -53,6 +54,11 @@ function activity(run: (context: Context) => void, { resolve, shared, source }: 
 
 function declared(value: Leaf[string]): value is { [expand]: (context: Context) => void } {
   return !!value && typeof value === "object" && expand in value
+}
+
+// Requests expand public handlers. Only work declarations own an activity name.
+function activity(value: Leaf[string]) {
+  return declared(value) && "kind" in value
 }
 
 function saved(value: Leaf[string]): value is History<string> {
@@ -64,12 +70,12 @@ function scope(row: Leaf, options: Scope) {
   const result: Leaf = Object.assign(Object.create(null), options.parent)
   for (const [name, value] of Object.entries(row)) {
     const inherited = result[name]
-    if (inherited !== undefined && (declared(inherited) || declared(value)))
+    if (inherited !== undefined && (activity(inherited) || activity(value)))
       invalid("Conflicting activity " + name)
     result[name] = saved(value)
       ? history(options.lookup(value[resume]))
       : declared(value)
-        ? activity(value[expand], options)
+        ? scoped(value, options)
         : qualify(value, options)
   }
   if (row[shape]) (result as Record<PropertyKey, unknown>)[shape] = row[shape]

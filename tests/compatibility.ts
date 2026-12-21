@@ -1,7 +1,7 @@
+import { emit } from "../src/output.js"
 import {
   after,
   child,
-  emit,
   history,
   join,
   machine,

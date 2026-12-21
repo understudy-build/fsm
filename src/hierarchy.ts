@@ -1,3 +1,4 @@
+import type { Start as Workflow } from "./request.js"
 import type { Rule } from "./automatic.js"
 import type { Definition, EventNames, Inferred, Start, Valid } from "./author.js"
 import type { Child, Join, DeclarationOf } from "./child.js"
@@ -81,41 +82,46 @@ type Spec<J, A, G> = {
       ? Branch<J[K], A, G>
       : J[K]
 }
-// All saved leaves are edges. A first resume takes the initial leaf's ordinary input.
+// History compiles to an ordered choice: try the saved leaf, then the
+// initial leaf with its ordinary input. Both paths dispatch synchronously.
 type Resume<P, G> = P extends keyof G
   ? G[P] extends { entry: infer I; tags: infer K extends string }
-    ? I | { [L in K]: Route<unknown, unknown, L, never> & History<P & string> }[K]
+    ? readonly [Route<unknown, unknown, K, never> & History<P & string>, I]
     : never
   : { readonly unknownGroup: P }
-type Cell<B, A, G> = B extends string
-  ? Target<B, A, G>
-  : B extends { readonly to: string | null }
-    ? Branch<B, A, G>
-    : B extends History<infer K>
-      ? Resume<Resolve<K, A>, G>
-      : B extends Declaration
-        ? B extends { readonly kind: "task" }
-          ? B extends Request<infer S, infer V, infer J, infer P>
-            ? Request<S, V, Spec<J, A, G>, P>
-            : B
-          : B extends { readonly kind: "watch" }
-            ? B extends Stream<infer S, infer V, infer J>
-              ? Stream<S, V, Spec<J, A, G>>
-              : B
-            : B extends { readonly kind: "when" }
-              ? B extends Rule<infer C, infer S>
-                ? Rule<Branch<C, A, G>, S>
+type ResolveTags<T, A, G> = { [K in keyof T]: Target<T[K], A, G> }
+type Cell<B, A, G> =
+  B extends Workflow<infer C, infer P extends { until: readonly string[] }>
+    ? Workflow<Branch<C, A, G>, { until: ResolveTags<P["until"], A, G> }>
+    : B extends string
+      ? Target<B, A, G>
+      : B extends { readonly to: string | null }
+        ? Branch<B, A, G>
+        : B extends History<infer K>
+          ? Resume<Resolve<K, A>, G>
+          : B extends Declaration
+            ? B extends { readonly kind: "task" }
+              ? B extends Request<infer S, infer V, infer J, infer P>
+                ? Request<S, V, Spec<J, A, G>, P>
                 : B
-              : B extends { readonly kind: "timer" }
-                ? B extends Timer<infer C, infer S>
-                  ? Timer<Branch<C, A, G>, S>
+              : B extends { readonly kind: "watch" }
+                ? B extends Stream<infer S, infer V, infer J>
+                  ? Stream<S, V, Spec<J, A, G>>
                   : B
-                : B extends Child<infer M, infer D, infer S, infer K, infer Cond>
-                  ? Child<M, { [L in keyof D]: Branch<D[L], A, G> }, S, K, Cond>
-                  : B extends Join<infer M, infer D>
-                    ? Join<M, Target<D, A, G> & string>
+                : B extends { readonly kind: "when" }
+                  ? B extends Rule<infer C, infer S>
+                    ? Rule<Branch<C, A, G>, S>
                     : B
-        : Branch<B, A, G>
+                  : B extends { readonly kind: "timer" }
+                    ? B extends Timer<infer C, infer S>
+                      ? Timer<Branch<C, A, G>, S>
+                      : B
+                    : B extends Child<infer M, infer D, infer S, infer K, infer Cond>
+                      ? Child<M, { [L in keyof D]: Branch<D[L], A, G> }, S, K, Cond>
+                      : B extends Join<infer M, infer D>
+                        ? Join<M, Target<D, A, G> & string>
+                        : B
+            : Branch<B, A, G>
 
 // A shared declaration becomes a private event on each leaf, with a single service binding.
 declare const owner: unique symbol
@@ -189,7 +195,7 @@ type CheckLayout<T, R = Flat<T>> = [InvalidNames<T>] extends [never]
   ? CheckLayoutWith<R, Valid<R>>
   : { readonly invalidStateOrActivityName: InvalidNames<T> }
 export type CheckTree<T> = [Nested<T>] extends [never] ? Valid<T> : CheckLayout<T>
-type Saved<C> = C extends History<infer P> ? P : never
+type Saved<C> = C extends readonly [History<infer P>, unknown] ? P : never
 type HistoryNames<R> = { [K in keyof R]: Saved<R[K][keyof R[K]]> }[keyof R]
 type Remembered<R, S extends Tagged = States<R>, N extends string = HistoryNames<R>> = [N] extends [
   never,

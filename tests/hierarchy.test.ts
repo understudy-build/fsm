@@ -1,3 +1,4 @@
+import { emit } from "../src/output.js"
 import * as v from "valibot"
 import * as persist from "../src/persist.js"
 import { expect, expectTypeOf, test } from "vitest"
@@ -383,7 +384,7 @@ test("history never mutates states in place or leaks _history as an enumerable f
 
   // Emitted outputs survive history recording on group exit.
   const emitted = f.machine("open", {
-    open: f.nest("page", { page: { close: f.to("closed", () => f.emit({}, { _tag: "left" })) } })(),
+    open: f.nest("page", { page: { close: f.to("closed", () => emit({}, { _tag: "left" })) } })(),
     closed: { resume: f.history("open") },
   })
   const outputs: string[] = []

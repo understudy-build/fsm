@@ -101,11 +101,10 @@ export interface PersistBinding<S extends Tagged = Tagged, T = any> {
   readonly attach: (app: Observable<S> & { readonly children?: unknown }) => () => void
 }
 
-export type OwnOptions<S extends Tagged, E extends Tagged, O extends Tagged, R, T> = Options<
+export type OwnOptions<S extends Tagged, E extends Tagged, O extends Tagged, T> = Options<
   S,
   E,
   O,
-  R,
   T
 > & {
   readonly persist?: PersistBinding<NoInfer<S>, NoInfer<T>> | undefined
@@ -114,7 +113,7 @@ export type OwnOptions<S extends Tagged, E extends Tagged, O extends Tagged, R, 
 /** A component owns a single subscription. Disposing it revokes even a finishing task. */
 export function own<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P extends E["_tag"]>(
   model: Machine<S, E, O, R, T, I, P>,
-  options: OwnOptions<S, E, O, R, T> | undefined,
+  options: OwnOptions<S, E, O, T> | undefined,
 ): Source<MachineView<S, Exclude<E, { _tag: P }>, T>> {
   const binding = options?.persist
   const loaded =
@@ -126,7 +125,7 @@ export function own<S extends Tagged, E extends Tagged, O extends Tagged, R, T, 
           ...Object.getOwnPropertyDescriptors(options),
           ...Object.getOwnPropertyDescriptors(loaded),
         },
-      ) as Options<S, E, O, R, T>)
+      ) as Options<S, E, O, T>)
     : options
   const app = session(model, { opts })
   const children = descendants(app)

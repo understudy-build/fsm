@@ -1,3 +1,5 @@
+import { waitFor } from "../src/wait.js"
+import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
 import * as f from "../src/index.js"
 import { replay, simulate } from "../src/verify.js"
@@ -10,27 +12,29 @@ test("the latest city owns the only live lookup and its plain outcome replays", 
     { signal: AbortSignal; job: PromiseWithResolvers<{ place: string }> }
   >()
   const app = f
-    .actor(search, {
-      onStep: ({ event }) => events.push(event),
-      tasks: {
-        lookup(city, { signal }) {
-          expectTypeOf(city).toEqualTypeOf<string>()
-          const job = Promise.withResolvers<{ place: string }>()
-          requests.set(city, { signal, job })
-          return job.promise
+    .actor(
+      record(search, ({ event }) => events.push(event)),
+      {
+        tasks: {
+          lookup(city, { signal }) {
+            expectTypeOf(city).toEqualTypeOf<string>()
+            const job = Promise.withResolvers<{ place: string }>()
+            requests.set(city, { signal, job })
+            return job.promise
+          },
         },
       },
-    })
+    )
     .start()
   app.at("idle")!.search({ city: "Paris" })
   const old = app.at("loading")!.search
   old({ city: "Lyon" })
-  expect(old({ city: "stale" })).toEqual({ _tag: "stale" })
+  expect(await old({ city: "stale" })).toEqual({ _tag: "stale" })
   expect(Array.from(requests.keys())).toEqual(["Paris", "Lyon"])
   expect(requests.get("Paris")!.signal.aborted).toBe(true)
   requests.get("Paris")!.job.resolve({ place: "Eiffel Tower" })
   requests.get("Lyon")!.job.resolve({ place: "Fourvière" })
-  expect(await f.waitFor(app, "ready")).toEqual({ _tag: "ready", place: "Fourvière" })
+  expect(await waitFor(app, "ready")).toEqual({ _tag: "ready", place: "Fourvière" })
   expect(events).toEqual([
     { _tag: "search", city: "Paris" },
     { _tag: "search", city: "Lyon" },

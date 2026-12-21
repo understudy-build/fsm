@@ -1,6 +1,7 @@
+import { emit } from "../src/output.js"
 import { checkout, desk } from "../examples/quote.js"
 import { test, expect } from "vitest"
-import { state, machine, refuse, stay, emit } from "../src/index.js"
+import { state, machine, refuse, stay } from "../src/index.js"
 import { interleave, replay } from "../src/verify.js"
 import { pipeline } from "../examples/release.js"
 

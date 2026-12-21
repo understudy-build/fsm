@@ -1,8 +1,8 @@
+import { emit } from "../src/output.js"
 import { expect, expectTypeOf, test } from "vitest"
 import {
   actor,
   child,
-  emit,
   group,
   machine,
   nest,

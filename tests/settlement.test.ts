@@ -1,3 +1,4 @@
+import { emit, type OutputOf } from "../src/output.js"
 import { expect, test } from "vitest"
 import * as f from "../src/index.js"
 
@@ -6,7 +7,7 @@ const noisy = f.machine("boot", {
   boot: {
     ready: f.when(
       () => true,
-      f.to("live", () => f.emit({}, { _tag: "started" })),
+      f.to("live", () => emit({}, { _tag: "started" })),
     ),
   },
   live: {},
@@ -21,7 +22,7 @@ test("an immediate parent exit prevents a later sibling from starting", () => {
     },
     closed: {},
   })
-  const outputs: f.OutputOf<typeof noisy>[] = []
+  const outputs: OutputOf<typeof noisy>[] = []
   const app = f.actor(panel, { children: { second: { onOutput: (out) => outputs.push(out) } } }).start()
   app.at("idle")!.open()
   const step = f.position(panel).next.open()
@@ -60,7 +61,7 @@ test("a keyed completion removes later keys before their startup outputs", () =>
     boot: {
       finish: f.when(
         () => true,
-        f.to("done", () => f.emit({}, { _tag: "started" })),
+        f.to("done", () => emit({}, { _tag: "started" })),
       ),
     },
     done: {},
@@ -73,7 +74,7 @@ test("a keyed completion removes later keys before their startup outputs", () =>
       }),
     }),
   })
-  const outputs: f.OutputOf<typeof jobs>[] = []
+  const outputs: OutputOf<typeof jobs>[] = []
   const app = f.actor(parent, { children: { jobs: { onOutput: (out) => outputs.push(out) } } }).start()
   const input = { ids: [1, 2, 3] }
   app.at("idle")!.open(input)
@@ -223,7 +224,7 @@ test("a terminal position has no descendants, even when its row declares a child
 test("key changes and child steps agree with a live actor for all three-action traces", () => {
   const item = f.machine("new", {
     new: { edit: "edited" },
-    edited: { save: f.to("saved", () => f.emit({}, { _tag: "saved" })) },
+    edited: { save: f.to("saved", () => emit({}, { _tag: "saved" })) },
     saved: {},
   })
   const panel = f.machine(
@@ -234,7 +235,7 @@ test("key changes and child steps agree with a live actor for all three-action t
         items: f.child(item).each("ids", {
           done: {
             saved: f.stay(({ ids, count }, { id }) =>
-              f.emit({ ids, count: count + 1 }, { _tag: "counted", id }),
+              emit({ ids, count: count + 1 }, { _tag: "counted", id }),
             ),
           },
         }),
@@ -244,7 +245,7 @@ test("key changes and child steps agree with a live actor for all three-action t
   const actions = [1, 2, [1], [2, 1]]
   const traces = actions.flatMap((a) => actions.flatMap((b) => actions.map((c) => [a, b, c])))
   for (const trace of traces) {
-    const outputs: (f.OutputOf<typeof item> | f.OutputOf<typeof panel>)[] = []
+    const outputs: (OutputOf<typeof item> | OutputOf<typeof panel>)[] = []
     const app = f
       .actor(panel, {
         children: { items: { onOutput: (out) => outputs.push(out) } },
@@ -336,7 +337,7 @@ test("an owned exit skips descendant selectors and work guards, then cleans up t
   const leaf = f.machine("on", { on: { update: "on" } })
   const check = f.machine("ready", {
     ready: {
-      finish: f.to("done", () => f.emit({}, { _tag: "finished" })),
+      finish: f.to("done", () => emit({}, { _tag: "finished" })),
       feed: f.watch({}),
       current: f.child(leaf),
     },

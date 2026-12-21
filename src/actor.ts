@@ -1,9 +1,14 @@
+import type { Call, Dispatch } from "./request.js"
 import { expose, observers, stale } from "./ref.js"
 import type { Owner, Reply } from "./lifetime.js"
 import type { Handles, Position } from "./tree.js"
 import {
   bind,
+  cancelled,
+  stopped,
+  rawBrowser,
   invalid,
+  runtime,
   startup,
   type Entry,
   type Args,
@@ -12,7 +17,6 @@ import {
   type Single,
   type Step,
   type Tagged,
-  type Transition,
   type Variant,
 } from "./model.js"
 import type { Children, RequiredBindings } from "./child.js"
@@ -20,23 +24,18 @@ import type { AutoTable, Machine, RequiredEvents, Strict } from "./machine.js"
 import type { Clock, ServiceOptions, CheckOptions, Control } from "./work.js"
 import { deliver, type Batch, type Delivery } from "./edge.js"
 
+declare const process: { env: { NODE_ENV?: string } }
+
 export type Key = string | number | bigint
-interface BaseOptions<S extends Tagged, E extends Tagged, O extends Tagged, R, T> {
+interface BaseOptions<S extends Tagged, T> {
   readonly clock?: Clock | undefined
   /** Maximum synchronous steps in one send, including feedback from observers and work. */
   readonly maxSteps?: number | undefined
-  readonly onStep?: ((record: NoInfer<Transition<S, E, O, R>>) => void) | undefined
   readonly onError?: ((cause: unknown) => void) | undefined
   readonly initial?: NoInfer<S> | undefined
   readonly restore?: NoInfer<Position<S, T>> | undefined
 }
-export type Options<S extends Tagged, E extends Tagged, O extends Tagged, R, T> = BaseOptions<
-  S,
-  E,
-  O,
-  R,
-  T
-> &
+export type Options<S extends Tagged, E extends Tagged, O extends Tagged, T> = BaseOptions<S, T> &
   NoInfer<ServiceOptions<S, E, T>> &
   ([O] extends [never] ? { readonly onOutput?: never } : NoInfer<{ readonly onOutput: Delivery<O> }>)
 
@@ -45,7 +44,11 @@ export class FeedbackLoop extends Error {
   override readonly name = "FeedbackLoop"
   declare readonly limit: number
   constructor(limit: number) {
-    super(`Actor exceeded ${limit} synchronous steps`)
+    super(
+      (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
+        ? "FeedbackLoop"
+        : `Actor exceeded ${limit} synchronous steps`,
+    )
     this.limit = limit
   }
 }
@@ -56,7 +59,7 @@ const queued = Object.freeze({ _tag: "queued" } as const)
 export type Actions<S extends Tagged, E extends Tagged, K extends string, Row, T = {}> = {
   readonly [J in RequiredEvents<Row> & E["_tag"]]: (
     ...args: Args<Variant<E, J>>
-  ) => Strict<S, K, Row[J], T> | typeof queued | typeof stale
+  ) => Dispatch<S, T, Row[J], Strict<S, K, Row[J], AutoTable<T>> | typeof queued | typeof stale>
 }
 
 /** A borrowed actor can receive events but only its owner controls its lifetime. */
@@ -70,7 +73,7 @@ export interface ActorRef<
   /** Bind public event methods to the current visit. A late call cannot target another visit. */
   readonly at: <K extends S["_tag"]>(
     tag: K & Single<K>,
-  ) => Actions<S, E, K, T[K & keyof T], AutoTable<T>> | undefined
+  ) => Actions<S, E, K, T[K & keyof T], T> | undefined
   /** Dynamic dispatch for untyped or wire events. Prefer state-scoped at(tag) or observe(actor). */
   readonly attempt: (event: Input<E>) => Step<S, O, R> | typeof queued | typeof stale
   readonly can: (event: Input<E>) => boolean
@@ -110,6 +113,8 @@ export type ActorOf<M> =
 type Mail<E> = {
   readonly event: E
   readonly accept?: () => boolean
+  readonly request?: Call | undefined
+  readonly outcome?: Reply["outcome"]
   readonly actions?: object
   readonly commit?: (accepted: boolean) => void
 }
@@ -127,7 +132,7 @@ export function actor<
   const C extends object = {},
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  options: Options<S, E, O, R, T> & C & NoInfer<CheckOptions<C, T, O>>,
+  options: Options<S, E, O, T> & C & NoInfer<CheckOptions<C, T>>,
 ): Actor<S, Exclude<E, { _tag: P }>, T, O, R>
 export function actor<S extends Tagged, E extends Tagged, R, T, I, P extends E["_tag"]>(
   model: Machine<S, E, never, R, T, I, P> &
@@ -143,7 +148,7 @@ export function actor<
   P extends E["_tag"],
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  opts?: Options<S, E, O, R, T>,
+  opts?: Options<S, E, O, T>,
 ): Actor<S, Exclude<E, { _tag: P }>, T, O, R> {
   return expose(model, session(model, { opts }))
 }
@@ -164,7 +169,7 @@ export function session<
     control,
     owner,
   }: {
-    opts: Options<S, E, O, R, T> | undefined
+    opts: Options<S, E, O, T> | undefined
     control?: Control | undefined
     owner?: Owner
   },
@@ -176,10 +181,12 @@ export function session<
   const internal = new Set<string>(model.internal)
   const waiters = new Set<Waiter<S>>()
   const listeners = new Set<(state: S) => void>()
-  // Each send wraps the event once. Set iteration visits new sends in order, even after stop clears it.
+  // Every send wraps its event in a fresh envelope, including repeated events.
   const queue = new Set<Mail<E>>()
   const maxSteps = opts?.maxSteps ?? 10_000
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) throw new RangeError("Invalid maxSteps")
+  const features = model[runtime]
+  const workflows = features.workflows?.()
   let lifetime = 0
   let actions: object | undefined
   // The pin keeps work active between subscriptions.
@@ -187,7 +194,12 @@ export function session<
   // A defined counter means the queue is already draining.
   let steps: number | undefined
   const handles: Children<T> & Handles = Object.create(null)
-  const work = model.plans[0]?.manage(model.plans, {
+  // A child declaration installs the tree manager, which delegates only
+  // non-child plans to the flat scheduler.
+  const manage = (features.mount ?? model.plans[0]?.[runtime]) as
+    | typeof import("./mount.js").mount
+    | undefined
+  const work = manage?.(model.plans, {
     session,
     owner,
     entry,
@@ -202,7 +214,12 @@ export function session<
     queue,
     send: drain,
   })
-  if (!work && opts && Object.keys({ ...opts.children, ...opts.tasks, ...opts.watch }).length)
+  if (
+    (rawBrowser ? "production" : process.env.NODE_ENV) !== "production" &&
+    !work &&
+    opts &&
+    Object.keys({ ...opts.children, ...opts.tasks, ...opts.watch }).length
+  )
     invalid("Unknown binding")
 
   function report(cause: unknown) {
@@ -234,14 +251,20 @@ export function session<
     if (owner && batch === lifetime) notify(owner.commit, state)
   }
 
-  function process(mail: Mail<E>) {
-    if ((mail.actions && mail.actions !== actions) || mail.accept?.() === false) return
+  function dispatch(mail: Mail<E>) {
+    if ((mail.actions && mail.actions !== actions) || mail.accept?.() === false) {
+      mail.request?.end(stale)
+      return
+    }
     // A callback can stop and restart synchronously. An old batch must never resume.
     const batch = lifetime
     const prev = state
     const step = model.attempt(state, mail.event)
     const accepted = step._tag === "accepted"
-    const abort = accepted && work?.release(step, mail.event)
+    const commit = accepted ? workflows?.prepare(step, mail.request) : undefined
+    const abort = accepted && work?.release(step, mail)
+    if (!accepted || !listeners.size) mail.request?.end(accepted ? stopped : step)
+    else commit?.()
     mail.commit?.(accepted)
     if (accepted) {
       if (step.kind === "enter") actions = undefined
@@ -249,15 +272,21 @@ export function session<
       if (abort) abort()
       for (const visit of waiters) visit(state)
     }
-    if (opts?.onStep) notify(opts.onStep, { prev, event: mail.event, step })
+    control?.onStep({ prev, event: mail.event, step })
     if (accepted) {
       // New subscriptions start with the next commit.
-      if (listeners.size > (listeners.has(pin) ? 1 : 0))
-        for (const listener of Array.from(listeners))
-          if (listeners.has(listener)) notify(listener, state)
+      for (const listener of Array.from(listeners)) if (listeners.has(listener)) notify(listener, state)
       output(step, batch)
     }
     return step
+  }
+
+  function discard(reason: Tagged = cancelled) {
+    for (const mail of queue) {
+      mail.request?.end(reason)
+      mail.outcome?.complete(reason)
+    }
+    queue.clear()
   }
 
   function drain(message?: Mail<E> | Reply) {
@@ -273,22 +302,28 @@ export function session<
       }
       do {
         for (const mail of queue) {
-          if (++steps > maxSteps) throw new FeedbackLoop(maxSteps)
+          if (++steps > maxSteps) {
+            // The queue was interrupted before the surviving visit could start work.
+            work?.interrupt()
+            workflows?.close()
+            throw new FeedbackLoop(maxSteps)
+          }
+          queue.delete(mail)
           try {
-            const step = process(mail)
+            const step = dispatch(mail)
             if (steps === 1) first = step
           } catch (cause) {
+            mail.request?.end()
             // Only a direct caller can catch a reducer error. A nested sender already got "queued".
             if (steps === 1 && !mail.accept) throw cause
             report(cause)
           }
         }
-        queue.clear()
         if (listeners.size) work?.start(state)
       } while (queue.size)
       return first ?? queued
     } finally {
-      if (queue.size) queue.clear()
+      if (queue.size) discard()
       steps = undefined
     }
   }
@@ -297,8 +332,9 @@ export function session<
   // outgoing siblings have also detached.
   function detach() {
     lifetime++
+    discard(stopped)
+    workflows?.close(stopped)
     listeners.clear()
-    queue.clear()
     actions = undefined
     for (const visit of waiters) visit()
     return work?.release({ kind: "stop", state })
@@ -309,7 +345,10 @@ export function session<
     function remove() {
       if (listeners.delete(entry) && !listeners.size) {
         if (entry === pin) detach()?.()
-        else work?.release({ kind: "pause", state })()
+        else {
+          workflows?.close()
+          work?.release({ kind: "pause", state })()
+        }
       }
     }
     try {
@@ -335,10 +374,13 @@ export function session<
       if (!actions) {
         const visit: object = (actions = model[bind](state, {
           internal,
-          send: (event): Step<S, O, R> | typeof queued | typeof stale =>
-            visit !== actions || (owner && !listeners.size)
-              ? stale
-              : drain({ event: event as Public, actions: visit }),
+          send(event, route) {
+            const request = route && features.open?.(route)
+            const expired = visit !== actions || (owner && !listeners.size)
+            if (expired) request?.end(stale)
+            const step = expired ? stale : drain({ event: event as Public, actions: visit, request })
+            return request?.promise ?? step
+          },
         }))
       }
       return actions

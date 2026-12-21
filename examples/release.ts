@@ -1,3 +1,4 @@
+import { emit } from "../src/output.js"
 import * as f from "../src/index.js"
 
 type Build = {
@@ -53,7 +54,7 @@ export const pipeline = f.machine<{ state: f.Cases<{ building: Build }>; event: 
         scan({ ...build, passed: [...build.passed, test] }),
       ),
       fail: f.stay(({ _tag, ...build }, { test }) =>
-        f.emit({ ...build, failed: [...build.failed, test] }, { _tag: "failure", test }),
+        emit({ ...build, failed: [...build.failed, test] }, { _tag: "failure", test }),
       ),
     },
   },

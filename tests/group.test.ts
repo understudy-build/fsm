@@ -1,3 +1,4 @@
+import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
 import {
   after,
@@ -119,11 +120,12 @@ test("group, join and follow preserve __proto__ as an own property", () => {
     done: {},
   })
   const seen: Record<string, unknown>[] = []
-  const app = actor(joined, {
-    onStep: ({ event }) => {
+  const app = actor(
+    record(joined, ({ event }) => {
       if (event._tag === "all.done") seen.push(event as Record<string, unknown>)
-    },
-  }).start()
+    }),
+    {},
+  ).start()
   const childRef = (app.children as Record<string, { attempt: (e: string) => unknown }>)["__proto__"]
   childRef!.attempt("finish")
   expect(app.get()).toEqual({ _tag: "done" })

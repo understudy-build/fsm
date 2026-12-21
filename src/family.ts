@@ -46,6 +46,7 @@ export function keyedRunner(
     key: owner.keys,
     same: () => true,
     reconcile(nextKey) {
+      if (!nextKey) host = undefined
       const keepIds = nextKey as ReadonlySet<Key> | undefined
       const controllers: AbortController[] = []
       for (const [id, entry] of family) {
@@ -56,13 +57,6 @@ export function keyedRunner(
       }
       if (controllers.length) return () => controllers.forEach((c) => c.abort())
       return undefined
-    },
-    detach() {
-      host = undefined
-      if (!family.size) return undefined
-      const controllers = Array.from(family.values(), (entry) => entry.controller)
-      family.clear()
-      return () => controllers.forEach((c) => c.abort())
     },
     sync(state, key) {
       startMissing(state, key as ReadonlySet<Key> | undefined)

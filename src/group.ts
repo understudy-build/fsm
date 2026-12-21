@@ -25,12 +25,14 @@ export function group(rows: Definition, common: Record<string, unknown> = {}): u
   if (!tags.length) invalid("A group needs at least one state")
   const shared = Object.fromEntries(
     Object.entries(common).map(([name, value]) => {
-      if (!value || typeof value !== "object" || !(expand in value)) return [name, value]
+      if (!value || typeof value !== "object" || !(expand in value) || !("kind" in value))
+        return [name, value]
       const run = (value as { [expand]: (context: Context) => void })[expand]
       const scopes = new WeakMap<Flow, Set<string>>()
       return [
         name,
         {
+          ...value,
           [expand](context: Context) {
             let scope = context.scope as Set<string> | undefined
             if (!scope) {

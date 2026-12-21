@@ -4,10 +4,12 @@ import type { Key, Options } from "./actor.js"
 import { expose, observers, stale } from "./ref.js"
 import { complete, select, start, terminal, type Branches, type Slot } from "./branches.js"
 import type { Machine } from "./machine.js"
-import { invalid, type Tagged } from "./model.js"
-import type { Host, Work } from "./lifetime.js"
+import { invalid, runtime, rawBrowser, type Tagged } from "./model.js"
+import type { Host, Selection, Work } from "./lifetime.js"
 import { capture, tree } from "./tree.js"
 import { lastActions, snapshot, views, descendants } from "./view.js"
+
+declare const process: { env: { NODE_ENV?: string } }
 
 type RuntimeModel = Machine<Tagged, Tagged, Tagged, unknown, {}, unknown, never>
 type RuntimeRef = ChildRef<Tagged, Tagged, {}, Tagged, unknown>
@@ -30,6 +32,7 @@ function validate(plans: readonly Plan[], services: Bound | undefined) {
       }
     }
   }
+  if ((rawBrowser ? "production" : process.env.NODE_ENV) === "production") return
   if (tasks.size) invalid("Unknown task binding")
   if (watches.size) invalid("Unknown watch binding")
   if (children.size) invalid("Unknown child binding")
@@ -48,7 +51,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
   const children = plans.filter((plan) => plan.kind === "child")
   const services = new Map(Object.entries(opts?.children ?? {}))
   const jobs = plans.filter((plan) => plan.kind !== "child")
-  const work = jobs[0]?.manage(jobs, { ...host, opts: { ...opts, children: undefined } })
+  const work = jobs[0]?.[runtime](jobs, { ...host, opts: { ...opts, children: undefined } })
   if (!control) validate(plans, opts)
   const store = views()
   const restore = opts?.restore
@@ -105,16 +108,13 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       initial: saved ? undefined : typeof initial === "function" ? initial(id ?? host.get()) : initial,
       clock: opts?.clock,
       // Component bindings publish callback changes after the render commits.
-      get onStep() {
-        return childControl?.onStep ?? service?.onStep
-      },
       get onOutput() {
         return childControl?.onOutput ?? service?.onOutput
       },
       get onError() {
         return service?.onError ?? host.report
       },
-    } as Options<Tagged, Tagged, Tagged, unknown, {}>
+    } as Options<Tagged, Tagged, Tagged, {}>
     const retained = () => branches?.get(plan)?.get(id ?? member) === slot
     const current = () => slot.child.active?.ref === ref
     if (!retained() || !listeners.size) return
@@ -124,6 +124,12 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       control: childControl,
       owner: {
         terminal: exits,
+        retain(state, live) {
+          if (!exits(state)) return
+          const retained: Selection = new Map()
+          for (const [job, visit] of live) if (job.keep?.(state._tag)) retained.set(job, visit)
+          return retained
+        },
         commit(state) {
           if (!current()) return
           if (!exits(state)) return show(state)
@@ -208,7 +214,10 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       }
       if (!queue.size) ping()
     },
-    release(step, event) {
+    interrupt() {
+      work?.interrupt()
+    },
+    release(step, mail) {
       const { kind } = step
       const previous = branches
       const next =
@@ -217,7 +226,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
           : step.kind === "pause"
             ? previous
             : select(children, { step, previous })
-      const abort = work?.release(step, event)
+      const abort = work?.release(step, mail)
       branches = next
       if (kind === "stop") store.clear()
       const leaving: (() => void)[] = []
@@ -231,7 +240,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
             if (cleanup) leaving.push(cleanup)
           }
           // The parent commit will notify observers, even if no child changed.
-          if (plan.keys && event && next?.has(plan))
+          if (plan.keys && mail && next?.has(plan))
             store.publish({ name: plan.name }, keyed(plan, "view"))
         }
       return () => {

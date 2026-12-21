@@ -7,7 +7,7 @@ import {
   type Choice,
   type Outcome,
 } from "./activity.js"
-import type { Tagged } from "./model.js"
+import { bind, type Tagged } from "./model.js"
 import { schedule, type Runner } from "./work.js"
 
 /** Restart on every accepted public input. Private replies leave the delay alone. */
@@ -27,7 +27,7 @@ export function deadline(at: (state: Tagged) => number, next: Outcome): unknown 
     if (!Number.isFinite(time) || time < 0) throw new RangeError("Invalid deadline")
     return time
   }
-  function bind(this: TimerPlan): Runner {
+  function bindDeadline(this: TimerPlan): Runner {
     const { event } = this
     return {
       ...lifetime(this),
@@ -51,5 +51,5 @@ export function deadline(at: (state: Tagged) => number, next: Outcome): unknown 
       },
     }
   }
-  return timer(next, { key, bind })
+  return timer(next, { key, [bind]: bindDeadline })
 }

@@ -25,8 +25,7 @@ function manualScores(follow: Parameters<typeof liveScores>[0]) {
   )
   const close = new Map<string, () => void>()
   let refresh: (() => void) | undefined
-  return actor(manual, {
-    onStep: () => refresh?.(),
+  const app = actor(manual, {
     watch: {
       feed(_, { get, push }) {
         refresh = () => {
@@ -55,6 +54,8 @@ function manualScores(follow: Parameters<typeof liveScores>[0]) {
       },
     },
   })
+  app.subscribe(() => refresh?.())
+  return app
 }
 
 type Stream = { game: string; score: (points: number) => void; closed: number }
@@ -109,14 +110,14 @@ test("a reply queued before a removal cannot reach the replacement, even in one 
     watch: {
       scores: (game, { push }) => follow(game, push),
     },
-    onStep: ({ event }) => {
-      if (event._tag === "show" && event.games[0] === "B") {
-        view.attempt({ _tag: "show", games: [] })
-        view.attempt({ _tag: "show", games: ["A"] })
-        streams[0]!.score(4)
-      }
-    },
   }).start()
+  view.subscribe((state) => {
+    if (state.games[0] === "B") {
+      view.attempt({ _tag: "show", games: [] })
+      view.attempt({ _tag: "show", games: ["A"] })
+      streams[0]!.score(4)
+    }
+  })
   view.attempt({ _tag: "show", games: ["B", "A"] })
   expect(view.get().scores.size).toBe(0)
   expect(streams.map((s) => s.game)).toEqual(["A", "B", "A"])

@@ -3,16 +3,20 @@ import { decision, shape, skip, type Body } from "./edge.js"
 import type { TimerPlan, Context, Branch, Outcome, Row } from "./activity.js"
 import {
   bind,
+  rawBrowser,
   invalid,
   payload,
   type Bind,
   plain,
+  runtime,
   startup,
   tagged,
   type Edge,
   type Step,
   type Tagged,
 } from "./model.js"
+
+declare const process: { env: { NODE_ENV?: string } }
 
 const freeze = Object.freeze
 const ignored = freeze({ _tag: "ignored" } as const)
@@ -41,21 +45,23 @@ type Compound = { [compound]: (definition: Definition) => ReturnType<typeof comp
 
 export type Target = {
   to: string | null
+  until?: readonly string[]
   automatic?: true
   map?: (state: Tagged, event: unknown) => Body
 }
 
 // Public transitions and private outcomes share the same ordered-choice checks.
 export function choices(choice: Outcome, location: string) {
+  const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
   const list: readonly Branch<Tagged, unknown>[] = Array.isArray(choice) ? choice : [choice]
-  if (!list.length) invalid(`No targets at ${location}`)
+  if (!production && !list.length) invalid(`No targets at ${location}`)
   return Array.from(list, (branch, index): Target => {
     if (typeof branch === "string") {
-      if (index + 1 < list.length) invalid(`Early fallback at ${location}`)
+      if (!production && index + 1 < list.length) invalid(`Early fallback at ${location}`)
       return { to: branch }
     }
-    if (typeof branch?.map !== "function") invalid(`Missing mapper at ${location}`)
-    return branch
+    if (!production && typeof branch?.map !== "function") invalid(`Missing mapper at ${location}`)
+    return { to: branch.to, map: branch.map }
   })
 }
 
@@ -68,6 +74,7 @@ export function compile(
   { initial: entry, states: definitions, internal = [] }: Definition,
   record?: (from: Tagged, step: Result) => Result,
 ) {
+  const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
   const jobs: Context["jobs"] = []
   const timers: TimerPlan[] = []
   const flow: Flow = { record }
@@ -75,20 +82,21 @@ export function compile(
   const events = new Set<string>()
   const replies = new Map<string, object>()
   const edges: Edge<Tagged, Tagged>[] = []
-  const rows = new Map<string, Map<string, Dispatch>>()
+  type Route = Dispatch & { direct?: Target | undefined }
+  const rows = new Map<string, Map<string, Route>>()
   for (const [from, row] of states) {
-    checkRow(row, from)
-    const routes = new Map<string, Dispatch>()
+    if (!production) checkRow(row, from)
+    const routes = new Map<string, Route>()
     rows.set(from, routes)
     const route = (event: string, branches: readonly Target[]): Dispatch => {
-      const location = from + "." + event
+      const location = production ? "" : from + "." + event
       const targets = new Set<string | null>()
       const compiled = branches.map<Dispatch<Result | undefined>>(({ to: dest, map, automatic }) => {
         const stay = dest === null
         const to = stay ? from : dest
         const kind = stay ? "stay" : "enter"
         const target = states.get(to)
-        if (!target) invalid(`Unknown target "${to}" at ${location}`)
+        if (!target) invalid(production ? "FSM2" : `Unknown target "${to}" at ${location}`)
         if (!targets.has(dest)) {
           targets.add(dest)
           edges.push(freeze({ from, event, to, kind, ...(automatic && { automatic }) }))
@@ -99,12 +107,12 @@ export function compile(
         return (state, event) => {
           const enter = (body: object) => {
             const data = fields?.parse?.(body, stay ? state : undefined) ?? body
-            if (!plain(data)) invalid(`Invalid decision at ${location}`)
+            if (!plain(data)) invalid(production ? "FSM1" : `Invalid decision at ${location}`)
             return { ...data, _tag: to }
           }
           const body: Body = map ? map(state, event) : fields!.project(event)
           if (body === skip) return
-          if (!plain(body)) invalid(`Invalid decision at ${location}`)
+          if (!plain(body)) invalid(production ? "FSM1" : `Invalid decision at ${location}`)
           return (
             (map && body[decision]?.({ kind, enter })) ?? {
               _tag: "accepted",
@@ -120,26 +128,30 @@ export function compile(
           const step = choose(state, input)
           if (step) return step
         }
-        invalid(`No matching edge at ${location}`)
+        invalid(production ? "FSM3" : `No matching edge at ${location}`)
       }
     }
-    const add = (event: string, branches: readonly Target[]) =>
-      routes.set(event, route(event, branches))
+    const add = (event: string, branches: readonly Target[]) => {
+      const run: Route = route(event, branches)
+      if (!Array.isArray(row[event])) run.direct = branches[0]
+      routes.set(event, run)
+    }
     for (const [name, value] of Object.entries(row)) {
       if (value?.[expand])
-        value[expand]({ state: from, name, jobs, timers, replies, states, add, route, flow })
+        value[expand]({ state: from, name, jobs, timers, replies, states, events, add, route, flow })
       else {
-        events.add(name)
-        add(name, choices(value, from + "." + name))
+        if (!production) events.add(name)
+        add(name, choices(value, production ? "" : from + "." + name))
       }
     }
   }
-  for (const name of replies.keys())
-    if (events.has(name)) invalid(`Event "${name}" conflicts with a reply`)
-  for (const name of internal) if (!events.has(name)) invalid(`Unknown internal event "${name}"`)
-
+  if (!production) {
+    for (const name of replies.keys())
+      if (events.has(name)) invalid(`Event "${name}" conflicts with a reply`)
+    for (const name of internal) if (!events.has(name)) invalid(`Unknown internal event "${name}"`)
+  }
   function rowFor(state: Tagged) {
-    return rows.get(state._tag) ?? invalid(`Unknown state "${state._tag}"`)
+    return rows.get(state._tag) ?? invalid(production ? "FSM4" : `Unknown state "${state._tag}"`)
   }
   function settle(state: Tagged) {
     rowFor(state)
@@ -156,9 +168,11 @@ export function compile(
   // Pure, live and tree actions all tag the same checked payload.
   const actions: Bind = (state, { send, internal }) => {
     const methods: Record<string, (value?: unknown) => unknown> = Object.create(null)
-    for (const _tag of rowFor(state).keys())
+    rowFor(state).forEach((route, _tag) => {
       if (!internal?.has(_tag))
-        methods[_tag] = (value) => send({ ...(value === undefined ? {} : payload(value)), _tag })
+        methods[_tag] = (value) =>
+          send({ ...(value === undefined ? {} : payload(value)), _tag }, route.direct)
+    })
     return freeze(methods)
   }
   function next(state: Tagged): object {
@@ -180,6 +194,7 @@ export function compile(
     initial: first.state,
     [shape]: states,
     [startup]: (state?: Tagged) => (state ? settle(state) : first),
+    [runtime]: flow,
     [bind]: actions,
     get next() {
       return next(first.state)
@@ -187,13 +202,17 @@ export function compile(
     internal: freeze([...internal, ...replies.keys()]),
     // Arm deadlines before calling a service, preserving registration order within each kind.
     plans: freeze([...timers, ...jobs]),
-    states: freeze([...rows.keys()]),
+    states: freeze([...states.keys()]),
     edges: freeze(edges),
     attempt,
     step(source: Tagged | string, input: Tagged | string) {
       const step = attempt(source, input)
       if (step._tag === "ignored")
-        invalid(`"${tagged(source)._tag}" cannot handle "${tagged(input)._tag}". Use attempt instead.`)
+        invalid(
+          production
+            ? "FSM5"
+            : `"${tagged(source)._tag}" cannot handle "${tagged(input)._tag}". Use attempt instead.`,
+        )
       return step
     },
     can: (state: Tagged | string, event: Tagged | string) => attempt(state, event)._tag === "accepted",

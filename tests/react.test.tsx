@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { emit } from "../src/output.js"
+import { match as matchOutput } from "../src/index.js"
+import { record } from "./record.js"
 import { player } from "../examples/player.js"
 import { socket } from "../examples/socket.js"
 import { store } from "../examples/socket-store.js"
@@ -8,7 +11,6 @@ import {
   group,
   actor,
   child,
-  emit,
   after,
   schema,
   state,
@@ -247,10 +249,11 @@ it("delivers a payment result to the latest owner callback without repeating the
           return { _tag: "redirect", url: "/receipt" } as const
         },
       },
-      onOutput: {
-        redirect: ({ url }) => effects.push(name + " " + url),
-        payFailed: ({ error }) => effects.push(String(error)),
-      },
+      onOutput: (item) =>
+        matchOutput(item, {
+          redirect: ({ url }) => effects.push(name + " " + url),
+          payFailed: ({ error }) => effects.push(String(error)),
+        }),
     })
     return <button onClick={() => actions.pay?.({ invoice: "42" })}>{state._tag}</button>
   }
@@ -510,11 +513,7 @@ it("uses the latest committed task and output handlers of a declared child", asy
               return request.promise
             },
           },
-          onOutput: {
-            notify: () => {
-              calls.push("notify " + id)
-            },
-          },
+          onOutput: () => calls.push("notify " + id),
         },
       },
     })
@@ -570,10 +569,10 @@ it("retains a restored join through the Strict Mode subscription probe", async (
 it("delivers an immediately completed group child once in Strict Mode", () => {
   const probe = machine("ready", { ready: {} })
   const pages = group({ opening: {}, shown: {} }, { probe: child(probe, { done: { ready: "shown" } }) })
-  const panel = machine("opening", pages.states)
   const steps: string[] = []
+  const panel = record(machine("opening", pages.states), ({ event }) => steps.push(event._tag))
   function Panel() {
-    const { state } = useMachine(panel, { onStep: ({ event }) => steps.push(event._tag) })
+    const { state } = useMachine(panel)
     return <output>{state._tag}</output>
   }
   const view = render(
@@ -765,14 +764,18 @@ it("hydrates, persists, switches keys, and forwards latest callbacks via persist
     const view = useMachine(counter, {
       ...(initial ? { initial } : {}),
       persist: kv.bind(`counter:${id}`),
-      onStep({ step }) {
-        if (step._tag === "accepted") labels.push(`${label}:${step.state.count}`)
-      },
     })
     return (
       <>
         <output>{view.state.count}</output>
-        <button onClick={() => view.send.inc()}>Inc</button>
+        <button
+          onClick={() => {
+            const step = view.send.inc()
+            if (step._tag === "accepted") labels.push(`${label}:${step.state.count}`)
+          }}
+        >
+          Inc
+        </button>
       </>
     )
   }

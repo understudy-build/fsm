@@ -1,3 +1,4 @@
+import { emit } from "../src/output.js"
 import * as f from "../src/index.js"
 
 export type State = f.Cases<{
@@ -30,7 +31,7 @@ export const search = f.machine<{ state: State; event: Event }>()({
       fetch: f.task<readonly string[], number>()({
         input: "query",
         each: f.stay(({ query }, received) => ({ query, received })),
-        done: f.to("ready", ({ query }, hits) => f.emit({ query, hits }, { _tag: "record", query })),
+        done: f.to("ready", ({ query }, hits) => emit({ query, hits }, { _tag: "record", query })),
         fail: f.to("failed", ({ query }) => ({ query, error: "offline" as const })),
       }),
       deadline: f.after(
@@ -50,7 +51,7 @@ export type Lookup = (
 
 export function searchBox(lookup: Lookup, record: (query: string) => void) {
   return f.actor(search, {
-    onOutput: { record: ({ query }) => record(query) },
+    onOutput: ({ query }) => record(query),
     tasks: {
       fetch: (query, { signal, push }) => lookup(query, { signal, progress: push }),
     },

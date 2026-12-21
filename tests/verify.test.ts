@@ -1,5 +1,6 @@
+import { emit } from "../src/output.js"
 import { expect, expectTypeOf, it } from "vitest"
-import { type Cases, emit, machine, refuse, skip, stay, to } from "../src/index.js"
+import { type Cases, machine, refuse, skip, stay, to } from "../src/index.js"
 import { analyze, mermaid, replay, verify } from "../src/verify.js"
 
 const light = machine({

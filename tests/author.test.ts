@@ -1,11 +1,12 @@
+import { emit } from "../src/output.js"
+import { waitFor } from "../src/wait.js"
+import { record } from "./record.js"
 import * as v from "valibot"
 import { expect, expectTypeOf, test } from "vitest"
 import {
   ValidationError,
-  waitFor,
   actor,
   after,
-  emit,
   machine,
   position,
   refuse,
@@ -137,7 +138,7 @@ test("reducer annotations define an input and preserve branch-specific domain er
   if (denied._tag !== "refused") throw Error("accepted negative amount")
   expectTypeOf(denied.reason).toEqualTypeOf<"negative">()
   const amounts: number[] = []
-  const app = actor(m, { onOutput: { added: ({ amount }) => amounts.push(amount) } })
+  const app = actor(m, { onOutput: ({ amount }) => amounts.push(amount) })
   app.at("ready")!.add({ amount: 5 })
   expect(app.get()).toEqual({ _tag: "ready", n: 5 })
   expect(amounts).toEqual([5])
@@ -365,9 +366,10 @@ test("task progress does not inherit match destination type, watch does not leak
     initial: "off",
     states: { off: { toggle: "on" }, on: { toggle: "off" } },
   })
-  const epApp = actor(explicitPayload, {
-    onStep: ({ event }) => explicitEvents.push(event),
-  })
+  const epApp = actor(
+    record(explicitPayload, ({ event }) => explicitEvents.push(event)),
+    {},
+  )
   epApp.at("off")!.toggle({ source: "keyboard" })
   expect(explicitEvents).toEqual([{ _tag: "toggle", source: "keyboard" }])
   epApp.stop()
@@ -378,9 +380,10 @@ test("task progress does not inherit match destination type, watch does not leak
     c: { go: to("z", (_, e: { n: number }) => ({ _unused: e.n && undefined }) as never) },
     z: {},
   })
-  const spApp = actor(sharedPayload, {
-    onStep: ({ event }) => sharedEvents.push(event),
-  })
+  const spApp = actor(
+    record(sharedPayload, ({ event }) => sharedEvents.push(event)),
+    {},
+  )
   spApp.at("a")!.go({ n: 5 })
   expect(sharedEvents).toEqual([{ _tag: "go", n: 5 }])
   spApp.stop()

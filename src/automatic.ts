@@ -11,6 +11,10 @@ export type Rule<C, S = never> = {
 type Success = Accepted<Tagged, Tagged> & Batch<Tagged>
 type Test = { test: (state: Tagged) => boolean; run: (state: Tagged) => Result; event: string }
 export type Flow = {
+  mount?: typeof import("./mount.js").mount
+  tasks?: Map<string | null, string[]>
+  workflows?: typeof import("./request.js").workflows
+  open?: (route: import("./graph.js").Target) => import("./request.js").Call | undefined
   children?: Map<string, ReadonlySet<string>>
   rules?: Map<string, Test[]>
   start?: (state: Tagged) => Success

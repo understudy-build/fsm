@@ -1,3 +1,5 @@
+import { batch, type Item } from "../src/batch.js"
+import { waitFor } from "../src/wait.js"
 import { expect, expectTypeOf, test } from "vitest"
 import * as f from "../src/index.js"
 import { simulate } from "../src/verify.js"
@@ -5,13 +7,13 @@ import { simulate } from "../src/verify.js"
 const build = f.machine("testing", {
   testing: {
     cancel: "idle",
-    check: f.batch<number>()(["unit", "api", "ui"], {
+    check: batch<number>()(["unit", "api", "ui"], {
       done: f.to("ready", (_, results) => ({ results })),
       fail: f.to("failed", (_, error) => ({ id: error.id })),
     }),
   },
   idle: { run: "testing" },
-  ready: f.state<{ results: readonly f.Item<string, number>[] }>()({}),
+  ready: f.state<{ results: readonly Item<string, number>[] }>()({}),
   failed: f.state<{ id: string }>()({}),
 })
 test("batch settlements are independent and ordered by ID selection", () => {
@@ -57,18 +59,18 @@ test("a real batch cancels siblings on the first rejected item", async () => {
       },
     })
     .start()
-  expect(await f.waitFor(app, "failed")).toEqual({ _tag: "failed", id: "api" })
+  expect(await waitFor(app, "failed")).toEqual({ _tag: "failed", id: "api" })
   expect(signals.every((s) => s.aborted)).toBe(true)
   app.stop()
 })
 test("empty batches settle without a service call", () => {
   const empty = f.machine("start", {
-    start: { load: f.batch([], { done: "done", fail: "error" }) },
+    start: { load: batch([], { done: "done", fail: "error" }) },
     done: {},
     error: {},
   })
   expect(simulate(empty).get()).toEqual({ _tag: "done" })
-  expect(() => f.batch(["a", "a"], { done: "done", fail: "error" })).toThrow("distinct")
+  expect(() => batch(["a", "a"], { done: "done", fail: "error" })).toThrow("distinct")
 })
 
 test("changing ordered IDs replaces the batch, an equal selection keeps each pending item", () => {
@@ -78,7 +80,7 @@ test("changing ordered IDs replaces the batch, an equal selection keeps each pen
     {
       testing: f.state<{ ids: string[] }>()({
         edit: f.stay((_, { ids }: { ids: string[] }) => ({ ids })),
-        check: f.batch<number>()(
+        check: batch<number>()(
           ({ ids }) => {
             selections.push(ids)
             return ids
@@ -120,7 +122,7 @@ test("duplicate IDs cannot replace a live batch, even on re-entry", () => {
     idle: { run: "busy" },
     busy: f.state<{ ids: string[] }>()({
       run: "busy",
-      check: f.batch<number>()("ids", {
+      check: batch<number>()("ids", {
         done: "done",
         fail: f.to("failed", (_, { id }) => ({ id })),
       }),

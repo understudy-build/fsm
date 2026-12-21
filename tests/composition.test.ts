@@ -1,3 +1,5 @@
+import { emit } from "../src/output.js"
+import { waitFor, Stopped } from "../src/wait.js"
 import { expect, expectTypeOf, test } from "vitest"
 import * as v from "valibot"
 import * as f from "../src/index.js"
@@ -133,15 +135,12 @@ test("a completion queued behind re-entry cannot finish the replacement visit", 
     },
     paid: price({}),
   })
-  const app = f
-    .actor(order, {
-      onStep: ({ event }) => {
-        if (event._tag !== "update") return
-        app.attempt("replace")
-        app.children.check!.at("asking")!.accept({ amount: 2, id: "old" })
-      },
-    })
-    .start()
+  const app = f.actor(order).start()
+  const off = app.subscribe(() => {
+    off()
+    app.attempt("replace")
+    app.children.check!.at("asking")!.accept({ amount: 2, id: "old" })
+  })
   const first = app.children.check!
   app.attempt("update")
   expect(app.get()).toEqual({ _tag: "review" })
@@ -284,7 +283,7 @@ test("only an explicit group shares a keyed child across rows", () => {
 test("bound child outputs precede completion and a throwing completion mapper reports to the parent", () => {
   const events: unknown[] = []
   const receipt = f.machine("waiting", {
-    waiting: { issue: f.to("issued", () => f.emit({ amount: -1 }, { _tag: "print", copies: 2 })) },
+    waiting: { issue: f.to("issued", () => emit({ amount: -1 }, { _tag: "print", copies: 2 })) },
     issued: f.state<{ amount: number }>()({}),
   })
   const invalid = new RangeError("Negative total")
@@ -303,7 +302,7 @@ test("bound child outputs precede completion and a throwing completion mapper re
   })
   const app = f
     .actor(flow, {
-      children: { receipt: { onOutput: { print: ({ copies }) => events.push(copies) } } },
+      children: { receipt: { onOutput: ({ copies }) => events.push(copies) } },
       onError: (cause) => events.push(cause),
     })
     .start()
@@ -478,20 +477,20 @@ test("grouped tasks, timers, and watches share one lifetime across sibling state
 test("a child wait observes completion before closure and never follows a replacement", async () => {
   const app = openCheckout()
   const first = app.children.approval!
-  const pending = f.waitFor(first, "approved")
+  const pending = waitFor(first, "approved")
   app.attempt("cancel")
-  await expect(pending).rejects.toBeInstanceOf(f.Stopped)
-  await expect(f.waitFor(first, "asking")).rejects.toBeInstanceOf(f.Stopped)
+  await expect(pending).rejects.toBeInstanceOf(Stopped)
+  await expect(waitFor(first, "asking")).rejects.toBeInstanceOf(Stopped)
   expect(first.at("asking")).toBeUndefined()
   app.attempt("retry")
   const second = app.children.approval!
-  const approved = f.waitFor(second, "approved")
-  const denied = f.waitFor(second, "denied")
+  const approved = waitFor(second, "approved")
+  const denied = waitFor(second, "denied")
   second.at("asking")!.approve({ amount: 42 })
   const result = await approved
   expectTypeOf(result.amount).toEqualTypeOf<number>()
   expect(result).toEqual({ _tag: "approved", amount: 42 })
-  await expect(denied).rejects.toBeInstanceOf(f.Stopped)
+  await expect(denied).rejects.toBeInstanceOf(Stopped)
   expect(second.at("approved")).toBeUndefined()
   expect(app.get()).toEqual({ _tag: "paid", amount: 42 })
   app.stop()

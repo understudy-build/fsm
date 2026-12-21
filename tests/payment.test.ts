@@ -1,4 +1,5 @@
-import { waitFor } from "../src/index.js"
+import { waitFor } from "../src/wait.js"
+import {} from "../src/index.js"
 import { expect, expectTypeOf, it } from "vitest"
 import { createPayment, paymentMachine, isPaymentBusy, type PaymentDeps } from "../examples/payment.js"
 import { virtualClock } from "../src/verify.js"

@@ -23,7 +23,7 @@ export function mount(root: HTMLElement) {
       history.push(draft)
       return result.promise
     },
-    { clock, onStep: () => queueMicrotask(draw) },
+    { clock },
   )
 
   function draw() {
@@ -74,7 +74,7 @@ export function mount(root: HTMLElement) {
     if (leave) {
       leave()
       leave = undefined
-    } else leave = app.subscribe(() => {})
+    } else leave = app.subscribe(() => queueMicrotask(draw))
     draw()
   }
   function dispose() {
@@ -91,18 +91,20 @@ export function mount(root: HTMLElement) {
     saved.add(inflight.draft)
     inflight.result.resolve()
     inflight = undefined
+    queueMicrotask(draw)
   }
   fail.onclick = () => {
     if (!inflight) return
     failed.add(inflight.draft)
     inflight.result.reject(new Error("Offline"))
     inflight = undefined
+    queueMicrotask(draw)
   }
   reset.onclick = () => {
     dispose()
     mount(root)
   }
-  leave = app.subscribe(() => {})
+  leave = app.subscribe(() => queueMicrotask(draw))
   app.at("idle")?.edit({ draft: "A" })
   clock.advance(1500)
   app.at("saving")?.edit({ draft: "B" })

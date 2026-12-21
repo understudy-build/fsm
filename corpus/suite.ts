@@ -1,4 +1,5 @@
-import { emit, machine, stay, type Model, type Tagged } from "../src/index.js"
+import { emit } from "../src/output.js"
+import { machine, stay, type Model, type Tagged } from "../src/index.js"
 
 type Result = void | Tagged | readonly Tagged[]
 type Step<D> = { run(data: D, payload: unknown): Result }["run"]

@@ -231,6 +231,7 @@ console.log(reloaded.value) // { text: "Final", _tag: "editing" }
 For stateless HTTP handlers or queue consumers, skip `f.actor` and KV persisters: use `codec.restore` and `codec.save` directly with `machine.attempt` inside your repository's transaction or optimistic-lock check.
 
 ```ts
+import { emit, type OutputOf } from "@local/fsm/output"
 import * as f from "@local/fsm"
 import * as persist from "@local/fsm/persist"
 import { z } from "zod"
@@ -244,7 +245,7 @@ const order = f.machine(
     draft: f.schema(draft)({
       add: f.stay(({ cents }, { cents: delta }: { cents: number }) => ({ cents: cents + delta })),
       submit: f.to("submitted", ({ cents }) =>
-        cents <= 0 ? f.refuse("empty order") : f.emit({ cents }, { _tag: "charge", cents }),
+        cents <= 0 ? f.refuse("empty order") : emit({ cents }, { _tag: "charge", cents }),
       ),
     }),
     submitted: f.schema(active)({
@@ -277,7 +278,7 @@ type OrderRepo = {
       tag: f.StateOf<typeof order>["_tag"]
       snapshot: string
       revision: number
-      outputs: readonly f.OutputOf<typeof order>[]
+      outputs: readonly OutputOf<typeof order>[]
     },
   ): Promise<boolean>
 }
@@ -310,7 +311,7 @@ async function handleOrderEvent(repo: OrderRepo, id: string, rawEvent: unknown) 
 }
 
 const rows = new Map<string, OrderRow>()
-const outbox: f.OutputOf<typeof order>[] = []
+const outbox: OutputOf<typeof order>[] = []
 const repo: OrderRepo = {
   async load(id) {
     return rows.get(id) ?? null
@@ -334,7 +335,7 @@ console.log(paid.state, outbox) // { cents: 2500, _tag: "paid" } [ { _tag: "char
 - Store `saved.value` in a `TEXT` column so exact UTF-8 bytes round-trip untouched, and store `step.state._tag` in an indexed sibling column for state queries. With `JSONB`, pass `JSON.stringify(row.snapshot)` to `codec.restore` and avoid relying on key order or exact byte formatting.
 - Surface corrupt backend rows instead of falling back to `machine.initial`, so a missing migration cannot overwrite live records.
 - For stateless backend workflows with `f.child` or `f.join`, restore a pure [`f.position(model, { restore })`](composition.md#step-a-child-tree-without-an-actor), advance it, and pass `step.position` directly to `treeCodec.save(...)` without starting an actor.
-- For long-lived backend actors running `f.task` or timers, restore with `{ initial: restored.value, tasks }` (or `{ restore: restored.value }` for trees) and call `.start()`. Restoring re-runs active tasks (use idempotency keys on durable writes) and restarts relative `f.after` delays from scratch; store an absolute timestamp and use [`f.deadline`](work.md#absolute-deadlines-and-debounce) when deadlines must survive restarts.
+- For long-lived backend actors running `f.task` or timers, restore with `{ initial: restored.value, tasks }` (or `{ restore: restored.value }` for trees) and call `.start()`. Restoring re-runs active tasks (use idempotency keys on durable writes) and restarts relative `f.after` delays from scratch; store an absolute timestamp and use [`f.deadline`](timing.md#absolute-deadlines-and-debounce) when deadlines must survive restarts.
 
 ## Migrate versions and encode non-JSON values
 

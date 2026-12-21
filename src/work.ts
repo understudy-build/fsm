@@ -95,11 +95,9 @@ export type WatchesOf<M> =
 type UnknownKeys<C, Allowed extends PropertyKey> = [Exclude<keyof C, Allowed>] extends [never]
   ? unknown
   : Record<Exclude<keyof C, Allowed>, never>
-type Callback = (...args: never[]) => unknown
 type OptionKeys =
   | "clock"
   | "maxSteps"
-  | "onStep"
   | "onError"
   | "initial"
   | "restore"
@@ -107,7 +105,7 @@ type OptionKeys =
   | "watch"
   | "children"
   | "onOutput"
-type ChildOptionKeys = "tasks" | "watch" | "onOutput" | "children" | "initial" | "onStep" | "onError"
+type ChildOptionKeys = "tasks" | "watch" | "onOutput" | "children" | "initial" | "onError"
 type TaskKeyNames<T, N extends string = Names<T, "task">> = [N] extends [never]
   ? never
   : N | `${ReleaseNames<T, N>}.release`
@@ -117,14 +115,9 @@ type CheckKeyProp<C, K extends keyof C, Allowed extends PropertyKey> =
       ? unknown
       : { readonly [P in K]?: Record<Bad, never> }
     : unknown
-type CheckOutputProp<C, O extends Tagged> = "onOutput" extends keyof C
-  ? NonNullable<C["onOutput"]> extends Callback
-    ? unknown
-    : CheckKeyProp<C, "onOutput", O["_tag"]>
-  : unknown
 type CheckChildEntry<CC, M> =
-  M extends Machine<infer _CS, infer _CE, infer CO, infer _CR, infer CT, infer _CI, infer _CP>
-    ? CheckNested<CC, CT, CO, ChildOptionKeys>
+  M extends Machine<infer _CS, infer _CE, infer _CO, infer _CR, infer CT, infer _CI, infer _CP>
+    ? CheckNested<CC, CT, ChildOptionKeys>
     : unknown
 type CheckChildrenProp<C, T> = "children" extends keyof C
   ? [C["children"]] extends [undefined]
@@ -139,12 +132,11 @@ type CheckChildrenProp<C, T> = "children" extends keyof C
         : unknown
       : unknown
   : unknown
-type CheckNested<C, T, O extends Tagged, Allowed extends string> = [keyof C] extends [never]
+type CheckNested<C, T, Allowed extends string> = [keyof C] extends [never]
   ? unknown
   : UnknownKeys<C, Allowed> &
       ("tasks" extends keyof C ? CheckKeyProp<C, "tasks", TaskKeyNames<T>> : unknown) &
       ("watch" extends keyof C ? CheckKeyProp<C, "watch", Names<T, "watch">> : unknown) &
-      ("onOutput" extends keyof C ? CheckOutputProp<C, O> : unknown) &
       ("children" extends keyof C ? CheckChildrenProp<C, T> : unknown)
 type MutualInit<C> = "initial" extends keyof C
   ? "restore" extends keyof C
@@ -155,10 +147,10 @@ type MutualInit<C> = "initial" extends keyof C
         : { readonly restore?: never }
     : unknown
   : unknown
-export type CheckOptions<C, T, O extends Tagged, Extra extends string = never> = C extends unknown
+export type CheckOptions<C, T, Extra extends string = never> = C extends unknown
   ? [keyof C] extends [never]
     ? unknown
-    : MutualInit<C> & CheckNested<C, T, O, OptionKeys | Extra>
+    : MutualInit<C> & CheckNested<C, T, OptionKeys | Extra>
   : never
 
 type ServiceKinds<T> = Extract<
@@ -201,12 +193,12 @@ export type Lifetime =
   | { readonly state: string; readonly keep?: never }
   | { readonly state?: never; readonly keep: (tag: string) => boolean }
 export type Runner = Lifetime & {
+  readonly taskName?: string
   readonly when?: ((state: Tagged) => boolean) | undefined
   readonly same?: (before: unknown, after: unknown) => boolean
   readonly debounce?: true | undefined
   readonly reconcile?: ((nextKey: unknown) => (() => void) | undefined) | undefined
   readonly sync?: ((state: Tagged, key: unknown) => void) | undefined
-  readonly detach?: (() => (() => void) | undefined) | undefined
   readonly run: (state: Tagged, launch: Launch) => void
   readonly key?: ((state: Tagged) => unknown) | undefined
   readonly onUnsubscribe?: "finish" | "cancel"

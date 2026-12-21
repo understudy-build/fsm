@@ -1,3 +1,4 @@
+import { emit } from "../src/output.js"
 import { runInNewContext } from "node:vm"
 import { expect, expectTypeOf, test } from "vitest"
 import * as v from "valibot"
@@ -192,7 +193,7 @@ test("mapped entries and updates validate once before committing or delivering o
     active: f.schema(meter)({
       copy: f.stay(({ total }) => ({ reading: String(total) })),
       set: f.stay((_, { value }: { value: string }) =>
-        value === "locked" ? f.refuse("locked") : f.emit({ reading: value }, { _tag: "updated" }),
+        value === "locked" ? f.refuse("locked") : emit({ reading: value }, { _tag: "updated" }),
       ),
       poll: f.task<string>()({
         done: f.to("active", (_, reading) => ({ reading })),
@@ -273,7 +274,7 @@ test("a transformed field that would be lost on entry prevents the commit and it
   const model = f.machine("idle", {
     idle: {
       load: "ready",
-      publish: f.to("ready", (_, { id }: { id: string }) => f.emit({ id }, { _tag: "published", id })),
+      publish: f.to("ready", (_, { id }: { id: string }) => emit({ id }, { _tag: "published", id })),
     },
     ready: f.schema(document)({}),
   })

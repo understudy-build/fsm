@@ -1,5 +1,7 @@
+import { waitFor } from "../src/wait.js"
+import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
-import { waitFor, actor, type EventOf } from "../src/index.js"
+import { actor, type EventOf } from "../src/index.js"
 import { replay, virtualClock } from "../src/verify.js"
 import { checkout } from "../examples/quote.js"
 
@@ -9,19 +11,21 @@ function order() {
   const clock = virtualClock()
   const signals: AbortSignal[] = []
   const trace: EventOf<typeof checkout>[] = []
-  const desk = actor(checkout, {
-    clock,
-    tasks: {
-      quote(_, { signal }) {
-        signals.push(signal)
-        return carrier.promise
-      },
-    },
-    onStep({ event }) {
+  const desk = actor(
+    record(checkout, ({ event }) => {
       trace.push(event)
       if (event._tag === "quote.fail") settled.resolve()
+    }),
+    {
+      clock,
+      tasks: {
+        quote(_, { signal }) {
+          signals.push(signal)
+          return carrier.promise
+        },
+      },
     },
-  }).start()
+  ).start()
   return { carrier, desk, clock, trace, signals, settled: settled.promise }
 }
 

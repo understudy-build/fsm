@@ -15,14 +15,7 @@ import {
 import type { Item } from "./batch.js"
 import type { Delivery } from "./edge.js"
 import type { Machine } from "./machine.js"
-import {
-  invalid,
-  type StateOf,
-  type Tagged,
-  type Transition,
-  type Untagged,
-  type Variant,
-} from "./model.js"
+import { invalid, type StateOf, type Tagged, type Untagged, type Variant } from "./model.js"
 import type { Tasks, Watches } from "./work.js"
 
 /** Borrowed handles expose declared children at every depth. */
@@ -176,7 +169,7 @@ type ServiceKinds<T> = Extract<
 >["kind"]
 
 type ChildSettings<M, Source> =
-  M extends Machine<infer CS, infer CE, infer CO, infer CR, infer CT, infer _CI, infer _CP>
+  M extends Machine<infer CS, infer CE, infer CO, infer _CR, infer CT, infer _CI, infer _CP>
     ? ServiceKinds<CT> extends infer K extends string
       ? ([K] extends [never]
           ? { readonly tasks?: never; readonly watch?: never; readonly children?: never }
@@ -189,7 +182,6 @@ type ChildSettings<M, Source> =
             ? { readonly onOutput?: never }
             : { readonly onOutput: Delivery<Extract<CO, Tagged>> }) & {
             readonly initial?: CS | ((source: Source) => CS)
-            readonly onStep?: (record: Transition<CS, CE, CO, CR>) => void
             readonly onError?: (cause: unknown) => void
           }
       : never
@@ -248,6 +240,7 @@ type Shape = {
 function declare(build: (name: string) => Shape) {
   function register(context: Context) {
     const { name, state, flow, jobs, scope, resolve } = context
+    flow.mount = mount
     const children = (flow.children ??= new Map())
     const from = scope ?? new Set([state])
     const { members, targets, when, keys, finish } = build(name)
@@ -272,7 +265,6 @@ function declare(build: (name: string) => Shape) {
     jobs.push(
       Object.freeze({
         kind: "child",
-        manage: mount,
         name,
         when,
         keys,

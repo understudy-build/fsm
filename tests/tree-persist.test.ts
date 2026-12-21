@@ -1,3 +1,5 @@
+import { emit } from "../src/output.js"
+import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
 import * as v from "valibot"
 import * as f from "../src/index.js"
@@ -228,7 +230,10 @@ test.each(["inside", "outside"] as const)(
 test("a group keeps partial and final results through a pause and restore, and drops them on exit while paused", async () => {
   const clock = virtualClock()
   const steps: string[] = []
-  const app = f.actor(grouped, { clock, onStep: ({ event }) => steps.push(event._tag) })
+  const app = f.actor(
+    record(grouped, ({ event }) => steps.push(event._tag)),
+    { clock },
+  )
   const subscribe = () => app.subscribe(() => {})
   const pause = subscribe()
   const old = app.children.writer!.at("open")!.finish
@@ -265,7 +270,7 @@ test("a group keeps partial and final results through a pause and restore, and d
 test("a parent refusal preserves the child exit and output across advance, pause and restore", async () => {
   const form = f.machine("draft", {
     draft: {
-      send: f.to("sent", () => f.emit({}, { _tag: "delivered" })),
+      send: f.to("sent", () => emit({}, { _tag: "delivered" })),
       cancel: f.to("sent", () => f.refuse("busy")),
     },
     sent: {},
@@ -307,7 +312,10 @@ test("a parent refusal preserves the child exit and output across advance, pause
   const options = {
     children: { form: { onOutput: (item: unknown) => outputs.push(item) } },
   }
-  const app = f.actor(panel, { ...options, onStep: ({ step }) => replies.push(step) })
+  const app = f.actor(
+    record(panel, ({ step }) => replies.push(step)),
+    { ...options },
+  )
   const pause = app.subscribe(() => {})
   app.children.form!.at("draft")!.send()
   expect(app.get()).toEqual(step.state)
@@ -357,7 +365,10 @@ test("refused keyed startup completions close each member once", async () => {
   if (restored._tag !== "ok") throw Error(restored._tag)
   const replies: unknown[] = []
   const resumed = f
-    .actor(model, { restore: restored.value, onStep: (event) => replies.push(event) })
+    .actor(
+      record(model, (event) => replies.push(event)),
+      { restore: restored.value },
+    )
     .start()
   expect(replies).toEqual([])
   expect(await codec.save(resumed)).toEqual(saved)

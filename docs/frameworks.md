@@ -1,6 +1,6 @@
 # UI frameworks
 
-Use `useMachine` if closing the screen should stop the work. Use `useActor` if another part of the app owns the workflow. For a self-contained React component, start with [the upload example](../README.md#connect-a-ui).
+Use `useMachine` if closing the screen should stop the work. Use [`useActor`](#share-an-actor-across-screens) if another part of the app owns the workflow. For a self-contained React component, start with [the upload example](../README.md#connect-a-ui).
 
 Install the framework you use alongside `@local/fsm`. Outside a framework, [`f.observe(actor).get()`](api.md#narrow-a-live-view) returns the same view shape.
 
@@ -15,7 +15,7 @@ Use `view.send` inside narrowed branches (`view.match`, `view.is`) where only le
 
 ## Choose who owns the work
 
-The React examples use [the two auto-save modules](work.md#auto-save-while-the-user-keeps-typing). Save them next to the components as `auto-save.ts` and `auto-save-http.ts`.
+The React examples use [the two auto-save modules](timing.md#auto-save-while-the-user-keeps-typing). Save them next to the components as `auto-save.ts` and `auto-save-http.ts`.
 
 Define the machine outside the component so its identity stays stable across renders. Here each document gets its own editing session.
 
@@ -47,7 +47,9 @@ export function DraftEditor({ id }: { id: string }) {
 
 Changing the hook's `key` stops the previous actor. Changing the textarea's React `key` clears the uncontrolled input. Keep the same task, watch and child names within a session. React uses new callbacks after commit without restarting active work.
 
-Use `useActor` when a document or store owns the actor across component mounts, and call `session.stop()` when that owner closes.
+## Share an actor across screens
+
+Start the actor when the document opens and call `session.stop()` when it closes. Pass the actor through props or context. Each component can subscribe to the smallest piece of state it needs with `useActor`.
 
 ```tsx
 import * as f from "@local/fsm"
@@ -66,6 +68,10 @@ export function SaveStatus({ session }: { session: Session }) {
   return <output>{status}</output>
 }
 ```
+
+React compares selected values with `Object.is`. Editing the draft while the tag stays `"editing"` leaves the selected status unchanged. Returning a fresh object from the selector would trigger a render on each state change. Keep the actor itself in context to avoid broadcasting the entire view.
+
+## Choose what survives unmount
 
 Suppose write A is in flight and the latest edit C is queued when the last reader unmounts. This draft machine sets `onUnsubscribe: "finish"` on its save task.
 
