@@ -8,8 +8,8 @@ import {
   projection,
   type ActorArgs,
   type Viewed,
-  type CheckOptions,
-  type RequiredBindings,
+  type Checked,
+  type Omitted,
   type MachineView,
   type OwnOptions,
 } from "./binding.js"
@@ -41,15 +41,23 @@ export function useMachine<
   T,
   I,
   P extends E["type"],
-  const C extends object = {},
+  const C extends object = never,
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  options: OwnOptions<S, E, O, T> & { readonly key?: Key } & C &
-    NoInfer<CheckOptions<C, T, "key" | "persist">>,
+  options: Checked<C, T, O, OwnOptions<S, E, O, T> & { readonly key?: Key }, "key" | "persist">,
 ): MachineView<S, Exclude<E, { type: P }>, T>
-export function useMachine<S extends Snapshot, E extends Event, R, T, I, P extends E["type"]>(
-  model: Machine<S, E, never, R, T, I, P> &
-    ([RequiredBindings<NoInfer<T>>] extends [never] ? unknown : never),
+export function useMachine<
+  S extends Snapshot,
+  E extends Event,
+  O,
+  R,
+  T,
+  I,
+  P extends E["type"],
+  A extends readonly unknown[],
+>(
+  model: Machine<S, E, O, R, T, I, P>,
+  ...options: Omitted<A, T, O, OwnOptions<S, E, O, T> & { readonly key?: Key }>
 ): MachineView<S, Exclude<E, { type: P }>, T>
 export function useMachine<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
   model: Machine<S, E, O, R, T, I, P>,

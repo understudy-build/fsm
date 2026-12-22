@@ -31,6 +31,7 @@ import {
   stay,
   skip,
   type Input,
+  type ViewOf,
 } from "../src/index.js"
 const light = machine({ initial: "off", states: { off: { turnOn: "on" }, on: { turnOff: "off" } } })
 // @ts-expect-error a known event on the wrong source must not widen the source
@@ -1096,3 +1097,58 @@ machine("idle", {
 
 const untyped = machine("idle", { idle: { put: "held" }, held: state<any>()({}) })
 actor(untyped).view.send.put?.({ any: "value" })
+
+// A machine without services starts without options, even when it is declared in the call.
+actor(machine("off", { off: { flip: "on" }, on: { flip: "off" } })).view.send.flip()
+// @ts-expect-error the lookup task has no implementation
+actor(machine("busy", { busy: { lookup: task({ done: "idle", fail: "idle" }) }, idle: {} }))
+
+const reader = machine("empty", {
+  empty: { load: "open" },
+  open: state<string>()({ close: "empty" }),
+})
+declare const page: ViewOf<typeof reader>
+const words: string | number = page.match({ empty: () => 0, open: ({ data }) => data.trim() })
+void words
+// @ts-expect-error the open state has no handler
+page.match({ empty: () => 0 })
+// @ts-expect-error the empty state has no handler, whatever the other handlers read
+page.match({ open: ({ data }) => data })
+// @ts-expect-error a handler receives the view of its state
+page.match({ empty: () => 0, open: (count: number) => count })
+// @ts-expect-error undefined handles nothing
+page.match({ empty: () => 0, open: undefined })
+// @ts-expect-error a state the machine does not have
+page.match({ empty: () => 0, open: () => 1, shut: () => 2 })
+if (page.state === "empty") {
+  // A handler for a state that narrowing ruled out still knows its data.
+  page.match({ empty: () => 0, open: ({ data }) => data.length })
+  // @ts-expect-error the current state has no handler
+  page.match({ open: () => 1 })
+}
+// @ts-expect-error a state the machine does not have
+page.is("shut")
+
+const finder = machine("idle", {
+  idle: { search: "busy" },
+  busy: state<string>()({ lookup: task({ done: "idle", fail: "idle" }) }),
+})
+// @ts-expect-error the lookup task has no implementation
+actor(finder, {})
+// @ts-expect-error a valid option does not replace the missing tasks
+actor(finder, { run: "observed" })
+// @ts-expect-error the option is named tasks
+actor(finder, { task: { lookup: async () => {} } })
+const office = machine("open", {
+  open: { finder: child(finder), load: task({ done: "open", fail: "open" }) },
+})
+// @ts-expect-error the child still needs its own tasks
+actor(office, { tasks: { load: async () => {} } })
+actor(office, {
+  tasks: { load: async () => {} },
+  children: { finder: { tasks: { lookup: async (query) => void query.trim() } } },
+  onError: (cause) => {
+    // @ts-expect-error a cause is unknown until checked
+    void cause.message
+  },
+})

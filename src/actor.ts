@@ -26,25 +26,29 @@ import {
   type Status,
   type Step,
 } from "./model.js"
-import type { ChildRef, Children, RequiredBindings } from "./child.js"
+import type { ChildRef, Children, Checked, Omitted } from "./child.js"
 import type { AutoTable, Machine, RequiredEvents, Strict } from "./machine.js"
-import type { Clock, ServiceOptions, CheckOptions, Control } from "./work.js"
+import type { Clock, ServiceOptions, Control } from "./work.js"
 import { deliver, type Batch, type Delivery } from "./edge.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
 export type Key = string | number | bigint
-interface BaseOptions<S extends Snapshot, T> {
+interface Settings {
   readonly clock?: Clock | undefined
   /** Maximum synchronous steps in one send, including feedback from observers and work. */
   readonly maxSteps?: number | undefined
   readonly onError?: ((cause: unknown) => void) | undefined
+}
+interface Origin<S extends Snapshot, T> {
   readonly initial?: NoInfer<Input<S>> | undefined
   readonly restore?: NoInfer<Position<S, T>> | undefined
 }
-export type Options<S extends Snapshot, E extends Event, O, T> = BaseOptions<S, T> &
-  NoInfer<ServiceOptions<S, E, T>> &
-  ([O] extends [never] ? { readonly onOutput?: never } : NoInfer<{ readonly onOutput: Delivery<O> }>)
+// Errors print the members in this order and cut off the rest, so what a machine needs comes first.
+export type Options<S extends Snapshot, E extends Event, O, T> = NoInfer<ServiceOptions<S, E, T>> &
+  ([O] extends [never] ? { readonly onOutput?: never } : NoInfer<{ readonly onOutput: Delivery<O> }>) &
+  Settings &
+  Origin<S, T>
 
 export class FeedbackLoop extends Error {
   override readonly name = "FeedbackLoop"
@@ -161,15 +165,24 @@ export function actor<
   T,
   I,
   P extends E["type"],
-  const C extends object = {},
+  const C extends object = never,
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  options: Options<S, E, O, T> & Run & C & NoInfer<CheckOptions<C, T, "run">>,
+  options: Checked<C, T, O, Options<S, E, O, T> & Run, "run">,
 ): Actor<S, Exclude<E, { type: P }>, T, O, R>
-export function actor<S extends Snapshot, E extends Event, R, T, I, P extends E["type"]>(
-  model: Machine<S, E, never, R, T, I, P> &
-    ([RequiredBindings<NoInfer<T>>] extends [never] ? unknown : never),
-): Actor<S, Exclude<E, { type: P }>, T, never, R>
+export function actor<
+  S extends Snapshot,
+  E extends Event,
+  O,
+  R,
+  T,
+  I,
+  P extends E["type"],
+  A extends readonly unknown[],
+>(
+  model: Machine<S, E, O, R, T, I, P>,
+  ...options: Omitted<A, T, O, Options<S, E, O, T>>
+): Actor<S, Exclude<E, { type: P }>, T, O, R>
 export function actor<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
   model: Machine<S, E, O, R, T, I, P>,
   opts?: Options<S, E, O, T> & Run,

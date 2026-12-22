@@ -14,8 +14,56 @@ import { join, resolve } from "node:path"
 const dir = mkdtempSync(join(tmpdir(), "fsm-consumer-"))
 const read = (file) => readFileSync(file, "utf8")
 const write = (name, body) => writeFileSync(join(dir, name), body)
-// Instantiations for benchmarks/types.ts, about 3% above the measured counts.
+// Instantiation limits for benchmarks/types.ts. docs/design.md lists the measured counts.
 const budgets = { ts5: 14200, ts6: 14300, typescript: 14100 }
+const noOptions = ["Expected 2 arguments, but got 1."]
+const noTasks = [
+  "Property 'tasks' is missing",
+  "required in type '{ readonly tasks: { readonly lookup: Task<string, string, never>; }; }'",
+]
+// Common mistakes and the facts their errors must state. An empty list only expects an error.
+const mistakes = {
+  "f.actor(search)": noOptions,
+  "react.useMachine(search)": noOptions,
+  "vue.useMachine(search)": noOptions,
+  "solid.useMachine(search)": noOptions,
+  "svelte.useMachine(search)": noOptions,
+  "f.actor(parent)": noOptions,
+  "f.actor(search, {})": noTasks,
+  "react.useMachine(search, {})": noTasks,
+  "vue.useMachine(search, {})": noTasks,
+  "solid.useMachine(search, {})": noTasks,
+  "svelte.useMachine(search, {})": noTasks,
+  "react.useMachine(search, { key: 1 })": noTasks,
+  "f.actor(search, { task: { lookup: count } })": ["Did you mean to write 'tasks'?"],
+  "f.actor(both, { tasks: { load } })": ["Property 'children' is missing"],
+  "f.actor(search, { tasks: {} })": ["Property 'lookup' is missing"],
+  "f.actor(search, { tasks: { lookup: count } })": [
+    "'Promise<number>' is not assignable to type 'Promise<string>'",
+    "Type 'number' is not assignable to type 'string'.",
+  ],
+  "react.useMachine(search, { tasks: { lookup: count } })": [
+    "'Promise<number>' is not assignable to type 'Promise<string>'",
+  ],
+  "f.actor(parent, { children: { box: { tasks: { lookup: count } } } })": [
+    "'Promise<number>' is not assignable to type 'Promise<string>'",
+  ],
+  'f.machine("idle", { idle: { go: "laoding" }, loading: {} })': [
+    'Unknown destination \\"laoding\\" at idle.go',
+  ],
+  "view.match({ idle: () => 1, loading: () => 2, ready: () => 3 })": ['MissingCases<"failed">'],
+  "view.match({ idle: () => 1, loading: ({ data }) => data, ready: () => 3 })": [
+    'MissingCases<"failed">',
+  ],
+  'view.is("redy")': [`'"redy"'`, '"idle"', '"loading"', '"ready"', '"failed"'],
+  'if (view.state === "idle") view.send.search(1)': [
+    "Argument of type 'number' is not assignable to parameter of type 'string'.",
+  ],
+  // TypeScript words this error itself. It names neither the state nor the event.
+  'if (view.state === "loading") view.send.search("x")': [],
+}
+// Names of internal types, then the machine definition and Promise signatures they expand to.
+const internals = /\b(Inferred|States|Cases|Arms|GroupCheck)<|readonly search:|onfulfilled/
 const run = (binary, args) => execFileSync(binary, args, { cwd: dir, stdio: "inherit" })
 
 try {
@@ -389,6 +437,45 @@ try {
     })
   `,
   )
+  const setup = `
+    import * as f from "@local/fsm"
+    import * as react from "@local/fsm/react"
+    import * as vue from "@local/fsm/vue"
+    import * as solid from "@local/fsm/solid"
+    import * as svelte from "@local/fsm/svelte"
+    const search = f.machine("idle", {
+      idle: { search: "loading" },
+      loading: f.state<string>()({ cancel: "idle", lookup: f.task({ done: "ready", fail: "failed" }) }),
+      ready: f.state<string>()({}),
+      failed: {},
+    })
+    const parent = f.machine("open", { open: { box: f.child(search) } })
+    const both = f.machine("open", {
+      open: { box: f.child(search), load: f.task({ done: "open", fail: "open" }) },
+    })
+    const load = async () => {}
+    const count = async (city: string) => city.length
+    declare const view: f.ViewOf<typeof search>
+    // A mistyped event prints the type of send, so only its suggestion is checked.
+    view.send.serach("x")
+  `
+  const lines = [...setup.split("\n"), ...Object.keys(mistakes)]
+  mkdirSync(join(dir, "messages"))
+  write("messages/wrong.ts", lines.join("\n"))
+  write(
+    "messages/tsconfig.json",
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        target: "ES2022",
+        module: "ESNext",
+        moduleResolution: "Bundler",
+        skipLibCheck: true,
+        noEmit: true,
+        types: [],
+      },
+    }),
+  )
   const docFiles = [
     "README.md",
     ...readdirSync("docs")
@@ -445,6 +532,26 @@ try {
       !bad.stdout.includes("Declare input or key at loading.lookup. Its state can change while it runs")
     ) {
       throw Error("Missing edge diagnostic: " + bad.stdout + bad.stderr)
+    }
+    const wrong = spawnSync(process.execPath, [tsc, "--project", "messages", "--pretty", "false"], {
+      cwd: dir,
+      encoding: "utf8",
+    })
+    const messages = wrong.stdout.split(/^(?=messages\/wrong\.ts\()/m)
+    const reported = (code) => {
+      const at = `messages/wrong.ts(${lines.indexOf(code) + 1},`
+      return messages.filter((message) => message.startsWith(at)).join("")
+    }
+    for (const [code, facts] of Object.entries(mistakes)) {
+      const message = reported(code)
+      if (!message || internals.test(message) || !facts.every((fact) => message.includes(fact))) {
+        throw Error(
+          `Unclear error on ${compiler} for ${code}\n${message || wrong.stdout + wrong.stderr}`,
+        )
+      }
+    }
+    if (!wrong.stdout.includes("Did you mean 'search'?")) {
+      throw Error("Missing event suggestion on " + compiler)
     }
     console.log("Downstream declarations, 320-state workflow and targeted diagnostics passed")
     run(process.execPath, ["lib/consumer.js"])

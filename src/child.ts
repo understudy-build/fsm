@@ -25,7 +25,7 @@ import {
   type StateOf,
   type Variant,
 } from "./model.js"
-import type { Tasks, Watches } from "./work.js"
+import type { CheckOptions, OptionKeys, Tasks, Watches } from "./work.js"
 
 /** Borrowed handles expose declared children at every depth. */
 export interface ChildRef<out S extends Snapshot, E extends Event, in out T, out O, out R>
@@ -185,10 +185,8 @@ type ChildSettings<M, Source> =
 
 type HasRequiredServices<M> =
   M extends Machine<infer _CS, infer _CE, infer CO, infer _CR, infer CT, infer _CI, infer _CP>
-    ? [CO] extends [never]
-      ? [RequiredBindings<CT>] extends [never]
-        ? false
-        : true
+    ? [NeededNames<CT, CO>] extends [never]
+      ? false
       : true
     : false
 type RequiredChildNames<T, CN extends string = ChildNames<T>> = [CN] extends [never]
@@ -196,11 +194,48 @@ type RequiredChildNames<T, CN extends string = ChildNames<T>> = [CN] extends [ne
   : {
       [N in CN]: HasRequiredServices<Member<T, N>> extends true ? N : never
     }[CN]
-export type RequiredBindings<T, K extends string = ServiceKinds<T>> = [K] extends [never]
-  ? never
-  : [Extract<K, "task" | "watch">] extends [never]
-    ? RequiredChildNames<T, RawChildNames<T>>
-    : true
+// An alias of its own spares machines without children the lookup.
+type ChildrenName<T> = [RequiredChildNames<T, RawChildNames<T>>] extends [never] ? never : "children"
+type ServiceNames<T> = {
+  task: "tasks"
+  watch: "watch"
+  child: ChildrenName<T>
+  join: ChildrenName<T>
+}
+/** The options a machine cannot start without. */
+type NeededNames<T, O> = ServiceNames<T>[ServiceKinds<T>] | ([O] extends [never] ? never : "onOutput")
+/**
+ * The options parameter for an argument C, which is never until it is inferred. When C lacks a
+ * needed option, the parameter shrinks to the needed ones, so the error prints those alone. Valid
+ * options in C stay allowed there, or the error would blame them instead.
+ */
+export type Checked<
+  C,
+  T,
+  O,
+  Opts,
+  Extra extends string,
+  Needed extends PropertyKey = NeededNames<T, O>,
+> = [Needed] extends [keyof C]
+  ? [C] extends [never]
+    ? Opts
+    : Opts & C & NoInfer<CheckOptions<C, T, Extra>>
+  : { readonly [K in Needed]: Opts[K & keyof Opts] } & Given<keyof C & (OptionKeys | Extra)>
+type Given<K extends PropertyKey> = [K] extends [never] ? unknown : { readonly [N in K]: unknown }
+// The first inference pass skips an inline f.machine(...) call and leaves T unknown.
+type NeedsOptions<T, O> = unknown extends T ? false : [NeededNames<T, O>] extends [never] ? false : true
+/**
+ * The rest parameter of a call without options. Its length makes a machine that needs services
+ * report the missing argument. A call with options infers them as A and leaves no room for them
+ * here, so the compiler explains the other overload alone.
+ */
+export type Omitted<A, T, O, Opts> = [A] extends [readonly []]
+  ? NeedsOptions<T, O> extends true
+    ? [options: Opts]
+    : []
+  : A extends never
+    ? A
+    : []
 export type Bindings<T, S extends Snapshot = Snapshot, CN extends string = ChildNames<T>> = [
   CN,
 ] extends [never]

@@ -55,7 +55,18 @@ type Owners<V, A extends string> = {
 type Arms<V> = { readonly [K in keyof V]: (view: V[K]) => unknown }
 type Handled<A> = { [K in keyof A]-?: undefined extends A[K] ? never : K }[keyof A]
 type PartialArms<V> = { [K in keyof V]?: Arms<V>[K] | undefined }
-type Eligible<V, T> = T extends { readonly state: infer K } ? K & keyof V : keyof V
+type Eligible<V, T extends { readonly state: string }> = T["state"] & keyof V
+// Arms that read their view are inferred last. Until then A is never and every arm is optional.
+// An arm of the wrong type makes A its constraint, where every arm may be undefined.
+type Complete<A, V, K extends keyof V> = [A] extends [never]
+  ? { readonly [S in K]?: Arms<V>[S] } & { readonly [S in Exclude<keyof V, K>]?: Arms<V>[S] }
+  : [Exclude<K, Handled<A>>] extends [never]
+    ? A & Record<Exclude<keyof A, keyof V>, never>
+    : [Exclude<K, keyof A>] extends [never]
+      ? Pick<Arms<V>, K>
+      : MissingCases<Exclude<K, keyof A>>
+// An error prints this name and the states to add, instead of every view of the machine.
+type MissingCases<K extends PropertyKey> = { readonly [S in K]: object }
 type Returns<A> = ReturnType<Extract<A[keyof A], (...args: never[]) => unknown>>
 
 type Prefixes<K extends string> = [Extract<K, `${string}.${string}`>] extends [never]
@@ -83,6 +94,8 @@ type ChildMethods<V, C extends Child> = [C] extends [never]
       hasChild<N extends C["name"]>(name: N & Single<N>): this is PresentChild<V, N>
       hasChild(name: C["name"]): boolean
     }
+// The unreachable branch only infers T from the argument.
+type Target<T, Name, Group> = [T] extends [string] ? Name : T extends never ? T : Group
 export interface ViewMethods<
   V,
   E extends string,
@@ -91,12 +104,13 @@ export interface ViewMethods<
   is<K extends Names>(state: K & Single<K>): this is Matches<V, K>
   is(state: Names): boolean
   is<G extends GroupCheck<keyof V & string>>(group: G & Single<G>): this is V[G["names"][number]]
-  is(group: GroupCheck<keyof V & string>): boolean
+  // The compiler explains the last overload, so it checks a name against names and a group against groups.
+  is<T>(target: Target<T, Names, GroupCheck<keyof V & string>>): boolean
   can<A extends E>(event: A & Single<A>): this is Owners<V, A>
   can(event: E): boolean
-  match<T extends { state: string }, const A extends PartialArms<V>>(
+  match<T extends { state: string }, const A extends PartialArms<V> = never>(
     this: T,
-    arms: A & Pick<Arms<V>, Eligible<V, T>> & Record<Exclude<keyof A, keyof V>, never>,
+    arms: Complete<A, V, Eligible<V, T>>,
   ): Returns<A>
   match<T extends { state: string }, const A extends PartialArms<V>, F>(
     this: T,

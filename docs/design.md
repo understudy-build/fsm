@@ -195,9 +195,9 @@ The synchronous actor excludes the scheduler. Of its size, about 235 gzip bytes 
 
 | Compiler       | `f25379a` | Current | Budget |
 | -------------- | --------: | ------: | -----: |
-| TypeScript 5.9 |    57,076 |  13,745 | 14,200 |
-| TypeScript 6.0 |    57,557 |  13,859 | 14,300 |
-| TypeScript 7.0 |    65,679 |  13,601 | 14,100 |
+| TypeScript 5.9 |    57,076 |  14,150 | 14,200 |
+| TypeScript 6.0 |    57,557 |  14,260 | 14,300 |
+| TypeScript 7.0 |    65,679 |  14,007 | 14,100 |
 
 TypeScript compares every member of a generic type twice per parameter to learn how it varies. For `Machine`, that expanded the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` now carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members. `observe` and the `useActor` hooks infer from the type of `actor.view` alone, which spares the compiler from taking the whole actor type apart to rebuild the same view.
 

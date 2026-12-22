@@ -13,8 +13,7 @@ export type ViewOf<M, K extends PathOf<M> = PathOf<M>> =
     ? Extract<MachineView<S, Exclude<E, { type: P }>, T>, { state: LeavesOf<M, K> }>
     : never
 
-export type { CheckOptions } from "./work.js"
-export type { RequiredBindings } from "./child.js"
+export type { Checked, Omitted } from "./child.js"
 type ChildView<T, N> =
   ChildKeyed<T, N> extends true
     ? ReadonlyMap<ChildKey<T, N>, ViewOf<Member<T, N>>>

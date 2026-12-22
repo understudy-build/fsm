@@ -21,7 +21,8 @@ export type TaskScope<P = never> = {
   readonly signal: AbortSignal
 } & ([P] extends [never] ? {} : { readonly push: [P] extends [void] ? () => void : (value: P) => void })
 
-export type Task<I, V, P = never> = (input: I, scope: TaskScope<P>) => PromiseLike<V>
+// Naming Promise lets an error compare the two results instead of the two `then` methods.
+export type Task<I, V, P = never> = (input: I, scope: TaskScope<P>) => Promise<V> | PromiseLike<V>
 type Value<E extends Event, K extends string, V = Named<E, `${K}.done`>["data"]> = [V] extends [
   undefined,
 ]
@@ -37,7 +38,7 @@ type TaskFn<
   F extends string = Source<T, N, "task">,
 > = T[F & keyof T][N & keyof T[F & keyof T]] extends infer J
   ? ProviderOf<J> extends { item: infer K; result: infer R }
-    ? (item: K, scope: { readonly id: K; readonly signal: AbortSignal }) => PromiseLike<R>
+    ? (item: K, scope: { readonly id: K; readonly signal: AbortSignal }) => Promise<R> | PromiseLike<R>
     : Task<
         Arg<J, Variant<S, F>["data"]>,
         Value<E, N>,
@@ -94,7 +95,7 @@ export type WatchesOf<M> =
 type UnknownKeys<C, Allowed extends PropertyKey> = [Exclude<keyof C, Allowed>] extends [never]
   ? unknown
   : Record<Exclude<keyof C, Allowed>, never>
-type OptionKeys =
+export type OptionKeys =
   | "clock"
   | "maxSteps"
   | "onError"
@@ -163,15 +164,21 @@ export type ServiceOptions<
   K extends string = ServiceKinds<T>,
 > = [K] extends [never]
   ? { readonly tasks?: never; readonly watch?: never; readonly children?: never }
-  : ("task" extends K
-      ? { readonly tasks: TasksFor<S, E, T, RawNames<T, "task">> }
-      : { readonly tasks?: never }) &
-      ("watch" extends K
-        ? { readonly watch: WatchesFor<S, T, RawNames<T, "watch">> }
-        : { readonly watch?: never }) &
-      ([Extract<K, "child" | "join">] extends [never]
-        ? { readonly children?: never }
-        : Bindings<T, S, RawChildNames<T>>)
+  : [K] extends ["task"]
+    ? {
+        readonly tasks: TasksFor<S, E, T, RawNames<T, "task">>
+        readonly watch?: never
+        readonly children?: never
+      }
+    : ("task" extends K
+        ? { readonly tasks: TasksFor<S, E, T, RawNames<T, "task">> }
+        : { readonly tasks?: never }) &
+        ("watch" extends K
+          ? { readonly watch: WatchesFor<S, T, RawNames<T, "watch">> }
+          : { readonly watch?: never }) &
+        ([Extract<K, "child" | "join">] extends [never]
+          ? { readonly children?: never }
+          : Bindings<T, S, RawChildNames<T>>)
 
 export interface ParentHost {
   readonly get: () => Snapshot
