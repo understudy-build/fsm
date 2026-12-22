@@ -335,7 +335,7 @@ test("a reader returning during cleanup keeps the replacement sibling visible", 
 
 test("an owned exit skips descendant selectors and work guards, then cleans up the old visit", () => {
   const events: string[] = []
-  const leaf = f.machine("on", { on: { update: "on" } })
+  const leaf = f.machine("on", { on: { update: f.to("on") } })
   const check = f.machine("ready", {
     ready: {
       finish: f.to("done", () => emit(undefined, { type: "finished" })),

@@ -379,7 +379,7 @@ const ordinary = machine<{
   event: { "idle.done": { value: number; source: string }; task: void; after: void }
 }>()({
   initial: "idle",
-  states: { idle: { "idle.done": "idle", task: "idle", after: "idle" } },
+  states: { idle: { "idle.done": to("idle"), task: to("idle"), after: to("idle") } },
 })
 ordinary.next.task().next.after().next["idle.done"]({ value: 3, source: "user" })
 // @ts-expect-error a domain event with a .done suffix still requires all of its own fields
@@ -1033,7 +1033,7 @@ void validUnion
 // @ts-expect-error starting data with an extra field is rejected
 machine("loaded", { id: 1, leaked: true }, { loaded: state<{ id: number }>()({}) })
 
-const doorway = machine("shut", { shut: { open: "ajar", lock: "shut" }, ajar: state<string>()({}) })
+const doorway = machine("shut", { shut: { open: "ajar", lock: to("shut") }, ajar: state<string>()({}) })
 const doorman = actor(doorway)
 declare const either: "open" | "lock"
 // @ts-expect-error open needs its data, even when the name could also be lock

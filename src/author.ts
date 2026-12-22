@@ -27,6 +27,7 @@ import {
   type BareData,
   type ChoiceOk,
   type Destinations,
+  type Direct as Unmapped,
   type Emission,
   type One,
   type Target,
@@ -81,21 +82,25 @@ export type Fallbacks<T, S = Data<T[keyof T]>> = Record<
   string,
   Begin | Handler<S> | readonly Handler<S>[] | Scheduled<S> | Child<unknown, unknown, S> | Join
 >
-type EventData<T, C> =
+type EventData<T, C, Row> =
   C extends Begin<infer B>
-    ? EventData<T, B>
+    ? EventData<T, B, Row>
     : C extends string
       ? C extends keyof T
         ? InputOf<T[C]>
         : never
-      : C extends Route<infer _S, infer E, infer _K, infer _D>
-        ? unknown extends E
-          ? never
-          : E
-        : C extends readonly (infer B)[]
-          ? EventData<T, B>
-          : never
-type Site<T, R, J> = R extends unknown ? (J extends keyof R ? EventData<T, R[J]> : never) : never
+      : C extends Unmapped<infer K>
+        ? K extends keyof T
+          ? InputOf<T[K]>
+          : InputOf<Row>
+        : C extends Route<infer _S, infer E, infer _K, infer _D>
+          ? unknown extends E
+            ? never
+            : E
+          : C extends readonly (infer B)[]
+            ? EventData<T, B, Row>
+            : never
+type Site<T, R, J> = R extends unknown ? (J extends keyof R ? EventData<T, R[J], R> : never) : never
 type PublicKeys<R> = R extends unknown ? RowEventKeys<R> : never
 type PublicMap<T, R = T[keyof T]> = {
   [K in PublicKeys<R>]: EventAt<K, Site<T, R, K>>
@@ -146,13 +151,15 @@ type Routes<T, J, V> = {
 } & (J extends Provider<infer P> ? Provider<P> : {})
 type Mark<T, B> =
   Edge<T, B> extends infer E ? (E extends string ? Route<unknown, unknown, E, void> : E) : never
-type Cell<T, C, HasSchema extends boolean> =
+type Cell<T, C, HasSchema extends boolean, Row> =
   C extends Begin<infer B, infer P>
     ? ValidStart<T, P> extends true
       ? Mark<T, B> & C
       : { invalidRequest: true }
     : C extends { readonly to: string | null }
-      ? C
+      ? C extends Unmapped<infer K>
+        ? Direction<T, K, Row>
+        : C
       : C extends Declaration
         ? C extends Request<infer S, infer V, infer J, infer P>
           ? HasSchema extends false
@@ -176,21 +183,32 @@ type Cell<T, C, HasSchema extends boolean> =
                   ? Timer<Edge<T, D, true>, S>
                   : C
         : Edge<T, C>
+// A direct route stores its payload: the input of its destination, or of its own row for a stay.
+type Direction<T, K extends string | null, Row> = K extends keyof T
+  ? Edge<T, K>
+  : K extends null
+    ? InputOf<Row> extends infer In
+      ? [In] extends [never]
+        ? Route<unknown, unknown, null, void>
+        : Route<unknown, In, null, Emission<In, never>>
+      : never
+    : Unmapped<K>
 type NeedsNormal<T> =
-  | Extract<CellValues<T>, Begin>
+  | Extract<CellValues<T>, Begin | Unmapped<null>>
   | Extract<T[keyof T], StateRow<unknown, unknown>>
   | Extract<CellValues<T>, { readonly kind: "task"; readonly result?: (source: never) => never }>
 type NormalRow<T, R, HasSchema extends boolean> = [
   Extract<
     R[keyof R & string],
     | Begin
+    | Unmapped<string | null>
     | (HasSchema extends false
         ? string | readonly unknown[] | { readonly kind: "task" }
         : string | readonly unknown[] | { readonly kind: "task" | "watch" | "when" | "timer" })
   >,
 ] extends [never]
   ? R
-  : { [J in keyof R & string]: Cell<T, R[J], HasSchema> }
+  : { [J in keyof R & string]: Cell<T, R[J], HasSchema, R> }
 type Normal<T> = [NeedsNormal<T>] extends [never]
   ? T
   : [Incoming<T[keyof T]>] extends [never]
@@ -405,7 +423,7 @@ type CellOk<
         : false
 // Inferring from an optional property would drop the undefined that the payload may be.
 type Payload<E> = E extends Event ? E["data"] : never
-type BareCellOk<T, Map, Pub, J extends string, Dest extends string> = Dest extends keyof Map
+type BareCellOk<T, Map, Pub, J extends string, Dest> = Dest extends keyof Map
   ? InputOf<T[Dest & keyof T]> extends infer In
     ? [In] extends [never]
       ? BareData<Map[Dest]>
@@ -416,14 +434,24 @@ type BareCellOk<T, Map, Pub, J extends string, Dest extends string> = Dest exten
         : false
     : false
   : false
+// A bare name goes to another state. To remain, a route says whether the visit continues.
+type SelfNamed<F extends PropertyKey, C> =
+  {} extends Record<F, 1> ? false : [C] extends [F | readonly [...unknown[], F]] ? true : false
+// Aliases the text, not the problem: errors print an alias by name and would hide the advice.
+type SelfAdvice<
+  F extends string,
+  K extends string,
+> = `"${F}" names its own state at ${F}.${K}. Use stay() to update it or to("${F}") to start it again`
 type RowInvalid<T, Map, N, Pub, Rep extends string, F extends keyof T & keyof N & string> = {
   [J in keyof N[F] & string]: J extends Rep
     ? J
     : T[F][J & keyof T[F]] extends infer Raw
-      ? Raw extends string
-        ? BareCellOk<T, Map, Pub, J, Raw> extends true
-          ? never
-          : J
+      ? Raw extends string | readonly [...unknown[], F]
+        ? SelfNamed<F, Raw> extends true
+          ? J
+          : BareCellOk<T, Map, Pub, J, Raw> extends true
+            ? never
+            : J
         : CellOk<T, Map, Pub, never, F, J, N[F][J], Data<T[F]>> extends true
           ? never
           : J
@@ -448,9 +476,11 @@ type Explain<
     : Problem<`Unknown destination "${Missing & string}" at ${F}.${J}`>
 type Diagnose<T, Map, N, Pub, Rep extends string> = {
   [F in keyof T & keyof N & string]: {
-    [J in keyof N[F] & string]: CellOk<T, Map, Pub, Rep, F, J, N[F][J], Data<T[F]>> extends true
-      ? unknown
-      : Explain<T, F, J, N[F][J], Data<T[F]>>
+    [J in keyof N[F] & string]: SelfNamed<F, T[F][J & keyof T[F]]> extends true
+      ? Problem<SelfAdvice<F, J>>
+      : CellOk<T, Map, Pub, Rep, F, J, N[F][J], Data<T[F]>> extends true
+        ? unknown
+        : Explain<T, F, J, N[F][J], Data<T[F]>>
   }
 }
 export type InvalidRows<T> = {
@@ -537,21 +567,23 @@ export type Exact<
       ? unknown
       : Variant<S, F>["data"] extends infer From
         ? Matches<T[F], From> & {
-            [J in keyof N[F] & string]?: N[F][J] extends Declaration
-              ? CheckDeclaration<T, Map, F, J, N[F][J], From, O, R>
-              : J extends E["type"]
-                ? ChoiceOk<
-                    Map,
-                    F,
-                    From,
-                    Named<E, J>["data"],
-                    O,
-                    R,
-                    Exclude<N[F][J], undefined>
-                  > extends true
-                  ? unknown
-                  : Explain<T, F, J, N[F][J], From>
-                : Problem<`Unknown event at ${F}.${J}`>
+            [J in keyof N[F] & string]?: SelfNamed<F, T[F][J & keyof T[F]]> extends true
+              ? Problem<SelfAdvice<F & string, J>>
+              : N[F][J] extends Declaration
+                ? CheckDeclaration<T, Map, F, J, N[F][J], From, O, R>
+                : J extends E["type"]
+                  ? ChoiceOk<
+                      Map,
+                      F,
+                      From,
+                      Named<E, J>["data"],
+                      O,
+                      R,
+                      Exclude<N[F][J], undefined>
+                    > extends true
+                    ? unknown
+                    : Explain<T, F, J, N[F][J], From>
+                  : Problem<`Unknown event at ${F}.${J}`>
           }
         : never
     : never

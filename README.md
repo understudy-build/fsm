@@ -23,7 +23,7 @@ import * as f from "@local/fsm"
 const search = f.machine("idle", {
   idle: { search: "loading" },
   loading: f.state<{ city: string }>()({
-    search: "loading",
+    search: f.to("loading"),
     cancel: "idle",
     lookup: f.task({ input: "city", done: "ready", fail: "failed" }),
   }),
@@ -51,7 +51,7 @@ console.log(app.get()) // { state: "ready", data: { place: "Eiffel Tower" } }
 app.stop()
 ```
 
-The actor runs from the moment you create it until `stop()`. A send changes the state before it returns. The promises in `tasks` never reject: a service that throws takes the `fail` route and resolves its promise with `{ status: "failed", error }`.
+The actor runs from the moment you create it until `stop()`. A send changes the state before it returns. The promises in `tasks` never reject: a service that throws takes the `fail` route and resolves its promise with `{ status: "failed", error }`. Pass [`onError`](docs/work.md#log-failures) to the actor to log every failure in one place.
 
 TypeScript checks the service against the machine: `lookup` receives the `city` field and must return the data of `ready`.
 
@@ -86,7 +86,7 @@ export const post = f.machine(
   { title: "" },
   {
     draft: f.state<{ title: string; error?: string }>()({
-      edit: "draft",
+      edit: f.stay(),
       submit: [
         f.to("saving", ({ title }) => title || f.skip),
         f.stay(({ title }) => ({ title, error: "Add a title" })),
@@ -127,7 +127,7 @@ export function PostForm({ save, onSaved }: Props) {
 }
 ```
 
-`edit` names its destination, so it carries the data of `draft` and needs no type of its own. That re-enters `draft`: to keep a running task or timer through an edit, [use `f.stay`](docs/api.md#re-enter-or-stay). `submit` tries its branches in order, and `f.skip` moves on to the next.
+`edit` replaces the data of `draft`, so `f.stay()` takes the event's type from that state and [keeps its running tasks and timers](docs/api.md#re-enter-or-stay). `submit` tries its branches in order, and `f.skip` moves on to the next.
 
 Keep what the screen shows in the machine. The error is part of `draft`, so an edit clears it, and a failed save returns to the draft with the title intact. Await a task for work outside the screen, such as calling `onSaved`.
 

@@ -8,7 +8,7 @@ const save = draft.to("saving", ({ draft }) => ({ current: draft }))
 
 export const drafts = f.machine("idle", {
   idle: { edit: "editing" },
-  editing: draft({ edit: "editing", debounce: f.after(1_500, save) }),
+  editing: draft({ edit: f.to("editing"), debounce: f.after(1_500, save) }),
   saving: saving({
     edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({ current, queued: draft })),
     save: f.task({

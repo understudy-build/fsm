@@ -377,7 +377,7 @@ it("generates a shortest runnable example for each covered edge, including a sel
     states: {
       outside: { queue: "waiting", unlock: "inside" },
       waiting: { admit: "inside" },
-      inside: { visit: "inside", leave: "outside" },
+      inside: { visit: to("inside"), leave: "outside" },
     },
   })
   const { covered } = verify(door)
@@ -434,7 +434,7 @@ it("distinguishes a declared exit, a missing sample and a guard that strands a v
 it("keeps an update and a restart with equal target data distinct in coverage", () => {
   const counter = machine<{ state: { counting: void }; event: { tick: { reset: boolean } } }>()({
     initial: "counting",
-    states: { counting: { tick: [stay((_, e) => (e.reset ? skip : undefined)), "counting"] } },
+    states: { counting: { tick: [stay((_, e) => (e.reset ? skip : undefined)), to("counting")] } },
   })
   const report = verify(counter, { events: [{ type: "tick", data: { reset: false } }] })
   expect(report.covered.map((edge) => edge.kind)).toEqual(["stay"])

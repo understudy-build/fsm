@@ -4,7 +4,7 @@ A machine defines which events each state accepts. An [actor](../README.md#run-a
 
 ## Edit data and refuse events
 
-Name a destination when the event carries the data that the next state stores. TypeScript takes the event's type from that state. Use a mapper to compute the data or to refuse.
+Name another state when the event carries the data that it stores. TypeScript takes the event's type from that state. `f.stay()` does the same for the current state. Use a mapper to compute the data or to refuse.
 
 ```ts
 import * as f from "@local/fsm"
@@ -15,7 +15,7 @@ const review = f.machine(
   { title: "" },
   {
     draft: article({
-      edit: "draft",
+      edit: f.stay(),
       submit: f.to("pending", (draft) => {
         const title = draft.title.trim()
         if (!title) return f.refuse("missing title")
@@ -44,7 +44,7 @@ console.log(post.view.send.submit?.().status) // accepted
 
 ### Re-enter or stay
 
-An event that keeps the same state name can do it in two ways. `f.to("editing", ...)` and the bare name leave the state and enter it again, which starts a new visit. `f.stay` updates the data within the current visit.
+An event that keeps the same state name says which of two things it means. `f.stay` updates the data within the current visit. `f.to("editing")` leaves the state and enters it again, which starts a new visit. The bare name would hide that restart, so TypeScript rejects it in the state's own events.
 
 ```ts
 import * as f from "@local/fsm"
@@ -54,7 +54,7 @@ const note = f.machine(
   { text: "" },
   {
     editing: f.state<{ text: string }>()({
-      replace: "editing",
+      replace: f.to("editing"),
       append: f.stay(({ text }, more: string) => ({ text: text + more })),
       lock: f.after(60_000, "locked"),
     }),
@@ -76,15 +76,15 @@ app.stop()
 
 Here `replace` also gives `lock` a new 60 seconds. `append` leaves it running.
 
-| What happens to                     | Re-enter (`"editing"` or `f.to`)                            | `f.stay`                                                                                                             |
+| What happens to                     | Re-enter (`f.to("editing")`)                                | `f.stay`                                                                                                             |
 | ----------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| The type of the event's data        | A bare name takes it from the state                         | You declare it on the mapper                                                                                         |
+| The type of the event's data        | Comes from the state, or from the mapper if you pass one    | Comes from the state, or from the mapper if you pass one                                                             |
 | Sends captured before               | Return `stale`                                              | Still work                                                                                                           |
 | Tasks, timers, watches and children | Restart, and a pending task promise resolves as `cancelled` | Continue, unless [their key changes](work.md#choose-when-work-restarts). Any accepted event restarts an `f.debounce` |
 | Work declared on a shared group     | Continues, unless its key changes                           | Continues, unless its key changes                                                                                    |
 | `kind` on the step                  | `"enter"`                                                   | `"stay"`                                                                                                             |
 
-Name the state when the event replaces all of its data and no work has to survive, or when work should start over, as in [a debounced edit](timing.md#auto-save-while-the-user-keeps-typing). Use `f.stay` to change part of the data or to keep work running.
+Use `f.stay` unless work should start over, as in [a debounced edit](timing.md#auto-save-while-the-user-keeps-typing). A group's shared events may name one of its members, because the event usually arrives from another one.
 
 ## Choose what enters state
 
@@ -178,7 +178,7 @@ import * as f from "@local/fsm"
 
 const gallery = f.machine("grid", {
   grid: { open: "preview" },
-  preview: f.state<{ file: string }>()({ open: "preview", close: "grid" }),
+  preview: f.state<{ file: string }>()({ open: f.to("preview"), close: "grid" }),
 })
 
 const viewer = f.actor(gallery)
@@ -299,6 +299,7 @@ Read the `status` of the step.
 | `queued`   | Another transition is running. Inspect delivery order with `simulate`.   |
 
 - A message queued behind another transition goes to the state active when its turn comes. A queued send or activity reply is dropped if the visit that owns it has ended. If a queued send is refused, only [its task promises](work.md#handle-interruptions) say so.
-- An error in a direct mapper, or an `f.ValidationError`, throws to the caller and leaves the state unchanged. A rejected task takes its `fail` route.
+- An error in a direct mapper, or an `f.ValidationError`, throws to the caller and leaves the state unchanged.
 - Errors in queued events, workers and observers go to `onError`. Without one, or if it throws too, the actor rethrows them in a microtask and carries on.
+- A failed task, watch, batch or resource takes its `fail` route, which picks the next state, and also reaches `onError`, before the transition. Without `onError` it stays silent, because the machine has handled it. Cancelled work is not a failure. A child without its own `onError` reports to its parent's.
 - An endless chain of sends, for example from a subscriber, throws `f.FeedbackLoop` after `maxSteps` synchronous steps (default `10_000`).

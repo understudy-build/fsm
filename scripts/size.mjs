@@ -17,7 +17,7 @@ const budgets = new Map(
     "machine,task": 3425,
     "machine,task,after": 3925,
     "machine,actor,after": 4710,
-    "machine,actor,task": 5010,
+    "machine,actor,task": 5170,
     "machine,after,task,actor": 5520,
     "machine,actor,child": 7041,
     "machine,actor,group,child": 7246,

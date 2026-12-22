@@ -3,7 +3,7 @@ import * as f from "@local/fsm"
 export const search = f.machine("idle", {
   idle: { search: "loading" },
   loading: f.state<{ query: string }>()({
-    search: "loading",
+    search: f.to("loading"),
     cancel: "idle",
     lookup: f.task<string[]>()({
       input: "query",

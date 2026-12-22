@@ -75,16 +75,23 @@ export type Route<S, E, K extends string | null, D> = {
   readonly map: (data: S, payload: E) => D
 }
 
-/** Compute the destination's data from the current data and the event's payload. */
+/** A route without a mapper stores the event's payload, so the event takes its type from the state. */
+export type Direct<K extends string | null> = { readonly to: K; readonly map?: undefined }
+
+/** Enter a state, which starts a new visit even from the same state. A mapper computes its data. */
+export function to<const K extends string>(target: K): Direct<K>
 export function to<const K extends string, S, E, const D>(
   target: K,
   map: (data: S, payload: E) => D,
-): Route<S, E, K, D> {
+): Route<S, E, K, D>
+export function to(target: string, map?: unknown): unknown {
   return { to: target, map }
 }
 
 /** Replace the current state's data without leaving its visit. */
-export function stay<S, E, const D>(map: (data: S, payload: E) => D): Route<S, E, null, D> {
+export function stay(): Direct<null>
+export function stay<S, E, const D>(map: (data: S, payload: E) => D): Route<S, E, null, D>
+export function stay(map?: unknown): unknown {
   return { to: null, map }
 }
 
@@ -149,19 +156,23 @@ type BranchOk<Map, F extends string, From, Event, O, R, C, Pass> = C extends unk
         ? BareData<Map[C]>
         : false
       : false
-    : C extends Route<From, Event, infer K extends string | null, infer Res>
-      ? (K extends null ? F : K) extends infer Dest
-        ? [
-            Dest extends keyof Map
-              ? [Map[Dest]] extends [never]
-                ? false
-                : DecisionOk<Map[Dest], O, R, Pass, Res>
-              : false,
-          ] extends [true]
-          ? true
+    : C extends Direct<infer K extends string>
+      ? K extends keyof Map
+        ? BareData<Map[K]>
+        : false
+      : C extends Route<From, Event, infer K extends string | null, infer Res>
+        ? (K extends null ? F : K) extends infer Dest
+          ? [
+              Dest extends keyof Map
+                ? [Map[Dest]] extends [never]
+                  ? false
+                  : DecisionOk<Map[Dest], O, R, Pass, Res>
+                : false,
+            ] extends [true]
+            ? true
+            : false
           : false
         : false
-      : false
   : never
 
 export type ChoiceOk<Map, F extends string, From, Event, O, R, C> = [

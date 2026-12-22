@@ -6,7 +6,7 @@ export const post = f.machine(
   { title: "" },
   {
     draft: f.state<{ title: string; error?: string }>()({
-      edit: "draft",
+      edit: f.stay(),
       submit: [
         f.to("saving", ({ title }) => title || f.skip),
         f.stay(({ title }) => ({ title, error: "Add a title" })),

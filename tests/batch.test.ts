@@ -122,7 +122,7 @@ test("duplicate IDs cannot replace a live batch, even on re-entry", () => {
   const checks = f.machine("idle", {
     idle: { run: "busy" },
     busy: f.state<{ ids: string[] }>()({
-      run: "busy",
+      run: f.to("busy"),
       check: batch<number>()("ids", {
         done: "done",
         fail: f.to("failed", (_, { id }) => ({ id })),

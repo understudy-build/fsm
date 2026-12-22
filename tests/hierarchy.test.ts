@@ -136,7 +136,7 @@ const book = f.machine("closed", {
   open: f.nest("cover", {
     cover: { read: "reading" },
     reading: f.nest("page", {
-      page: f.state<{ page: number }>()({ turn: "page" }),
+      page: f.state<{ page: number }>()({ turn: f.to("page") }),
     })(),
   })({ close: "closed" }),
 })
@@ -213,7 +213,7 @@ test("history and a partially completed join round-trip through the tree codec",
 
 test("a one-leaf group owns work across re-entry while leaf actions expire", () => {
   const model = f.machine("inside", {
-    inside: f.nest("edit", { edit: { reset: "edit" } })({
+    inside: f.nest("edit", { edit: { reset: f.to("edit") } })({
       timer: f.after(100, "outside"),
       lamp: f.child(dialog),
     }),

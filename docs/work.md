@@ -12,7 +12,7 @@ import * as f from "@local/fsm"
 const search = f.machine("idle", {
   idle: { search: "loading" },
   loading: f.state<{ city: string }>()({
-    search: "loading",
+    search: f.to("loading"),
     lookup: f.task({ input: "city", done: "ready", fail: "offline" }),
   }),
   ready: f.state<{ place: string }>()({}),
@@ -219,6 +219,32 @@ try {
 ```
 
 A schema error while applying a successful reply goes to the actor's `onError` and leaves the machine in `reading`. If bad data should take the `fail` route, decode it inside the service and throw.
+
+## Log failures
+
+A `fail` route that names a state drops the error unless the state stores it. The actor's `onError` hears every failure, including those that a route handles.
+
+```ts
+import * as f from "@local/fsm"
+
+const report = f.machine("idle", {
+  idle: { open: "loading" },
+  loading: { load: f.task<string>()({ done: "ready", fail: "failed" }) },
+  ready: f.state<string>()({}),
+  failed: { retry: "loading" },
+})
+
+const app = f.actor(report, {
+  tasks: { load: () => Promise.reject(new Error("offline")) },
+  onError: (error) => console.log(String(error)), // Error: offline
+})
+const { view } = app
+if (view.is("idle")) await view.send.open().tasks.load
+console.log(app.get().state) // failed
+app.stop()
+```
+
+Keyed watches and batches pass the same `{ id, cause }` that their `fail` route receives. Store the error in the state only when the screen shows it.
 
 ## Choose when work restarts
 

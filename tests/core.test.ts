@@ -55,7 +55,7 @@ test("ordered choices infer both the refusal reason and the emitted payload", ()
           to("chosen", (_, { id }) =>
             id < 0 ? refuse("negative") : id === 0 ? skip : emit({ id }, { type: "record", id }),
           ),
-          "empty",
+          to("empty"),
         ],
       },
       chosen: { clear: "empty" },

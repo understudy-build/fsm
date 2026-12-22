@@ -255,7 +255,7 @@ test("initial snapshots already contain parsed fields and repeated entries start
   const entry = f.schema(
     z.strictObject({ text: z.string() }).transform(({ text }) => ({ length: text.length })),
   )
-  const model = f.machine("ready", { length: 1 }, { ready: entry({ edit: "ready" }) })
+  const model = f.machine("ready", { length: 1 }, { ready: entry({ edit: f.to("ready") }) })
   const app = f.actor(model, { initial: { state: "ready", data: { length: 2 } } })
   expect(model.initial).toEqual({ state: "ready", data: { length: 1 } })
   expect(app.get()).toEqual({ state: "ready", data: { length: 2 } })

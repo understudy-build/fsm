@@ -8,7 +8,11 @@ import { virtualClock } from "@local/fsm/verify"
 
 const toast = f.machine("hidden", {
   hidden: { show: "visible" },
-  visible: f.state<string>()({ show: "visible", close: "hidden", hide: f.after(3_000, "hidden") }),
+  visible: f.state<string>()({
+    show: f.to("visible"),
+    close: "hidden",
+    hide: f.after(3_000, "hidden"),
+  }),
 })
 
 const clock = virtualClock() // omit in an app
@@ -63,7 +67,7 @@ const save = draft.to("saving", ({ draft }) => ({ current: draft }))
 
 export const drafts = f.machine("idle", {
   idle: { edit: "editing" },
-  editing: draft({ edit: "editing", debounce: f.after(1_500, save) }),
+  editing: draft({ edit: f.to("editing"), debounce: f.after(1_500, save) }),
   saving: saving({
     edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({ current, queued: draft })),
     save: f.task({

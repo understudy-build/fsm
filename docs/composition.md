@@ -209,7 +209,7 @@ app.stop()
 
 - Keys are distinct strings, finite numbers or bigints. Pass a field name or a function of the data. Handles and views are each a `ReadonlyMap` by key.
 - A conditional child is written `f.child(model, { when: (data) => boolean, done })`. Check `view.hasChild(name)` before you read it.
-- One set of `tasks`, `watch`, `onOutput` and `onError` under `children.<name>` serves every key. `initial` can also be a function: of the parent's data, or of the key for keyed children.
+- One set of `tasks`, `watch`, `onOutput` and `onError` under `children.<name>` serves every key. `initial` can also be a function: of the parent's data, or of the key for keyed children. Without `onError`, a child's failures go to its parent's.
 
 ## Step a child tree without an actor
 

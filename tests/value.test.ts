@@ -7,7 +7,7 @@ import { simulate, replay } from "../src/verify.js"
 const search = f.machine("idle", {
   idle: { search: "loading" },
   loading: f.state<string>()({
-    search: "loading",
+    search: f.to("loading"),
     lookup: f.task({ key: (city) => city, done: "ready", fail: "idle" }),
   }),
   ready: f.state<number>()({ search: "loading" }),

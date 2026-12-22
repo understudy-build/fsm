@@ -353,7 +353,7 @@ it("automatically validates and normalizes history on nested history machines", 
     open: f.nest("cover", {
       cover: { read: "reading" },
       reading: f.nest("page", {
-        page: f.schema(pageSchema)({ turn: "page" }),
+        page: f.schema(pageSchema)({ turn: f.to("page") }),
       })(),
     })({ close: "closed" }),
   })

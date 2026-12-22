@@ -81,7 +81,7 @@ it("runs observed work only while someone subscribes", () => {
 it("answers a send made before anyone subscribes with what its task does later", async () => {
   const job = f.machine("idle", {
     idle: { start: f.request("busy", { until: ["done"] }) },
-    busy: { retry: "busy", work: f.task<number>()({ done: "done", fail: "idle" }) },
+    busy: { retry: f.to("busy"), work: f.task<number>()({ done: "done", fail: "idle" }) },
     done: {},
   })
   let runs = 0
@@ -365,7 +365,7 @@ it("answers a later send with the result its task already produced", async () =>
 
 it("delivers a message whose type is known only at run time", () => {
   const door = f.machine("shut", {
-    shut: { open: "ajar", knock: "shut" },
+    shut: { open: "ajar", knock: f.to("shut") },
     ajar: f.state<string>()({ close: "shut" }),
   })
   const app = f.actor(door)

@@ -2,7 +2,7 @@ import { at } from "./record.js"
 import { emit } from "../src/output.js"
 import { checkout, desk } from "../examples/quote.js"
 import { test, expect } from "vitest"
-import { state, machine, refuse, stay } from "../src/index.js"
+import { state, machine, refuse, stay, to } from "../src/index.js"
 import { interleave, replay } from "../src/verify.js"
 import { pipeline } from "../examples/release.js"
 
@@ -126,7 +126,7 @@ test("identical final state can conceal different external requests or refusals"
 })
 
 test("empty, oversized and factorial schedules never produce a false equivalence", () => {
-  const m = machine({ initial: "ready", states: { ready: { tick: "ready" } } })
+  const m = machine({ initial: "ready", states: { ready: { tick: to("ready") } } })
   expect(interleave(m, { lanes: [] })).toMatchObject({ status: "same", steps: 0, schedules: 1 })
   const lanes = Array.from({ length: 20 }, () => ["tick"] as const)
   expect(interleave(m, { lanes, maxSchedules: 2 })).toMatchObject({
@@ -193,7 +193,7 @@ test("both quote models agree on the receipt across deadline races, including a 
 })
 
 test("large after sequences within maxSteps do not exceed the argument limit", () => {
-  const m = machine({ initial: "ready", states: { ready: { tick: "ready" } } })
+  const m = machine({ initial: "ready", states: { ready: { tick: to("ready") } } })
   const after = Array<"tick">(160_000).fill("tick")
   expect(interleave(m, { lanes: [], after, maxSteps: 160_000 })).toMatchObject({
     status: "same",

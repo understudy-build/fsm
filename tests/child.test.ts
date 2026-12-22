@@ -90,7 +90,7 @@ test("a typed child result only reaches the owning parent, including after re-en
   const checkout = machine("review", {
     review: {
       cancel: "closed",
-      replace: "review",
+      replace: to("review"),
       update: stay(() => {}),
       discount: child(approval, {
         done: {
@@ -291,7 +291,7 @@ test("the parent state seeds a child and an initial result is queued without sta
 test("a result queued after an exit cannot target a replacement visit", () => {
   const checkout = machine("review", {
     review: {
-      replace: "review",
+      replace: to("review"),
       update: stay(() => {}),
       review: child(approval, { done: { denied: "closed" } }),
     },

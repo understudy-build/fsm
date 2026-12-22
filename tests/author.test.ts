@@ -63,7 +63,7 @@ test("a schema selects customer fields and a deadline mapper keeps only the id",
   const m = machine("empty", {
     empty: { choose: "selected" },
     selected: customer({
-      choose: "selected",
+      choose: to("selected"),
       reset: "empty",
       expiry: after(
         10,

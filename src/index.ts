@@ -17,7 +17,7 @@ export {
   type ChildOf,
 } from "./child.js"
 export { position, type TreeNode, type TreeOf, type TreePosition } from "./position.js"
-export { refuse, skip, stay, to, type Route, type Refusal } from "./edge.js"
+export { refuse, skip, stay, to, type Direct, type Route, type Refusal } from "./edge.js"
 export type {
   Bare,
   Accepted,

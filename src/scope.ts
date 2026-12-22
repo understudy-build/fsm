@@ -25,7 +25,7 @@ type Scope = {
 function qualify(choice: Outcome, { resolve }: Scope): Outcome {
   function target(branch: Exclude<Outcome, readonly unknown[]>) {
     if (typeof branch === "string") return resolve(branch)
-    if (typeof branch?.map !== "function") return branch
+    if (branch?.to === undefined) return branch
     return { ...branch, to: branch.to === null ? null : resolve(branch.to) }
   }
   return Array.isArray(choice)

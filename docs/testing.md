@@ -19,7 +19,7 @@ import * as check from "@local/fsm/verify"
 const search = f.machine("idle", {
   idle: { search: "loading" },
   loading: f.state<string>()({
-    search: "loading",
+    search: f.to("loading"),
     lookup: f.task({ done: "ready", fail: "idle" }),
   }),
   ready: f.state<string>()({}),

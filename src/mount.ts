@@ -116,7 +116,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
         return childControl?.onOutput ?? service?.onOutput
       },
       get onError() {
-        return service?.onError ?? host.report
+        return service?.onError
       },
     } as Options<Snapshot, Event, unknown, {}>
     const retained = () => branches?.get(plan)?.get(id ?? member) === slot
@@ -127,6 +127,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       opts: settings,
       control: childControl,
       owner: {
+        report: host.report,
         terminal: exits,
         retain(state, live) {
           if (!exits(state)) return

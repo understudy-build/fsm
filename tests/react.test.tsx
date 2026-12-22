@@ -672,7 +672,7 @@ it("renders only the active group's arms and leaves through a shared action", ()
 
 it("a retained child view can render its last state but cannot affect its replacement", () => {
   const light = machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
-  const panel = machine("open", { open: { lamp: child(light), reset: "open" } })
+  const panel = machine("open", { open: { lamp: child(light), reset: to("open") } })
   const app = actor(panel)
   const lamp = app.children.lamp!
   function Lamp() {

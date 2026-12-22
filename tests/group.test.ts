@@ -87,7 +87,7 @@ test("grouped rows share a typed event", () => {
   const draft = state<{ draft: string }>()
   const open = group(
     {
-      writing: draft({ edit: "writing", preview: "preview" }),
+      writing: draft({ edit: to("writing"), preview: "preview" }),
       preview: draft({
         edit: stay((_, { draft }: { draft: string }) => {
           expectTypeOf(draft).toEqualTypeOf<string>()

@@ -4,7 +4,7 @@ import type { Data, Definition, EventNames, Inferred, Valid } from "./author.js"
 import type { Child, Join, DeclarationOf } from "./child.js"
 import type { Declaration, Request, Timer } from "./activity.js"
 import type { Stream } from "./watch.js"
-import type { Route } from "./edge.js"
+import type { Direct, Route } from "./edge.js"
 import type { Single, Snapshot, StateAt, StateOf, Variant } from "./model.js"
 import type { History } from "./scope.js"
 import type { compound } from "./graph.js"
@@ -32,12 +32,14 @@ export type GroupCheck<K extends string, Input = never> = {
   }
 }
 
-type GroupCommon<Common, P extends string> = [Extract<Common[keyof Common], Declaration>] extends [
+// A shared handler names its destination for every member, including the destination itself.
+type Shareable<C> = C extends string ? Direct<C> : C
+type GroupCommon<Common, P extends string> = [Extract<Common[keyof Common], Declaration | P>] extends [
   never,
 ]
   ? Common
   : {
-      [K in keyof Common]: Common[K] extends Declaration ? Common[K] & Scope<P> : Common[K]
+      [K in keyof Common]: Common[K] extends Declaration ? Common[K] & Scope<P> : Shareable<Common[K]>
     }
 export type Group<T, Common, C = GroupCommon<Common, keyof T & string>> = Membership<
   keyof T & string
@@ -67,11 +69,13 @@ type Enter<K, G> = K extends keyof G ? (G[K] extends { entry: infer I } ? I : ne
 type Target<K, Aliases, Groups> = Enter<Resolve<K, Aliases>, Groups>
 type Branch<B, A, G> = B extends string
   ? Target<B, A, G>
-  : B extends Route<infer S, infer E, infer K, infer D>
-    ? Route<S, E, Target<K, A, G> & (string | null), D>
-    : B extends readonly unknown[]
-      ? { [K in keyof B]: Branch<B[K], A, G> }
-      : B
+  : B extends Direct<infer K extends string>
+    ? Direct<Target<K, A, G> & string>
+    : B extends Route<infer S, infer E, infer K, infer D>
+      ? Route<S, E, Target<K, A, G> & (string | null), D>
+      : B extends readonly unknown[]
+        ? { [K in keyof B]: Branch<B[K], A, G> }
+        : B
 type Spec<J, A, G> = {
   [K in keyof J]: K extends "match"
     ? { [L in keyof J[K]]: Branch<J[K][L], A, G> }
@@ -140,7 +144,7 @@ type Row<R, A, G, P extends string = ""> = [keyof R] extends [never]
             : Cell<R[J], A, G>
           : R[J] extends Declaration
             ? Cell<R[J], A, G> & Scope<P>
-            : Cell<R[J], A, G>
+            : Shareable<Cell<R[J], A, G>>
         : R[J]
     }
 type Aliases<T, P extends string, Outer> = P extends ""

@@ -264,7 +264,7 @@ f.machine("idle", {
 })
 f.machine("idle", {
   idle: { search: "loading" },
-  loading: query({ search: "loading", lookup: f.task<string>()(outcome) }),
+  loading: query({ search: f.to("loading"), lookup: f.task<string>()(outcome) }),
   ready: answer,
 })
 const pinned = { key: () => 0, ...outcome } as const

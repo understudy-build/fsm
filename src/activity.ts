@@ -14,7 +14,16 @@ import {
   type Control,
   type Task,
 } from "./work.js"
-import { forward, shape, skip, type ChoiceOk, type One, type Route, type Reasons } from "./edge.js"
+import {
+  forward,
+  shape,
+  skip,
+  type Direct,
+  type ChoiceOk,
+  type One,
+  type Route,
+  type Reasons,
+} from "./edge.js"
 import {
   bind,
   runtime,
@@ -36,7 +45,7 @@ import type { Shape } from "./author.js"
 declare const process: { env: { NODE_ENV?: string } }
 
 type Lifetime = "cancel" | "finish"
-export type Branch<S, E> = string | Route<S, E, string | null, unknown>
+export type Branch<S, E> = string | Direct<string | null> | Route<S, E, string | null, unknown>
 export type Choice<S, E> = Branch<S, E> | readonly Branch<S, E>[]
 /** Fields that the data always has. A string, list or function has none that can name an input. */
 export type Field<S> = [S] extends [object]
@@ -104,6 +113,7 @@ export type Scheduled<S> =
   | Rule<unknown, S>
 export type Handler<S> =
   | string
+  | Direct<string | null>
   | { readonly to: string | null; map(data: S, payload: unknown): unknown }
 export type Local<S> = Record<
   string,

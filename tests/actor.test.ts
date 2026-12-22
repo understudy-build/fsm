@@ -91,7 +91,7 @@ const reader = machine({
   states: {
     off: { open: "loading" },
     loading: { loaded: "reading", close: "off" },
-    reading: { close: "off", next: "reading" },
+    reading: { close: "off", next: to("reading") },
   },
 })
 
@@ -138,7 +138,7 @@ test("shared work lives across selected states, including synchronous replies", 
   const active = group(
     {
       loading: { load: watch({ each: "reading" }), close: "off" },
-      reading: { close: "off", next: "reading" },
+      reading: { close: "off", next: to("reading") },
     },
     { socket: watch({}) },
   )
@@ -277,7 +277,7 @@ test("waiters see intermediate states, resolve immediately or reject without bec
   const model = machine("off", {
     off: { open: "loading" },
     loading: { load: watch({ each: "reading" }), close: "off" },
-    reading: { close: "off", next: "reading" },
+    reading: { close: "off", next: to("reading") },
   })
   const app = actor(model, {
     run: "observed",
@@ -511,7 +511,7 @@ test("a public method belongs to one visit and survives a progress update", asyn
 
 test("re-entry discards queued clicks and old callbacks even at an identical tag", () => {
   const pager = machine("ready", {
-    ready: { refresh: "ready", close: "closed", track: watch({}) },
+    ready: { refresh: to("ready"), close: "closed", track: watch({}) },
     closed: {},
   })
   const signals: AbortSignal[] = []

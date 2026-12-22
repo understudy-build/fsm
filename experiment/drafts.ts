@@ -10,7 +10,7 @@ const finish = { until: ["idle", "failed"] } as const
 const flush = f.request(save, finish)
 export const drafts = f.machine("idle", {
   idle: { flush: f.request("idle", finish), edit: "editing" },
-  editing: draft({ flush, edit: "editing", debounce: f.after(1_500, save) }),
+  editing: draft({ flush, edit: f.to("editing"), debounce: f.after(1_500, save) }),
   saving: saving({
     flush: f.request(
       f.stay(({ current, queued }: { current: string; queued?: string }) => ({

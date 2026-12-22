@@ -98,8 +98,8 @@ import * as persist from "@local/fsm/persist"
 import { z } from "zod"
 
 const wizard = f.machine("name", "", {
-  name: f.schema(z.string())({ rename: "name", next: "email" }),
-  email: f.schema(z.string())({ rename: "email" }),
+  name: f.schema(z.string())({ rename: f.stay(), next: "email" }),
+  email: f.schema(z.string())({ rename: f.stay() }),
 })
 
 // In a browser, use `localStorage` instead.
@@ -147,7 +147,7 @@ const wizard = f.machine(
   { name: "" },
   {
     step: f.schema(step)({
-      rename: "step",
+      rename: f.stay(),
       finish: f.to("done", ({ name }) => ({ name })),
     }),
     done: f.schema(step)({}),
@@ -185,7 +185,7 @@ import * as persist from "@local/fsm/persist"
 import { z } from "zod"
 
 const notes = f.machine("editing", "", {
-  editing: f.schema(z.string())({ type: "editing" }),
+  editing: f.schema(z.string())({ type: f.stay() }),
 })
 
 const entries = new Map<string, string>()

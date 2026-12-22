@@ -275,11 +275,13 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     return current
   }
 
-  function report(cause: unknown) {
+  function report(cause: unknown, routed?: true) {
     // Simulation catches faults on the command that caused them.
-    if (control) throw cause
+    if (control && !routed) throw cause
     try {
       if (opts?.onError) return opts.onError(cause)
+      if (owner) return owner.report(cause, routed)
+      if (routed) return
     } catch (error) {
       cause = error
     }

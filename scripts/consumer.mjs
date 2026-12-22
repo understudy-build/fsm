@@ -15,7 +15,7 @@ const dir = mkdtempSync(join(tmpdir(), "fsm-consumer-"))
 const read = (file) => readFileSync(file, "utf8")
 const write = (name, body) => writeFileSync(join(dir, name), body)
 // Instantiation limits for benchmarks/types.ts. docs/design.md lists the measured counts.
-const budgets = { ts5: 14200, ts6: 14300, typescript: 14100 }
+const budgets = { ts5: 15500, ts6: 15600, typescript: 15400 }
 const noOptions = ["Expected 2 arguments, but got 1."]
 const noTasks = [
   "Property 'tasks' is missing",
@@ -50,6 +50,12 @@ const mistakes = {
   ],
   'f.machine("idle", { idle: { go: "laoding" }, loading: {} })': [
     'Unknown destination \\"laoding\\" at idle.go',
+  ],
+  'f.machine("draft", { draft: { edit: "draft" } })': [
+    'draft\\" names its own state at draft.edit. Use stay() to update it or to(\\"draft\\") to start it again',
+  ],
+  'f.machine("draft", "", { draft: f.state<string>()({ edit: "draft" }) })': [
+    'draft\\" names its own state at draft.edit. Use stay() to update it or to(\\"draft\\") to start it again',
   ],
   "view.match({ idle: () => 1, loading: () => 2, ready: () => 3 })": ['MissingCases<"failed">'],
   "view.match({ idle: () => 1, loading: ({ data }) => data, ready: () => 3 })": [

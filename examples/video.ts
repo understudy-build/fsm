@@ -1,7 +1,7 @@
 import * as f from "../src/index.js"
 
 export const controls = f.machine("visible", {
-  visible: { wake: "visible", focus: "pinned", hide: f.after(2_500, "hidden") },
+  visible: { wake: f.to("visible"), focus: "pinned", hide: f.after(2_500, "hidden") },
   hidden: { wake: "visible", focus: "pinned" },
   pinned: { blur: "visible" },
 })

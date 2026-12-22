@@ -59,13 +59,13 @@ export function choices(choice: Outcome, location: string) {
   const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
   const list: readonly Branch<unknown, unknown>[] = Array.isArray(choice) ? choice : [choice]
   if (!production && !list.length) invalid(`No targets at ${location}`)
-  return Array.from(list, (branch, index): Target => {
-    if (typeof branch === "string") {
-      if (!production && index + 1 < list.length) invalid(`Early fallback at ${location}`)
-      return { to: branch }
+  return Array.from(list, (branch, index) => {
+    const target: Target = typeof branch === "string" ? { to: branch } : (branch as Target)
+    if (!production && typeof target?.map !== "function") {
+      if (target?.to === undefined || target.map) invalid(`Missing mapper at ${location}`)
+      if (index + 1 < list.length) invalid(`Early fallback at ${location}`)
     }
-    if (!production && typeof branch?.map !== "function") invalid(`Missing mapper at ${location}`)
-    return { to: branch.to, map: branch.map }
+    return target
   })
 }
 

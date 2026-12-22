@@ -129,7 +129,7 @@ test("a completion queued behind re-entry cannot finish the replacement visit", 
     review: {
       check: f.child(approve, { done: { approved: "paid" } }),
       update: f.stay(() => {}),
-      replace: "review",
+      replace: f.to("review"),
     },
     paid: price({}),
   })

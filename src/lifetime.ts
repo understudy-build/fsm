@@ -40,7 +40,10 @@ export type Owner = {
   terminal: (state: Snapshot) => boolean
   retain: (state: Snapshot, live: ReadonlyMap<Runner, Visit>) => Selection | undefined
   commit: (state: Snapshot) => void
+  report: Report
 }
+/** A routed cause already moved the machine. Without a listener it needs no rethrow. */
+export type Report = (cause: unknown, routed?: true) => void
 export type Host = {
   owner: Owner | undefined
   entry: Entry<Snapshot>
@@ -48,7 +51,7 @@ export type Host = {
   handles: Handles
   session: typeof import("./actor.js").session
   control: Control | undefined
-  report: (cause: unknown) => void
+  report: Report
   notify: Notify
   get: () => Snapshot
   send: (reply: Reply) => void
@@ -143,6 +146,8 @@ export function manage(plans: readonly Exclude<Plan, { kind: "child" }>[], host:
                       : { status: "failed", error: event.data },
                   )
                 }
+                // Every failure ends in the private reply that its declaration reserves.
+                if (event.type.endsWith(".fail")) report(event.data, true)
                 return true
               },
             })
