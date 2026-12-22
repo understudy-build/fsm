@@ -5,13 +5,9 @@ export const pages = {
   writing: { preview: "preview" },
   preview: { resume: "writing" },
 } as const
-export const open = f.group(pages, {
-  draft: f.child(drafts),
-  close: "closed",
-})
 
 export const editor = f.machine("writing", {
-  ...open.states,
+  open: f.group(pages, { draft: f.child(drafts), close: "closed" }),
   closed: { reopen: "writing" },
 })
 

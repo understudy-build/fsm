@@ -569,7 +569,7 @@ it("delivers an immediately completed group child once in Strict Mode", () => {
   const probe = machine("ready", { ready: {} })
   const pages = group({ opening: {}, shown: {} }, { probe: child(probe, { done: { ready: "shown" } }) })
   const steps: string[] = []
-  const panel = record(machine("opening", pages.states), ({ event }) => steps.push(event.type))
+  const panel = record(machine("opening", { pages }), ({ event }) => steps.push(event.type))
   function Panel() {
     const { state } = useMachine(panel)
     return <output>{state}</output>

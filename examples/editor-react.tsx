@@ -3,13 +3,10 @@ import * as f from "../src/index.js"
 import { useMachine } from "../src/react.js"
 import { drafts } from "./auto-save.js"
 import { draftWork } from "./auto-save-http.js"
-import { editor, open, pages } from "./editor.js"
+import { editor, pages } from "./editor.js"
 
 const recovery = f.machine("writing", {
-  ...f.group(pages, {
-    draft: f.child(drafts, { done: { idle: "closed" } }),
-    close: "closed",
-  }).states,
+  open: f.group(pages, { draft: f.child(drafts, { done: { idle: "closed" } }), close: "closed" }),
   closed: {},
 })
 
@@ -26,6 +23,8 @@ export function useRecovery(id: string, draft: string) {
   })
 }
 
+const { open } = editor.groups
+
 type Document = { id: string; initialText: string }
 
 export function Editor({ id, initialText }: Document) {
@@ -38,7 +37,7 @@ export function Editor({ id, initialText }: Document) {
 
   return (
     <>
-      {draft && open.matches(view) && (
+      {draft && view.is(open) && (
         <Draft key={id} initialText={initialText} mode={view.state} {...draft} />
       )}
       {preview && <button onClick={() => preview()}>Preview</button>}

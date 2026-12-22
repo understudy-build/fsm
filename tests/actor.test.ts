@@ -135,14 +135,16 @@ test("untyped watches can return null or plain objects without breaking cleanup"
 
 test("shared work lives across selected states, including synchronous replies", () => {
   const sockets: AbortSignal[] = []
-  const active = group(
-    {
-      loading: { load: watch({ each: "reading" }), close: "off" },
-      reading: { close: "off", next: to("reading") },
-    },
-    { socket: watch({}) },
-  )
-  const sharedReader = machine("off", { off: { open: "loading" }, ...active.states })
+  const sharedReader = machine("off", {
+    off: { open: "loading" },
+    active: group(
+      {
+        loading: { load: watch({ each: "reading" }), close: "off" },
+        reading: { close: "off", next: to("reading") },
+      },
+      { socket: watch({}) },
+    ),
+  })
   const app = actor(sharedReader, {
     run: "observed",
     watch: {

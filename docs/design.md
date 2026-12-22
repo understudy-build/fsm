@@ -91,7 +91,9 @@ The actor checks work guards and restart keys once before committing a transitio
 
 - A live view (`actor.view`, `observe(actor)` and the framework adapters) bundles `state`, `data`, `send` and declared `children` into one snapshot that updates when state changes, a visit renews, or any child commits. One commit always returns the same view. In a union of states, `send` types an event that some states lack as optional, so one property serves both narrowed and shared controls. `view.is`, `view.hasChild`, and `Group.matches` narrow a single name or group and return a plain boolean for union arguments. `view.can` checks own event presence without running mappers.
 - React starts `useMachine` on its first committed subscription, survives Strict Mode subscription replay without duplicating requests, keeps SSR and discarded renders cold, and uses `useInsertionEffect` so real unmounts stop synchronously while transient `<Activity>` hides release on a microtask if no subscriber returns.
-- `nest(initial, rows)(common)` resolves targets outward into qualified dotted leaf paths so pure replay, verification, and simulation share one flat edge representation. Flat `group(rows, common)` shares `task`, `after`, `watch`, `child`, and `join` lifetimes across member rows without importing `scope.js`.
+- Both kinds of group sit under a key of the state table and compile to one flat edge representation for pure replay, verification, and simulation. They share the lifetimes of tasks, timers, watches, children and joins, the membership test at `machine.groups`, and the rule that a local handler wins. They differ in naming. `group(rows, common)` keeps names and targets as written, so grouping existing states changes no snapshot. `nest(initial, rows)(common)` prefixes names with its key and resolves targets outward, which lets two groups reuse a name and makes the group a destination with history.
+- State and group names share one space, checked in types and again when the machine is created. Spreading a group's rows into the table would let a later row replace an earlier one without an error.
+- The table entry carries its own compiler, so `machine` imports neither `group.js` nor `scope.js`, and `group` does not import `scope.js`. A flat group that contains a `nest` hands the whole table to the compiler of that `nest`.
 - `position` and the actor use the same compiled child plans and visit slots. [The shared functions](../src/branches.ts) select children, start work in declaration order, record exits and submit one private reply when the last join member finishes. A reply runs before the next sibling starts. A slot survives a stay or a move inside its owning group, unless its key disappears or its condition becomes false. Keyed views follow the selected order and keep the snapshots of unchanged children.
 - A child skips descendant selectors and work guards on an exit claimed by its parent. It commits the exit and delivers its final outputs before the parent processes the completion. A parent refusal leaves the child closed. Pure steps collect completion reasons in `refusals`, and simulations record the refused step.
 - An immutable step copies only the changed path. [The live adapter](../src/mount.ts) detaches every departing session before running cleanup. Pausing captures child positions, while stopping closes them. Simulation runs the same sessions and reports startup errors on the command that triggered them.
@@ -153,8 +155,8 @@ Each row measures a separate production bundle. The optional helper rows include
 | `examples/auto-save.ts` (incl. Valibot)              | 16,805 B |  7,243 B |  6,636 B |
 | `examples/payment.ts` (incl. Valibot)                | 17,146 B |  7,378 B |  6,744 B |
 | React autosave editor (incl. Valibot)                | 18,652 B |  8,017 B |  7,291 B |
-| React editor with child (incl. Valibot)              | 26,492 B | 11,023 B |  9,994 B |
-| All `@local/fsm` core exports                        | 33,194 B | 13,266 B | 11,994 B |
+| React editor with child (incl. Valibot)              | 27,025 B | 11,221 B | 10,184 B |
+| All `@local/fsm` core exports                        | 33,574 B | 13,421 B | 12,147 B |
 | All `@local/fsm/verify` exports                      | 18,354 B |  7,253 B |  6,560 B |
 | `@local/fsm/persist` `snapshot`                      |  4,894 B |  2,007 B |  1,815 B |
 | `@local/fsm/persist` `snapshot` + `persister`        |  6,399 B |  2,595 B |  2,352 B |
@@ -162,7 +164,7 @@ Each row measures a separate production bundle. The optional helper rows include
 
 The [review child fixture](../scripts/size.mjs) finishes one child and reads the resulting parent state. The size check enforces a 6 KiB gzip limit for either API alone and 7 KiB for both. It also sets an upper bound on the gzip size of each flat machine, actor, task and timer bundle.
 
-The flat player weighs 3,471 B gzip. The nested player adds 766 B for `nest` and `history`. A flat `group` excludes `scope.js`.
+The flat player weighs 3,660 B gzip. The nested player adds 724 B for `nest` and `history`. A flat `group` excludes `scope.js`.
 
 ### Historical measurements
 
@@ -197,13 +199,13 @@ The synchronous actor excludes the scheduler. Of its size, about 235 gzip bytes 
 
 | Compiler       | `f25379a` | Current | Budget |
 | -------------- | --------: | ------: | -----: |
-| TypeScript 5.9 |    57,076 |  15,165 | 15,500 |
-| TypeScript 6.0 |    57,557 |  15,275 | 15,600 |
-| TypeScript 7.0 |    65,679 |  15,025 | 15,400 |
+| TypeScript 5.9 |    57,076 |  14,366 | 15,500 |
+| TypeScript 6.0 |    57,557 |  14,456 | 15,600 |
+| TypeScript 7.0 |    65,679 |  14,274 | 15,400 |
 
 TypeScript compares every member of a generic type twice per parameter to learn how it varies. For `Machine`, that expanded the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` now carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members. `observe` and the `useActor` hooks infer from the type of `actor.view` alone, which spares the compiler from taking the whole actor type apart to rebuild the same view.
 
-The first actor created from a nested machine adds about 17,000 instantiations per program. A nested chart extends `Machine`, so the compiler infers through its members and measures `Next`.
+Against the same player written as plain rows, one flat group adds about 7,000 instantiations and one `nest` about 9,000. Groups travel in a type parameter of `Machine`: a chart type that extended `Machine` made the compiler infer an actor through every member. The checks on a table are mapped over its keys, so a table without groups never evaluates the checks for groups.
 
 ## Design comparisons
 

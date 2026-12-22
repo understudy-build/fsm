@@ -282,7 +282,7 @@ try {
     import { drafts } from "../lib/auto-save.js"
     import { actor,child,group,machine,state,type TasksOf } from "@local/fsm"
     import { useEditors, useDocument } from "../lib/adapter-contracts.js"
-    import { editor as editorModel, openEditor, open, pages } from "../lib/editor.js"
+    import { editor as editorModel, openEditor, pages } from "../lib/editor.js"
     import { openCheckout } from "../lib/checkout.js"
     import {socket} from "../lib/socket.js"
     import {store} from "../lib/socket-store.js"
@@ -307,7 +307,7 @@ try {
     order.children.approval?.view.send.approve?.({amount:"42"})
     // @ts-expect-error even downstream callers cannot send the private reply
     order.attempt("approval.done.approved",{amount:42})
-    const layout = machine("writing", group(pages, { draft: child(drafts) }).states)
+    const layout = machine("writing", { open: group(pages, { draft: child(drafts) }) })
     const { children } = useDocument()
     children.draft?.send.edit({draft:"downstream"})
     // @ts-expect-error a child view cannot finish a task
@@ -325,7 +325,7 @@ try {
     // @ts-expect-error a child imported from another package still hides task outcomes
     shared?.attempt("save.done")
     parent.stop()
-    if (open.matches(screen.get())) screen.view.send.close?.()
+    if (editorModel.groups.open.matches(screen.get())) screen.view.send.close?.()
     editor.send.edit({ draft: "hi" })
     // @ts-expect-error a second consumer still cannot forge the completion of a save
     editor.send["save.done"]()

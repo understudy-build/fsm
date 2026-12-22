@@ -470,12 +470,74 @@ const wrongEdit = draft({ edit: stay(({ draft }, { id }: { id: number }) => ({ d
 machine("idle", { idle: { edit: "editing" }, editing: wrongEdit })
 
 const choosing = group({ first: { next: "second" }, second: {} }, { cancel: "closed" })
-const wizard = machine("first", { ...choosing.states, closed: {} })
+const wizard = machine("first", { choosing, closed: {} })
 wizard.next.next().next.cancel()
 // @ts-expect-error a group's defaults do not leak to unrelated states
 wizard.next.cancel().next.cancel()
 // @ts-expect-error the machine validates inherited destinations
-machine("first", { ...choosing.states })
+machine("first", { choosing })
+// @ts-expect-error a flat group is not a destination: name one of its states
+machine("first", { choosing, closed: { reopen: "choosing" } })
+machine("first", {
+  // @ts-expect-error a misspelled target is reported at its group
+  choosing: group({ first: { next: "secnd" }, second: {} }),
+})
+const steps = group({ first: { next: "second" }, second: {} })
+// @ts-expect-error two groups cannot both declare a state
+machine("first", { steps, other: group({ second: {} }) })
+// @ts-expect-error a row cannot replace a grouped state
+machine("first", { steps, second: {} })
+// @ts-expect-error a group and a state cannot share a name
+machine("first", { first: steps })
+// @ts-expect-error an event cannot silently stop shared work
+machine("first", { page: group({ first: {}, second: { late: "first" } }, { late: after(5, "first") }) })
+machine("idle", {
+  // @ts-expect-error only a nested group remembers its last state
+  idle: { back: history("page") },
+  page: group({ first: { stop: "idle" } }),
+  menu: nest("open", { open: {} })(),
+})
+const menuPages = machine("list", {
+  pages: group({ list: { open: "menu" }, menu: nest("empty", { empty: {} })() }, { close: "closed" }),
+  closed: {},
+})
+const outside: "closed" = menuPages.next.open().next.close().state
+void outside
+
+const signUp = machine<{
+  state: { name: void; email: void; done: { id: number } }
+  event: { next: void; cancel: void; send: { id: number } }
+}>()
+const form = signUp({
+  initial: "name",
+  states: {
+    form: group(
+      { name: { next: "email" }, email: { send: to("done", (_, { id }: { id: number }) => ({ id })) } },
+      { cancel: "name" },
+    ),
+    done: {},
+  },
+})
+const field: "name" | "email" = form.groups.form.names[0]
+void field
+signUp({
+  initial: "name",
+  states: {
+    // @ts-expect-error a contract checks targets inside a group
+    form: group({ name: { next: "emial" }, email: {} }),
+    done: {},
+  },
+})
+signUp({
+  initial: "name",
+  states: {
+    // @ts-expect-error the contract does not declare this state
+    form: group({ name: {}, email: {}, phone: {} }),
+    done: {},
+  },
+})
+// @ts-expect-error a contract still needs every state, grouped or not
+signUp({ initial: "name", states: { form: group({ name: {}, email: {} }) } })
 // shared work in a group is allowed when all members share the same declaration
 group({ first: {}, second: {} }, { deadline: after(5, "first") })
 // @ts-expect-error empty groups have no lifetime
@@ -968,8 +1030,8 @@ machine("closed", { closed: { go: "first" }, active: nest("first", { first: {} }
 machine("closed", { closed: { go: history("closed") }, active: nest("first", { first: {} })() })
 // @ts-expect-error the initial leaf requires its fields
 machine("open", { open: nest("first", { first: state<{ file: string }>()({}) })() })
-// @ts-expect-error duplicate task declarations in separate leaves still conflict
 machine("open", {
+  // @ts-expect-error duplicate task declarations in separate leaves still conflict
   open: nest("first", {
     first: { load: task({ done: "second", fail: "second" }) },
     second: { load: task({ done: "first", fail: "first" }) },
@@ -1150,5 +1212,35 @@ actor(office, {
   onError: (cause) => {
     // @ts-expect-error a cause is unknown until checked
     void cause.message
+  },
+})
+
+// Shared events may name a member of their group. A state's own event still may not name the state.
+type Door = {
+  state: { shut: void; ajar: void; wide: void }
+  event: { push: void; reset: void; pull: void }
+}
+const pushed = { ajar: { push: "wide" }, wide: {} } as const
+const gate = machine<Door>()({
+  initial: "shut",
+  states: { shut: { push: "ajar" }, open: group(pushed, { reset: "ajar", pull: "shut" }) },
+})
+gate.next.push().next.reset().next.pull()
+const hatch = machine("shut", {
+  shut: { push: "open" },
+  open: nest("ajar", pushed)({ reset: "ajar", restart: "open", pull: "shut" }),
+})
+hatch.next.push().next.reset().next.restart().next.pull()
+machine("shut", {
+  shut: { push: "ajar" },
+  // @ts-expect-error say stay() or to("ajar")
+  open: group({ ajar: { push: "ajar" } }, { pull: "shut" }),
+})
+machine<Door>()({
+  initial: "shut",
+  states: {
+    shut: { push: "ajar" },
+    // @ts-expect-error a contract rejects it too
+    open: group({ ajar: { push: "ajar" }, wide: {} }, { pull: "shut" }),
   },
 })

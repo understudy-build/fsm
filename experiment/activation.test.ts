@@ -36,13 +36,15 @@ it("settles the workflow independently when its first state matches", async () =
 })
 
 it("shares an activation before and after its reply, and starts fresh on re-entry", async () => {
-  const pages = f.group(
-    { one: { next: "two" }, two: { back: "one", close: "idle" } },
-    {
-      read: f.task<number>()({ done: f.stay(() => {}), fail: "idle" }),
-    },
-  )
-  const model = f.machine("idle", { idle: { open: "one" }, ...pages.states })
+  const model = f.machine("idle", {
+    idle: { open: "one" },
+    pages: f.group(
+      { one: { next: "two" }, two: { back: "one", close: "idle" } },
+      {
+        read: f.task<number>()({ done: f.stay(() => {}), fail: "idle" }),
+      },
+    ),
+  })
   let count = 0
   const app = f.actor(model, { tasks: { read: async () => ++count } })
   const first = app.view.send.open!()
@@ -171,14 +173,16 @@ it("cancels a queued send when feedback interrupts entry before its task starts"
 
 it("binds a sibling send to the retained task before subscribers can change its key", async () => {
   const page = f.state<{ city: string }>()
-  const pages = f.group(
-    {
-      one: page({ next: "two" }),
-      two: page({ edit: f.stay((_, { city }: { city: string }) => ({ city })) }),
-    },
-    { read: f.task<string>()({ input: "city", done: "idle", fail: "idle" }) },
-  )
-  const model = f.machine("idle", { idle: { open: "one" }, ...pages.states })
+  const model = f.machine("idle", {
+    idle: { open: "one" },
+    pages: f.group(
+      {
+        one: page({ next: "two" }),
+        two: page({ edit: f.stay((_, { city }: { city: string }) => ({ city })) }),
+      },
+      { read: f.task<string>()({ input: "city", done: "idle", fail: "idle" }) },
+    ),
+  })
   const app = f.actor(model, { tasks: { read: async (city) => city } })
   app.subscribe((state) => {
     if (state.state === "two" && state.data.city === "Paris") app.view.send.edit!({ city: "Lyon" })
@@ -369,11 +373,13 @@ it("does not start a write when the guard lookup misses", async () => {
 })
 
 it("follows a shared task through an automatic sibling transition", async () => {
-  const pages = f.group(
-    { one: { next: "two" }, two: { redirect: f.when(() => true, "three") }, three: {} },
-    { read: f.task<number>()({ done: f.stay(() => {}), fail: "idle" }) },
-  )
-  const model = f.machine("idle", { idle: { open: "one" }, ...pages.states })
+  const model = f.machine("idle", {
+    idle: { open: "one" },
+    pages: f.group(
+      { one: { next: "two" }, two: { redirect: f.when(() => true, "three") }, three: {} },
+      { read: f.task<number>()({ done: f.stay(() => {}), fail: "idle" }) },
+    ),
+  })
   let reads = 0
   const app = f.actor(model, { tasks: { read: async () => ++reads } })
   const first = app.view.send.open!()

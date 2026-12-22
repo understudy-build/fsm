@@ -1,5 +1,14 @@
-import type { Built, Names as TreeNames, Initial, InitialData, CheckTree } from "./hierarchy.js"
-import type { Outcomes, Definition as Layout, EventNames, Exact, WithShapes } from "./author.js"
+import type {
+  Built,
+  CheckContract,
+  Names as TreeNames,
+  Initial,
+  InitialData,
+  CheckTree,
+  Table as Rows,
+  GroupsOf,
+} from "./hierarchy.js"
+import type { Outcomes, Definition as Layout, Exact, WithShapes } from "./author.js"
 import type {
   bind,
   Bind,
@@ -159,6 +168,7 @@ export interface Machine<
   in out T,
   in out I,
   out P extends string,
+  out G = unknown,
 > extends Model<S, E, O, R> {
   readonly [measured]?: Partial<Record<O extends string ? O : "", O>>
   readonly initial: Variant<S, Reach<AutoTable<T>, StateName<I>>>
@@ -190,6 +200,8 @@ export interface Machine<
     AutoTable<T>
   >
   readonly can: (state: Input<S>, event: Input<E>) => boolean
+  /** One membership check for each group, by its name. Undefined when the table has no group. */
+  readonly groups: G
 }
 
 type Spec = {
@@ -210,30 +222,33 @@ type Define<
   S extends Snapshot = Snapshots<A["state"]>,
   E extends Event = Events<A["event"]>,
 > = <
-  const T extends Table<S, E>,
+  const T extends Table<S, E> | Grouped<Table<S, E>>,
   const I extends S["state"],
-  const P extends EventNames<T> & E["type"] = never,
+  const P extends E["type"] = never,
 >(
   definition: {
     readonly initial: I
     readonly states: T &
       NoInfer<
-        (T extends Exact<T, S, E, Out<A>, Reason<A>> ? unknown : Exact<T, S, E, Out<A>, Reason<A>>) &
+        CheckContract<T, Table<S, E>, Exact<Rows<T>, S, E, Out<A>, Reason<A>>> &
           ([Extract<E["type"], `${string}.${string}`>] extends [never]
             ? unknown
-            : Record<Extract<E["type"], ReplyNames<T>>, never>)
+            : Record<Extract<E["type"], ReplyNames<Rows<T>>>, never>)
       >
-    readonly internal?: readonly P[]
+    readonly internal?: readonly (P & NoInfer<TreeNames<T>>)[]
   } & NoInfer<Starting<A["state"][I], I>>,
 ) => Machine<
   S,
-  E | Outcomes<T>,
-  A extends { output: infer O } ? O : Outputs<AllBranches<WithShapes<T>, true>>,
-  A extends { reason: infer R } ? R : Refusals<WithShapes<T>>,
-  WithShapes<T>,
+  E | Outcomes<Rows<T>>,
+  A extends { output: infer O } ? O : Outputs<AllBranches<WithShapes<Rows<T>>, true>>,
+  A extends { reason: infer R } ? R : Refusals<WithShapes<Rows<T>>>,
+  WithShapes<Rows<T>>,
   I,
-  P | ReplyNames<T>
+  P | ReplyNames<Rows<T>>,
+  GroupsOf<T>
 >
+// A group holds some of the declared states, so the table alone need not list them all.
+type Grouped<T> = { readonly [K in keyof T]?: T[K] } & { readonly [name: string]: object }
 // Data belongs to one state. With several possible names it could reach the wrong one.
 type Starting<D, I> =
   IsVoid<D> extends true

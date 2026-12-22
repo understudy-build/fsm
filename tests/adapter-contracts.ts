@@ -377,6 +377,19 @@ export const data: f.DataOf<typeof parsed, "edit.draft"> = { id: 1 }
 // @ts-expect-error a parsed id cannot enter a row that needs raw text
 export const invalidForm: f.InputOf<typeof parsed, "edit.draft"> = { id: 1 }
 
+export const reader = f.machine("closed", {
+  closed: { open: "page" },
+  book: f.group(
+    { page: f.state<{ page: number }>()({}), cover: f.state<{ title: string }>()({}) },
+    { close: "closed" },
+  ),
+})
+export const leaf: f.DataOf<typeof reader, "book"> = { page: 1 }
+// A flat group has no entry state, so its input is that of any state.
+export const cover: f.InputOf<typeof reader, "book"> = { title: "Tides" }
+// @ts-expect-error no state in the group stores an author
+export const author: f.DataOf<typeof reader, "book"> = { author: "Ada" }
+
 export function usePanel() {
   const gate = f.machine("closed", { closed: { open: "opened" }, opened: { close: "closed" } })
   const panels = f.machine("a", {
@@ -394,16 +407,18 @@ export function usePanel() {
     b: ({ children }) => children.gate?.send.open?.(),
   })
 }
-// @ts-expect-error the two nested groups own separate child lifetimes
 f.machine("a", {
+  // @ts-expect-error the two nested groups own separate child lifetimes
   a: f.nest("x", { x: { next: "b" } })({ lamp: f.child(light) }),
+  // @ts-expect-error each group reports its own copy
   b: f.nest("y", { y: {} })({ lamp: f.child(light) }),
 })
-// @ts-expect-error a join cannot span two unrelated nested owners
 f.machine("a", {
+  // @ts-expect-error a join cannot span two unrelated nested owners
   a: f.nest("x", { x: { next: "b" } })({
     pair: f.join({ first: [light, "on"], second: [light, "on"] }, "done"),
   }),
+  // @ts-expect-error each group reports its own copy
   b: f.nest("y", { y: {} })({ pair: f.join({ first: [light, "on"], second: [light, "on"] }, "done") }),
   done: {},
 })

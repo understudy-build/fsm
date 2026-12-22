@@ -90,7 +90,7 @@ Suppose write A is in flight and the latest edit C is queued when the last reade
 
 ## Read a child from `useMachine`
 
-Save the [shared editor definition](composition.md#share-a-child-across-states) in `editor.ts` alongside the auto-save modules. Copy the imports, `open` and `editor`, stopping before `const screen`. Its shared group keeps the draft alive when you switch to preview.
+Save the [shared editor definition](composition.md#share-a-child-across-states) in `editor.ts` alongside the auto-save modules. Copy the imports and `editor`, stopping before `const screen`. Its shared group keeps the draft alive when you switch to preview.
 
 A child's view is at `children.<name>`. Keyed children are a `ReadonlyMap` of views.
 

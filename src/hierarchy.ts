@@ -5,16 +5,18 @@ import type { Child, Join, DeclarationOf } from "./child.js"
 import type { Declaration, Request, Timer } from "./activity.js"
 import type { Stream } from "./watch.js"
 import type { Direct, Route } from "./edge.js"
-import type { Single, Snapshot, StateAt, StateOf, Variant } from "./model.js"
+import type { Single, Snapshot, StateAt, Variant } from "./model.js"
 import type { History } from "./scope.js"
 import type { compound } from "./graph.js"
 
-export type Compound<I = string, T = Definition, C = object> = {
+/** A table entry whose states share events and work. */
+export type Group<T = Definition, C = object> = {
   readonly [compound]: unknown
-  readonly initial: I
   readonly states: T
   readonly common: C
 }
+/** A group that names its entry state and puts its own name in front of its states. */
+export type Compound<I = string, T = Definition, C = object> = Group<T, C> & { readonly initial: I }
 
 // A negative membership check rules out every state in K. Widening K or calling on a union
 // of groups would incorrectly rule out extra states when the predicate returns false.
@@ -32,38 +34,53 @@ export type GroupCheck<K extends string, Input = never> = {
   }
 }
 
-// A shared handler names its destination for every member, including the destination itself.
-type Shareable<C> = C extends string ? Direct<C> : C
-type GroupCommon<Common, P extends string> = [Extract<Common[keyof Common], Declaration | P>] extends [
-  never,
-]
-  ? Common
-  : {
-      [K in keyof Common]: Common[K] extends Declaration ? Common[K] & Scope<P> : Shareable<Common[K]>
-    }
-export type Group<T, Common, C = GroupCommon<Common, keyof T & string>> = Membership<
-  keyof T & string
-> & {
-  readonly states: { [F in keyof T]: Inherit<T[F], C> }
-}
+/** What a state stores. A group stores what any of its states can. */
+export type Stored<R> = R extends Group<infer T, unknown> ? Stored<T[keyof T]> : Data<R>
 type Inherit<Row, Common> = [keyof Common] extends [never] ? Row : Row & Omit<Common, keyof Row>
 type Path<P extends string, K extends string> = P extends "" ? K : `${P}.${K}`
 type First<Row, P extends string> =
-  Row extends Compound<infer I extends string, infer T, unknown> ? First<T[I & keyof T], Path<P, I>> : P
+  Row extends Compound<infer I extends string, infer T, unknown> ? First<At<T, I>, Path<P, I>> : P
+// A flat group adds no segment, so its states are siblings of the group itself.
+type At<T, I> = I extends keyof T
+  ? T[I]
+  : {
+      [K in keyof T]: T[K] extends Compound
+        ? never
+        : T[K] extends Group<infer C, unknown>
+          ? At<C, I>
+          : never
+    }[keyof T]
+export type Locals<T> = {
+  [K in keyof T & string]: T[K] extends Compound
+    ? K
+    : T[K] extends Group<infer Children, unknown>
+      ? Locals<Children>
+      : K
+}[keyof T & string]
 
 // The symbol distinguishes group nodes from rows with events called "states" or "initial".
 type LeafNames<T, P extends string> = {
-  [K in keyof T & string]: T[K] extends Compound<string, infer Children, unknown>
-    ? LeafNames<Children, Path<P, K>>
+  [K in keyof T & string]: T[K] extends Group<infer Children, unknown>
+    ? LeafNames<Children, Under<T[K], P, K>>
     : Path<P, K>
 }[keyof T & string]
+type Under<G, P extends string, K extends string> = G extends Compound ? Path<P, K> : P
 type Groups<T, P extends string = ""> = {
-  [K in keyof T & string]: T[K] extends Compound<string, infer Children, unknown>
-    ? | { path: Path<P, K>; entry: First<T[K], Path<P, K>>; leaves: LeafNames<Children, Path<P, K>> }
-      | Groups<Children, Path<P, K>>
+  [K in keyof T & string]: T[K] extends Group<infer Children, unknown>
+    ? | {
+          path: Path<P, K>
+          entry: T[K] extends Compound ? First<T[K], Path<P, K>> : never
+          leaves: LeafNames<Children, Under<T[K], P, K>>
+        }
+      | Groups<Children, Under<T[K], P, K>>
     : never
 }[keyof T & string]
-type Entries<T> = { [G in Groups<T> as G["path"]]: G }
+// Only a nested group names an entry state, so only a nested group is a destination.
+type Entries<T> = { [G in Groups<T> as [G["entry"]] extends [never] ? never : G["path"]]: G }
+type Memberships<T> = {
+  readonly [G in Groups<T> as G["path"]]: Membership<G["leaves"]> &
+    ([G["entry"]] extends [never] ? unknown : { readonly [entry]: G["entry"] })
+}
 type Resolve<K, Aliases> = K extends keyof Aliases ? Aliases[K] : K
 type Enter<K, G> = K extends keyof G ? (G[K] extends { entry: infer I } ? I : never) : K
 type Target<K, Aliases, Groups> = Enter<Resolve<K, Aliases>, Groups>
@@ -134,33 +151,26 @@ export type Shared<T, F extends keyof T, J, Kind extends string> = J extends key
       : false
     : false
   : false
-type Row<R, A, G, P extends string = ""> = [keyof R] extends [never]
+type Row<R, A, G> = [keyof R] extends [never]
   ? {}
-  : {
-      [J in keyof R]: J extends string
-        ? P extends ""
-          ? R[J] extends Scope<infer Owner>
-            ? Cell<R[J], A, G> & Scope<Resolve<Owner, A> & string>
-            : Cell<R[J], A, G>
-          : R[J] extends Declaration
-            ? Cell<R[J], A, G> & Scope<P>
-            : Shareable<Cell<R[J], A, G>>
-        : R[J]
-    }
+  : [keyof A | keyof G] extends [never]
+    ? R
+    : { [J in keyof R]: J extends string ? Cell<R[J], A, G> : R[J] }
+// A shared handler names its destination for every member, including the destination itself.
+type Shareable<C> = C extends string ? Direct<C> : C
+type Owned<R, P extends string> = {
+  [J in keyof R]: R[J] extends Declaration ? R[J] & Scope<P> : Shareable<R[J]>
+}
 type Aliases<T, P extends string, Outer> = P extends ""
   ? Outer
-  : Inherit<{ [K in keyof T & string]: Path<P, K> }, Outer>
-type Leaves<T, G, P extends string = "", Outer = {}, Common = {}, A = Aliases<T, P, Outer>> = {
-  [K in keyof T & string]: T[K] extends Compound<string, infer Children, infer C>
-    ? Leaves<
-        Children,
-        G,
-        Path<P, K>,
-        A,
-        [keyof C] extends [never]
-          ? Common
-          : Inherit<Row<C, Aliases<Children, Path<P, K>, A>, G, Path<P, K>>, Common>
-      >
+  : Inherit<{ [K in Locals<T>]: Path<P, K> }, Outer>
+type Leaves<T, G, P extends string = "", A = {}, Common = {}> = {
+  [K in keyof T & string]: T[K] extends Group<infer Children, infer C>
+    ? Under<T[K], P, K> extends infer Q extends string
+      ? (Q extends P ? A : Aliases<Children, Q, A>) extends infer Inner
+        ? Leaves<Children, G, Q, Inner, Inherit<Owned<Row<C, Inner, G>, Path<P, K>>, Common>>
+        : never
+      : never
     : { name: Path<P, K>; row: Inherit<Row<T[K], A, G>, Common> }
 }[keyof T & string]
 type Flat<T> = { [L in Leaves<T, Entries<T>> as L["name"]]: L["row"] }
@@ -179,17 +189,83 @@ type Conflicts<Row, Parent> = {
     ? never
     : K
 }[keyof Row & keyof Parent & string]
-type InvalidNames<T, Parent = {}> = {
-  [K in keyof T & string]: K extends "" | `${string}.${string}`
-    ? K
-    : T[K] extends Compound<string, infer Children, infer Common>
-      ? Conflicts<Common, Parent> | InvalidNames<Children, Inherit<Common, Parent>>
-      : Conflicts<T[K], Parent>
+type ConflictsAt<Entry, Parent = {}> =
+  Entry extends Group<infer Children, infer Common>
+    ? | Conflicts<Common, Parent>
+      | {
+          [K in keyof Children]: ConflictsAt<Children[K], Inherit<Common, Parent>>
+        }[keyof Children]
+    : Conflicts<Entry, Parent>
+// A flat group and its states share the names of the level around it.
+type Claims<T, K extends keyof T = keyof T> = {
+  [J in K & string]: T[J] extends Compound
+    ? J
+    : T[J] extends Group<infer Children, unknown>
+      ? J | Claims<Children>
+      : J
+}[K & string]
+type RepeatsAt<T, K extends keyof T> =
+  T[K] extends Group<infer Children, unknown>
+    ? | { [J in keyof Children]: RepeatsAt<Children, J> }[keyof Children]
+      | (T[K] extends Compound ? never : Extract<Claims<Children>, K | Claims<T, Exclude<keyof T, K>>>)
+    : never
+// Dots only separate the names of nested groups.
+type DottedAt<T, K extends keyof T> =
+  | Extract<K, "" | `${string}.${string}`>
+  | (T[K] extends Group<infer Children, unknown>
+      ? { [J in keyof Children]: DottedAt<Children, J> }[keyof Children]
+      : never)
+type InvalidNames<T, K extends keyof T> =
+  | ConflictsAt<T[K]>
+  | RepeatsAt<T, K>
+  | ([keyof Entries<T>] extends [never] ? never : DottedAt<T, K>)
+
+// Checks run on the flat table. Report a problem where the author wrote the cell.
+type Denied<Row, J> = J extends keyof Row ? (unknown extends Row[J] ? never : [Row[J]]) : never
+type Blame<T, V, J, P extends string> = {
+  [K in keyof T & string]: T[K] extends Group<infer Children, infer C>
+    ? J extends keyof C
+      ? never
+      : Blame<Children, V, J, Under<T[K], P, K>>
+    : J extends keyof T[K]
+      ? never
+      : Denied<V[Path<P, K> & keyof V], J>
 }[keyof T & string]
-type CheckLayoutWith<V> = unknown extends V ? unknown : { readonly invalidHierarchy: V }
-type CheckLayout<T, R = Flat<T>> = [InvalidNames<T>] extends [never]
-  ? CheckLayoutWith<Valid<R>>
-  : { readonly invalidStateOrActivityName: InvalidNames<T> }
+// Every member rejects a bad shared cell. The tuple keeps them apart from an alias, so an editor
+// prints the message instead of `Blame<...>`.
+type LocatedAt<T, K extends keyof T & string, V, P extends string, Common> =
+  T[K] extends Group<infer Children, infer C>
+    ? {
+        readonly states: Located<Children, V, Under<T[K], P, K>, Common | keyof C>
+        readonly common: {
+          readonly [J in keyof C]: Blame<Children, V, J, Under<T[K], P, K>> extends infer X
+            ? [X] extends [never]
+              ? unknown
+              : X extends readonly [infer Problem]
+                ? Problem
+                : never
+            : never
+        }
+      }
+    : Path<P, K> extends keyof V
+      ? [V[Path<P, K>]] extends [never]
+        ? never
+        : Omit<V[Path<P, K>], Exclude<Common, keyof T[K]> & string>
+      : unknown
+type Located<T, V, P extends string = "", Common = never> = {
+  readonly [K in keyof T & string]: LocatedAt<T, K, V, P, Common>
+}
+type CheckEntry<T, K extends keyof T & string, V> = [InvalidNames<T, K>] extends [never]
+  ? Flat<T> extends V
+    ? unknown
+    : LocatedAt<T, K, V, "", never>
+  : { readonly invalidStateOrActivityName: InvalidNames<T, K> }
+// TypeScript resolves both arms of a conditional type for a generic table, but waits to read a
+// mapped type. Keep both checks mapped over plain keys, so that a machine without groups never
+// pays for them.
+type CheckLayout<T> = {
+  readonly [K in keyof T & string]: CheckEntry<T, K, Valid<Flat<T>>>
+}
 export type CheckTree<T> = [Nested<T>] extends [never] ? Valid<T> : CheckLayout<T>
 type Saved<C> = C extends readonly [History<infer P>, unknown] ? P : never
 type HistoryNames<R> = { [K in keyof R]: Saved<R[K][keyof R[K]]> }[keyof R]
@@ -203,19 +279,37 @@ type Remembered<R, S extends Snapshot = States<R>, N extends string = HistoryNam
   : S & {
       readonly history?: { readonly [G in N]?: Variant<S, `${G}.${string}`> }
     }
-declare const domain: unique symbol
-export type Domain<M> = M extends { readonly [domain]: infer S extends Snapshot } ? S : StateOf<M>
 declare const entry: unique symbol
 export type Entry<G> = G extends { readonly [entry]: infer K } ? K : never
-interface ChartFrom<F, E, I, P extends string> extends Inferred<F, Enter<I, E>, P, Remembered<F>> {
-  readonly [domain]: States<F>
-  readonly groups: {
-    readonly [G in keyof E & string]: Membership<Extract<keyof F, `${G}.${string}`>> & {
-      readonly [entry]: Enter<G, E>
+/** The membership checks that a table adds to its machine. */
+export type GroupsOf<T> = [Nested<T>] extends [never] ? undefined : Memberships<T>
+/** Check a table against a contract. `Rows` holds every declared state and `V` the problems found. */
+export type CheckContract<T, Rows, V> = [Nested<T>] extends [never]
+  ? T extends Rows
+    ? T extends V
+      ? unknown
+      : V
+    : Rows
+  : {
+      readonly [K in keyof T & string]: K extends keyof Entries<T>
+        ? never
+        : T[K] extends Group
+          ? CheckEntry<T, K, V> & MissingStates<Exclude<keyof Rows, keyof Flat<T>>>
+          : CheckEntry<T, K, V>
     }
-  }
-}
-export interface Chart<T, I, P extends string> extends ChartFrom<Flat<T>, Entries<T>, I, P> {}
+type MissingStates<K> = [K] extends [never] ? unknown : { readonly missingState: K }
+/**
+ * A machine with groups. An exported machine is written to declarations as this alias of its table,
+ * and not as its flat rows. Memberships are an argument of `Machine`, because a type that wraps it
+ * makes every caller infer from it member by member.
+ */
+export type Chart<T, I, P extends string> = Inferred<
+  Flat<T>,
+  Enter<I, Entries<T>>,
+  P,
+  Remembered<Flat<T>>,
+  Memberships<T>
+>
 export type Built<T, I, P extends string = never> = [Nested<T>] extends [never]
   ? Inferred<T, I, P>
   : Chart<T, I, P>

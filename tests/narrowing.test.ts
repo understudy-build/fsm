@@ -23,9 +23,12 @@ import { checkout } from "../examples/checkout.js"
 import { socket } from "../examples/socket.js"
 
 test("GroupCheck.matches narrows single groups soundly and refuses unsound narrowing on union groups", () => {
-  const g1 = group({ a: {}, b: {} })
-  const g2 = group({ c: {}, d: {} })
-  const model = machine("a", { ...g1.states, ...g2.states, e: {} })
+  const model = machine("a", {
+    g1: group({ a: {}, b: {} }),
+    g2: group({ c: {}, d: {} }),
+    e: {},
+  })
+  const { g1, g2 } = model.groups
   const s = model.initial as StateOf<typeof model>
 
   if (g1.matches(s)) {
@@ -371,8 +374,9 @@ test("position settles stay/group completions once, keeps sibling completions, t
   expect(p1.position.hasChild("transfer")).toBe(false)
 
   // 2. Group-kept child completing to a sibling state settles once.
-  const g = group({ a: {}, b: {} }, { inner: child(upload, { done: { done: "b" } }) })
-  const grouped = machine("a", { ...g.states })
+  const grouped = machine("a", {
+    g: group({ a: {}, b: {} }, { inner: child(upload, { done: { done: "b" } }) }),
+  })
   const gp0 = position(grouped)
   if (!gp0.hasChild("inner")) throw Error("expected inner")
   const gp1 = gp0.advance("inner", (c) => {
@@ -403,9 +407,8 @@ test("position settles stay/group completions once, keeps sibling completions, t
 
   // 4. Automatic bounce out of a group and back in resets the shared child and preserves child startup outputs.
   const toggle = machine("off", { off: { on: "on" }, on: { off: "off" } })
-  const shared = group({ a: { bounce: "mid" }, b: {} }, { sub: child(toggle) })
   const bouncer = machine("a", {
-    ...shared.states,
+    shared: group({ a: { bounce: "mid" }, b: {} }, { sub: child(toggle) }),
     mid: { back: when(() => true, "b") },
   })
   const bp0 = position(bouncer)

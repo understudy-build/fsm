@@ -1,12 +1,14 @@
 import { expand, checkRow, compile, compound, type Definition, type Result } from "./graph.js"
+import type { Definition as Rows, InvalidRows } from "./author.js"
+import type { Compound, Locals, Stored } from "./hierarchy.js"
+import { claim, declared, inherit, share } from "./group.js"
 import { historyModels } from "./history.js"
 import { membership, invalid, snapshot, type Snapshot } from "./model.js"
 import { deliver, shape, type Batch } from "./edge.js"
-import type { Context, Outcome, Row } from "./activity.js"
+import type { Context, Local, Outcome, Row } from "./activity.js"
 
-type Layout = Record<string, Group | Leaf>
-type Leaf = Record<string, Row[string] | History> & Pick<Row, typeof shape>
-type Group = { [compound]: unknown; initial: string; states: Layout; common: Leaf }
+type Layout = Record<string, Group | Row>
+type Group = { [compound]: unknown; initial?: string; states: Layout; common: Row }
 type Resolve = (name: string) => string
 const resume = Symbol("history")
 export type History<P extends string = string> = { readonly [resume]: P }
@@ -15,8 +17,16 @@ export function history<const P extends string>(group: P): History<P> {
   return { [resume]: group }
 }
 
+/** Attach a group as a named row, and put its name in front of its states. Its initial child can itself be nested. */
+export function nest<const T extends Rows, const I extends Locals<T>>(
+  initial: I & (keyof InvalidRows<NoInfer<T>> extends never ? unknown : never),
+  states: T,
+): <const C extends Local<Stored<T[keyof T]>> = {}>(common?: C) => Compound<I, T, C>
+export function nest(initial: string, states: Rows): unknown {
+  return (common: object = {}) => ({ [compound]: hierarchy, initial, states, common })
+}
+
 type Scope = {
-  parent: Leaf
   resolve: Resolve
   shared: boolean
   lookup: Resolve
@@ -36,65 +46,57 @@ function qualify(choice: Outcome, { resolve }: Scope): Outcome {
 // Resolve private outcomes at their declaration site too. Collect a parent's
 // work once while exposing its private routes on every descendant.
 function scoped(value: { [expand]: (context: Context) => void }, { resolve, shared }: Scope) {
-  const scope = shared && "kind" in value ? new Set<string>() : undefined
-  return {
+  const local = {
     ...value,
-    [expand](context: Context) {
-      value[expand]({ ...context, resolve, scope })
-      scope?.add(context.state)
-    },
+    [expand]: (context: Context) => value[expand]({ ...context, resolve }),
   }
+  return shared ? share(local) : local
 }
 
-function declared(value: Leaf[string]): value is { [expand]: (context: Context) => void } {
-  return !!value && typeof value === "object" && expand in value
-}
-
-// Requests expand public handlers. Only work declarations own an activity name.
-function activity(value: Leaf[string]) {
-  return declared(value) && "kind" in value
-}
-
-function saved(value: Leaf[string]): value is History<string> {
+function saved(value: Row[string] | History): value is History<string> {
   return !!value && typeof value === "object" && resume in value
 }
 
-function scope(row: Leaf, options: Scope) {
-  if (!row || typeof row !== "object" || Array.isArray(row)) invalid("Expected an event table")
-  const result: Leaf = Object.assign(Object.create(null), options.parent)
-  for (const [name, value] of Object.entries(row)) {
-    const inherited = result[name]
-    if (inherited !== undefined && (activity(inherited) || activity(value)))
-      invalid("Conflicting activity " + name)
-    result[name] = saved(value)
+function scope(parent: Row, row: Row, options: Scope): Row {
+  return inherit(parent, row, (value) =>
+    saved(value)
       ? history(options.lookup(value[resume]))
       : declared(value)
         ? scoped(value, options)
-        : qualify(value, options)
-  }
-  if (row[shape]) (result as Record<PropertyKey, unknown>)[shape] = row[shape]
-  return result
+        : qualify(value, options),
+  )
+}
+
+// A flat group adds no segment, so its states are siblings of the group itself.
+function locals(rows: Layout): string[] {
+  return Object.entries(rows).flatMap(([name, row]) =>
+    compound in row && row.initial === undefined ? locals(row.states) : name,
+  )
 }
 
 export function hierarchy(definition: Definition): ReturnType<typeof compile> {
   const states: Record<string, Row> = Object.create(null)
   const groups: Record<string, ReturnType<typeof membership>> = Object.create(null)
   const entries = new Map<string, string>()
+  const claimed = new Set<string>()
   function collect(rows: Layout, prefix: string): string[] {
-    const names: string[] = []
-    for (const [name, row] of Object.entries(rows)) {
+    return Object.entries(rows).flatMap(([name, row]) => {
       if (!name || name.includes(".")) invalid("Expected a single state name: " + name)
       const path = prefix + name
       checkRow(row, path)
-      if (compound in row) {
-        const leaves = collect(row.states, path + ".")
-        const first = path + "." + row.initial
-        entries.set(path, entries.get(first) ?? first)
-        groups[path] = membership(leaves)
-        names.push(...leaves)
-      } else names.push(path)
-    }
-    return names
+      claim(claimed, path)
+      if (!(compound in row)) return path
+      const { initial } = row
+      const leaves = collect(row.states, initial === undefined ? prefix : path + ".")
+      if (initial !== undefined) {
+        const first = path + "." + initial
+        const entry = entries.get(first) ?? first
+        if (!leaves.includes(entry)) invalid("Unknown group initial state " + initial)
+        entries.set(path, entry)
+      }
+      groups[path] = membership(leaves)
+      return leaves
+    })
   }
   collect(definition.states, "")
   const remembered = new Set<string>()
@@ -114,7 +116,7 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
     return updated
   }
   function restore(path: string): Row[string] {
-    const group = groups[path]
+    const group = entries.has(path) && groups[path]
     if (!group) invalid("Unknown history group " + path)
     remembered.add(path)
     return {
@@ -126,7 +128,7 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
   }
   // Only effective leaf handlers reserve history. Resolve names in the
   // declaring scope, then validate them after local overrides have won.
-  function leaf(row: Leaf): Row {
+  function leaf(row: Row): Row {
     const result: Row = Object.create(null)
     for (const [name, value] of Object.entries(row)) {
       result[name] = saved(value) ? restore(value[resume]) : value
@@ -136,25 +138,33 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
   }
   function visit(
     rows: Layout,
-    { prefix, outer, parent, common }: { prefix: string; outer: Resolve; parent: Leaf; common?: Leaf },
+    { prefix, lookup, parent }: { prefix: string; lookup: Resolve; parent: Row },
   ) {
-    const lookup = (name: string) => (Object.hasOwn(rows, name) ? prefix + name : outer(name))
     const resolve = (name: string) => absolute(lookup(name))
-    const inherited = common ? scope(common, { parent, resolve, shared: true, lookup }) : parent
     for (const [name, row] of Object.entries(rows)) {
       const path = prefix + name
-      if (compound in row) {
-        visit(row.states, {
-          prefix: path + ".",
-          outer: lookup,
-          parent: inherited,
-          common: row.common,
-        })
-      } else states[path] = leaf(scope(row, { parent: inherited, resolve, shared: false, lookup }))
+      if (!(compound in row)) {
+        states[path] = leaf(scope(parent, row, { resolve, shared: false, lookup }))
+        continue
+      }
+      checkRow(row.common, path)
+      const inner = row.initial === undefined ? undefined : new Set(locals(row.states))
+      const find = inner
+        ? (name: string) => (inner.has(name) ? path + "." + name : lookup(name))
+        : lookup
+      visit(row.states, {
+        prefix: inner ? path + "." : prefix,
+        lookup: find,
+        parent: scope(parent, row.common, {
+          resolve: (name) => absolute(find(name)),
+          shared: true,
+          lookup: find,
+        }),
+      })
     }
   }
   const absolute = (name: string) => entries.get(name) ?? name
-  visit(definition.states, { prefix: "", outer: (name) => name, parent: {} })
+  visit(definition.states, { prefix: "", lookup: (name) => name, parent: {} })
   const initial = absolute(definition.initial)
   const compiled = compile({ ...definition, initial, states }, remembered.size ? record : undefined)
   const built = Object.freeze({ ...compiled, groups: Object.freeze(groups) })

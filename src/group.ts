@@ -1,61 +1,103 @@
-import type { Data, Definition, Fallbacks, InvalidRows } from "./author.js"
-import type { Context, Local } from "./activity.js"
-import type { Group, Compound } from "./hierarchy.js"
+import type { Definition, InvalidRows } from "./author.js"
+import type { Context, Local, Row } from "./activity.js"
+import type { Group, Stored } from "./hierarchy.js"
 import { membership, invalid } from "./model.js"
-import type { Flow } from "./automatic.js"
-import { checkRow, compound, expand } from "./graph.js"
-import { hierarchy } from "./scope.js"
+import { shape } from "./edge.js"
+import { checkRow, compile, compound, expand, type Definition as Table } from "./graph.js"
 
-type Stored<R> = R extends Compound<string, infer T, unknown> ? Stored<T[keyof T]> : Data<R>
-type Parent<T> = Local<Stored<T[keyof T]>>
-
-/** Share fallback events and a lifetime across leaves. A local handler always wins. */
-export function group<const T extends Definition, const C extends Fallbacks<T> = {}>(
+/**
+ * Share events and work across states. The states keep the names you write, and
+ * `machine.groups` tests whether one of them is active. A local event handler always wins.
+ */
+export function group<const T extends Definition, const C extends Local<Stored<T[keyof T]>> = {}>(
   states: T &
     (keyof NoInfer<T> & string extends never ? never : Required<NoInfer<T>> & InvalidRows<NoInfer<T>>),
   common?: C,
 ): Group<T, C>
-export function group(rows: Definition, common: Record<string, unknown> = {}): unknown {
-  const names = Object.keys(rows)
-  if (!names.length) invalid("A group needs at least one state")
-  const shared = Object.fromEntries(
-    Object.entries(common).map(([name, value]) => {
-      if (!value || typeof value !== "object" || !(expand in value) || !("kind" in value))
-        return [name, value]
-      const run = (value as { [expand]: (context: Context) => void })[expand]
-      const scopes = new WeakMap<Flow, Set<string>>()
-      return [
-        name,
-        {
-          ...value,
-          [expand](context: Context) {
-            let scope = context.scope as Set<string> | undefined
-            if (!scope) {
-              scope = scopes.get(context.flow)
-              if (!scope) scopes.set(context.flow, (scope = new Set()))
-            }
-            run({ ...context, scope })
-            scope.add(context.state)
-          },
-        },
-      ]
-    }),
-  )
-  const states = Object.fromEntries(
-    Object.entries(rows).map(([name, row]) => {
-      checkRow(row, name)
-      return [name, { ...shared, ...row }]
-    }),
-  )
-  return { states, ...membership(names) }
+export function group(states: Definition, common: object = {}): unknown {
+  if (!Object.keys(states).length) invalid("A group needs at least one state")
+  return { [compound]: flatten, states, common }
 }
 
-/** Attach a group as a named row. Its initial child can itself be a group. */
-export function nest<const T extends Definition, const I extends keyof T & string>(
-  initial: I & (keyof InvalidRows<NoInfer<T>> extends never ? unknown : never),
-  states: T,
-): <const C extends Parent<T> = {}>(common?: C) => Compound<I, T, C>
-export function nest(initial: string, states: Definition): unknown {
-  if (!Object.hasOwn(states, initial)) invalid("Unknown group initial state " + initial)
-  return (common: object = {}) => ({ [compound]: hierarchy, initial, states, common })
+type Declared = { [expand]: (context: Context) => void }
+export function declared(value: unknown): value is Declared {
+  return !!value && typeof value === "object" && expand in value
+}
+
+// Requests expand public handlers. Only work declarations own an activity name.
+function activity(value: unknown) {
+  return declared(value) && "kind" in value
+}
+
+/** Give shared work one lifetime across every state that inherits it. */
+export function share<T>(value: T): T {
+  if (!activity(value)) return value
+  const scope = new Set<string>()
+  return {
+    ...value,
+    [expand](context: Context) {
+      ;(value as Declared)[expand]({ ...context, scope })
+      scope.add(context.state)
+    },
+  }
+}
+
+/** Lay a row over what its groups share. An event can be replaced, a running activity cannot. */
+export function inherit(
+  parent: Row,
+  row: Row,
+  read: (value: Row[string]) => unknown = (value) => value,
+): Row {
+  const result = Object.assign(Object.create(null), parent)
+  for (const [name, value] of Object.entries(row)) {
+    const inherited = result[name]
+    if (inherited !== undefined && (activity(inherited) || activity(value)))
+      invalid("Conflicting activity " + name)
+    result[name] = read(value)
+  }
+  if (shape in row) result[shape] = row[shape]
+  return result
+}
+
+/** Names of states and groups share one space, so no declaration can replace another. */
+export function claim(names: Set<string>, name: string) {
+  if (names.has(name)) invalid(`Duplicate state name "${name}"`)
+  names.add(name)
+}
+
+type Rows = Record<string, Row | Entry>
+type Entry = {
+  [compound]: (definition: Table) => ReturnType<typeof compile>
+  states: Rows
+  common: Row
+}
+
+// Flat groups keep every name and target as written, so they need no scopes or histories.
+function flatten(definition: Table): ReturnType<typeof compile> {
+  const states: Record<string, Row> = Object.create(null)
+  const groups: Record<string, ReturnType<typeof membership>> = Object.create(null)
+  const names = new Set<string>()
+  let nested: Entry[typeof compound] | undefined
+  function visit(rows: Rows, parent: Row): string[] {
+    return Object.entries(rows).flatMap(([name, row]) => {
+      checkRow(row, name)
+      claim(names, name)
+      if (!(compound in row)) {
+        states[name] = inherit(parent, row)
+        return name
+      }
+      if (row[compound] !== flatten) {
+        nested = row[compound]
+        return name
+      }
+      checkRow(row.common, name)
+      const members = visit(row.states, inherit(parent, row.common, share))
+      groups[name] = membership(members)
+      return members
+    })
+  }
+  visit(definition.states, {})
+  // A nested group brings its own compiler, which also reads flat groups.
+  if (nested) return nested(definition)
+  return Object.freeze({ ...compile({ ...definition, states }), groups: Object.freeze(groups) })
 }

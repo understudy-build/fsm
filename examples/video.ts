@@ -8,31 +8,29 @@ export const controls = f.machine("visible", {
 
 export type PlaybackEvent = "playing" | "waiting" | "pause" | "ended" | "denied" | "error"
 
-// One play request stays alive across stalls. Leaving the group cancels it.
-export const active = f.group(
-  {
-    starting: {},
-    playing: { controls: f.child(controls) },
-    buffering: {},
-  },
-  {
-    pause: "paused",
-    playback: f.watch<PlaybackEvent>()({
-      match: {
-        playing: "playing",
-        waiting: "buffering",
-        pause: "paused",
-        ended: "ended",
-        denied: "blocked",
-        error: "failed",
-      },
-    }),
-  },
-)
-
 export const player = f.machine("paused", {
   paused: { play: "starting" },
-  ...active.states,
+  // One play request stays alive across stalls. Leaving the group cancels it.
+  active: f.group(
+    {
+      starting: {},
+      playing: { controls: f.child(controls) },
+      buffering: {},
+    },
+    {
+      pause: "paused",
+      playback: f.watch<PlaybackEvent>()({
+        match: {
+          playing: "playing",
+          waiting: "buffering",
+          pause: "paused",
+          ended: "ended",
+          denied: "blocked",
+          error: "failed",
+        },
+      }),
+    },
+  ),
   ended: { replay: "starting" },
   blocked: { play: "starting" },
   failed: { retry: "starting" },

@@ -107,14 +107,16 @@ test.each(["typing", "saving"])("a %s grandchild restarts work with restored fie
 
 test("a completed child in a group remains absent across restore until the next visit", async () => {
   const choice = f.machine("asking", { asking: { finish: "done" }, done: {} })
-  const group = f.group(
-    { a: {}, b: { back: "a" } },
-    {
-      dialog: f.child(choice, { done: { done: "b" } }),
-      leave: "closed",
-    },
-  )
-  const model = f.machine("a", { ...group.states, closed: { open: "a" } })
+  const model = f.machine("a", {
+    open: f.group(
+      { a: {}, b: { back: "a" } },
+      {
+        dialog: f.child(choice, { done: { done: "b" } }),
+        leave: "closed",
+      },
+    ),
+    closed: { open: "a" },
+  })
   const codec = persist.tree(model)
   const app = f.actor(model)
   app.children.dialog!.attempt("finish")
@@ -135,8 +137,10 @@ test("a completed child in a group remains absent across restore until the next 
 
 const side = f.machine("open", { open: { finish: "closed", delay: f.after(1, "closed") }, closed: {} })
 const pair = f.join({ reader: [side, "closed"], writer: [side, "closed"] }, "released")
-const group = f.group({ connected: {}, released: { back: "connected" } }, { io: pair, leave: "away" })
-const grouped = f.machine("connected", { ...group.states, away: { retry: "connected" } })
+const grouped = f.machine("connected", {
+  linked: f.group({ connected: {}, released: { back: "connected" } }, { io: pair, leave: "away" }),
+  away: { retry: "connected" },
+})
 const groupedStore = persist.tree(grouped)
 
 test.each(["reader", "writer"] as const)(
@@ -170,18 +174,17 @@ test.each(["inside", "outside"] as const)(
   async (path) => {
     let move = false
     const leaf = f.machine("fresh", { fresh: { change: "changed" }, changed: {} })
-    const group = f.group(
-      {
-        open: {
-          old: f.child(leaf),
-          go: f.when(() => move, path === "inside" ? "preview" : "away"),
-        },
-        preview: { current: f.child(leaf) },
-      },
-      { shared: f.child(leaf) },
-    )
     const model = f.machine("open", {
-      ...group.states,
+      pages: f.group(
+        {
+          open: {
+            old: f.child(leaf),
+            go: f.when(() => move, path === "inside" ? "preview" : "away"),
+          },
+          preview: { current: f.child(leaf) },
+        },
+        { shared: f.child(leaf) },
+      ),
       away: { back: f.when(() => true, "preview") },
     })
     const codec = persist.tree(model)
@@ -342,23 +345,25 @@ test("refused keyed startup completions close each member once", async () => {
 
 test("a thrown completion cannot be saved as a finished member, even inside a group", async () => {
   const failure = new Error("declined")
-  const states = f.group(
-    {
-      connected: {},
-      released: {},
-    },
-    {
-      reader: f.child(side, {
-        done: {
-          closed: f.to("released", () => {
-            throw failure
-          }),
-        },
-      }),
-      leave: "away",
-    },
-  )
-  const flow = f.machine("connected", { ...states.states, away: { retry: "connected" } })
+  const flow = f.machine("connected", {
+    linked: f.group(
+      {
+        connected: {},
+        released: {},
+      },
+      {
+        reader: f.child(side, {
+          done: {
+            closed: f.to("released", () => {
+              throw failure
+            }),
+          },
+        }),
+        leave: "away",
+      },
+    ),
+    away: { retry: "connected" },
+  })
   const codec = persist.tree(flow)
   const errors: unknown[] = []
   const app = f.actor(flow, { clock: virtualClock(), onError: (cause) => errors.push(cause) })

@@ -10,12 +10,10 @@ import type {
   Replies,
   RowReplies,
   CheckActivity,
-  Handler,
   Local,
   Provider,
   Request,
   RowEventKeys,
-  Scheduled,
   Timer,
   Declaration,
   Names,
@@ -78,10 +76,6 @@ export type Data<R> = R extends StateRow<infer S, unknown> ? S : void
 export type Incoming<R> = R extends StateRow<unknown, infer I> ? I : never
 type InputOf<R> = R extends StateRow<infer S, infer I> ? ([I] extends [never] ? S : I) : never
 type States<T> = { [K in keyof T & string]: StateAt<K, Data<T[K]>> }[keyof T & string]
-export type Fallbacks<T, S = Data<T[keyof T]>> = Record<
-  string,
-  Begin | Handler<S> | readonly Handler<S>[] | Scheduled<S> | Child<unknown, unknown, S> | Join
->
 type EventData<T, C, Row> =
   C extends Begin<infer B>
     ? EventData<T, B, Row>
@@ -516,6 +510,7 @@ type InferredFrom<
   P extends string,
   S extends Snapshot,
   N,
+  G,
   Out extends Event = Replies<N>,
   Dec = AllBranches<N, true>,
 > = Machine<
@@ -525,15 +520,16 @@ type InferredFrom<
   [Extract<CellValues<N>, { readonly kind: "when" }>] extends [never] ? Reasons<Dec> : Refusals<N>,
   WithShapes<T, N>,
   I,
-  P | Out["type"]
+  P | Out["type"],
+  G
 >
-export type Inferred<T, I, P extends string = never, S extends Snapshot = States<T>> = InferredFrom<
+export type Inferred<
   T,
   I,
-  P,
-  S,
-  Normal<T>
->
+  P extends string = never,
+  S extends Snapshot = States<T>,
+  G = undefined,
+> = InferredFrom<T, I, P, S, Normal<T>, G>
 export type EventNames<T> = PublicKeys<T[keyof T]>
 
 // An explicit contract describes stored states. Use the same entry and activity checks

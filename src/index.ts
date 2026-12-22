@@ -4,8 +4,8 @@ export { state, type Inferred, type StateRow, type State, type Outcomes } from "
 export { after, task, type Request, type Timer, type Provider } from "./activity.js"
 export { watch, type Stream, type WatchChannel, type WatchRunner } from "./watch.js"
 export { machine, type Machine, type Next } from "./machine.js"
-export { group, nest } from "./group.js"
-export { history, type History } from "./scope.js"
+export { group } from "./group.js"
+export { nest, history, type History } from "./scope.js"
 export type { Chart, Compound, Membership, Group, Scope } from "./hierarchy.js"
 export {
   child,

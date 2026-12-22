@@ -117,7 +117,6 @@ test("a bare name cannot name its own state", () => {
     },
   )
   // A shared handler still names a member for every member.
-  const open = f.group({ a: { next: "b" }, b: {} }, { reset: "a" })
-  const app = f.actor(f.machine("a", { ...open.states }))
+  const app = f.actor(f.machine("a", { open: f.group({ a: { next: "b" }, b: {} }, { reset: "a" }) }))
   expect(app.view.send.reset().status).toBe("accepted")
 })

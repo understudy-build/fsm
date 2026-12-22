@@ -27,8 +27,9 @@ test("a parent exit never publishes a sibling from the previous visit", () => {
 })
 
 test("a completed child disappears from the parent view before its shared work cleans up", () => {
-  const group = f.group({ open: { finish: "done" }, done: {} }, { feed: f.watch({}) })
-  const leaf = f.machine("open", group.states)
+  const leaf = f.machine("open", {
+    all: f.group({ open: { finish: "done" }, done: {} }, { feed: f.watch({}) }),
+  })
   const model = f.machine("active", {
     active: { sub: f.child(leaf, { done: { done: "closed" } }) },
     closed: {},
@@ -106,15 +107,17 @@ const approve = f.machine("asking", {
 const price = f.state<{ amount: number }>()
 
 test("a shared completion uses the current row and maps child fields once", () => {
-  const group = f.group(
-    { review: { next: "confirm" }, confirm: {} },
-    {
-      check: f.child(approve, {
-        done: { approved: f.to("paid", (_, { amount }) => ({ amount: amount * 100 })) },
-      }),
-    },
-  )
-  const order = f.machine("review", { ...group.states, paid: price({}) })
+  const order = f.machine("review", {
+    pending: f.group(
+      { review: { next: "confirm" }, confirm: {} },
+      {
+        check: f.child(approve, {
+          done: { approved: f.to("paid", (_, { amount }) => ({ amount: amount * 100 })) },
+        }),
+      },
+    ),
+    paid: price({}),
+  })
   const app = f.actor(order)
   const accept = app.children.check!.view.send.accept!
   app.attempt("next")
@@ -260,8 +263,10 @@ test("only an explicit group shares a keyed child across rows", () => {
     }),
   ).toThrow("Conflicting child items")
 
-  const group = f.group({ one: { go: "two" }, two: {} }, { items })
-  const model = f.machine("one", { ...group.states, archive: f.nest("empty", { empty: {} })() })
+  const model = f.machine("one", {
+    pages: f.group({ one: { go: "two" }, two: {} }, { items }),
+    archive: f.nest("empty", { empty: {} })(),
+  })
   const app = f.actor(model)
   const first = app.children.items!.get("key")!
   first.attempt("edit")
@@ -331,14 +336,16 @@ test("malformed rows report the event location", () => {
 })
 
 test("a completed shared child stays absent until the next group visit", () => {
-  const panel = f.group(
-    { first: {}, second: { back: "first" } },
-    {
-      check: f.child(approve, { done: { approved: "second" } }),
-      leave: "closed",
-    },
-  )
-  const flow = f.machine("first", { ...panel.states, closed: { open: "first" } })
+  const flow = f.machine("first", {
+    panel: f.group(
+      { first: {}, second: { back: "first" } },
+      {
+        check: f.child(approve, { done: { approved: "second" } }),
+        leave: "closed",
+      },
+    ),
+    closed: { open: "first" },
+  })
   const app = f.actor(flow)
   const first = app.children.check!
   first.view.send.accept!({ amount: 1, id: "1" })
@@ -436,16 +443,18 @@ test("grouped tasks, timers, and watches share one lifetime across sibling state
   const clock = virtualClock()
   const signals: AbortSignal[] = []
   const work = Promise.withResolvers<void>()
-  const open = f.group(
-    { editing: { preview: "preview" }, preview: { edit: "editing" } },
-    {
-      close: "closed",
-      limit: f.after(100, "closed"),
-      sync: f.task({ done: "closed", fail: "closed" }),
-      feed: f.watch({}),
-    },
-  )
-  const model = f.machine("editing", { ...open.states, closed: {} })
+  const model = f.machine("editing", {
+    open: f.group(
+      { editing: { preview: "preview" }, preview: { edit: "editing" } },
+      {
+        close: "closed",
+        limit: f.after(100, "closed"),
+        sync: f.task({ done: "closed", fail: "closed" }),
+        feed: f.watch({}),
+      },
+    ),
+    closed: {},
+  })
   const app = f.actor(model, {
     clock,
     tasks: {

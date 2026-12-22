@@ -167,7 +167,7 @@ console.log(label) // Uploading pier.jpg
 - A view is one moment. Read `actor.view` again after each change, or let a [framework hook](frameworks.md) do it. Outside a framework, `f.observe(actor)` returns `get()` and a `subscribe(listener)` that also reports commits in child machines.
 - Without `otherwise`, [`view.match`](../README.md#in-react) must cover every state.
 - `view.is` and `view.can` narrow for a literal name. A union of names gives a plain boolean.
-- `view.is` also accepts a [nested group](composition.md#nest-states-and-restore-history). Check `view.hasChild("approval")` before reading a [conditional child](composition.md#conditional-and-keyed-children).
+- `view.is` also accepts a [group](composition.md#share-a-child-across-states), as in `view.is(editor.groups.open)`. Check `view.hasChild("approval")` before reading a [conditional child](composition.md#conditional-and-keyed-children).
 
 ## Reject stale clicks
 
@@ -270,14 +270,14 @@ console.log(f.actor(desk).view.send.buy?.()) // { status: "refused", reason: "no
 
 ## Derive types from a machine
 
-`M` is the type of a machine, for example `f.TaskOf<typeof drafts, "save">`. `K` is the name of a state or a nested group.
+`M` is the type of a machine, for example `f.TaskOf<typeof drafts, "save">`. `K` is the name of a state or a group.
 
 | Type                                                               | Resolves to                                                                                              |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | `f.StateOf<M>`                                                     | Every state as `{ state, data }`.                                                                        |
 | `f.EventOf<M>`                                                     | Every event as `{ type, data }`. `f.EventOf<typeof actor>` leaves out `internal` events.                 |
 | `f.DataOf<M, K>`                                                   | Stored data. A group gives the union of its leaves.                                                      |
-| `f.InputOf<M, K>`                                                  | Entry data, before any schema transform. A group uses its initial leaf.                                  |
+| `f.InputOf<M, K>`                                                  | Entry data, before any schema transform. `f.nest` takes its initial leaf, `f.group` any of its states.   |
 | `f.ReasonOf<M>`                                                    | Refusal reasons.                                                                                         |
 | [`OutputOf<M>`](workflows.md#report-a-transition-without-a-caller) | Emitted outputs. Import it from `@local/fsm/output`.                                                     |
 | `f.ViewOf<M, K>`                                                   | The live view. Omit `K` for all states.                                                                  |

@@ -4,7 +4,6 @@ import { validKey, type ChildModel, type ChildPlan, type Row } from "./activity.
 import type { StateRow } from "./author.js"
 import type { ChildNames, Member, RowsOf } from "./child.js"
 import { shape } from "./edge.js"
-import type { Domain } from "./hierarchy.js"
 import { historyModels } from "./history.js"
 import type { Machine } from "./machine.js"
 import {
@@ -215,7 +214,7 @@ function codec<S, I>(schema: Schema<S, I>, options: Options<I> & Partial<Encoder
 
 type RuntimeModel = ChildModel & {
   readonly [shape]?: ReadonlyMap<string, Row>
-  readonly groups?: Readonly<Record<string, { readonly names: readonly string[] }>>
+  readonly groups?: Readonly<Record<string, { readonly names: readonly string[] }>> | undefined
 }
 
 type StateRule = {
@@ -225,7 +224,7 @@ type StateRule = {
 type RawStateEntry = Schema<unknown> | Required<StateRule>
 type RawStates = Readonly<Record<string, RawStateEntry | undefined>>
 
-type DataAt<M, K extends string> = Variant<Domain<M>, K>["data"]
+type DataAt<M, K extends string> = Variant<StateOf<M>, K>["data"]
 type AutoValidated<M, K extends string, T = RowsOf<M>> = K extends keyof T
   ? T[K] extends StateRow<infer S, infer I>
     ? [S] extends [I]

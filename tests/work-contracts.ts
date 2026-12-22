@@ -150,8 +150,7 @@ export const check: f.TaskOf<typeof selected, "check"> = async (id) => {
 }
 export const run = simulate(selected)
 const watched = f.machine("idle", {
-  ...f.group({ idle: { next: "busy" }, busy: {} }, { feed: f.watch<number>()({ each: "busy" }) })
-    .states,
+  all: f.group({ idle: { next: "busy" }, busy: {} }, { feed: f.watch<number>()({ each: "busy" }) }),
 })
 export const feedRunner: f.WatchOf<typeof watched, "feed"> = (_, { push }) => {
   push(1)
@@ -335,19 +334,25 @@ f.machine("idle", {
   loading: query({ search: typing, feed: f.watch<string>()({ each: same }) }),
 })
 const row = query({ lookup: f.task<string>()(outcome) })
-const page = f.group({ loading: row }, { search: typing })
-// @ts-expect-error the group's handler can change the query
-f.machine("idle", { idle: { search: "loading" }, ...page.states, ready: answer })
-const results = f.group(
-  { list: query({ map: "map" }), map: query({}) },
-  { lookup: f.task<string>()(outcome) },
-)
-// @ts-expect-error a shared task outlives the move to its sibling
-f.machine("idle", { idle: { search: "list" }, ...results.states, ready: answer })
+f.machine("idle", {
+  idle: { search: "loading" },
+  // @ts-expect-error the group's handler can change the query
+  page: f.group({ loading: row }, { search: typing }),
+  ready: answer,
+})
+f.machine("idle", {
+  idle: { search: "list" },
+  // @ts-expect-error a shared task outlives the move to its sibling
+  results: f.group(
+    { list: query({ map: "map" }), map: query({}) },
+    { lookup: f.task<string>()(outcome) },
+  ),
+  ready: answer,
+})
 const tabs = { list: query({ map: "map" }), map: query({ list: "list" }) }
-// @ts-expect-error a nested task outlives moves inside its group
 f.machine("idle", {
   idle: { search: "results" },
+  // @ts-expect-error a nested task outlives moves inside its group
   results: f.nest("list", tabs)({ lookup: f.task<string>()(outcome) }),
   ready: answer,
 })

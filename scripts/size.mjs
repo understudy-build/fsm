@@ -350,14 +350,13 @@ const flat = await measure(
   "flat player",
   `
   import * as f from "@local/fsm"
-  const active = f.group({
-    "active.buffering": {ready:"active.playing", timeout:f.after(4000,"failed")},
-    "active.playing": {wait:"active.buffering", seek:"active.seeking"},
-    "active.seeking": {ready:"active.playing", wait:"active.buffering"},
-  }, {pause:"paused", finish:"ended", error:"failed"})
   export const player=f.machine("paused", {
     paused: {play:"active.buffering"},
-    ...active.states,
+    active: f.group({
+      "active.buffering": {ready:"active.playing", timeout:f.after(4000,"failed")},
+      "active.playing": {wait:"active.buffering", seek:"active.seeking"},
+      "active.seeking": {ready:"active.playing", wait:"active.buffering"},
+    }, {pause:"paused", finish:"ended", error:"failed"}),
     ended: {replay:"active.buffering"},
     failed: {retry:"active.buffering"},
   })

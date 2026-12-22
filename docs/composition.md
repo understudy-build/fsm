@@ -53,7 +53,7 @@ export function describe(view: f.ViewOf<typeof player>) {
 - A machine with history keeps the record as `history` beside `data`. `persist.snapshot(model)` saves and restores it. If you write your own union schema instead, it must validate the optional `history` field ([`tests/hierarchy.test.ts`](../tests/hierarchy.test.ts)).
 - Activity names must be unique from a group down to each of its states. A conflict throws when you create the machine.
 - Outside a view, `player.groups.active.matches(state)` tests a plain state.
-- `f.nest` works with inferred tables only, not with `f.machine<Contract>()`.
+- `f.nest` works with inferred tables only. In `f.machine<Contract>()`, use [`f.group`](#share-a-child-across-states).
 
 ## Share a child across states
 
@@ -63,12 +63,11 @@ The editor keeps its draft across writing and preview, then discards it on close
 import * as f from "@local/fsm"
 import { drafts } from "./auto-save.js"
 
-const open = f.group(
-  { writing: { preview: "preview" }, preview: { resume: "writing" } },
-  { draft: f.child(drafts), close: "closed" },
-)
 export const editor = f.machine("writing", {
-  ...open.states,
+  open: f.group(
+    { writing: { preview: "preview" }, preview: { resume: "writing" } },
+    { draft: f.child(drafts), close: "closed" },
+  ),
   closed: { reopen: "writing" },
 })
 
@@ -89,7 +88,13 @@ screen.stop()
 
 Only the parent starts and stops a child. A handle to a closed child still reads its final state, but every send returns `stale` and `can` returns `false`.
 
-`f.group` takes the rows and what they share. Declare a shared child, join or task there once: repeating the same declaration on separate rows is an error.
+`f.group` takes the rows and what they share. Declare a shared child, join or task there once: repeating the same declaration on separate rows is an error. Handlers, work and activity names follow the same rules as in [`f.nest`](#nest-states-and-restore-history).
+
+- The states are still named `writing` and `preview`, so wrapping existing rows in a group changes no target, `match` arm or snapshot.
+- `open` names the group, not a state. Test it with `view.is(editor.groups.open)`. To make the group itself a destination, or restore its last state, use `f.nest`.
+- Every state and group name must be different across the machine. A duplicate does not compile, and throws when you create the machine. Under `f.nest`, two groups can each have an `idle`.
+- A group can contain other groups of either kind.
+- `f.group` also works in `f.machine<Contract>()`.
 
 ## Return a child result to its parent
 
