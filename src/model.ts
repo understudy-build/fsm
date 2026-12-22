@@ -41,16 +41,15 @@ export type Snapshot = {
 /** One message for a machine: its name, and the data it carries. */
 export type Event = { readonly type: string; readonly data?: unknown }
 // Test for unknown first. It also catches any, which would otherwise pass for void.
-export type StateAt<K extends string, D> = unknown extends D
-  ? { readonly state: K; readonly data?: D }
-  : [D] extends [void]
+export type IsVoid<D> = unknown extends D ? false : [D] extends [void] ? true : false
+export type StateAt<K extends string, D> =
+  IsVoid<D> extends true
     ? { readonly state: K; readonly data?: undefined }
     : undefined extends D
       ? { readonly state: K; readonly data?: D }
       : { readonly state: K; readonly data: D }
-export type EventAt<K extends string, D> = unknown extends D
-  ? { readonly type: K; readonly data?: D }
-  : [D] extends [void]
+export type EventAt<K extends string, D> =
+  IsVoid<D> extends true
     ? { readonly type: K; readonly data?: undefined }
     : undefined extends D
       ? { readonly type: K; readonly data?: D }

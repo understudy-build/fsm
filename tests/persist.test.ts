@@ -586,3 +586,44 @@ it("asks for a schema for every state that declares data, even undefined", () =>
   if (saved.status !== "ok") throw Error(saved.status)
   expect(codec.restore(saved.value)).toEqual({ status: "ok", value: { state: "empty" } })
 })
+
+it("a codec made from a union schema saves the state of a step or a view", () => {
+  const editor = f.machine("editing", draft().data, {
+    editing: f.state<Draft["data"]>()({
+      type: f.stay(({ revision }, text: string) => ({ text, revision: revision + 1 })),
+    }),
+  })
+  const codec = snapshot(Draft)
+  const app = f.actor(editor)
+  const step = app.view.send.type("Bye")
+  if (step.status !== "accepted") throw Error(step.status)
+  const saved = { status: "ok", value: file(draft({ text: "Bye", revision: 2 })) }
+  expect(codec.save(step)).toEqual(saved)
+  expect(codec.save(app.view)).toEqual(saved)
+  app.stop()
+})
+
+it("stops following an actor when the first save makes onError throw", () => {
+  const door = f.machine("shut", { shut: { open: "opened" }, opened: {} })
+  let writes = 0
+  const doors = persister(
+    {
+      getItem: () => null,
+      setItem() {
+        writes++
+        throw Error("quota")
+      },
+    },
+    snapshot(door),
+    {
+      onError(failure) {
+        throw failure
+      },
+    },
+  )
+  const app = f.actor(door)
+  expect(() => doors.attach(app, "door")).toThrow()
+  expect(app.view.send.open!().status).toBe("accepted")
+  expect(writes).toBe(1)
+  app.stop()
+})

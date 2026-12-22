@@ -919,7 +919,7 @@ class Counter {
   }
 }
 const anything = machine("list", ["a"], {
-  list: state<string[]>()({
+  list: state<readonly string[]>()({
     add: stay((names, name: string) => [...names, name]),
     date: "at",
     count: "counter",

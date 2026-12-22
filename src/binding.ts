@@ -76,7 +76,11 @@ export interface PersistBinding<S extends Snapshot = Snapshot, T = any> {
   readonly load?:
     | (() => { readonly initial?: S; readonly restore?: Position<S, T> } | undefined)
     | undefined
-  readonly attach: (app: Observable<S> & { readonly children?: unknown }) => () => void
+  readonly attach: (
+    app: Observable<S> & { readonly children?: unknown },
+    /** Whether the state changed while nothing was attached, such as a send from a layout effect. */
+    options: { readonly moved: boolean },
+  ) => () => void
 }
 
 export type OwnOptions<S extends Snapshot, E extends Event, O, T> = Options<S, E, O, T> & {
@@ -102,14 +106,21 @@ export function own<S extends Snapshot, E extends Event, O, R, T, I, P extends E
     : options
   const app = session(model, { opts })
   const children = descendants(app)
+  let seen = app.get()
   return {
     get: app.view,
     subscribe(notify: () => void) {
       // Work starts with the subscription and can commit at once.
-      const unpersist = binding?.attach(app)
-      app.subscribe(notify)
+      const unpersist = binding?.attach(app, { moved: app.get() !== seen })
+      try {
+        app.subscribe(notify)
+      } catch (cause) {
+        unpersist?.()
+        throw cause
+      }
       const unlisten = children?.listen(notify)
       return () => {
+        seen = app.get()
         unpersist?.()
         unlisten?.()
         app.detach()?.()

@@ -7,7 +7,14 @@ import { shape } from "./edge.js"
 import type { Domain } from "./hierarchy.js"
 import { historyModels } from "./history.js"
 import type { Machine } from "./machine.js"
-import { invalid, snapshot as snapshotOf, type Snapshot, type StateOf, type Variant } from "./model.js"
+import {
+  invalid,
+  snapshot as snapshotOf,
+  type IsVoid,
+  type Snapshot,
+  type StateOf,
+  type Variant,
+} from "./model.js"
 import type { TreeOf } from "./position.js"
 import {
   capture,
@@ -224,7 +231,7 @@ type AutoValidated<M, K extends string, T = RowsOf<M>> = K extends keyof T
     ? [S] extends [I]
       ? true
       : false
-    : [DataAt<M, K>] extends [void]
+    : IsVoid<DataAt<M, K>> extends true
       ? true
       : false
   : false
@@ -375,7 +382,10 @@ export function snapshot(
   options?: (Options & Partial<Encoder<any, any>> & { readonly states?: Record<string, any> }) | null,
 ): Codec<any> {
   const opts = options ?? {}
-  if (isSchema(target)) return codec(target, opts)
+  if (isSchema(target)) {
+    const { encode = (state: Snapshot) => state } = opts
+    return codec(target as Schema<Snapshot>, { ...opts, encode: (state) => encode(snapshotOf(state)) })
+  }
   const compiled = compileModelValidator(target as unknown as RuntimeModel, opts.states)
   return codec(compiled.schema, { ...opts, encode: compiled.encode })
 }
@@ -678,14 +688,14 @@ function isTreeBusy(app: Live): boolean {
 
 type Following = {
   isTree: boolean
-  /** The actor may already have moved, so save its state once before the next commit. */
-  running: boolean
+  /** The state changed before this attached, so save it once before the next commit. */
+  moved: boolean
   onCommit: (target: unknown) => void
 }
 
 function watchActor(
   app: Observable<Snapshot> & Partial<Live>,
-  { isTree, running, onCommit }: Following,
+  { isTree, moved, onCommit }: Following,
 ): () => void {
   const waiters = app[observers]
   if (!waiters) return () => {}
@@ -717,7 +727,13 @@ function watchActor(
       unlisten = () => branch.hooks.delete(onTree)
     }
   }
-  if (running) onState(app.get())
+  // The caller gets no handle when its error handler throws here.
+  try {
+    if (moved) onState(app.get())
+  } catch (cause) {
+    detach()
+    throw cause
+  }
   return detach
 }
 
@@ -765,10 +781,10 @@ export function persister(
       return { status: "storageError", cause }
     }
   }
-  function follow(app: Observable<Snapshot>, { key, running }: { key: string; running: boolean }) {
+  function follow(app: Observable<Snapshot>, { key, moved }: { key: string; moved: boolean }) {
     return watchActor(app, {
       isTree,
-      running,
+      moved,
       onCommit(target) {
         const result = save(key, target)
         if (result.status !== "ok") onError?.(result)
@@ -786,7 +802,7 @@ export function persister(
         return { status: "storageError", cause }
       }
     },
-    attach: (app, key) => follow(app, { key, running: true }),
+    attach: (app, key) => follow(app, { key, moved: true }),
     bind(key) {
       return {
         key,
@@ -797,7 +813,7 @@ export function persister(
             ? { restore: loaded.value as Position<Snapshot, unknown> }
             : { initial: loaded.value as Snapshot }
         },
-        attach: (app) => follow(app, { key, running: false }),
+        attach: (app, { moved }) => follow(app, { key, moved }),
       }
     },
   }
@@ -832,7 +848,7 @@ export function asyncPersister(
   const onError = options?.onError
   function follow(
     app: Observable<Snapshot>,
-    { key, running }: { key: string; running: boolean },
+    { key, moved }: { key: string; moved: boolean },
   ): AsyncBinding {
     let queued: string | undefined
     let inFlight: Promise<void> | undefined
@@ -866,7 +882,7 @@ export function asyncPersister(
 
     const detach = watchActor(app, {
       isTree,
-      running,
+      moved,
       onCommit(target) {
         const saved = (codec.save as (value: unknown) => Saved)(target)
         if (saved.status !== "ok") {
@@ -932,12 +948,12 @@ export function asyncPersister(
         return { status: "storageError", cause }
       }
     },
-    attach: (app, key) => follow(app, { key, running: true }),
+    attach: (app, key) => follow(app, { key, moved: true }),
     bind(key) {
       return {
         key,
-        attach(app) {
-          const binding = follow(app, { key, running: false })
+        attach(app, { moved }) {
+          const binding = follow(app, { key, moved })
           return () => {
             void binding.flush()
             binding.stop()

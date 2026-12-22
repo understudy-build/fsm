@@ -5,7 +5,6 @@ import type { Machine } from "./machine.js"
 import { invalid, toEvent, type Event, type Snapshot } from "./model.js"
 
 export const observers = Symbol()
-export const stale = Object.freeze({ status: "stale" } as const)
 
 /** The handle of an actor or a child. Its session refuses every call once it closes. */
 export function expose<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(

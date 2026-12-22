@@ -132,6 +132,11 @@ console.log(app.get()) // { state: "ready", data: ["Pont", "Neuf", "Paris"] }
 app.stop()
 ```
 
+TypeScript compares a mapper's result with the state it enters:
+
+- Declare a list `readonly`, as above, to build it with `[...words, word]`. A mutable `string[]` rejects both that result and any readonly list.
+- An untyped value such as the result of `JSON.parse` enters only `f.state<unknown>()` or `f.state<any>()`. [Decode it](persistence.md#validate-state-fields) for any other state.
+
 When the first state needs data, pass it after the name: `f.machine("draft", { title: "" }, rows)`.
 
 ## Narrow a live view

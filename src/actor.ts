@@ -1,6 +1,6 @@
 import type { MachineView } from "./binding.js"
 import type { Call, Sent } from "./request.js"
-import { expose, observers, stale } from "./ref.js"
+import { expose, observers } from "./ref.js"
 import { tree } from "./tree.js"
 import { render } from "./view.js"
 import type { Owner, Reply } from "./lifetime.js"
@@ -59,7 +59,8 @@ export class FeedbackLoop extends Error {
   }
 }
 
-export { observers, stale }
+export { observers }
+const stale = Object.freeze({ status: "stale" } as const)
 const queued = Object.freeze({ status: "queued" } as const)
 
 // The event is the cheapest parameter to measure. The modifiers spare the compiler the rest.
@@ -135,14 +136,14 @@ const settled = {
 }
 // Tasks already run side by side and none of these promises reject, so waiting in turn is enough.
 async function collect(tasks: Call["tasks"]) {
-  const outcomes: Record<string, Status> = {}
-  for (const name of Object.keys(tasks)) outcomes[name] = await tasks[name]!
-  return outcomes
+  const outcomes: [string, Status][] = []
+  for (const name of Object.keys(tasks)) outcomes.push([name, await tasks[name]!])
+  return Object.fromEntries(outcomes)
 }
 function sent(source: object, call: Call | undefined): object {
   const define = Object.defineProperty
   const step = define({ ...source }, "tasks", call ? { value: call.tasks } : none)
-  if (call?.finished) define(step, "finished", { value: call.finished })
+  if (call?.workflow) define(step, "finished", { value: call.workflow.promise })
   return define(step, "settled", settled)
 }
 
@@ -351,17 +352,18 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
           queue.delete(mail)
           try {
             const step = dispatch(mail)
-            if (steps === 1) first = step
+            if (mail === message) first = step
           } catch (cause) {
             mail.request?.end()
             // Only a direct caller can catch a reducer error. A nested sender already got "queued".
-            if (steps === 1 && !mail.accept) throw cause
+            if (mail === message && !mail.accept) throw cause
             report(cause)
           }
         }
         if (listeners.size) work?.start(state)
       } while (queue.size)
-      return first ?? queued
+      // The queue is empty now. A send without a step was dropped by a stop or by the end of its visit.
+      return first ?? stale
     } finally {
       if (queue.size) discard()
       steps = undefined

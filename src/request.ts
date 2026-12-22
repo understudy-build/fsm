@@ -96,7 +96,6 @@ export type ValidStart<T, P> = P extends Options
 type Jobs = Record<string, ReturnType<typeof deferred>>
 export type Call = {
   tasks: Record<string, Promise<Status>>
-  finished: Promise<Status> | undefined
   jobs: Jobs
   workflow: Workflow | undefined
   /** Whether a state owns one of these tasks. The other branches of a choice only offer theirs. */
@@ -129,13 +128,16 @@ export function workflows() {
     commit(step: import("./graph.js").Result & { status: "accepted" } & Path, call?: Call) {
       const incoming = call?.workflow
       const landed = step[trail]?.path[0]?.from ?? step.state
-      if (step.kind === "enter" && (incoming || call?.owns(landed))) this.close()
+      const replaced = step.kind === "enter" && (incoming || call?.owns(landed))
       if (incoming) active.add(incoming)
-      for (const workflow of active)
-        if (workflow.until.includes(step.state)) {
+      // Reaching a declared state finishes a request, even when the same send replaces its work.
+      for (const workflow of active) {
+        if (workflow.until.includes(step.state))
           workflow.complete({ status: "done", ...snapshot<Snapshot>(step) })
-          active.delete(workflow)
-        }
+        else if (replaced && workflow !== incoming) workflow.complete(cancelled)
+        else continue
+        active.delete(workflow)
+      }
     },
   }
 }
@@ -151,16 +153,15 @@ function open(
     if (until) workflow = { ...deferred(), until }
     for (const name of names.get(to ?? from) ?? []) tasks[name] = (jobs[name] ??= deferred()).promise
   }
-  const pending = [...Object.values(jobs), ...(workflow ? [workflow] : [])]
-  if (!pending.length) return
+  if (!workflow && !Object.keys(jobs).length) return
   return {
     tasks: Object.freeze(tasks),
-    finished: workflow?.promise,
     jobs,
     workflow,
     owns: (state) => names.has(state),
     end(reason: Status = cancelled) {
-      for (const { complete } of pending) complete(reason)
+      for (const { complete } of Object.values(jobs)) complete(reason)
+      workflow?.complete(reason)
     },
   }
 }

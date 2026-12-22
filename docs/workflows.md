@@ -62,7 +62,7 @@ try {
 
 - `tasks` covers the first destination only: `payment.tasks.confirm` does not exist.
 - The deadline belongs to `paying`, so it ends when confirmation starts.
-- `finished` never rejects. It resolves as `refused`, `stale` or `stopped` [like a task promise](work.md#handle-interruptions). It resolves as `cancelled` when a later send enters a new visit, if that send uses `f.request` or the state it enters has a task.
+- `finished` never rejects. It resolves as `refused`, `stale` or `stopped` [like a task promise](work.md#handle-interruptions). It resolves as `cancelled` when a later send enters a state outside `until`, if that send uses `f.request` or the state it enters has a task.
 - With `run: "observed"`, a request sent before anyone subscribes stays open until a subscriber lets its work run, and resolves as `cancelled` when the last one leaves.
 
 ## Observe a state reached elsewhere

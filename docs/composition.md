@@ -124,7 +124,7 @@ console.log(order.get()) // { state: "paid", data: 42 }
 order.stop()
 ```
 
-The child closes in the same turn it finishes, so register [`waitFor`](workflows.md#observe-a-state-reached-elsewhere) before the send that finishes it. A later wait rejects with `Stopped`.
+The child closes in the same turn it finishes, so register [`waitFor`](workflows.md#observe-a-state-reached-elsewhere) before the send that finishes it. A later wait resolves only for the state the child ended in, and rejects with `Stopped` for any other.
 
 - Each `done` arm takes a state name, `f.to`, `f.stay` or a list of branches. A name stores the child's final data when the destination is `f.state<T>()`, parses it when the destination has a schema, and drops it when the destination is a plain row.
 - The child delivers its final outputs before the parent moves, and never starts the work of its final state.

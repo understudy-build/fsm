@@ -3,7 +3,7 @@ import type { Schema } from "./schema.js"
 import type { Rule } from "./automatic.js"
 import type { Scope, Shared } from "./hierarchy.js"
 import type {
-  AllDecisions,
+  AllBranches,
   Branches,
   CellValues,
   Refusals,
@@ -27,6 +27,7 @@ import {
   type BareData,
   type ChoiceOk,
   type Destinations,
+  type Emission,
   type One,
   type Target,
   type Outputs,
@@ -38,6 +39,7 @@ import type { Machine } from "./machine.js"
 import {
   type Event,
   type EventAt,
+  type IsVoid,
   type Named,
   type Snapshot,
   type StateAt,
@@ -100,18 +102,19 @@ type PublicMap<T, R = T[keyof T]> = {
 }
 type Public<T, M = PublicMap<T>> = M[keyof M]
 
+// A bare destination stores its payload as data, even one that looks like a decision. Emission says so.
 type Edge<T, C, Private extends boolean = false> = C extends string
   ? C extends keyof T
     ? Private extends true
       ? Incoming<T[C]> extends infer In
         ? [In] extends [never]
           ? C
-          : Route<In, unknown, C, In>
+          : Route<In, unknown, C, Emission<In, never>>
         : never
       : InputOf<T[C]> extends infer In
         ? [In] extends [never]
           ? C
-          : Route<unknown, In, C, In>
+          : Route<unknown, In, C, Emission<In, never>>
         : never
     : C
   : C extends readonly unknown[]
@@ -129,7 +132,8 @@ type Value<T, J, V> = [V] extends [never]
     ? void
     : Data<T[Direct<T, J>]>
   : V
-type Success<T, J, D, V> = D extends Direct<T, J> ? Route<unknown, V, D & string, V> : Edge<T, D, true>
+type Success<T, J, D, V> =
+  D extends Direct<T, J> ? Route<unknown, V, D & string, Emission<V, never>> : Edge<T, D, true>
 // Preserve the named provider in emitted declarations instead of copying its private symbol.
 type Routes<T, J, V> = {
   [K in keyof J as K extends keyof Provider<unknown> ? never : K]: K extends "match"
@@ -332,7 +336,7 @@ type Stale<T, F extends keyof T, K extends string, C, From> = C extends {
 }
   ? Restarts<J> extends true
     ? false
-    : [From] extends [void]
+    : IsVoid<From> extends true
       ? false
       : [Changes<T, F, K, C>] extends [never]
         ? false
@@ -399,19 +403,18 @@ type CellOk<
       : K extends keyof Pub
         ? ChoiceOk<Map, F, From, Payload<Pub[K]>, unknown, unknown, C>
         : false
-type Payload<E> = E extends { readonly data?: infer D } ? D : never
+// Inferring from an optional property would drop the undefined that the payload may be.
+type Payload<E> = E extends Event ? E["data"] : never
 type BareCellOk<T, Map, Pub, J extends string, Dest extends string> = Dest extends keyof Map
-  ? [Map[Dest]] extends [void]
-    ? true
-    : InputOf<T[Dest & keyof T]> extends infer In
-      ? [In] extends [never]
-        ? BareData<Map[Dest]>
-        : J extends keyof Pub
-          ? [Payload<Pub[J]>] extends [In]
-            ? true
-            : false
+  ? InputOf<T[Dest & keyof T]> extends infer In
+    ? [In] extends [never]
+      ? BareData<Map[Dest]>
+      : J extends keyof Pub
+        ? [Payload<Pub[J]>] extends [In]
+          ? true
           : false
-      : false
+        : false
+    : false
   : false
 type RowInvalid<T, Map, N, Pub, Rep extends string, F extends keyof T & keyof N & string> = {
   [J in keyof N[F] & string]: J extends Rep
@@ -484,7 +487,7 @@ type InferredFrom<
   S extends Snapshot,
   N,
   Out extends Event = Replies<N>,
-  Dec = AllDecisions<N, true>,
+  Dec = AllBranches<N, true>,
 > = Machine<
   S,
   Public<T> | Out,
@@ -532,7 +535,7 @@ export type Exact<
   [F in keyof T]: F extends S["state"] & keyof N
     ? string extends keyof T[F]
       ? unknown
-      : Variant<S, F> extends { readonly data?: infer From }
+      : Variant<S, F>["data"] extends infer From
         ? Matches<T[F], From> & {
             [J in keyof N[F] & string]?: N[F][J] extends Declaration
               ? CheckDeclaration<T, Map, F, J, N[F][J], From, O, R>

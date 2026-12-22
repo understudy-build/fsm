@@ -1,6 +1,7 @@
 import { at } from "./record.js"
 import { expect, expectTypeOf, it } from "vitest"
 import * as f from "../src/index.js"
+import { emit } from "../src/output.js"
 import { simulate } from "../src/verify.js"
 
 const post = f.machine("draft", {
@@ -245,6 +246,90 @@ it.each([
   app.view.send.finish!(expected.retry)
   expect(app.get().state).toBe(expected.state)
   expect(await start.finished).toEqual(expected.finished)
+  app.stop()
+})
+
+it.each(["finish", "cancel"] as const)(
+  "%s finishes a request in a state that starts its own task",
+  async (event) => {
+    const never = () => new Promise<never>(() => {})
+    const work = f.machine("idle", {
+      idle: {
+        start: f.request("busy", { until: ["done", "idle"] }),
+        poll: f.task({ done: "done", fail: "done" }),
+      },
+      busy: { finish: "done", cancel: "idle" },
+      done: { audit: f.task({ done: "idle", fail: "idle" }) },
+    })
+    const app = f.actor(work, { tasks: { poll: never, audit: never } })
+    const start = app.view.send.start!()
+    app.view.send[event]!()
+    expect(await start.finished).toEqual({ status: "done", ...app.get() })
+    app.stop()
+  },
+)
+
+it("reports a send as stale when a startup output stops the actor first", async () => {
+  const door = f.machine("new", {
+    new: {
+      ready: f.when(
+        () => true,
+        f.to("shut", () => emit(undefined, "ready")),
+      ),
+    },
+    shut: { open: "open" },
+    open: { creak: f.task({ done: "shut", fail: "shut" }) },
+  })
+  const app = f.actor(door, {
+    run: "observed",
+    tasks: { creak: async () => {} },
+    onOutput: () => app.stop(),
+  })
+  const step = app.view.send.open!()
+  expect(step).toEqual({ status: "stale" })
+  expect(await step.tasks.creak).toEqual({ status: "stopped" })
+  expect(app.get()).toEqual({ state: "shut" })
+})
+
+it("reports an error in a send that a starting task makes, and keeps the subscription", async () => {
+  const errors: unknown[] = []
+  const seen: string[] = []
+  const model = f.machine("idle", {
+    idle: {
+      break: f.to("done", () => {
+        throw Error("broken")
+      }),
+      finish: "done",
+      load: f.task({ done: "done", fail: "done" }),
+    },
+    done: {},
+  })
+  const app: f.ActorOf<typeof model> = f.actor(model, {
+    run: "observed",
+    onError: (error) => errors.push(error),
+    tasks: {
+      load() {
+        seen.push(app.view.send.break!().status)
+        return new Promise(() => {})
+      },
+    },
+  })
+  app.subscribe(({ state }) => seen.push(state))
+  expect(errors).toEqual([Error("broken")])
+  expect(() => app.view.send.break!()).toThrow("broken")
+  app.view.send.finish!()
+  expect(seen).toEqual(["queued", "done"])
+  app.stop()
+})
+
+it("lists the outcome of a task named __proto__", async () => {
+  const model = f.machine("idle", {
+    idle: { go: "busy" },
+    busy: { ["__proto__"]: f.task({ done: "idle", fail: "idle" }) },
+  })
+  const app = f.actor(model, { tasks: { ["__proto__"]: async () => {} } })
+  const settled = await app.view.send.go!().settled
+  expect(Object.entries(settled)).toEqual([["__proto__", { status: "done" }]])
   app.stop()
 })
 

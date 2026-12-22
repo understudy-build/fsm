@@ -49,7 +49,6 @@ const internal = [
   "close",
   "request",
   "outcome",
-  "prepare",
 ]
 const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 const mangleCache = Object.fromEntries(internal.map((key, i) => [key, alphabet[i]]))

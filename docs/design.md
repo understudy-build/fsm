@@ -127,36 +127,36 @@ Each row measures a separate production bundle. The optional helper rows include
 | Import or workload                                   | Minified |     Gzip |   Brotli |
 | ---------------------------------------------------- | -------: | -------: | -------: |
 | `machine`                                            |  2,729 B |  1,359 B |  1,238 B |
-| `machine`, `actor`                                   |  6,421 B |  3,032 B |  2,749 B |
-| `machine`, `actor`, `task`                           | 10,732 B |  4,990 B |  4,560 B |
-| `machine`, `actor`, `request`                        |  7,692 B |  3,571 B |  3,241 B |
-| `machine`, `actor`, `task`, `request`                | 11,457 B |  5,269 B |  4,787 B |
-| `machine`, `actor`, `task`, `after`                  | 11,899 B |  5,488 B |  4,977 B |
-| `machine`, `actor`, `watch`                          | 12,702 B |  5,731 B |  5,220 B |
-| `machine`, `actor`, `waitFor` from `@local/fsm/wait` |  6,966 B |  3,264 B |  2,971 B |
-| `machine`, `actor`, `emit` from `@local/fsm/output`  |  6,729 B |  3,140 B |  2,847 B |
-| `machine`, `actor`, `batch` from `@local/fsm/batch`  | 11,508 B |  5,292 B |  4,810 B |
-| `benchmarks/request.ts`                              | 11,061 B |  5,127 B |  4,674 B |
-| Review child via `position`                          | 13,407 B |  5,671 B |  5,199 B |
-| Review child via `actor`                             | 13,904 B |  6,090 B |  5,544 B |
-| Review child via both APIs                           | 16,802 B |  7,121 B |  6,492 B |
-| React `useActor`                                     |    522 B |    326 B |    284 B |
+| `machine`, `actor`                                   |  6,427 B |  3,041 B |  2,751 B |
+| `machine`, `actor`, `task`                           | 10,743 B |  4,996 B |  4,571 B |
+| `machine`, `actor`, `request`                        |  7,732 B |  3,598 B |  3,269 B |
+| `machine`, `actor`, `task`, `request`                | 11,504 B |  5,291 B |  4,839 B |
+| `machine`, `actor`, `task`, `after`                  | 11,912 B |  5,494 B |  4,987 B |
+| `machine`, `actor`, `watch`                          | 12,719 B |  5,738 B |  5,224 B |
+| `machine`, `actor`, `waitFor` from `@local/fsm/wait` |  6,978 B |  3,271 B |  2,975 B |
+| `machine`, `actor`, `emit` from `@local/fsm/output`  |  6,741 B |  3,150 B |  2,855 B |
+| `machine`, `actor`, `batch` from `@local/fsm/batch`  | 11,511 B |  5,290 B |  4,817 B |
+| `benchmarks/request.ts`                              | 11,072 B |  5,135 B |  4,675 B |
+| Review child via `position`                          | 13,372 B |  5,658 B |  5,178 B |
+| Review child via `actor`                             | 13,917 B |  6,097 B |  5,550 B |
+| Review child via both APIs                           | 16,817 B |  7,127 B |  6,507 B |
+| React `useActor`                                     |    522 B |    325 B |    284 B |
 | Solid `useActor`                                     |    527 B |    324 B |    286 B |
-| Svelte `useActor`                                    |    647 B |    367 B |    325 B |
+| Svelte `useActor`                                    |    647 B |    369 B |    326 B |
 | Vue `useActor`                                       |    629 B |    382 B |    336 B |
-| Solid `machine` + `useMachine`                       |  6,658 B |  3,136 B |  2,843 B |
-| Svelte `machine` + `useMachine`                      |  6,694 B |  3,140 B |  2,845 B |
-| Vue `machine` + `useMachine`                         |  6,763 B |  3,186 B |  2,894 B |
-| React `machine` + `useMachine`                       |  7,326 B |  3,399 B |  3,073 B |
-| `examples/auto-save.ts` (incl. Valibot)              | 16,727 B |  7,205 B |  6,573 B |
-| `examples/payment.ts` (incl. Valibot)                | 17,069 B |  7,345 B |  6,715 B |
-| React autosave editor (incl. Valibot)                | 18,505 B |  7,957 B |  7,239 B |
-| React editor with child (incl. Valibot)              | 26,349 B | 10,974 B |  9,988 B |
-| All `@local/fsm` core exports                        | 33,099 B | 13,227 B | 11,978 B |
-| All `@local/fsm/verify` exports                      | 18,301 B |  7,229 B |  6,522 B |
-| `@local/fsm/persist` `snapshot`                      |  4,849 B |  1,987 B |  1,793 B |
-| `@local/fsm/persist` `snapshot` + `persister`        |  6,328 B |  2,570 B |  2,317 B |
-| All `@local/fsm/persist` exports                     | 11,800 B |  4,336 B |  3,914 B |
+| Solid `machine` + `useMachine`                       |  6,739 B |  3,174 B |  2,878 B |
+| Svelte `machine` + `useMachine`                      |  6,775 B |  3,180 B |  2,886 B |
+| Vue `machine` + `useMachine`                         |  6,844 B |  3,222 B |  2,935 B |
+| React `machine` + `useMachine`                       |  7,407 B |  3,431 B |  3,115 B |
+| `examples/auto-save.ts` (incl. Valibot)              | 16,742 B |  7,212 B |  6,604 B |
+| `examples/payment.ts` (incl. Valibot)                | 17,086 B |  7,355 B |  6,739 B |
+| React autosave editor (incl. Valibot)                | 18,589 B |  7,989 B |  7,266 B |
+| React editor with child (incl. Valibot)              | 26,427 B | 10,993 B |  9,956 B |
+| All `@local/fsm` core exports                        | 33,146 B | 13,247 B | 12,020 B |
+| All `@local/fsm/verify` exports                      | 18,315 B |  7,238 B |  6,539 B |
+| `@local/fsm/persist` `snapshot`                      |  4,894 B |  2,007 B |  1,815 B |
+| `@local/fsm/persist` `snapshot` + `persister`        |  6,399 B |  2,595 B |  2,352 B |
+| All `@local/fsm/persist` exports                     | 11,872 B |  4,368 B |  3,936 B |
 
 The [review child fixture](../scripts/size.mjs) finishes one child and reads the resulting parent state. The size check enforces a 6 KiB gzip limit for either API alone and 7 KiB for both. It also sets an upper bound on the gzip size of each flat machine, actor, task and timer bundle.
 
@@ -169,16 +169,16 @@ The benchmark consumers use the current API, so the earlier columns are recorded
 | Consumer            | `14b14d6` (original) | `c746100` (reviewed) | `e298929` (pre-schema) | `ceb6286` (shared overload) | `9e00d86` (children) |      `0bbdc27` |        Current |
 | ------------------- | -------------------: | -------------------: | ---------------------: | --------------------------: | -------------------: | -------------: | -------------: |
 | Toggle              |        3,400 / 1,512 |        3,205 / 1,474 |          2,801 / 1,402 |               2,848 / 1,432 |        2,925 / 1,472 |  2,976 / 1,524 |  2,829 / 1,413 |
-| Toggle with actor   |        9,606 / 4,129 |        6,921 / 3,101 |          5,979 / 2,829 |               6,026 / 2,863 |        6,444 / 3,020 |  5,530 / 2,698 |  6,529 / 3,090 |
-| Cancellable request |       11,526 / 4,850 |        8,231 / 3,626 |          7,203 / 3,330 |               7,963 / 3,627 |        7,765 / 3,556 |  9,597 / 4,430 | 11,061 / 5,127 |
-| Payment (Valibot)   |       12,432 / 5,148 |        9,871 / 4,233 |          9,241 / 4,100 |              12,397 / 5,208 |       12,988 / 5,453 | 15,677 / 6,626 | 17,069 / 7,345 |
-| Auto-save (Valibot) |       12,307 / 5,104 |        9,698 / 4,168 |          8,710 / 3,903 |              12,086 / 5,093 |       12,677 / 5,329 | 15,374 / 6,508 | 16,727 / 7,205 |
+| Toggle with actor   |        9,606 / 4,129 |        6,921 / 3,101 |          5,979 / 2,829 |               6,026 / 2,863 |        6,444 / 3,020 |  5,530 / 2,698 |  6,535 / 3,096 |
+| Cancellable request |       11,526 / 4,850 |        8,231 / 3,626 |          7,203 / 3,330 |               7,963 / 3,627 |        7,765 / 3,556 |  9,597 / 4,430 | 11,072 / 5,135 |
+| Payment (Valibot)   |       12,432 / 5,148 |        9,871 / 4,233 |          9,241 / 4,100 |              12,397 / 5,208 |       12,988 / 5,453 | 15,677 / 6,626 | 17,086 / 7,355 |
+| Auto-save (Valibot) |       12,307 / 5,104 |        9,698 / 4,168 |          8,710 / 3,903 |              12,086 / 5,093 |       12,677 / 5,329 | 15,374 / 6,508 | 16,742 / 7,212 |
 
 The synchronous actor excludes the scheduler. Of its size, about 235 gzip bytes are the live view and 100 are the task promises on each step. Keyed watches use `family.js`, while keyed children share the selection and completion logic in `branches.js` with ordinary children and joins.
 
 ### Authoring cost
 
-`node scripts/authoring.mjs --baseline` counts non-whitespace characters across the complete `payment` and `auto-save` modules (imports, services, and outputs included). Inferred tables (`examples/`) take 2,235 combined characters and 7,621 gzip bytes. Explicit contract tables (`benchmarks/table-*`) take 2,382 characters and 6,081 gzip bytes.
+`node scripts/authoring.mjs --baseline` counts non-whitespace characters across the complete `payment` and `auto-save` modules (imports, services, and outputs included). Inferred tables (`examples/`) take 2,235 combined characters and 7,628 gzip bytes. Explicit contract tables (`benchmarks/table-*`) take 2,382 characters and 6,074 gzip bytes.
 
 | Field declaration style           | Payment | Auto-save | Combined |
 | --------------------------------- | ------: | --------: | -------: |

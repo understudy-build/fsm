@@ -1,4 +1,4 @@
-import type { Accepted, Snapshot } from "./model.js"
+import type { Accepted, IsVoid, Snapshot } from "./model.js"
 
 /** Try the next edge of an ordered choice. Its final edge must decide. */
 export const skip = Symbol()
@@ -89,12 +89,10 @@ export function stay<S, E, const D>(map: (data: S, payload: E) => D): Route<S, E
 }
 
 type Keys<T> = T extends unknown ? keyof T : never
-type BareData<D> = [D] extends [never] ? false : [D] extends [void] ? true : false
+type BareData<D> = [D] extends [never] ? false : IsVoid<D>
 type PresentExtra<F, Extra extends keyof F> = {
   [K in Extra]-?: {} extends Pick<F, K> ? ([F[K]] extends [undefined] ? never : K) : K
 }[Extra]
-// A literal list is a readonly tuple. A tuple destination keeps its length and positions.
-type Open<D> = D extends readonly unknown[] ? Readonly<D> : D
 // A Map or a subclass adds members to the type a state declares. Only a plain record can have a typo.
 // A type without fields, such as unknown or object, accepts any.
 type Behaves<D> = [keyof D] extends [never]
@@ -113,27 +111,36 @@ type Exact<D, F> = F extends object
           : Behaves<D>
       : true
   : true
-type ArmFits<D, F> = D extends unknown ? ([F] extends [Open<D>] ? Exact<D, F> : false) : never
-type DataOk<D, F> = [D] extends [void]
-  ? [F] extends [void]
-    ? true
-    : false
-  : [F extends unknown ? (true extends ArmFits<D, F> ? true : false) : never] extends [true]
-    ? true
-    : false
-export type DecisionOk<D, O, R, Pass, Res> = Res extends typeof skip
-  ? [Pass] extends [never]
+type ArmFits<D, F> = D extends unknown ? ([F] extends [D] ? Exact<D, F> : false) : never
+type IsAny<T> = 0 extends 1 & T ? true : false
+// Untyped data enters only a state that promises nothing about it.
+type DataOk<D, F> = unknown extends D
+  ? true
+  : IsAny<F> extends true
     ? false
-    : true
-  : Res extends Refusal<infer Reason>
-    ? [Reason] extends [R]
-      ? true
-      : false
-    : Res extends Emission<infer Data, infer Out>
-      ? [Out] extends [O]
-        ? DataOk<D, Data>
+    : [D] extends [void]
+      ? [F] extends [void]
+        ? true
         : false
-      : DataOk<D, Res>
+      : [F extends unknown ? (true extends ArmFits<D, F> ? true : false) : never] extends [true]
+        ? true
+        : false
+export type DecisionOk<D, O, R, Pass, Res> =
+  IsAny<Res> extends true
+    ? DataOk<D, Res>
+    : Res extends typeof skip
+      ? [Pass] extends [never]
+        ? false
+        : true
+      : Res extends Refusal<infer Reason>
+        ? [Reason] extends [R]
+          ? true
+          : false
+        : Res extends Emission<infer Data, infer Out>
+          ? [Out] extends [O]
+            ? DataOk<D, Data>
+            : false
+          : DataOk<D, Res>
 
 type BranchOk<Map, F extends string, From, Event, O, R, C, Pass> = C extends unknown
   ? C extends string
@@ -179,9 +186,26 @@ export type Target<C, F = null> = C extends string
       : K
     : never
 export type Destinations<C, F extends string> = Target<One<C>, F>
-export type Mapped<C> = C extends { map: (...args: never[]) => infer D } ? D : never
+// Read each branch on its own. In a union, one mapper that returns unknown would hide the others.
 // Data typed any matches every shape, but declares no output and no reason.
-export type Outputs<D> = unknown extends D ? never : D extends Emission<unknown, infer O> ? O : never
-export type Reasons<D> = unknown extends D ? never : D extends Refusal<infer R> ? R : never
-export type Result<C> = Mapped<One<C>>
-export type { BareData, DataOk, Keys, One }
+export type Outputs<C> =
+  One<C> extends infer B
+    ? B extends { map: (...args: never[]) => infer D }
+      ? unknown extends D
+        ? never
+        : D extends Emission<unknown, infer O>
+          ? O
+          : never
+      : never
+    : never
+export type Reasons<C> =
+  One<C> extends infer B
+    ? B extends { map: (...args: never[]) => infer D }
+      ? unknown extends D
+        ? never
+        : D extends Refusal<infer R>
+          ? R
+          : never
+      : never
+    : never
+export type { BareData, Keys, One }

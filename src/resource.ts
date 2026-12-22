@@ -52,7 +52,7 @@ export function resource(): unknown {
       key: this.key,
       when: this.when,
       run(data, { signal, send, parent }) {
-        const arg = input === undefined ? data : select(data, input)
+        const read = () => (input === undefined ? data : select(data, input))
         function acquired(receipt: unknown) {
           function releaseReceipt() {
             const independent = new AbortController().signal
@@ -94,8 +94,15 @@ export function resource(): unknown {
           if (!signal.aborted) send(message(fail, error))
         }
         if (control)
-          return control.task({ name, input: arg, signal, resolve: acquired, reject, detached: true })
-        void invoke(() => acquire!(arg, { signal }), acquired, reject).catch(parent.report)
+          return control.task({
+            name,
+            input: read(),
+            signal,
+            resolve: acquired,
+            reject,
+            detached: true,
+          })
+        void invoke(() => acquire!(read(), { signal }), acquired, reject).catch(parent.report)
       },
     }
   }

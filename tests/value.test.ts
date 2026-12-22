@@ -159,6 +159,27 @@ test("input reads a getter of a class instance or a map", async () => {
   expect(inputs).toEqual([2.5, 1])
 })
 
+test("a getter that throws takes the fail route", async () => {
+  class Cart {
+    get total(): number {
+      throw Error("no prices")
+    }
+  }
+  const work = { input: "total", key: () => 0, done: f.stay(() => new Cart()), fail: "open" } as const
+  const cart = f.machine("open", {
+    open: { pay: f.to("paying", () => new Cart()), book: f.to("booking", () => new Cart()) },
+    paying: f.state<Cart>()({ charge: f.task(work) }),
+    booking: f.state<Cart>()({ hold: f.resource<void>()(work) }),
+  })
+  const done = async () => {}
+  const app = f.actor(cart, { tasks: { charge: done, hold: done, "hold.release": done } })
+  const failed = { status: "failed", error: Error("no prices") }
+  expect(await app.view.send.pay!().tasks.charge).toEqual(failed)
+  expect(await app.view.send.book!().tasks.hold).toEqual(failed)
+  expect(app.get()).toEqual({ state: "open" })
+  app.stop()
+})
+
 test("a mapper can put any object in a state that declares unknown or object", () => {
   const box = f.machine("empty", {
     empty: {

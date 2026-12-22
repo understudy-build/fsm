@@ -10,6 +10,7 @@ import type {
   Args,
   Event,
   EventAt,
+  IsVoid,
   Input,
   Model,
   Named,
@@ -20,7 +21,7 @@ import type {
 } from "./model.js"
 import { build, type Definition } from "./graph.js"
 import type {
-  AllDecisions,
+  AllBranches,
   CellValues,
   Keys,
   Plan,
@@ -32,7 +33,7 @@ import type {
   Selected,
   Refusals,
 } from "./activity.js"
-import type { Destinations, Outputs, Reasons, Result } from "./edge.js"
+import type { Destinations, Outputs, Reasons } from "./edge.js"
 export type StateName<T> = T extends string
   ? T
   : T extends { readonly state: infer K extends string }
@@ -52,7 +53,7 @@ export type RequiredEvents<Row> = [
     }[keyof Row] &
       string
 type Denied<C> =
-  Reasons<Result<C>> extends infer R
+  Reasons<C> extends infer R
     ? [R] extends [never]
       ? never
       : { readonly status: "refused"; readonly reason: R }
@@ -91,7 +92,7 @@ export type Reach<T, F extends string, Seen = never> = [keyof T] extends [never]
       : F
 type TakenSimple<S extends Snapshot, F extends string, C> = [C] extends [string]
   ? Accepted<Variant<S, C & string>, never> & { readonly kind: "enter" }
-  : Accepted<Variant<S, Destinations<C, F>>, Outputs<Result<C>>> & { readonly kind: Kind<C> }
+  : Accepted<Variant<S, Destinations<C, F>>, Outputs<C>> & { readonly kind: Kind<C> }
 type Taken<
   S extends Snapshot,
   F extends string,
@@ -101,7 +102,7 @@ type Taken<
 > = [keyof T] extends [never]
   ? TakenSimple<S, F, C>
   : Automatic<T, D> extends infer W
-    ? Accepted<Variant<S, D>, Outputs<Result<C | W>>> & { readonly kind: Kind<C | W> }
+    ? Accepted<Variant<S, D>, Outputs<C | W>> & { readonly kind: Kind<C | W> }
     : never
 export type Strict<S extends Snapshot, F extends string, C, T = {}> = [keyof T] extends [never]
   ? [C] extends [string]
@@ -202,9 +203,8 @@ type Events<T> = { [K in keyof T & string]: EventAt<K, T[K]> }[keyof T & string]
 type Out<A extends Spec> = A extends { output: infer O } ? O : unknown
 type Reason<A extends Spec> = A extends { reason: infer R } ? R : unknown
 type Problem<M extends string> = { readonly [K in M]: never }
-type NeedsData<D, I> = [D] extends [void]
-  ? unknown
-  : Problem<`State "${I & string}" needs its starting data`>
+type NeedsData<D, I> =
+  IsVoid<D> extends true ? unknown : Problem<`State "${I & string}" needs its starting data`>
 type Define<
   A extends Spec,
   S extends Snapshot = Snapshots<A["state"]>,
@@ -228,16 +228,17 @@ type Define<
 ) => Machine<
   S,
   E | Outcomes<T>,
-  A extends { output: infer O } ? O : Outputs<AllDecisions<WithShapes<T>, true>>,
+  A extends { output: infer O } ? O : Outputs<AllBranches<WithShapes<T>, true>>,
   A extends { reason: infer R } ? R : Refusals<WithShapes<T>>,
   WithShapes<T>,
   I,
   P | ReplyNames<T>
 >
 // Data belongs to one state. With several possible names it could reach the wrong one.
-type Starting<D, I> = [D] extends [void]
-  ? { readonly data?: undefined }
-  : { readonly initial: Single<I>; readonly data: D }
+type Starting<D, I> =
+  IsVoid<D> extends true
+    ? { readonly data?: undefined }
+    : { readonly initial: Single<I>; readonly data: D }
 
 /** Infer public events and service bindings from the direct rows. */
 export function machine<const T extends Layout, const I extends Initial<T>>(

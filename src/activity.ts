@@ -14,16 +14,7 @@ import {
   type Control,
   type Task,
 } from "./work.js"
-import {
-  forward,
-  shape,
-  skip,
-  type ChoiceOk,
-  type Mapped,
-  type One,
-  type Route,
-  type Reasons,
-} from "./edge.js"
+import { forward, shape, skip, type ChoiceOk, type One, type Route, type Reasons } from "./edge.js"
 import {
   bind,
   runtime,
@@ -393,12 +384,9 @@ export type Branches<C, IncludeWhen extends boolean> = One<
               ? D
               : C
 >
-type CellDecisions<C, IncludeWhen extends boolean> = C extends string
-  ? never
-  : Mapped<Branches<C, IncludeWhen>>
-export type AllDecisions<T, IncludeWhen extends boolean> = CellDecisions<CellValues<T>, IncludeWhen>
+export type AllBranches<T, IncludeWhen extends boolean> = Branches<CellValues<T>, IncludeWhen>
 // A rejected rule tries the next rule. Only dispatched edges can refuse the input.
-export type Refusals<T> = Reasons<AllDecisions<T, false>>
+export type Refusals<T> = Reasons<AllBranches<T, false>>
 export type Selected<Row, N, Kind extends "task" | "watch", V, Fallback> = N extends keyof Row
   ? Row[N] extends { kind: Kind; spec: infer J extends { match: unknown } }
     ? J["match"][Label<V, By<J>> & keyof J["match"]]
@@ -764,14 +752,15 @@ function bindTask(this: TaskPlan, { services, control }: Bindings): Runner {
     ...this,
     taskName: name,
     run(data, { signal, send, parent }) {
-      const arg = input === undefined ? data : select(data, input)
+      const read = () => (input === undefined ? data : select(data, input))
       const resolve = (value: unknown) => send(message(done, value))
       const reject = (error: unknown) => send(message(fail, error))
       const push = each ? (value?: unknown) => send(message(each, value), { stream: true }) : undefined
-      if (control) return control.task({ name, input: arg, signal, push, resolve, reject })
+      if (control) return control.task({ name, input: read(), signal, push, resolve, reject })
       const scope = push ? { signal, push } : { signal }
+      // A getter can throw. The transition has already committed, so it fails like the service would.
       void invoke(
-        () => (service as Task<unknown, unknown, unknown>)(arg, scope as never),
+        () => (service as Task<unknown, unknown, unknown>)(read(), scope as never),
         resolve,
         reject,
       ).catch(parent.report)

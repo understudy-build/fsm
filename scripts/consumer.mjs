@@ -356,6 +356,15 @@ try {
     void widerChild
   `,
   )
+  // Most projects leave exactOptionalPropertyTypes off, which lets undefined into optional properties.
+  mkdirSync(join(dir, "optional"))
+  write(
+    "optional/tsconfig.json",
+    JSON.stringify({
+      compilerOptions: { strict: true, target: "ES2022", module: "NodeNext", noEmit: true, types: [] },
+    }),
+  )
+  write("optional/data-contracts.ts", consumerSource("tests/data-contracts.ts"))
   mkdirSync(join(dir, "types"))
   write("types/tsconfig.json", read(join(dir, "downstream/tsconfig.json")))
   write("types/search.ts", read("benchmarks/types.ts"))
@@ -413,6 +422,7 @@ try {
     }
     run(process.execPath, [tsc, "--project", "downstream"])
     run(process.execPath, [tsc, "--project", "loose"])
+    run(process.execPath, [tsc, "--project", "optional"])
     // Parallel checkers repeat work, so TypeScript 7 counts with one.
     const serial = compiler === "typescript" ? ["--singleThreaded"] : []
     const cost = execFileSync(
