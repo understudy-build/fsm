@@ -244,7 +244,7 @@ test("invalid child declarations fail when the parent graph is built", () => {
   expect(() =>
     f.machine("review", {
       // @ts-expect-error a child name belongs to one owner
-      review: { check: f.child(approve) },
+      review: { check: f.child(approve), next: "other" },
       // @ts-expect-error matching declarations do not establish a shared owner
       other: { check: f.child(approve) },
     }),
@@ -264,7 +264,7 @@ test("only an explicit group shares a keyed child across rows", () => {
   ).toThrow("Conflicting child items")
 
   const model = f.machine("one", {
-    pages: f.group({ one: { go: "two" }, two: {} }, { items }),
+    pages: f.group({ one: { go: "two" }, two: { file: "archive" } }, { items }),
     archive: f.nest("empty", { empty: {} })(),
   })
   const app = f.actor(model)

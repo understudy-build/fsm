@@ -1,15 +1,16 @@
 import type { Machine } from "./machine.js"
 import type { Key } from "./actor.js"
 import type {
-  CellValues,
   Names,
   RawNames,
+  ServiceKinds,
   Source,
   Request,
   Provider,
   ProviderOf,
   Service,
 } from "./activity.js"
+import type { CheckFields, Known, StartFault, Stores } from "./direct.js"
 import type { Bindings, ChildNames, Member, RawChildNames } from "./child.js"
 import type { WatchRunner } from "./watch.js"
 import type { Edge, Event, Named, Snapshot, Transition, Variant } from "./model.js"
@@ -45,13 +46,9 @@ type TaskFn<
         J extends Request<infer _S, infer _V, { each: unknown }, infer P> ? P : never
       >
   : never
-type ReleaseNames<T, N extends string> = [
-  Extract<CellValues<T>, { readonly spec: Provider<{ release: unknown }> }>,
-] extends [never]
-  ? never
-  : {
-      [K in N]: ProviderOf<Service<T, K, "task">> extends { release: unknown } ? K : never
-    }[N]
+type ReleaseNames<T, N extends string> = {
+  [K in N]: Service<T, K> extends { spec: Provider<{ release: unknown }> } ? K : never
+}[N]
 type TasksFor<S extends Snapshot, E extends Event, T, N extends string> = [N] extends [never]
   ? {}
   : { readonly [K in N]: TaskFn<S, E, T, K> } & ([ReleaseNames<T, N>] extends [never]
@@ -116,8 +113,8 @@ type CheckKeyProp<C, K extends keyof C, Allowed extends PropertyKey> =
       : { readonly [P in K]?: Record<Bad, never> }
     : unknown
 type CheckChildEntry<CC, M> =
-  M extends Machine<infer _CS, infer _CE, infer _CO, infer _CR, infer CT, infer _CI, infer _CP>
-    ? CheckNested<CC, CT, ChildOptionKeys>
+  M extends Machine<infer CS, infer _CE, infer _CO, infer _CR, infer CT, infer _CI, infer _CP>
+    ? CheckNested<CC, CS, CT, ChildOptionKeys>
     : unknown
 type CheckChildrenProp<C, T> = "children" extends keyof C
   ? [C["children"]] extends [undefined]
@@ -132,12 +129,36 @@ type CheckChildrenProp<C, T> = "children" extends keyof C
         : unknown
       : unknown
   : unknown
-type CheckNested<C, T, Allowed extends string> = [keyof C] extends [never]
+type CheckNested<C, S extends Snapshot, T, Allowed extends string> = [keyof C] extends [never]
   ? unknown
   : UnknownKeys<C, Allowed> &
-      ("tasks" extends keyof C ? CheckKeyProp<C, "tasks", TaskKeyNames<T>> : unknown) &
+      ("tasks" extends keyof C
+        ? CheckKeyProp<C, "tasks", TaskKeyNames<T>> & CheckResults<NonNullable<C["tasks"]>, T>
+        : unknown) &
       ("watch" extends keyof C ? CheckKeyProp<C, "watch", Names<T, "watch">> : unknown) &
-      ("children" extends keyof C ? CheckChildrenProp<C, T> : unknown)
+      ("children" extends keyof C ? CheckChildrenProp<C, T> : unknown) &
+      ("initial" extends keyof C ? CheckInitial<StartFault<S, T, C["initial"]>> : unknown)
+// A bare `done` stores what the service returns, so that value follows the rule for a mapper's result.
+type StoredTasks<T, N extends string = Names<T>> = {
+  [K in N]: Service<T, K> extends { readonly spec: { readonly done: infer D } }
+    ? [Stores<T, D>] extends [never]
+      ? never
+      : K
+    : never
+}[N]
+type Settled<J> = J extends { readonly result?: (source: never) => infer V } ? V : never
+type ResultFault<V, F> = F extends (...args: never[]) => PromiseLike<infer R>
+  ? Known<CheckFields<V, R>>
+  : never
+type CheckResults<C, T, N extends string = StoredTasks<T>> = [N] extends [never]
+  ? unknown
+  : {
+      readonly tasks?: {
+        readonly [K in N & keyof C]: ResultCheck<ResultFault<Settled<Service<T, K>>, C[K]>>
+      }
+    }
+type ResultCheck<Fault> = [Fault] extends [never] ? unknown : Fault
+type CheckInitial<Fault> = { readonly initial?: ResultCheck<Fault> }
 type MutualInit<C> = "initial" extends keyof C
   ? "restore" extends keyof C
     ? [Exclude<C["initial"], undefined>] extends [never]
@@ -147,16 +168,12 @@ type MutualInit<C> = "initial" extends keyof C
         : { readonly restore?: never }
     : unknown
   : unknown
-export type CheckOptions<C, T, Extra extends string = never> = C extends unknown
+export type CheckOptions<C, S extends Snapshot, T, Extra extends string = never> = C extends unknown
   ? [keyof C] extends [never]
     ? unknown
-    : MutualInit<C> & CheckNested<C, T, OptionKeys | Extra>
+    : MutualInit<C> & CheckNested<C, S, T, OptionKeys | Extra>
   : never
 
-type ServiceKinds<T> = Extract<
-  CellValues<T>,
-  { readonly kind: "task" | "watch" | "child" | "join" }
->["kind"]
 export type ServiceOptions<
   S extends Snapshot,
   E extends Event,

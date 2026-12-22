@@ -26,6 +26,8 @@ import {
   machine,
   state,
   watch,
+  when,
+  request,
   schema,
   to,
   stay,
@@ -41,12 +43,14 @@ machine({ initial: "unknown", states: { off: {} } })
 type S = { idle: void; active: { id: number } }
 type E = { start: { id: number }; stop: void }
 const define = machine<{ state: S; event: E }>()
+// The rejected tables reach every state, so only the expected mistake can fail them.
+const enter = to("active", () => ({ id: 1 }))
 // @ts-expect-error missing state
 define({ initial: "idle", states: { idle: {} } })
 // @ts-expect-error extra state
 define({ initial: "idle", states: { idle: {}, active: {}, done: {} } })
 // @ts-expect-error extra event with another valid key
-define({ initial: "idle", states: { idle: { start: "idle", typo: "idle" }, active: {} } })
+define({ initial: "idle", states: { idle: { start: enter, typo: "idle" }, active: {} } })
 // @ts-expect-error missing destination field
 define({ initial: "idle", states: { idle: { start: "active" }, active: {} } })
 define({
@@ -87,13 +91,19 @@ actor(search, { initial: { state: "loading" }, onOutput: () => {}, tasks: { fetc
 const payment = machine<{ state: S; event: E; output: { type: "notify" }; reason: "blocked" }>()
 payment({
   initial: "idle",
-  // @ts-expect-error wrong output
-  states: { idle: { start: to("idle", () => emit(undefined, { type: "bad" })) }, active: {} },
+  states: {
+    idle: {
+      // @ts-expect-error wrong output
+      start: to("idle", () => emit(undefined, { type: "bad" })),
+      stop: enter,
+    },
+    active: {},
+  },
 })
 payment({
   initial: "idle",
   // @ts-expect-error wrong refusal reason
-  states: { idle: { start: to("idle", () => refuse("unknown")) }, active: {} },
+  states: { idle: { start: to("idle", () => refuse("unknown")), stop: enter }, active: {} },
 })
 const watchedSearch = machine(
   "loading",
@@ -131,7 +141,7 @@ match(current, { by: "data", match: label })
 define({
   initial: "idle",
   // @ts-expect-error a mapper must return fields synchronously, including for empty states
-  states: { idle: { start: to("idle", async () => {}) }, active: {} },
+  states: { idle: { start: to("idle", async () => {}), stop: enter }, active: {} },
 })
 define({
   initial: "idle",
@@ -141,13 +151,16 @@ define({
 define({
   initial: "idle",
   // @ts-expect-error an unconditional target cannot precede a fallback
-  states: { idle: { start: ["idle", "idle"] }, active: {} },
+  states: { idle: { start: ["idle", "idle"], stop: enter }, active: {} },
 })
 // @ts-expect-error an internal event must be handled somewhere in the table
-define({ initial: "idle", internal: ["stop"], states: { idle: {}, active: {} } })
+define({ initial: "idle", internal: ["stop"], states: { idle: { start: enter }, active: {} } })
 
 const optionalRow: { stop?: "idle" } = {}
-const optional = define({ initial: "idle", states: { idle: optionalRow, active: {} } })
+const optional = define({
+  initial: "idle",
+  states: { idle: { ...optionalRow, start: enter }, active: {} },
+})
 // @ts-expect-error an optional row entry cannot guarantee a strict result
 optional.step("idle", "stop")
 
@@ -162,12 +175,12 @@ search.next.search({ query: "river", type: "cancel" })
 define({
   initial: "idle",
   // @ts-expect-error staying in active requires its complete fields
-  states: { idle: {}, active: { stop: stay(() => {}) } },
+  states: { idle: { start: enter }, active: { stop: stay(() => {}) } },
 })
 define({
   initial: "idle",
   // @ts-expect-error an update cannot add fields to idle
-  states: { idle: { start: stay(() => ({ id: 42 })) }, active: {} },
+  states: { idle: { start: stay(() => ({ id: 42 })), stop: enter }, active: {} },
 })
 
 const load = box.view.send
@@ -280,7 +293,7 @@ task({ done: "idle" })
 define({
   initial: "idle",
   states: {
-    idle: {},
+    idle: { start: enter },
     // @ts-expect-error task result has an excess field on the destination
     active: { load: task<number>()({ done: to("idle", (_, id) => ({ id })), fail: "idle" }) },
   },
@@ -296,7 +309,7 @@ charge({ match: { paid: "idle" }, fail: "idle" })
 define({
   initial: "idle",
   states: {
-    idle: {},
+    idle: { start: enter },
     active: {
       // @ts-expect-error response names must belong to the result type
       charge: charge({ match: { paid: "idle", challenged: "idle", typo: "idle" }, fail: "idle" }),
@@ -306,7 +319,7 @@ define({
 define({
   initial: "idle",
   states: {
-    idle: {},
+    idle: { start: enter },
     // @ts-expect-error unknown exceptions must be narrowed before reading fields
     active: { charge: charge({ done: "idle", fail: to("active", (_, error) => ({ id: error.id })) }) },
   },
@@ -400,7 +413,7 @@ machine("idle", { idle: { select: "chosen" }, chosen: name({ select: "other" }),
 // @ts-expect-error a deadline cannot carry a field the source lacks
 machine("idle", { idle: { deadline: after(5, "chosen") }, chosen: name({}) })
 // @ts-expect-error typo on an incoming edge
-machine("idle", { idle: { select: "chosn" }, chosen: name({}) })
+machine("idle", { idle: { select: "chosn", pick: "chosen" }, chosen: name({}) })
 // @ts-expect-error a mapper must return destination fields
 machine("idle", { idle: { select: to("chosen", () => {}) }, chosen: name({}) })
 // @ts-expect-error extra mapper fields cannot be silently retained
@@ -448,6 +461,7 @@ const editor = machine("idle", {
   editing: draft({ debounce: after(100, save) }),
   saving: writing({
     edit: stay(({ current }, { draft }: Draft) => ({ current, queued: draft.trim() })),
+    reject: to("failed", ({ current }) => ({ draft: current })),
   }),
   failed: draft({ retry: save }),
 })
@@ -464,7 +478,7 @@ draft.to("saving", ({ current }) => ({ current }))
 machine("idle", { idle: { save }, saving: writing({}) })
 const emptySave = draft.to("saving", () => {})
 // @ts-expect-error the destination still requires current
-machine("idle", { idle: {}, editing: draft({ save: emptySave }), saving: writing({}) })
+machine("idle", { idle: { edit: "editing" }, editing: draft({ save: emptySave }), saving: writing({}) })
 const wrongEdit = draft({ edit: stay(({ draft }, { id }: { id: number }) => ({ draft: draft + id })) })
 // @ts-expect-error a queued edit cannot redefine the public edit payload
 machine("idle", { idle: { edit: "editing" }, editing: wrongEdit })
@@ -480,7 +494,7 @@ machine("first", { choosing })
 machine("first", { choosing, closed: { reopen: "choosing" } })
 machine("first", {
   // @ts-expect-error a misspelled target is reported at its group
-  choosing: group({ first: { next: "secnd" }, second: {} }),
+  choosing: group({ first: { next: "secnd", skip: "second" }, second: {} }),
 })
 const steps = group({ first: { next: "second" }, second: {} })
 // @ts-expect-error two groups cannot both declare a state
@@ -489,11 +503,13 @@ machine("first", { steps, other: group({ second: {} }) })
 machine("first", { steps, second: {} })
 // @ts-expect-error a group and a state cannot share a name
 machine("first", { first: steps })
-// @ts-expect-error an event cannot silently stop shared work
-machine("first", { page: group({ first: {}, second: { late: "first" } }, { late: after(5, "first") }) })
+machine("first", {
+  // @ts-expect-error an event cannot silently stop shared work
+  page: group({ first: { next: "second" }, second: { late: "first" } }, { late: after(5, "first") }),
+})
 machine("idle", {
   // @ts-expect-error only a nested group remembers its last state
-  idle: { back: history("page") },
+  idle: { back: history("page"), read: "first", choose: "menu" },
   page: group({ first: { stop: "idle" } }),
   menu: nest("open", { open: {} })(),
 })
@@ -508,13 +524,11 @@ const signUp = machine<{
   state: { name: void; email: void; done: { id: number } }
   event: { next: void; cancel: void; send: { id: number } }
 }>()
+const send = to("done", (_, { id }: { id: number }) => ({ id }))
 const form = signUp({
   initial: "name",
   states: {
-    form: group(
-      { name: { next: "email" }, email: { send: to("done", (_, { id }: { id: number }) => ({ id })) } },
-      { cancel: "name" },
-    ),
+    form: group({ name: { next: "email" }, email: { send } }, { cancel: "name" }),
     done: {},
   },
 })
@@ -524,7 +538,7 @@ signUp({
   initial: "name",
   states: {
     // @ts-expect-error a contract checks targets inside a group
-    form: group({ name: { next: "emial" }, email: {} }),
+    form: group({ name: { next: "emial", cancel: "email" }, email: { send } }),
     done: {},
   },
 })
@@ -532,12 +546,12 @@ signUp({
   initial: "name",
   states: {
     // @ts-expect-error the contract does not declare this state
-    form: group({ name: {}, email: {}, phone: {} }),
+    form: group({ name: { next: "email" }, email: { send }, phone: {} }),
     done: {},
   },
 })
 // @ts-expect-error a contract still needs every state, grouped or not
-signUp({ initial: "name", states: { form: group({ name: {}, email: {} }) } })
+signUp({ initial: "name", states: { form: group({ name: { next: "email" }, email: {} }) } })
 // shared work in a group is allowed when all members share the same declaration
 group({ first: {}, second: {} }, { deadline: after(5, "first") })
 // @ts-expect-error empty groups have no lifetime
@@ -808,7 +822,7 @@ machine("one", {
 })
 machine("one", {
   // @ts-expect-error one name cannot have different completion targets
-  one: { worker: child(light, { done: { on: "one" } }) },
+  one: { worker: child(light, { done: { on: "one" } }), go: "two" },
   // @ts-expect-error the second row must share the same declaration
   two: { worker: child(light, { done: { on: "two" } }) },
 })
@@ -834,8 +848,11 @@ reviewOrder({
 reviewOrder({
   initial: "review",
   states: {
-    // @ts-expect-error the target must belong to the contract
-    review: { order: child(checkout, { done: { paid: "missing" } }) },
+    review: {
+      // @ts-expect-error the target must belong to the contract
+      order: child(checkout, { done: { paid: "missing" } }),
+      reset: to("paid", () => ({ amount: 1 })),
+    },
     paid: answer({ reset: "review" }),
   },
 })
@@ -843,7 +860,7 @@ reviewOrder({
   initial: "review",
   states: {
     // @ts-expect-error the explicit contract also rejects conflicting child models
-    review: { order: child(light) },
+    review: { order: child(light), reset: to("paid", () => ({ amount: 1 })) },
     // @ts-expect-error the child conflicts with the review row
     paid: answer({ reset: "review", order: child(paymentMachine) }),
   },
@@ -921,11 +938,12 @@ const sync = join({ lamp: [light, "on"] }, "idle")
 const syncTask = task({ done: "idle", fail: "idle" })
 machine("idle", {
   // @ts-expect-error a task already owns sync.done on another row
-  idle: { sync },
+  idle: { sync, go: "active" },
   active: { sync: syncTask },
 })
 machine<{ state: { idle: void; active: void }; event: {} }>()({
   initial: "idle",
+  starts: ["active"],
   states: {
     // @ts-expect-error explicit contracts also reserve sync.done
     idle: { sync },
@@ -1025,9 +1043,12 @@ nest("missing", { first: {} })()
 // @ts-expect-error a nested target must resolve
 machine("active", { active: nest("first", { first: { go: "missing" } })() })
 // @ts-expect-error the outer scope cannot see an unqualified leaf
-machine("closed", { closed: { go: "first" }, active: nest("first", { first: {} })() })
-// @ts-expect-error only groups have history
-machine("closed", { closed: { go: history("closed") }, active: nest("first", { first: {} })() })
+machine("closed", { closed: { go: "first", open: "active" }, active: nest("first", { first: {} })() })
+machine("closed", {
+  // @ts-expect-error only groups have history
+  closed: { go: history("closed"), open: "active" },
+  active: nest("first", { first: {} })(),
+})
 // @ts-expect-error the initial leaf requires its fields
 machine("open", { open: nest("first", { first: state<{ file: string }>()({}) })() })
 machine("open", {
@@ -1144,17 +1165,20 @@ declare const open: { kind: `a-${string}` }
 match(open, { by: "kind", match: {} })
 
 const mixed = state<{ name: string; id: number } | { id: number }>()
-machine("idle", { busy: mixed({ load: task({ input: "id", done: "idle", fail: "idle" }) }), idle: {} })
+machine("idle", {
+  busy: mixed({ load: task({ input: "id", done: "idle", fail: "idle" }) }),
+  idle: { start: "busy" },
+})
 machine("idle", {
   // @ts-expect-error a service cannot read a field that some data lacks
   busy: mixed({ load: task({ input: "name", done: "idle", fail: "idle" }) }),
-  idle: {},
+  idle: { start: "busy" },
 })
 const absent = state<{ name: string } | null>()
 machine("idle", {
   // @ts-expect-error null has no fields
   busy: absent({ load: task({ input: "name", done: "idle", fail: "idle" }) }),
-  idle: {},
+  idle: { start: "busy" },
 })
 
 const untyped = machine("idle", { idle: { put: "held" }, held: state<any>()({}) })
@@ -1241,6 +1265,108 @@ machine<Door>()({
   states: {
     shut: { push: "ajar" },
     // @ts-expect-error a contract rejects it too
-    open: group({ ajar: { push: "ajar" }, wide: {} }, { pull: "shut" }),
+    open: group({ ajar: { push: "ajar", reset: "wide" }, wide: {} }, { pull: "shut" }),
   },
 })
+
+// Every state needs an edge from a state that an actor can be in.
+// @ts-expect-error nothing enters never
+machine("idle", { idle: { go: "done" }, done: {}, never: {} })
+machine("idle", {
+  idle: { go: "done" },
+  done: {},
+  // @ts-expect-error its only edge leaves from itself
+  lost: { retry: to("lost"), go: "done" },
+})
+machine("idle", {
+  idle: { go: "done" },
+  done: {},
+  // @ts-expect-error the two states lead only to each other
+  lost: { go: "found" },
+  // @ts-expect-error the two states lead only to each other
+  found: { go: "lost" },
+})
+machine<{ state: { idle: void; done: void; never: void }; event: { go: void } }>()({
+  initial: "idle",
+  // @ts-expect-error an explicit contract follows the same edges
+  states: { idle: { go: "done" }, done: {}, never: {} },
+})
+machine("closed", {
+  closed: { open: "door" },
+  // @ts-expect-error a group is entered through its initial leaf only
+  door: nest("ajar", { ajar: { push: "wide" }, wide: {}, stuck: {} })({ close: "closed" }),
+})
+machine("closed", {
+  closed: { open: "ajar" },
+  // @ts-expect-error a shared event leaves the group, and no event leads to stuck
+  door: group({ ajar: {}, stuck: {} }, { close: "closed" }),
+})
+machine<Door>()({
+  initial: "shut",
+  // @ts-expect-error nothing opens the door wide
+  states: { shut: { push: "ajar" }, open: group({ ajar: {}, wide: {} }, { pull: "shut" }) },
+})
+machine<Door>()({
+  initial: "shut",
+  starts: ["wide"],
+  states: { shut: { push: "ajar" }, open: group({ ajar: {}, wide: {} }, { pull: "shut" }) },
+})
+machine("ajar", { open: group({ ajar: {}, wide: {} }, { push: "wide", reset: "ajar" }) })
+
+// Each kind of edge counts, and so does each branch of a choice.
+const errand = machine("open", { open: { finish: "done", drop: "lost" }, done: {}, lost: {} })
+machine("idle", {
+  idle: {
+    name: "named",
+    map: to("mapped", () => {}),
+    pick: [to("first", (_, n: number) => (n > 1 ? undefined : skip)), "second"],
+    ask: request("asked", { until: ["done"] }),
+  },
+  named: { wait: after(5, "waited") },
+  mapped: { rule: when(() => true, "ruled") },
+  first: { load: task<number>()({ done: "done", fail: "failed" }) },
+  second: { rate: task<"high" | "low">()({ match: { high: "high", low: "low" }, fail: "failed" }) },
+  asked: { feed: watch<"on" | "off">()({ match: { on: "on", off: "off" }, fail: "cut" }) },
+  waited: { run: child(errand, { done: { done: "ran", lost: "dropped" } }) },
+  ruled: { both: join({ a: [errand, "done"] }, "joined") },
+  done: {},
+  failed: {},
+  high: {},
+  low: {},
+  on: {},
+  off: {},
+  cut: {},
+  ran: {},
+  dropped: {},
+  joined: { back: history("tabs"), enter: "menu" },
+  tabs: nest("left", { left: {}, right: {} })(),
+  menu: nest("top", { top: { down: "sub" }, sub: nest("one", { one: {} })() })({ quit: "gone" }),
+  gone: {},
+})
+declare const side: "left" | "right"
+machine("idle", { idle: { go: to(side, () => {}) }, left: {}, right: {} })
+machine(side, { left: {}, right: {} })
+// A table with open names cannot list its dead states.
+declare const rooms: Record<`room-${number}`, { leave: "hall" }>
+machine("hall", { hall: {}, ...rooms })
+
+// An actor or a saved snapshot can start in a state that no event enters.
+const imported = machine({
+  initial: "blank",
+  starts: ["imported"],
+  states: { blank: { type: "draft" }, imported: { review: "checked" }, checked: {}, draft: {} },
+})
+actor(imported, { initial: "imported" })
+machine({
+  initial: "blank",
+  starts: ["archive"],
+  states: { blank: {}, archive: nest("closed", { closed: { open: "read" }, read: {} })() },
+})
+machine({
+  initial: "blank",
+  starts: ["imported"],
+  // @ts-expect-error starts covers only the states it names
+  states: { blank: {}, imported: {}, never: {} },
+})
+// @ts-expect-error starts names states of the table
+machine({ initial: "blank", starts: ["import"], states: { blank: { go: "imported" }, imported: {} } })

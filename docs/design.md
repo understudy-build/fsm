@@ -38,7 +38,10 @@ A discriminant inside your data is yours. `f.match` and a task's `match` read th
 The guides cover [trusted data](api.md#choose-what-enters-state) and [schemas](persistence.md#validate-state-fields).
 
 - Data is stored by reference and never copied, frozen or made `Readonly` in types, because each would break class instances. Mutating it in place is possible in JavaScript and skips subscribers and restart keys, so return new data from a mapper. Declare fields `readonly` to have TypeScript enforce that.
-- `to`, `stay` and `emit` enforce per-arm excess-property checks at compile time, including on non-fresh variables. The check covers plain records: a type with methods, such as `ReadonlyMap` or a class, accepts any subtype. Starting data follows the ordinary TypeScript rule, which checks object literals only.
+- `to`, `stay` and `emit` enforce per-arm excess-property checks at compile time, including on non-fresh variables. The check covers plain records: a type with methods, such as `ReadonlyMap` or a class, accepts any subtype.
+- Data that no mapper touches follows the same rule: sends, `next`, `step`, `attempt`, `can`, starting data and the results of tasks whose `done` is a bare name. A parameter infers the type of its argument and then checks it against the declared type, so completions and object literals behave as they would for a plain parameter. A schema row is exempt, because its validator decides. So is `simulate(...).job(name).resolve(value)`, which checks the value against the declared type only.
+- `f.machine` rejects a state that no path from `initial` or `starts` enters. Looking for an incoming edge alone would accept two dead states that point at each other. The check is a type, so it adds no bytes to a bundle. It runs once the rest of the table is valid, takes one step per edge of the longest path, and accepts the remaining states after 900 steps, before the compiler's own limit. `f.history` counts every leaf of its group as reached, like `check.analyze`. A table with open names, such as ``Record<`room-${number}`, ...>``, is not checked for those names.
+- An actor's `initial` and a restored snapshot can enter a state that no edge does, and the machine cannot see either. `starts` declares it. The alternative, a check in `f.actor`, would report the state far from the table and miss a snapshot.
 - A direct transition stores the data of its event. A direct task success supplies its result to a trusted row. Other private outcomes need a mapper for required trusted data. Bare schema destinations on tasks and timers parse the latest source data. Child completions supply their final data and joins supply `{ [member]: data }`.
 - Mappers receive data only. A handler shared by a group cannot see which leaf it runs in: give the leaves their own handlers when the answer differs.
 - On `stay`, if a validator clones plain data identically (same prototype, own keys, descriptors, and values), the runtime reuses the prior reference, for the whole value or field by field, so keyed tasks do not restart without cause.
@@ -199,9 +202,9 @@ The synchronous actor excludes the scheduler. Of its size, about 235 gzip bytes 
 
 | Compiler       | `f25379a` | Current | Budget |
 | -------------- | --------: | ------: | -----: |
-| TypeScript 5.9 |    57,076 |  14,366 | 15,500 |
-| TypeScript 6.0 |    57,557 |  14,456 | 15,600 |
-| TypeScript 7.0 |    65,679 |  14,274 | 15,400 |
+| TypeScript 5.9 |    57,076 |  14,442 | 15,500 |
+| TypeScript 6.0 |    57,557 |  14,527 | 15,600 |
+| TypeScript 7.0 |    65,679 |  14,233 | 15,400 |
 
 TypeScript compares every member of a generic type twice per parameter to learn how it varies. For `Machine`, that expanded the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` now carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members. `observe` and the `useActor` hooks infer from the type of `actor.view` alone, which spares the compiler from taking the whole actor type apart to rebuild the same view.
 

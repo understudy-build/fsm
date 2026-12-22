@@ -41,7 +41,7 @@ test("nested initial paths resolve at the declaring scope and local refusals con
       })({ escape: "empty", close: "outside" }),
       empty: { pick: "menu" },
     })({ reset: "empty", close: "closed" }),
-    outside: {},
+    outside: { clear: "empty" },
     closed: {},
     empty: {},
   })
@@ -72,7 +72,7 @@ test("overriding an event cannot silently remove work along a nested path", () =
   })({ deadline: f.after(5, "done") })
   // @ts-expect-error a descendant event would shadow the parent timer
   expect(() => f.machine("active", { active, done: {} })).toThrow("deadline")
-  const editor = f.nest("draft", { draft: { close: f.child(dialog) } })({ close: "done" })
+  const editor = f.nest("draft", { draft: { close: f.child(dialog) } })({ close: "done", exit: "done" })
   // @ts-expect-error a child declaration cannot replace an inherited event
   expect(() => f.machine("editor", { editor, done: {} })).toThrow("close")
 })

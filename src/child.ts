@@ -5,7 +5,9 @@ import type { Observable, ActorRef, Key } from "./actor.js"
 import {
   select,
   reply,
-  type CellValues,
+  type Kinds,
+  type KindOf,
+  type ServiceKinds,
   type Field,
   type Choice,
   type Context,
@@ -74,9 +76,7 @@ type Joined<Row> = {
     ? { event: `${N}.done`; target: D }
     : never
 }[Keys<Row, "join">]
-export type Completions<Row> = [
-  Row extends unknown ? Extract<Row[keyof Row & string], { readonly kind: "child" | "join" }> : never,
-] extends [never]
+export type Completions<Row> = [KindOf<Row> & ("child" | "join")] extends [never]
   ? never
   : | Joined<Row>
     | {
@@ -89,24 +89,19 @@ export type Completions<Row> = [
 export type DeclarationOf<T, N, Kind = Child> = {
   [F in keyof T]: N extends keyof T[F] ? Extract<T[F][N], Kind> : never
 }[keyof T]
-type RowJoins<Row, Except> = [Extract<Row[keyof Row & string], { readonly kind: "join" }>] extends [
-  never,
-]
-  ? never
-  : {
-      [K in Exclude<keyof Row & string, Except>]: Row[K] extends Join<infer P, infer _D> ? P : never
-    }[Exclude<keyof Row & string, Except>]
+type RowJoins<Row, Except> =
+  "join" extends KindOf<Row>
+    ? {
+        [K in Exclude<keyof Row & string, Except>]: Row[K] extends Join<infer P, infer _D> ? P : never
+      }[Exclude<keyof Row & string, Except>]
+    : never
 type Joins<T, Except = never> = { [F in keyof T]: RowJoins<T[F], Except> }[keyof T]
 type JoinedNames<P> = P extends unknown ? keyof P & string : never
-export type RowChildNames<Row> = [
-  Extract<Row[keyof Row & string], { readonly kind: "child" | "join" }>,
-] extends [never]
+export type RowChildNames<Row> = [KindOf<Row> & ("child" | "join")] extends [never]
   ? never
   : Keys<Row, "child"> | JoinedNames<RowJoins<Row, never>>
 export type RawChildNames<T, Except = never> = RawNames<T, "child"> | JoinedNames<Joins<T, Except>>
-export type ChildNames<T, Except = never> = [
-  Extract<CellValues<T>, { readonly kind: "child" | "join" }>,
-] extends [never]
+export type ChildNames<T, Except = never> = [Kinds<T> & ("child" | "join")] extends [never]
   ? never
   : RawChildNames<T, Except>
 type JoinedModel<P, N> = P extends Members ? (N extends keyof P ? P[N][0] : never) : never
@@ -159,11 +154,6 @@ type ChildSource<T, N, S extends Snapshot> =
         { [F in keyof T & string]: N extends RowChildNames<T[F]> ? F : never }[keyof T & string]
       >["data"]
 
-type ServiceKinds<T> = Extract<
-  CellValues<T>,
-  { readonly kind: "task" | "watch" | "child" | "join" }
->["kind"]
-
 type ChildSettings<M, Source> =
   M extends Machine<infer CS, infer CE, infer CO, infer _CR, infer CT, infer _CI, infer _CP>
     ? ServiceKinds<CT> extends infer K extends string
@@ -211,6 +201,7 @@ type NeededNames<T, O> = ServiceNames<T>[ServiceKinds<T>] | ([O] extends [never]
  */
 export type Checked<
   C,
+  S extends Snapshot,
   T,
   O,
   Opts,
@@ -219,7 +210,7 @@ export type Checked<
 > = [Needed] extends [keyof C]
   ? [C] extends [never]
     ? Opts
-    : Opts & C & NoInfer<CheckOptions<C, T, Extra>>
+    : Opts & C & NoInfer<CheckOptions<C, S, T, Extra>>
   : { readonly [K in Needed]: Opts[K & keyof Opts] } & Given<keyof C & (OptionKeys | Extra)>
 type Given<K extends PropertyKey> = [K] extends [never] ? unknown : { readonly [N in K]: unknown }
 // The first inference pass skips an inline f.machine(...) call and leaves T unknown.

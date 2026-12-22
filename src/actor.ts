@@ -15,10 +15,9 @@ import {
   startup,
   snapshot,
   type Entry,
-  type Args,
-  type Deliver,
   type Event,
   type Input,
+  type Model,
   type Named,
   type Readable,
   type Receiver,
@@ -29,6 +28,7 @@ import {
 import type { ChildRef, Children, Checked, Omitted } from "./child.js"
 import type { AutoTable, Machine, RequiredEvents, Strict } from "./machine.js"
 import type { Clock, ServiceOptions, Control } from "./work.js"
+import type { Deliver, Send, Ways } from "./direct.js"
 import { deliver, type Batch, type Delivery } from "./edge.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -75,9 +75,12 @@ export type Actions<
   in out Row,
   in out T = {},
 > = {
-  readonly [J in RequiredEvents<Row> & E["type"]]: (
-    ...args: Args<Named<E, J>>
-  ) => Sent<S, T, K, Row[J], Strict<S, K, Row[J], AutoTable<T>> | typeof queued | typeof stale>
+  readonly [J in RequiredEvents<Row> & E["type"]]: Send<
+    T,
+    Row[J],
+    Named<E, J>,
+    Sent<S, T, K, Row[J], Strict<S, K, Row[J], AutoTable<T>> | typeof queued | typeof stale>
+  >
 }
 
 /** A borrowed actor can receive events but only its owner controls its lifetime. */
@@ -86,8 +89,8 @@ export interface ActorRef<out S extends Snapshot, E extends Event, in out T, out
   /** The current state with its sends. A send belongs to its visit, so a late call returns stale. */
   readonly view: MachineView<S, E, T>
   /** Deliver a message from outside, such as a socket or a queue. Use view.send for known events. */
-  readonly attempt: Deliver<E, Step<S, O, R> | typeof queued | typeof stale>
-  readonly can: Deliver<E, boolean>
+  readonly attempt: Deliver<E, Ways<T>, Step<S, O, R> | typeof queued | typeof stale>
+  readonly can: Deliver<E, Ways<T>, boolean>
 }
 
 interface Waiters<S> {
@@ -168,7 +171,7 @@ export function actor<
   const C extends object = never,
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  options: Checked<C, T, O, Options<S, E, O, T> & Run, "run">,
+  options: Checked<C, S, T, O, Options<S, E, O, T> & Run, "run">,
 ): Actor<S, Exclude<E, { type: P }>, T, O, R>
 export function actor<
   S extends Snapshot,
@@ -314,7 +317,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     // A callback can stop and restart synchronously. An old batch must never resume.
     const batch = lifetime
     const prev = state
-    const step = model.attempt(state, mail.event)
+    const step = (model as Model<S, E, O, R>).attempt(state, mail.event)
     const accepted = step.status === "accepted"
     // A guard or key can still throw here, before anything changes.
     const abort = accepted && work?.release(step, mail)

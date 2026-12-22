@@ -62,7 +62,7 @@ it("preserves workflow and named task results when a chart contains nested state
   const model = f.machine("idle", {
     idle: { open: f.request("busy", { until: ["ready", "idle"] }) },
     busy: { read: f.task({ done: "ready", fail: "idle" }) },
-    ready: {},
+    ready: { configure: "settings" },
     settings: f.nest("account", { account: {} })(),
   })
   const app = f.actor(model, { tasks: { read: async () => {} } })
@@ -117,14 +117,18 @@ it("includes skipped for conditionally supplied guards", async () => {
 })
 
 it("resolves both the request target and completion states in the declaring scope", async () => {
-  const model = f.machine("account", {
-    account: f.nest("idle", {
-      idle: { load: f.request("busy", { until: ["ready", "idle"] }) },
-      busy: { read: f.task({ done: "ready", fail: "idle" }) },
+  const model = f.machine({
+    initial: "account",
+    starts: ["busy", "ready"],
+    states: {
+      account: f.nest("idle", {
+        idle: { load: f.request("busy", { until: ["ready", "idle"] }) },
+        busy: { read: f.task({ done: "ready", fail: "idle" }) },
+        ready: {},
+      })(),
+      busy: {},
       ready: {},
-    })(),
-    busy: {},
-    ready: {},
+    },
   })
   const app = f.actor(model, { tasks: { read: async () => {} } })
   const run = app.view.send.load!()

@@ -23,7 +23,7 @@ test("Escape unwinds the nearest handler. A refusal consumes the event", () => {
     editor: group(
       {
         picker: group({ empty: {}, highlighted: { escape: "editing" } }, { escape: "selected" }),
-        editing: { pick: "empty", highlight: "highlighted" },
+        editing: { pick: "empty", highlight: "highlighted", assist: "help" },
         help: { escape: stay(() => refuse("busy")) },
       },
       { escape: "closed", cancel: "closed" },
@@ -46,7 +46,7 @@ test("shared mappers and matches narrow to the member states with their fields",
   const editor = machine("closed", {
     closed: { view: "preview" },
     open: group(
-      { writing: doc({}), preview: doc({}) },
+      { writing: doc({}), preview: doc({ edit: "writing" }) },
       { archive: to("archived", ({ id }) => ({ id })) },
     ),
     archived: doc({}),

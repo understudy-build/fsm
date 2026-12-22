@@ -251,22 +251,27 @@ export type CellValues<T> = T[keyof T] extends infer R
   : never
 type HasDecl<Row> = Row extends unknown ? Extract<Row[keyof Row & string], Declaration> : never
 
-export type Keys<Row, Kind extends string> = [
-  Extract<Row[keyof Row & string], { readonly kind: Kind }>,
-] extends [never]
-  ? never
-  : {
-      [K in keyof Row & string]: Row[K] extends { readonly kind: Kind } ? K : never
-    }[keyof Row & string]
+export type KindOf<Row> = Row extends unknown
+  ? Row[keyof Row & string] extends infer C
+    ? C extends Declaration
+      ? C["kind"]
+      : never
+    : never
+  : never
+export type Kinds<T> = KindOf<T[keyof T]>
+export type ServiceKinds<T> = Exclude<Kinds<T>, "timer" | "when">
+
+export type Keys<Row, Kind extends string> =
+  Kind extends KindOf<Row>
+    ? {
+        [K in keyof Row & string]: Row[K] extends { readonly kind: Kind } ? K : never
+      }[keyof Row & string]
+    : never
 export type RowEventKeys<Row> = [HasDecl<Row>] extends [never]
   ? keyof Row & string
   : { [K in keyof Row & string]: Row[K] extends Declaration ? never : K }[keyof Row & string]
 export type RawNames<T, Kind extends string> = { [F in keyof T]: Keys<T[F], Kind> }[keyof T]
-export type Names<T, Kind extends string = "task"> = [
-  Extract<CellValues<T>, { readonly kind: Kind }>,
-] extends [never]
-  ? never
-  : RawNames<T, Kind>
+export type Names<T, Kind extends string = "task"> = Kind extends Kinds<T> ? RawNames<T, Kind> : never
 export type Source<T, N, Kind extends string = "task"> = {
   [F in keyof T & string]: N extends Keys<T[F], Kind> ? F : never
 }[keyof T & string]
@@ -318,10 +323,10 @@ type RowReplyNames<Row> = [HasDecl<Row>] extends [never]
                     : never
         : never
     }[keyof Row & string]
-export type ReplyNames<T> = [Extract<CellValues<T>, Declaration>] extends [never]
+export type ReplyNames<T> = [Kinds<T>] extends [never]
   ? never
   : { [F in keyof T]: RowReplyNames<T[F]> }[keyof T]
-export type Replies<T> = [Extract<CellValues<T>, Declaration>] extends [never]
+export type Replies<T> = [Kinds<T>] extends [never]
   ? never
   : { [F in keyof T]: RowReplies<T[F]> }[keyof T]
 type PublicRow<Row> = { [K in keyof Row as Row[K] extends Declaration ? never : K]: Row[K] }

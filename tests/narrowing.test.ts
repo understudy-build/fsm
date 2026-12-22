@@ -23,10 +23,10 @@ import { checkout } from "../examples/checkout.js"
 import { socket } from "../examples/socket.js"
 
 test("GroupCheck.matches narrows single groups soundly and refuses unsound narrowing on union groups", () => {
-  const model = machine("a", {
-    g1: group({ a: {}, b: {} }),
-    g2: group({ c: {}, d: {} }),
-    e: {},
+  const model = machine({
+    initial: "a",
+    starts: ["b", "c", "d", "e"],
+    states: { g1: group({ a: {}, b: {} }), g2: group({ c: {}, d: {} }), e: {} },
   })
   const { g1, g2 } = model.groups
   const s = model.initial as StateOf<typeof model>
@@ -483,7 +483,7 @@ test("position startup and flat dotted-tag narrowing stay type-sound", () => {
   const dotted = machine("a.b", {
     a: state<{ onlyA: number }>()({}),
     "a.b": { go: "c" },
-    c: {},
+    c: { open: "a" },
   })
   const dp = position(dotted) as TreeOf<typeof dotted>
   if (dp.is("a")) {

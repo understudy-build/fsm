@@ -4,6 +4,7 @@ import type {
   Names as TreeNames,
   Initial,
   InitialData,
+  InitialRow,
   CheckTree,
   Table as Rows,
   GroupsOf,
@@ -23,15 +24,18 @@ import type {
   Input,
   Model,
   Named,
+  Problem,
   Single,
   Snapshot,
+  Step,
   StateAt,
   Variant,
 } from "./model.js"
 import { build, type Definition } from "./graph.js"
 import type {
   AllBranches,
-  CellValues,
+  Kinds,
+  KindOf,
   Keys,
   Plan,
   ReplyNames,
@@ -43,6 +47,7 @@ import type {
   Refusals,
 } from "./activity.js"
 import type { Destinations, Outputs, Reasons } from "./edge.js"
+import type { Capture, CheckMessage, CheckFields, Send, Stored, Stores, Ways } from "./direct.js"
 export type StateName<T> = T extends string
   ? T
   : T extends { readonly state: infer K extends string }
@@ -79,19 +84,8 @@ type Kind<C> = C extends string
 type Automatic<T, F extends string> = F extends keyof T
   ? Extract<T[F][keyof T[F] & string], { readonly kind: "when"; readonly next: unknown }>["next"]
   : never
-export type AutoTable<T> = [
-  Extract<CellValues<T>, { readonly kind: "when"; readonly next: unknown }>,
-] extends [never]
-  ? {}
-  : {
-      [
-        F in keyof T as [
-          Extract<T[F][keyof T[F] & string], { readonly kind: "when"; readonly next: unknown }>,
-        ] extends [never]
-          ? never
-          : F
-      ]: T[F]
-    }
+export type AutoTable<T> =
+  "when" extends Kinds<T> ? { [F in keyof T as "when" extends KindOf<T[F]> ? F : never]: T[F] } : {}
 export type Reach<T, F extends string, Seen = never> = [keyof T] extends [never]
   ? F
   : F extends Seen
@@ -137,11 +131,11 @@ type Method<
   ? N extends TaskKeysAt<T, F>
     ? Named<E, J> extends { readonly data: infer V }
       ? <const Value extends V>(
-          value: Value,
+          value: Value & NoInfer<[Stores<T, C>] extends [never] ? unknown : CheckFields<V, Value>>,
         ) => Follow<S, E, T, F, Selected<T[F & keyof T], N, "task", Value, C>, A>
       : (...args: Args<Named<E, J>>) => Follow<S, E, T, F, C, A>
-    : (...args: Args<Named<E, J>>) => Follow<S, E, T, F, C, A>
-  : (...args: Args<Named<E, J>>) => Follow<S, E, T, F, C, A>
+    : Send<T, C, Named<E, J>, Follow<S, E, T, F, C, A>>
+  : Send<T, C, Named<E, J>, Follow<S, E, T, F, C, A>>
 
 /** A pure cursor. Each method computes one step, retaining its exact possible destinations. */
 export type Next<out S extends Snapshot, E extends Event, in out T, in out F extends string> = {
@@ -169,11 +163,13 @@ export interface Machine<
   in out I,
   out P extends string,
   out G = unknown,
-> extends Model<S, E, O, R> {
+> {
   readonly [measured]?: Partial<Record<O extends string ? O : "", O>>
   readonly initial: Variant<S, Reach<AutoTable<T>, StateName<I>>>
   readonly [runtime]: import("./automatic.js").Flow
   readonly [startup]: (state?: Input<S>) => Entry<S>
+  readonly states: Model<S, E>["states"]
+  readonly edges: Model<S, E>["edges"]
   readonly next: Next<S, E, T, Reach<AutoTable<T>, StateName<I>>>
   readonly internal: readonly (P & E["type"])[]
   readonly [bind]: Bind
@@ -184,7 +180,7 @@ export interface Machine<
     const J extends Input<Named<E, NoInfer<RequiredEvents<RowAt<T, StateName<F>>>>>>,
   >(
     state: F,
-    event: J,
+    event: J & NoInfer<CheckMessage<Ways<T>[StateName<F> & keyof Ways<T>], E, J>>,
   ) => Strict<
     S,
     StateName<F>,
@@ -199,10 +195,15 @@ export interface Machine<
     >,
     AutoTable<T>
   >
-  readonly can: (state: Input<S>, event: Input<E>) => boolean
+  readonly attempt: Dispatch<S, E, Ways<T>, Step<S, O, R>>
+  readonly can: Dispatch<S, E, Ways<T>, boolean>
   /** One membership check for each group, by its name. Undefined when the table has no group. */
   readonly groups: G
 }
+type Dispatch<in S extends Snapshot, in out E extends Event, in out W, out A> = <const F, const M>(
+  state: Capture<Input<S>, F>,
+  event: Capture<Input<E> & CheckMessage<W[StateName<F> & keyof W], E, M>, M>,
+) => A
 
 type Spec = {
   state: Record<string, unknown>
@@ -214,7 +215,6 @@ type Snapshots<T> = { [K in keyof T & string]: StateAt<K, T[K]> }[keyof T & stri
 type Events<T> = { [K in keyof T & string]: EventAt<K, T[K]> }[keyof T & string]
 type Out<A extends Spec> = A extends { output: infer O } ? O : unknown
 type Reason<A extends Spec> = A extends { reason: infer R } ? R : unknown
-type Problem<M extends string> = { readonly [K in M]: never }
 type NeedsData<D, I> =
   IsVoid<D> extends true ? unknown : Problem<`State "${I & string}" needs its starting data`>
 type Define<
@@ -225,18 +225,22 @@ type Define<
   const T extends Table<S, E> | Grouped<Table<S, E>>,
   const I extends S["state"],
   const P extends E["type"] = never,
+  const D = never,
+  const X extends S["state"] = never,
 >(
   definition: {
     readonly initial: I
     readonly states: T &
       NoInfer<
-        CheckContract<T, Table<S, E>, Exact<Rows<T>, S, E, Out<A>, Reason<A>>> &
+        CheckContract<T, Table<S, E>, Exact<Rows<T>, S, E, Out<A>, Reason<A>>, I | X> &
           ([Extract<E["type"], `${string}.${string}`>] extends [never]
             ? unknown
             : Record<Extract<E["type"], ReplyNames<Rows<T>>>, never>)
       >
     readonly internal?: readonly (P & NoInfer<TreeNames<T>>)[]
-  } & NoInfer<Starting<A["state"][I], I>>,
+    /** Other states an actor can start in. No event has to lead to them. */
+    readonly starts?: readonly X[]
+  } & Starting<NoInfer<Rows<T>[I & keyof Rows<T>]>, NoInfer<A["state"][I]>, NoInfer<I>, D>,
 ) => Machine<
   S,
   E | Outcomes<Rows<T>>,
@@ -250,32 +254,36 @@ type Define<
 // A group holds some of the declared states, so the table alone need not list them all.
 type Grouped<T> = { readonly [K in keyof T]?: T[K] } & { readonly [name: string]: object }
 // Data belongs to one state. With several possible names it could reach the wrong one.
-type Starting<D, I> =
+type Starting<Row, D, I, V> =
   IsVoid<D> extends true
     ? { readonly data?: undefined }
-    : { readonly initial: Single<I>; readonly data: D }
+    : { readonly initial: Single<I>; readonly data: Stored<Row, D, V> }
 
 /** Infer public events and service bindings from the direct rows. */
 export function machine<const T extends Layout, const I extends Initial<T>>(
   initial: I & NoInfer<NeedsData<InitialData<T, I>, I>>,
-  states: T & NoInfer<CheckTree<T>>,
+  states: T & NoInfer<CheckTree<T, I>>,
 ): Built<T, I>
 /** Start in a state that stores data. */
-export function machine<const T extends Layout, const I extends Initial<T>>(
+export function machine<const T extends Layout, const I extends Initial<T>, const D>(
   initial: I & NoInfer<Single<I>>,
-  data: NoInfer<InitialData<T, I>>,
-  states: T & NoInfer<CheckTree<T>>,
+  data: Stored<NoInfer<InitialRow<T, I>>, NoInfer<InitialData<T, I>>, D>,
+  states: T & NoInfer<CheckTree<T, I>>,
 ): Built<T, I>
 export function machine<
   const T extends Layout,
   const I extends Initial<T>,
   const P extends TreeNames<T> = never,
+  const D = never,
+  const X extends Initial<T> = never,
 >(
   definition: {
     readonly initial: I
-    readonly states: T & NoInfer<CheckTree<T>>
+    readonly states: T & NoInfer<CheckTree<T, I | X>>
     readonly internal?: readonly P[]
-  } & NoInfer<Starting<InitialData<T, I>, I>>,
+    /** Other states an actor can start in. No event has to lead to them. */
+    readonly starts?: readonly X[]
+  } & Starting<NoInfer<InitialRow<T, I>>, NoInfer<InitialData<T, I>>, NoInfer<I>, D>,
 ): Built<T, I, P>
 /** Declare the states and events up front. The table still determines each edge and its result. */
 export function machine<A extends Spec>(): Define<A>

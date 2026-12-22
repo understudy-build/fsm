@@ -178,14 +178,14 @@ export const review = f.position(panel)
 const documents = f.child(form).each(() => ["one"])
 f.machine("open", {
   // @ts-expect-error only a group or nest can declare a shared child
-  open: { documents },
+  open: { documents, close: "closed" },
   // @ts-expect-error reusing the declaration does not share the owner
   closed: { documents },
 })
 const receipt = f.join({ form: [form, "sent"] }, "closed")
 f.machine("open", {
   // @ts-expect-error a join needs one explicit owner
-  open: { receipt },
+  open: { receipt, close: "closed" },
   // @ts-expect-error two ordinary rows cannot own this join
   closed: { receipt },
 })

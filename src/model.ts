@@ -32,6 +32,8 @@ export function plain(value: unknown): value is Record<PropertyKey, unknown> {
   return !!value && typeof value === "object" && !(proto(value) && proto(proto(value)))
 }
 
+/** A compile error whose missing property is the message. */
+export type Problem<M extends string> = { readonly [K in M]: never }
 /** One committed state: its name, and the data stored for it. */
 export type Snapshot = {
   readonly state: string
@@ -75,12 +77,6 @@ export type Args<E extends Event, D = E["data"]> = unknown extends D
     : undefined extends D
       ? [data?: D]
       : [data: D]
-/** Name one event and pass its data, or pass a whole message whose type is known only at run time. */
-export type Deliver<E extends Event, T> = {
-  <const K extends E["type"]>(event: K & Single<K>, ...data: Args<Named<E, K>>): T
-  (message: E): T
-}
-
 export type Accepted<S extends Snapshot, O> = S extends unknown
   ? S & {
       readonly status: "accepted"
@@ -187,14 +183,16 @@ export type ReasonOf<M> = Reason<Outcome<M>>
 
 /** Fields that every member of a union has, and that tell the members apart by a finite set of strings. */
 export type Discriminant<V> = [V] extends [object]
-  ? {
-      [K in keyof V & string]: [V[K]] extends [string]
-        ? {} extends Record<V[K], 1>
-          ? never
-          : K
-        : never
-    }[keyof V & string]
+  ? // A list has no such field. Skip its methods, which are many.
+    [V] extends [{ readonly length: infer N }]
+    ? number extends N
+      ? never
+      : Tag<V>
+    : Tag<V>
   : never
+type Tag<V> = {
+  [K in keyof V & string]: [V[K]] extends [string] ? ({} extends Record<V[K], 1> ? never : K) : never
+}[keyof V & string]
 export type Case<V, By, K> = V extends unknown
   ? By extends keyof V
     ? K extends V[By]

@@ -400,6 +400,7 @@ it("distinguishes a declared exit, a missing sample and a guard that strands a v
     event: { enter: void; exit: { locked: boolean } }
   }>()({
     initial: "outside",
+    starts: ["offline"],
     states: {
       outside: { enter: "inside" },
       inside: { exit: to("outside", (_, payload) => (payload.locked ? refuse("locked") : undefined)) },

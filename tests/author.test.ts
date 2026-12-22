@@ -180,7 +180,7 @@ test("a public event can share its name with a task without exposing it on that 
   expect(() => app.attempt("pay.done", { value: "paid" })).toThrow(/Internal event/)
 })
 
-test("trusted optional fields survive direct entry while a mapper can select a subset", () => {
+test("optional fields survive direct entry while a mapper selects the fields of a wider payload", () => {
   type Caption = { caption?: string }
   const m = machine("idle", {
     idle: {
@@ -190,12 +190,15 @@ test("trusted optional fields survive direct entry while a mapper can select a s
     draft: state<Caption>()({}),
   })
   const input = { caption: "draft", extra: true }
+  const draft = { state: "draft", data: { caption: "draft" } }
   expect(at(m.next.edit({}))).toEqual({ state: "draft", data: {} })
-  expect(at(m.next.edit(input))).toEqual({ state: "draft", data: input })
-  expect(at(m.next.select(input))).toEqual({ state: "draft", data: { caption: "draft" } })
+  expect(at(m.next.select(input))).toEqual(draft)
+  // @ts-expect-error the draft would keep the extra field
+  m.next.edit(input)
+  const { caption } = input
   const editor = actor(m)
-  editor.view.send.edit!(input)
-  expect(editor.get()).toEqual(at(m.next.edit(input)))
+  editor.view.send.edit!({ caption })
+  expect(editor.get()).toEqual(draft)
 })
 
 test("payment and autosave select only checked text and keep empty drafts", () => {
@@ -232,7 +235,7 @@ test("reused activity declarations under distinct names run independently and sa
   const loaded = machine("a", {
     a: { first: load },
     b: { second: load },
-    done: {},
+    done: { again: "b" },
     failed: {},
   })
   const tApp = actor(loaded, {
@@ -248,7 +251,7 @@ test("reused activity declarations under distinct names run independently and sa
   expect(() =>
     machine("a", {
       // @ts-expect-error duplicate activity name across non-group rows
-      a: { x: wait },
+      a: { x: wait, go: "b" },
       // @ts-expect-error duplicate activity name across non-group rows
       b: { x: wait },
       done: {},
@@ -318,7 +321,7 @@ test("task progress does not inherit match destination type, watch does not leak
   const sharedPayload = machine("a", {
     a: { go: "z" },
     c: { go: to("z", (_, e: { n: number }) => void e.n) },
-    z: {},
+    z: { next: "c" },
   })
   const spApp = actor(
     record(sharedPayload, ({ event }) => sharedEvents.push(event)),

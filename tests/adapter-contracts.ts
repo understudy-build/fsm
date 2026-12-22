@@ -253,7 +253,7 @@ export function useOptionalRow() {
 }
 
 const page = f.machine("left", {
-  left: f.nest("start", { start: { switch: "right" } })(),
+  left: f.nest("start", { start: { switch: "right", close: "closed" } })(),
   right: f.nest("start", { start: { back: "left" } })(),
   closed: {},
 })
@@ -378,7 +378,7 @@ export const data: f.DataOf<typeof parsed, "edit.draft"> = { id: 1 }
 export const invalidForm: f.InputOf<typeof parsed, "edit.draft"> = { id: 1 }
 
 export const reader = f.machine("closed", {
-  closed: { open: "page" },
+  closed: { open: "page", peek: "cover" },
   book: f.group(
     { page: f.state<{ page: number }>()({}), cover: f.state<{ title: string }>()({}) },
     { close: "closed" },

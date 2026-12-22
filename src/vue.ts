@@ -62,7 +62,7 @@ export function useMachine<
   const C extends object = never,
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  options: Checked<C, T, O, OwnOptions<S, E, O, T>, "persist">,
+  options: Checked<C, S, T, O, OwnOptions<S, E, O, T>, "persist">,
 ): ComputedRef<MachineView<S, Exclude<E, { type: P }>, T>>
 export function useMachine<
   S extends Snapshot,

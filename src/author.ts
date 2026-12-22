@@ -6,6 +6,7 @@ import type {
   AllBranches,
   Branches,
   CellValues,
+  Kinds,
   Refusals,
   Replies,
   RowReplies,
@@ -40,12 +41,12 @@ import {
   type EventAt,
   type IsVoid,
   type Named,
+  type Problem,
   type Snapshot,
   type StateAt,
   type Variant,
 } from "./model.js"
 
-type Problem<M extends string> = { readonly [K in M]: never }
 export type Shape = {
   schema?: Schema<unknown>
   parse?: (data: unknown, previous?: unknown) => unknown
@@ -178,19 +179,17 @@ type Cell<T, C, HasSchema extends boolean, Row> =
                   : C
         : Edge<T, C>
 // A direct route stores its payload: the input of its destination, or of its own row for a stay.
+// A schema decides what its row stores, so a stay there makes no emission, which marks stored data.
 type Direction<T, K extends string | null, Row> = K extends keyof T
   ? Edge<T, K>
   : K extends null
     ? InputOf<Row> extends infer In
       ? [In] extends [never]
         ? Route<unknown, unknown, null, void>
-        : Route<unknown, In, null, Emission<In, never>>
+        : Route<unknown, In, null, [Incoming<Row>] extends [never] ? Emission<In, never> : In>
       : never
     : Unmapped<K>
-type NeedsNormal<T> =
-  | Extract<CellValues<T>, Begin | Unmapped<null>>
-  | Extract<T[keyof T], StateRow<unknown, unknown>>
-  | Extract<CellValues<T>, { readonly kind: "task"; readonly result?: (source: never) => never }>
+type DataRows<T> = Extract<T[keyof T], StateRow<unknown, unknown>>
 type NormalRow<T, R, HasSchema extends boolean> = [
   Extract<
     R[keyof R & string],
@@ -203,12 +202,20 @@ type NormalRow<T, R, HasSchema extends boolean> = [
 ] extends [never]
   ? R
   : { [J in keyof R & string]: Cell<T, R[J], HasSchema, R> }
-type Normal<T> = [NeedsNormal<T>] extends [never]
-  ? T
+// A table without data keeps its own type, unless a cell of its own needs a rewrite.
+type Normal<T> = [DataRows<T>] extends [never]
+  ? [
+      Extract<
+        CellValues<T>,
+        Begin | Unmapped<null> | { readonly kind: "task"; readonly result?: (source: never) => never }
+      >,
+    ] extends [never]
+    ? T
+    : { [F in keyof T]: NormalRow<T, T[F], false> }
   : [Incoming<T[keyof T]>] extends [never]
     ? { [F in keyof T]: NormalRow<T, T[F], false> }
     : { [F in keyof T]: NormalRow<T, T[F], true> }
-export type Outcomes<T> = [Extract<CellValues<T>, Declaration>] extends [never]
+export type Outcomes<T> = [Kinds<T>] extends [never]
   ? never
   : Normal<T> extends infer N
     ? { [F in keyof N]: RowReplies<N[F]> }[keyof N]
@@ -484,21 +491,48 @@ export type InvalidRows<T> = {
       : never
   ]: Problem<"Expected an event table">
 }
-type ValidWith<T, Map, N, Pub, Rep extends string> = [TableInvalid<T, Map, N, Pub, Rep>] extends [never]
-  ? unknown
+type ValidWith<T, I, Map, N, Pub, Rep extends string> = [TableInvalid<T, Map, N, Pub, Rep>] extends [
+  never,
+]
+  ? CheckReach<T, I>
   : Diagnose<T, Map, N, Pub, Rep>
-type FastEntryMap<T> = [Extract<T[keyof T], StateRow<unknown, unknown>>] extends [never]
-  ? Record<keyof T, void>
-  : EntryMap<T>
-export type Valid<T> = [
+// A cell of a wide type can name any state.
+type Leads<R> = R extends unknown
+  ? Branches<R[keyof R & string], true> extends infer B
+    ? unknown extends B
+      ? string
+      : Target<B, never>
+    : never
+  : never
+// TypeScript stops after 1,000 steps. Give up before that, and take the rest as reached.
+type Reached<G, F, Steps extends 1[] = []> = G[F & keyof G] extends F
+  ? F
+  : Steps["length"] extends 900
+    ? string
+    : Reached<G, F | G[F & keyof G], [...Steps, 1]>
+// A pattern such as `room-${number}` names no single state that an edge could miss.
+type Literal<K> = K extends string ? ({} extends Record<K, 1> ? never : K) : never
+export type CheckReach<
+  T,
+  Starts,
+  Dead = Literal<Exclude<keyof T, Reached<{ [F in keyof T]: Leads<T[F]> }, Starts>>>,
+> = [Dead] extends [never]
+  ? unknown
+  : {
+      [
+        K in Dead & string
+      ]: Problem<`No event leads to "${K}". Add it to starts if an actor can start there`>
+    }
+type FastEntryMap<T> = [DataRows<T>] extends [never] ? Record<keyof T, void> : EntryMap<T>
+export type Valid<T, I> = [
   Extract<T[keyof T], ((...args: never[]) => unknown) | readonly unknown[]>,
 ] extends [never]
   ? Normal<T> extends infer N
-    ? ValidWith<T, FastEntryMap<T>, N, PublicMap<T>, Replies<N>["type"]>
+    ? ValidWith<T, I, FastEntryMap<T>, N, PublicMap<T>, Replies<N>["type"]>
     : never
   : InvalidRows<T>
-export type WithShapes<T, N = Normal<T>> = [NeedsNormal<T>] extends [never]
-  ? T
+export type WithShapes<T, N = Normal<T>> = [DataRows<T>] extends [never]
+  ? N
   : {
       [F in keyof T]: T[F] extends StateRow<infer S, infer Input>
         ? N[F & keyof N] & StateRow<S, Input>
@@ -517,7 +551,7 @@ type InferredFrom<
   S,
   Public<T> | Out,
   Outputs<Dec>,
-  [Extract<CellValues<N>, { readonly kind: "when" }>] extends [never] ? Reasons<Dec> : Refusals<N>,
+  "when" extends Kinds<N> ? Refusals<N> : Reasons<Dec>,
   WithShapes<T, N>,
   I,
   P | Out["type"],

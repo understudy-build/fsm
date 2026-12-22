@@ -88,7 +88,7 @@ Use `f.stay` unless work should start over, as in [a debounced edit](timing.md#a
 
 ## Choose what enters state
 
-`f.state<T>()` exists only in the type system, so a direct transition stores whatever it receives, including extra keys. Select the fields in a mapper to drop them.
+`f.state<T>()` exists only in the type system, so a direct transition stores whatever it receives. TypeScript therefore rejects data with a field that the state does not declare, in a variable as in a literal. Use a mapper to select the fields.
 
 ```ts
 import * as f from "@local/fsm"
@@ -103,11 +103,42 @@ const editor = f.machine("idle", {
 })
 
 const article = { title: "Field notes", revision: 3 }
-console.log(editor.next.open(article).data) // { title: "Field notes", revision: 3 }
 console.log(editor.next.copy(article).data) // { title: "Field notes" }
+// @ts-expect-error Unknown field "revision"
+editor.next.open(article)
 ```
 
+- A direct transition is a bare state name, `f.to(name)` or `f.stay()` without a mapper. The rule covers every send, `attempt`, `can` and `step`, the data a machine or an actor starts with, and the result of a task whose `done` is a bare name.
+- On an actor, `attempt` and `can` check an event against every state that stores its data directly, because the current state is known only at run time.
+- A type with methods, such as a class or a `ReadonlyMap`, accepts any subtype. A value typed `any` is not checked.
+- Inside a generic function, a value of type `T extends Article` may hold more fields. Annotate it as `Article` to pass it.
+
 For untrusted input, declare the row with [`f.schema(validator)`](persistence.md#validate-state-fields). It parses every transition into the state, and the validator decides what happens to unknown keys.
+
+### Reach every state
+
+A state that no event can enter is usually a typo or a leftover, so it fails to compile with `No event leads to "imported"`. The check follows every edge from the initial state: events, task and child results, timers, watches, `f.when` and `f.history`. A pair of states that lead only to each other also fails.
+
+An actor can start in a state that no event enters, for example with [`initial`](persistence.md#validate-state-fields) from a file import or an old snapshot. List such states in `starts`:
+
+```ts
+import * as f from "@local/fsm"
+
+const quote = f.machine({
+  initial: "draft",
+  starts: ["imported"],
+  states: {
+    draft: { send: "sent" },
+    imported: { approve: "sent" },
+    sent: {},
+  },
+})
+const app = f.actor(quote, { initial: "imported" })
+console.log(app.view.send.approve?.().status) // accepted
+app.stop()
+```
+
+`starts` exists only in the type system. [`check.analyze`](testing.md#verify-reachability-and-invariants) still lists these states as `unreachable`, because it follows the edges from `initial`.
 
 ## Store any type of data
 
@@ -265,7 +296,7 @@ const desk = f.machine<Contract>()({
 console.log(f.actor(desk).view.send.buy?.()) // { status: "refused", reason: "no price" }
 ```
 
-- `internal` reserves events for pure steps and replay: actors leave them out of `send` and reject them in `attempt`. An inferred machine takes it as `f.machine({ initial, states, internal })`. Tasks, timers, watches, children and joins reserve their own replies.
+- `internal` reserves events for pure steps and replay: actors leave them out of `send` and reject them in `attempt`. An inferred machine takes it as `f.machine({ initial, states, internal })`, next to [`starts`](#reach-every-state). Tasks, timers, watches, children and joins reserve their own replies.
 - On rows with a schema, `event` describes the input and `state` the parsed output.
 
 ## Derive types from a machine

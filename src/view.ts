@@ -2,7 +2,7 @@ import type { GroupCheck } from "./hierarchy.js"
 import type { Notify } from "./work.js"
 import { tree, type Branch } from "./tree.js"
 import type { Actions } from "./actor.js"
-import type { Event, Single, Snapshot, Variant } from "./model.js"
+import type { Event, Single, Snapshot } from "./model.js"
 
 type Child = { name: string; from: string; view: unknown }
 type ChildAt<C extends Child, K extends string> = C extends Child
@@ -11,7 +11,7 @@ type ChildAt<C extends Child, K extends string> = C extends Child
     : never
   : never
 type Family<C extends Child, K extends string> = [C] extends [never]
-  ? {}
+  ? unknown
   : {
       readonly children: { readonly [N in C["name"]]?: ChildAt<Extract<C, { name: N }>, K> }
     }
@@ -27,21 +27,11 @@ type Methods<
   ? Actions<S, E, K, R, A> & Partial<Actions<S, E, K, Present<R>, A>>
   : Actions<S, E, K, R, A>
 
-type CaseRow<S extends Snapshot, E extends Event, K extends string, R, C extends Child, A> =
-  Methods<S, E, K, R, A> extends infer M
-    ? [C] extends [never]
-      ? Variant<S, K> & {
-          /** One method per event of this state, bound to the current visit. */
-          readonly send: M
-        }
-      : Variant<S, K> & {
-          /** One method per event of this state, bound to the current visit. */
-          readonly send: M
-        } & Family<C, K>
-    : never
-
 type Cases<S extends Snapshot, E extends Event, T, C extends Child, A = T> = {
-  [K in S["state"]]: CaseRow<S, E, K, T[K & keyof T], C, A>
+  [V in S as V["state"]]: V & {
+    /** One method per event of this state, bound to the current visit. */
+    readonly send: Methods<S, E, V["state"], T[V["state"] & keyof T], A>
+  } & Family<C, V["state"]>
 }
 
 type Owners<V, A extends string> = {

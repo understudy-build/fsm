@@ -219,4 +219,4 @@ export type Reasons<C> =
           : never
       : never
     : never
-export type { BareData, Keys, One }
+export type { BareData, Behaves, DataOk, IsAny, Keys, One }

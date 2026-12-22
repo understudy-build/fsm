@@ -24,8 +24,12 @@ export function expose<S extends Snapshot, E extends Event, O, R, T, I, P extend
       return app[observers]
     },
     can(input: Public | string, data?: unknown) {
-      const event = toEvent(input, data)
-      return !!app[observers] && !internal.has(event.type) && model.can(get(), event)
+      const event = toEvent<E>(input, data)
+      return (
+        !!app[observers] &&
+        !internal.has(event.type) &&
+        (model as { can: (state: S, event: E) => boolean }).can(get(), event)
+      )
     },
     attempt(input: Public | string, data?: unknown) {
       const event = toEvent(input, data)

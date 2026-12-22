@@ -1,6 +1,6 @@
 import type { Start as Workflow } from "./request.js"
 import type { Rule } from "./automatic.js"
-import type { Data, Definition, EventNames, Inferred, Valid } from "./author.js"
+import type { CheckReach, Data, Definition, EventNames, Inferred, Valid } from "./author.js"
 import type { Child, Join, DeclarationOf } from "./child.js"
 import type { Declaration, Request, Timer } from "./activity.js"
 import type { Stream } from "./watch.js"
@@ -182,7 +182,8 @@ export type Initial<T> =
   | ([Nested<T>] extends [never] ? never : keyof Entries<T> & string)
 type Leaf<T, I> = [Nested<T>] extends [never] ? I : Enter<I, Entries<T>>
 /** The stored data of the state where the machine starts. */
-export type InitialData<T, I> = Data<Table<T>[Leaf<T, I> & keyof Table<T>]>
+export type InitialData<T, I> = Data<InitialRow<T, I>>
+export type InitialRow<T, I> = Table<T>[Leaf<T, I> & keyof Table<T>]
 export type Names<T> = EventNames<Table<T>>
 type Conflicts<Row, Parent> = {
   [K in keyof Row & keyof Parent & string]: Extract<Row[K] | Parent[K], Declaration> extends never
@@ -263,10 +264,11 @@ type CheckEntry<T, K extends keyof T & string, V> = [InvalidNames<T, K>] extends
 // TypeScript resolves both arms of a conditional type for a generic table, but waits to read a
 // mapped type. Keep both checks mapped over plain keys, so that a machine without groups never
 // pays for them.
-type CheckLayout<T> = {
-  readonly [K in keyof T & string]: CheckEntry<T, K, Valid<Flat<T>>>
+type CheckLayout<T, I> = {
+  readonly [K in keyof T & string]: CheckEntry<T, K, Valid<Flat<T>, Enter<I, Entries<T>>>>
 }
-export type CheckTree<T> = [Nested<T>] extends [never] ? Valid<T> : CheckLayout<T>
+/** Check a table whose actors start in I. */
+export type CheckTree<T, I> = [Nested<T>] extends [never] ? Valid<T, I> : CheckLayout<T, I>
 type Saved<C> = C extends readonly [History<infer P>, unknown] ? P : never
 type HistoryNames<R> = { [K in keyof R]: Saved<R[K][keyof R[K]]> }[keyof R]
 // Declared here, not imported: an exported alias would appear in the declarations an app emits,
@@ -284,19 +286,21 @@ export type Entry<G> = G extends { readonly [entry]: infer K } ? K : never
 /** The membership checks that a table adds to its machine. */
 export type GroupsOf<T> = [Nested<T>] extends [never] ? undefined : Memberships<T>
 /** Check a table against a contract. `Rows` holds every declared state and `V` the problems found. */
-export type CheckContract<T, Rows, V> = [Nested<T>] extends [never]
+export type CheckContract<T, Rows, V, Starts> = [Nested<T>] extends [never]
   ? T extends Rows
     ? T extends V
-      ? unknown
+      ? CheckReach<T, Starts>
       : V
     : Rows
   : {
       readonly [K in keyof T & string]: K extends keyof Entries<T>
         ? never
         : T[K] extends Group
-          ? CheckEntry<T, K, V> & MissingStates<Exclude<keyof Rows, keyof Flat<T>>>
-          : CheckEntry<T, K, V>
+          ? CheckEntry<T, K, Problems<Flat<T>, V, Starts>> &
+              MissingStates<Exclude<keyof Rows, keyof Flat<T>>>
+          : CheckEntry<T, K, Problems<Flat<T>, V, Starts>>
     }
+type Problems<T, V, Starts> = T extends V ? CheckReach<T, Starts> : V
 type MissingStates<K> = [K] extends [never] ? unknown : { readonly missingState: K }
 /**
  * A machine with groups. An exported machine is written to declarations as this alias of its table,

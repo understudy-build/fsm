@@ -441,6 +441,9 @@ try {
       }),
       ready:state<{query:string;hit:string}>()({}),
     })
+    machine("idle",{idle:{go:"done"},done:{},never:{}})
+    const article={title:"Field notes",secret:1}
+    machine("idle",{idle:{open:"page"},page:state<{title:string}>()({})}).next.open(article)
   `,
   )
   const setup = `
@@ -535,7 +538,11 @@ try {
       bad.status === 0 ||
       !/Unknown destination.*pyaing.*at idle.pay/.test(bad.stdout) ||
       !bad.stdout.includes("Check input and destination data at idle.charge") ||
-      !bad.stdout.includes("Declare input or key at loading.lookup. Its state can change while it runs")
+      !bad.stdout.includes(
+        "Declare input or key at loading.lookup. Its state can change while it runs",
+      ) ||
+      !/No event leads to .*never/.test(bad.stdout) ||
+      !/Unknown field .*secret/.test(bad.stdout)
     ) {
       throw Error("Missing edge diagnostic: " + bad.stdout + bad.stderr)
     }

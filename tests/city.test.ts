@@ -51,13 +51,16 @@ test("the latest city owns the only live lookup and its plain outcome replays", 
   app.stop()
 })
 
-test("trusted rows keep extra fields, keep their name apart and never fill plain rows", () => {
+test("trusted rows store what they receive, keep their name apart and never fill plain rows", () => {
   const input = { city: "Paris", extra: true }
+  // @ts-expect-error loading declares no extra field
   const loading = search.next.search(input)
   expect(at(loading)).toEqual({ state: "loading", data: input })
   const value = { place: "Paris", extra: true }
+  // @ts-expect-error ready declares no extra field
   expect(at(loading.next["lookup.done"](value))).toEqual({ state: "ready", data: value })
   const lookalike = { place: "Paris", state: "loading" }
+  // @ts-expect-error ready declares no state field
   expect(at(loading.next["lookup.done"](lookalike))).toEqual({ state: "ready", data: lookalike })
   expect(at(loading.next["lookup.fail"]({ error: input }))).toEqual({ state: "failed" })
 })
@@ -69,6 +72,7 @@ test("a bare task result supplies data even when it looks like a reducer decisio
     failed: {},
   })
   const value = f.refuse("unavailable")
+  // @ts-expect-error a refusal carries a symbol that complete does not declare
   const step = request.next["load.done"](value)
   expect(step).toMatchObject({ status: "accepted", state: "complete", data: value })
 })

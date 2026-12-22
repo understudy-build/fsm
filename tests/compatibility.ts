@@ -111,7 +111,7 @@ export const explicitBareChild = machine<{ state: ExplicitS; event: ExplicitE }>
   initial: "idle",
   states: {
     idle: { go: "active" },
-    active: { check: child(approveBare, { done: { approved: "idle", denied: "idle" } }) },
+    active: { check: child(approveBare, { done: { approved: "done", denied: "idle" } }) },
     done: {},
   },
 })
@@ -119,7 +119,7 @@ export const explicitDataChild = machine<{ state: ExplicitS; event: ExplicitE }>
   initial: "idle",
   states: {
     idle: { go: "active" },
-    active: { check: child(approveData, { done: { approved: "idle", denied: "idle" } }) },
+    active: { check: child(approveData, { done: { approved: "done", denied: "idle" } }) },
     done: {},
   },
 })

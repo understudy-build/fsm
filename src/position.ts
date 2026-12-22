@@ -22,6 +22,7 @@ import {
   type RowsOf,
   type RowChildNames as DirectRowChildNames,
 } from "./child.js"
+import type { Send } from "./direct.js"
 import type { Destinations, Reasons } from "./edge.js"
 import type { GroupCheck } from "./hierarchy.js"
 import type { AutoTable, Machine, Reach, RequiredEvents, Strict, StateName } from "./machine.js"
@@ -31,7 +32,6 @@ import {
   startup,
   snapshot,
   type Accepted,
-  type Args,
   type Input,
   type Path,
   type Single,
@@ -267,9 +267,12 @@ type TreeNext<
   Pub extends Event = PublicOf<E, P>,
   Auto = AutoTable<T>,
 > = {
-  readonly [J in RequiredEvents<Row> & Pub["type"]]: (
-    ...args: Args<Named<Pub, J>>
-  ) => ToTreeStep<S, E, O, R, T, P, Exit, Strict<S, K, Row[J & keyof Row], Auto>>
+  readonly [J in RequiredEvents<Row> & Pub["type"]]: Send<
+    T,
+    Row[J & keyof Row],
+    Named<Pub, J>,
+    ToTreeStep<S, E, O, R, T, P, Exit, Strict<S, K, Row[J & keyof Row], Auto>>
+  >
 }
 
 type SingleChildNames<T, K extends string> = {

@@ -2,16 +2,9 @@ import type { ChildKey, ChildKeyed, ChildNames, Member } from "./child.js"
 import { expose } from "./ref.js"
 import { session as createSession, type Key, type Options } from "./actor.js"
 import { virtualClock } from "./clock.js"
+import type { Deliver, Ways } from "./direct.js"
 import type { Machine } from "./machine.js"
-import {
-  invalid,
-  toEvent,
-  type Deliver,
-  type Event,
-  type Input,
-  type Snapshot,
-  type Transition,
-} from "./model.js"
+import { invalid, toEvent, type Event, type Input, type Snapshot, type Transition } from "./model.js"
 import type { Control, Task, Tasks, Watches } from "./work.js"
 
 type Jobs = Record<string, (...args: never[]) => PromiseLike<unknown>>
@@ -195,7 +188,7 @@ type Branch<
         ...args: A
       ) => Extract<StreamHandle<W>, { name: K }> &
         (A extends [infer I] ? { readonly input: I; readonly item: I } : {})
-      readonly send: Deliver<Exclude<E, { type: P }>, void>
+      readonly send: Deliver<Exclude<E, { type: P }>, Ways<T>, void>
     })
 
 type Time = { readonly now: number; readonly next: number | undefined }
