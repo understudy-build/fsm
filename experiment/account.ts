@@ -6,10 +6,9 @@ type Account = { user: string; team: string }
 type Loading = Account & { profile?: Profile; permissions?: Permissions; slow: boolean }
 type Failure = { reason: "profile" | "permissions" | "timeout" }
 
-const load = f.request(
-  f.to("loading", (_, { user, team }: Account) => ({ user, team, slow: false })),
-  { until: ["ready", "failed", "idle"] },
-)
+const load = f.to("loading", (_, { user, team }: Account) => ({ user, team, slow: false }))
+/** The states that end a load. */
+export const loaded = ["ready", "failed", "idle"] as const
 
 export const account = f.machine("idle", {
   idle: { load },

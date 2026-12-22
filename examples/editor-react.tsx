@@ -1,12 +1,13 @@
 import { useState } from "react"
 import * as f from "../src/index.js"
+import { child, group } from "../src/compose.js"
 import { useMachine } from "../src/react.js"
 import { drafts } from "./auto-save.js"
 import { draftWork } from "./auto-save-http.js"
 import { editor, pages } from "./editor.js"
 
 const recovery = f.machine("writing", {
-  open: f.group(pages, { draft: f.child(drafts, { done: { idle: "closed" } }), close: "closed" }),
+  open: group(pages, { draft: child(drafts, { done: { idle: "closed" } }), close: "closed" }),
   closed: {},
 })
 

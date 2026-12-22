@@ -1,4 +1,5 @@
 import * as f from "@local/fsm"
+import { type OutputOf, waitFor } from "@local/fsm/workflow"
 import { search } from "./cases.js"
 declare const view: f.ViewOf<typeof search>
 declare const session: f.ActorOf<typeof search>
@@ -18,11 +19,11 @@ if (view.is("loading")) {
   // @ts-expect-error a send returns a plain step
   void cancel.then
 }
-import { account } from "./account.js"
-import { paymentMachine } from "./payment.js"
-import { drafts } from "./drafts.js"
+import { account, loaded as ends } from "./account.js"
+import { paymentMachine, settled as paymentEnds } from "./payment.js"
+import { drafts, flushed } from "./drafts.js"
 declare const user: f.ViewOf<typeof account>
-const loaded = await user.send.load({ user: "A", team: "B" }).finished
+const loaded = await waitFor(user.send.load({ user: "A", team: "B" }), ends)
 if (loaded.status === "done" && loaded.state === "ready") {
   const _name: string = loaded.data.profile.name
   const _permissions: readonly ("read" | "write")[] = loaded.data.permissions
@@ -31,7 +32,7 @@ if (loaded.status === "done" && loaded.state === "failed") {
   const _reason: "timeout" | "profile" | "permissions" = loaded.data.reason
 }
 declare const bill: f.ViewOf<typeof paymentMachine, "idle">
-const paid = await bill.send.pay({ invoice: "inv" }).finished
+const paid = await waitFor(bill.send.pay({ invoice: "inv" }), paymentEnds)
 if (paid.status === "done" && paid.state === "redirecting") {
   const _url: string = paid.data.url
   // @ts-expect-error no unrelated payload
@@ -42,7 +43,7 @@ if (paid.status === "done" && paid.state === "payFailed") {
 }
 const _ended: "done" | "cancelled" | "stale" | "stopped" = paid.status
 declare const doc: f.ViewOf<typeof drafts>
-const saved = await doc.send.flush().finished
+const saved = await waitFor(doc.send.flush(), flushed)
 if (saved.status === "done" && saved.state === "failed") {
   const _draft: string = saved.data.draft
 }
@@ -50,7 +51,7 @@ const immediate = doc.send.edit({ draft: "A" })
 // @ts-expect-error editing does not await the debounce
 void immediate.then
 // @ts-expect-error wrong completion state
-f.machine("idle", { idle: { go: f.request("busy", { until: ["unknown"] }) }, busy: {} })
+void waitFor(immediate, ["unknown"])
 import { parallel, guarded } from "./evolution.js"
 declare const two: f.ViewOf<typeof parallel, "idle">
 declare const guardedView: f.ViewOf<typeof guarded, "idle">
@@ -76,8 +77,8 @@ const guardedResult = await guardedView.send.search({ city: "" }).settled
 if (guardedResult.lookup.status === "refused") {
   const _why: "empty" = guardedResult.lookup.reason
 }
-// @ts-expect-error a workflow must name at least one terminal state
-f.request("busy", { until: [] })
+// @ts-expect-error a wait must name at least one state
+void waitFor(immediate, [])
 // @ts-expect-error instrumentation belongs to simulation
 f.actor(parallel, { tasks: { lookup: async () => {}, audit: async () => {} }, onStep: () => {} })
 import { directory } from "./subset.js"
@@ -106,7 +107,6 @@ if (all.audit.status === "done") {
 }
 
 import { timed } from "./output.js"
-import type { OutputOf } from "@local/fsm/output"
 const log: OutputOf<typeof timed>[] = []
 f.actor(timed, { onOutput: (item) => log.push(item) })
 // @ts-expect-error a machine declaring outputs needs a consumer

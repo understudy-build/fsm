@@ -1,5 +1,5 @@
-import { emit } from "../src/output.js"
 import * as f from "../src/index.js"
+import { emit } from "../src/workflow.js"
 
 type Build = {
   compiled: boolean
@@ -28,15 +28,17 @@ function scan(build: Build): Build {
 
 // Reproduce the original race and check the fix against the same schedules.
 export const pipeline = f.machine<{ state: { building: Build }; event: Event }>()({
-  initial: "building",
-  data: {
-    compiled: false,
-    discovered: false,
-    tests: [],
-    exclude: [],
-    started: [],
-    passed: [],
-    failed: [],
+  initial: {
+    state: "building",
+    data: {
+      compiled: false,
+      discovered: false,
+      tests: [],
+      exclude: [],
+      started: [],
+      passed: [],
+      failed: [],
+    },
   },
   states: {
     building: {

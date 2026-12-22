@@ -1,6 +1,6 @@
 import * as f from "@local/fsm"
-import { waitFor, Stopped } from "@local/fsm/wait"
-import { batch, type Item, type BatchFailure } from "@local/fsm/batch"
+import { batch, type BatchFailure, type Item } from "@local/fsm/activities"
+import { Stopped, waitFor } from "@local/fsm/workflow"
 
 export const build = f.machine("idle", {
   idle: { start: "testing" },
@@ -10,8 +10,8 @@ export const build = f.machine("idle", {
       fail: f.to("failed", (_, failure) => ({ failure })),
     }),
   },
-  ready: f.state<{ results: readonly Item<string, number>[] }>()({}),
-  failed: f.state<{ failure: BatchFailure<string> }>()({}),
+  ready: f.state<{ results: readonly Item<string, number>[] }>(),
+  failed: f.state<{ failure: BatchFailure<string> }>(),
 })
 export async function run() {
   const app = f.actor(build, { tasks: { check: async (id) => (id === "api" ? 1 : 2) } })

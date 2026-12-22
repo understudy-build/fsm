@@ -1,6 +1,6 @@
-import { waitFor } from "@local/fsm/wait"
 import { it, expect } from "vitest"
 import * as f from "@local/fsm"
+import { waitFor } from "@local/fsm/workflow"
 import { parallel, guarded } from "./evolution.js"
 
 it("an added audit task preserves await and records its cancellation on exit", async () => {
@@ -17,16 +17,6 @@ it("an added audit task preserves await and records its cancellation on exit", a
   })
   expect(app.get().state).toBe("ready")
   app.stop()
-})
-it("rejects an empty workflow completion list", () => {
-  expect(() =>
-    f.machine("idle", {
-      // @ts-expect-error missing completion states
-      idle: { go: f.request("busy", { until: [] }) },
-      busy: { a: f.task({ done: "ok", fail: "ok" }), b: f.task({ done: "ok", fail: "ok" }) },
-      ok: {},
-    }),
-  ).toThrow(/completion states/)
 })
 it("a named request follows lookup across the audit completion", async () => {
   const pending = Promise.withResolvers<void>()

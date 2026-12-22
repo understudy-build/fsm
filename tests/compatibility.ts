@@ -1,22 +1,17 @@
-import { emit } from "../src/output.js"
 import {
   after,
-  child,
-  history,
-  join,
   machine,
-  nest,
   state,
   task,
   to,
-  when,
   type Actor,
   type ActorRef,
-  type ChildRef,
   type Machine,
   type Model,
   type Readable,
 } from "../src/index.js"
+import { child, type ChildRef, history, join, nest } from "../src/compose.js"
+import { emit, when } from "../src/workflow.js"
 import type { Tree } from "../src/persist.js"
 
 // Explicit contracts reject child and join completions that omit required destination fields.
@@ -75,7 +70,7 @@ machine("x", {
     go: to(target, () => {}),
   },
   a: {},
-  b: state<{ amount: number }>()({}),
+  b: state<{ amount: number }>(),
 })
 
 // Indexed hierarchical tables preserve group memberships and nested transitions.
@@ -104,7 +99,7 @@ const approveBare = machine("asking", {
 })
 const approveData = machine("asking", {
   asking: { approve: "approved", deny: "denied" },
-  approved: state<{ amount: number }>()({}),
+  approved: state<{ amount: number }>(),
   denied: {},
 })
 export const explicitBareChild = machine<{ state: ExplicitS; event: ExplicitE }>()({
@@ -164,7 +159,7 @@ export const exportedHistoryStep = exportedHistory.next.resume({ text: "hi" })
 const taskCursorModel = machine("idle", {
   idle: { start: "busy" },
   busy: { run: task<number>()({ done: to("done", (_, value) => ({ value })), fail: "idle" }) },
-  done: state<{ value: number }>()({}),
+  done: state<{ value: number }>(),
 })
 export const exportedTaskStep = taskCursorModel.next.start()
 

@@ -1,8 +1,10 @@
 import { at } from "./record.js"
 import { expect, expectTypeOf, it } from "vitest"
+import { reactive } from "vue"
 import * as f from "../src/index.js"
-import { emit } from "../src/output.js"
-import { simulate } from "../src/verify.js"
+import { observe } from "../src/compose.js"
+import { emit, waitFor, when } from "../src/workflow.js"
+import { simulate, virtualClock } from "../src/verify.js"
 
 const post = f.machine("draft", {
   draft: {
@@ -80,7 +82,7 @@ it("runs observed work only while someone subscribes", () => {
 
 it("answers a send made before anyone subscribes with what its task does later", async () => {
   const job = f.machine("idle", {
-    idle: { start: f.request("busy", { until: ["done"] }) },
+    idle: { start: "busy" },
     busy: { retry: f.to("busy"), work: f.task<number>()({ done: "done", fail: "idle" }) },
     done: {},
   })
@@ -97,16 +99,16 @@ it("answers a send made before anyone subscribes with what its task does later",
   app.stop()
 })
 
-it("finishes a request once a subscriber lets its work run", async () => {
+it("follows a send once a subscriber lets its work run", async () => {
   const job = f.machine("idle", {
-    idle: { start: f.request("busy", { until: ["done"] }) },
+    idle: { start: "busy" },
     busy: { work: f.task({ done: "done", fail: "idle" }) },
     done: {},
   })
   const app = f.actor(job, { run: "observed", tasks: { work: async () => {} } })
-  const start = app.view.send.start!()
+  const finished = waitFor(app.view.send.start!(), "done")
   app.subscribe(() => {})
-  expect(await start.finished).toEqual({ status: "done", state: "done" })
+  expect(await finished).toEqual({ status: "done", state: "done" })
   app.stop()
 })
 
@@ -166,8 +168,7 @@ it("queues a nested send and reports its later refusal through the task", async 
 
 it("offers a task on a route that can stay, and skips it when the task does not start", async () => {
   const form = f.machine(
-    "edit",
-    { tries: 0 },
+    { state: "edit", data: { tries: 0 } },
     {
       edit: f.state<{ tries: number }>()({
         submit: [f.stay(({ tries }) => (tries ? f.skip : { tries: 1 })), "saving"],
@@ -227,44 +228,44 @@ it("reads the live view from the actor and calls events that may be unavailable"
   expect(() => app.view.send.rename({ title: "early" })).toThrow(TypeError)
   expect(app.view.send.discard?.().status).toBe("accepted")
   expect(at(app.view)).toEqual({ state: "gone" })
-  expect(f.observe(app).get()).toBe(app.view)
+  expect(observe(app).get()).toBe(app.view)
   app.stop()
 })
 
 it.each([
   { retry: true, state: "again", finished: { status: "cancelled" } },
   { retry: false, state: "done", finished: { status: "done", state: "done" } },
-])("ends a request by the branch taken, not by the ones offered: $state", async (expected) => {
+])("ends a wait by the branch taken, not by the ones offered: $state", async (expected) => {
   const work = f.machine("idle", {
-    idle: { start: f.request("busy", { until: ["done"] }) },
+    idle: { start: "busy" },
     busy: { finish: [f.to("again", (_, retry: boolean) => (retry ? undefined : f.skip)), "done"] },
     again: { load: f.task({ done: "done", fail: "idle" }) },
     done: {},
   })
   const app = f.actor(work, { tasks: { load: () => new Promise(() => {}) } })
-  const start = app.view.send.start!()
+  const finished = waitFor(app.view.send.start!(), "done")
   app.view.send.finish!(expected.retry)
   expect(app.get().state).toBe(expected.state)
-  expect(await start.finished).toEqual(expected.finished)
+  expect(await finished).toEqual(expected.finished)
   app.stop()
 })
 
 it.each(["finish", "cancel"] as const)(
-  "%s finishes a request in a state that starts its own task",
+  "%s ends a wait in a state that starts its own task",
   async (event) => {
     const never = () => new Promise<never>(() => {})
     const work = f.machine("idle", {
       idle: {
-        start: f.request("busy", { until: ["done", "idle"] }),
+        start: "busy",
         poll: f.task({ done: "done", fail: "done" }),
       },
       busy: { finish: "done", cancel: "idle" },
       done: { audit: f.task({ done: "idle", fail: "idle" }) },
     })
     const app = f.actor(work, { tasks: { poll: never, audit: never } })
-    const start = app.view.send.start!()
+    const finished = waitFor(app.view.send.start!(), ["done", "idle"])
     app.view.send[event]!()
-    expect(await start.finished).toEqual({ status: "done", ...app.get() })
+    expect(await finished).toEqual({ status: "done", ...app.get() })
     app.stop()
   },
 )
@@ -272,7 +273,7 @@ it.each(["finish", "cancel"] as const)(
 it("reports a send as stale when a startup output stops the actor first", async () => {
   const door = f.machine("new", {
     new: {
-      ready: f.when(
+      ready: when(
         () => true,
         f.to("shut", () => emit(undefined, "ready")),
       ),
@@ -333,10 +334,127 @@ it("lists the outcome of a task named __proto__", async () => {
   app.stop()
 })
 
-it("finishes a request on entry even when nobody observes the actor", async () => {
-  const door = f.machine("shut", { shut: { open: f.request("open", { until: ["open"] }) }, open: {} })
+it("ends a wait on entry even when nobody observes the actor", async () => {
+  const door = f.machine("shut", { shut: { open: "open" }, open: {} })
   const app = f.actor(door, { run: "observed" })
-  expect(await app.view.send.open!().finished).toEqual({ status: "done", state: "open" })
+  expect(await waitFor(app.view.send.open!(), "open")).toEqual({ status: "done", state: "open" })
+})
+
+const toast = f.machine("hidden", {
+  hidden: { show: "shown" },
+  shown: f.state<string>()({ show: f.to("shown"), next: "leaving", hide: f.after(100, "hidden") }),
+  leaving: { slide: "hidden", slid: f.after(50, "hidden") },
+})
+
+it("follows a send through states without tasks and through later sends nobody waits for", async () => {
+  const clock = virtualClock()
+  const app = f.actor(toast, { clock })
+  const seen = waitFor(app.view.send.show!("Saved"), "leaving")
+  const gone = waitFor(app.view.send.show!("Saved again"), ["hidden"])
+  // The second wait takes over: its send started the visit that the first one cared about.
+  expect(await seen).toEqual({ status: "cancelled" })
+  app.view.send.next!()
+  clock.advance(50)
+  expect(await gone).toEqual({ status: "done", state: "hidden" })
+  app.stop()
+})
+
+it("waits for two sends in either order", async () => {
+  const app = f.actor(toast, { clock: virtualClock() })
+  const [first, second] = [app.view.send.show!("A"), app.view.send.show!("B")]
+  const [b, a] = [waitFor(second, "hidden"), waitFor(first, "hidden")]
+  expect(await a).toEqual({ status: "cancelled" })
+  app.stop()
+  expect(await b).toEqual({ status: "stopped" })
+})
+
+it("sees the states that a send passed through before it returned", async () => {
+  const app = f.actor(toast, { clock: virtualClock() })
+  app.subscribe(({ state }) => {
+    if (state === "shown") app.view.send.next!()
+  })
+  const step = app.view.send.show!("Saved")
+  expect(app.get()).toEqual({ state: "leaving" })
+  expect(await waitFor(step, "shown")).toEqual({ status: "done", state: "shown", data: "Saved" })
+  app.stop()
+})
+
+it("does not repeat an earlier state to someone who watches the actor", async () => {
+  const app = f.actor(toast, { clock: virtualClock() })
+  const step = app.view.send.show!("Saved")
+  app.view.send.next!()
+  const shown = waitFor(app, "shown")
+  const first = waitFor(step, "hidden")
+  app.view.send.slide!()
+  app.view.send.show!("Next")
+  expect(await shown).toEqual({ state: "shown", data: "Next" })
+  expect(await first).toEqual({ status: "done", state: "hidden" })
+  app.stop()
+})
+
+it("follows a queued send from the moment it runs", async () => {
+  const app = f.actor(toast, { clock: virtualClock() })
+  const waits: Promise<{ status: string }>[] = []
+  app.subscribe(({ state }) => {
+    if (state !== "shown") return
+    const { send } = app.view
+    waits.push(waitFor(send.next!(), ["leaving"]), waitFor(send.show!("late"), ["shown"]))
+  })
+  app.view.send.show!("Saved")
+  expect(await Promise.all(waits)).toEqual([
+    { status: "done", state: "leaving" },
+    // The first send left the visit that the second one belongs to.
+    { status: "stale" },
+  ])
+  app.stop()
+})
+
+it("types and returns the end of a send that changed nothing", async () => {
+  const { app, draft } = open()
+  const refused = await waitFor(draft.send.submit({ title: "" }), ["saved", "failed"])
+  expect(refused).toEqual({ status: "refused", reason: "missing title" })
+  if (refused.status === "refused") expectTypeOf(refused.reason).toEqualTypeOf<"missing title">()
+  if (refused.status === "done") expectTypeOf(refused.state).toEqualTypeOf<"saved" | "failed">()
+  app.stop()
+  expect(await waitFor(draft.send.submit({ title: "A" }), "saved")).toEqual({ status: "stale" })
+  // @ts-expect-error the machine has no such state
+  void waitFor(draft.send.submit({ title: "A" }), "savd")
+})
+
+it("rejects a wait that starts too late to know what the send went through", async () => {
+  const app = f.actor(toast, { clock: virtualClock() })
+  const step = app.view.send.show!("Saved")
+  await Promise.resolve()
+  expect(() => waitFor(step, "hidden")).toThrow("Call waitFor right after its send")
+  app.stop()
+})
+
+it("settles behind a proxy, and says why a wait cannot start from one", async () => {
+  const { app, draft } = open()
+  const step = draft.send.submit({ title: "" })
+  const held = reactive({ step })
+  expect(await held.step.settled).toEqual(await step.settled)
+  expect(held.step.settled).toBe(held.step.settled)
+  for (const copy of [held.step as typeof step, { ...step }])
+    expect(() => waitFor(copy, "saved")).toThrow("Pass waitFor the send itself")
+  app.stop()
+})
+
+it("follows a send however many came before it in the same run", async () => {
+  const lamp = f.machine("off", {
+    off: { flip: "on" },
+    on: { flip: "off", rest: f.after(10, "spent") },
+    spent: {},
+  })
+  const clock = virtualClock()
+  const app = f.actor(lamp, { clock, maxSteps: 2 })
+  const steps = Array.from({ length: 7 }, () => app.view.send.flip!())
+  const last = waitFor(steps[6]!, "spent")
+  // A long run lets go of its past instead of keeping every step alive.
+  expect(() => waitFor(steps[0]!, "spent")).toThrow("Call waitFor right after its send")
+  clock.advance(10)
+  expect(await last).toEqual({ status: "done", state: "spent" })
+  app.stop()
 })
 
 it("cannot take an event after the actor stops", () => {

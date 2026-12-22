@@ -1,5 +1,5 @@
-import { emit } from "../src/output.js"
 import { machine, state, stay, type Event, type Model, type Snapshot } from "../src/index.js"
+import { emit } from "../src/workflow.js"
 
 // The outputs belong to the reviewed model. The library passes them on as they are.
 type Output = { readonly _tag: string }
@@ -49,8 +49,7 @@ export function suite() {
     type State = { state: "active"; data: D }
     // A generic row hides its events, so name the model that each case replays.
     const model = machine({
-      initial: "active",
-      data: initial,
+      initial: { state: "active", data: initial },
       states: { active: state<D>()(row) },
     } as never) as unknown as Model<State, Event, Output>
     // Schedules use the source's positional arguments to build events.

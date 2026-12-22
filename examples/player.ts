@@ -1,8 +1,9 @@
 import * as f from "../src/index.js"
+import { nest } from "../src/compose.js"
 
 export const player = f.machine("paused", {
   paused: { play: "active" },
-  active: f.nest("buffering", {
+  active: nest("buffering", {
     buffering: { ready: "playing", timeout: f.after(4000, "failed") },
     playing: { wait: "buffering", seek: "seeking" },
     seeking: { ready: "playing", wait: "buffering" },

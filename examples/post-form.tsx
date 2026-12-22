@@ -2,8 +2,7 @@ import * as f from "../src/index.js"
 import { useMachine } from "../src/react.js"
 
 export const post = f.machine(
-  "draft",
-  { title: "" },
+  { state: "draft", data: { title: "" } },
   {
     draft: f.state<{ title: string; error?: string }>()({
       edit: f.stay(),

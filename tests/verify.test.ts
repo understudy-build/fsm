@@ -1,7 +1,7 @@
 import { at } from "./record.js"
-import { emit } from "../src/output.js"
 import { expect, expectTypeOf, it } from "vitest"
 import { machine, refuse, skip, stay, to } from "../src/index.js"
+import { emit } from "../src/workflow.js"
 import { analyze, mermaid, replay, verify } from "../src/verify.js"
 
 const light = machine({
@@ -62,8 +62,7 @@ type Spend = { spend: { readonly amount: number } }
 type Receipt = { readonly type: "paid"; readonly amount: number }
 
 const wallet = machine<{ state: Wallet; event: Spend; output: Receipt; reason: "insufficient" }>()({
-  initial: "open",
-  data: { balance: 5 },
+  initial: { state: "open", data: { balance: 5 } },
   states: {
     open: {
       spend: to("open", ({ balance }, { amount }) =>
@@ -237,8 +236,7 @@ it("preserves payload requirements in verification and replay", () => {
 type Cell = { cell: { readonly value: unknown } }
 type Write = { write: { readonly value: unknown } }
 const cell = machine<{ state: Cell; event: Write }>()({
-  initial: "cell",
-  data: { value: null },
+  initial: { state: "cell", data: { value: null } },
   states: { cell: { write: to("cell", (_, { value }) => ({ value })) } },
 })
 const write = (value: unknown) => ({ type: "write" as const, data: { value } })
@@ -467,8 +465,7 @@ it("handles large unordered sets without hitting the call-stack argument limit",
   const big = new Set<number>()
   for (let i = 0; i < 160_000; i++) big.add(i)
   const bag = machine<{ state: { hold: { readonly items: Set<number> } }; event: {} }>()({
-    initial: "hold",
-    data: { items: big },
+    initial: { state: "hold", data: { items: big } },
     states: { hold: {} },
   })
   expect(verify(bag, { events: [] })).toMatchObject({ status: "checked", states: 1 })

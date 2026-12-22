@@ -1,4 +1,5 @@
 import * as f from "../src/index.js"
+import { watch } from "../src/activities.js"
 
 type Board = {
   games: readonly string[]
@@ -6,15 +7,17 @@ type Board = {
 }
 
 export const dashboard = f.machine(
-  "live",
-  { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+  {
+    state: "live",
+    data: { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+  },
   {
     live: f.state<Board>()({
       show: f.stay(({ scores }, { games }: { games: string[] }) => {
         const keep = new Set(games)
         return { games: [...games], scores: new Map([...scores].filter(([game]) => keep.has(game))) }
       }),
-      scores: f.watch<number>()("games", {
+      scores: watch<number>()("games", {
         each: f.stay(({ games, scores }, { id, value }) => ({
           games,
           scores: new Map(scores).set(id, value),

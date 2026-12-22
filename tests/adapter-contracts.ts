@@ -1,10 +1,12 @@
 import * as f from "../src/index.js"
+import { child, type ChildOf, group, join, type Membership, nest } from "../src/compose.js"
+import { watch, type WatchOf } from "../src/activities.js"
 import { player } from "../examples/player.js"
 import { editor } from "../examples/editor.js"
 import { drafts } from "../examples/auto-save.js"
 import { paymentMachine } from "../examples/payment.js"
 import { search } from "../examples/search.js"
-import { actor, child, machine, watch, type ChildOf, type TasksOf } from "../src/index.js"
+import { actor, machine, type TasksOf } from "../src/index.js"
 import * as react from "../src/react.js"
 import * as vue from "../src/vue.js"
 import * as svelte from "../src/svelte.js"
@@ -140,7 +142,7 @@ export function useDocument() {
 const file = f.state<{ file: string }>()
 export const upload = f.machine("idle", {
   idle: { start: "uploading" },
-  uploading: file({ cancel: "idle", sent: "confirming", fail: "failed", dialog: f.child(door) }),
+  uploading: file({ cancel: "idle", sent: "confirming", fail: "failed", dialog: child(door) }),
   confirming: file({ cancel: "idle", accept: "success" }),
   failed: { retry: "uploading" },
   success: {},
@@ -163,7 +165,7 @@ export function useUpload(name: "retry" | "cancel") {
     // @ts-expect-error only a failed upload can retry
     view.send.retry()
   }
-  if (view.can("cancel")) {
+  if (view.accepts("cancel")) {
     // @ts-expect-error both uploading and confirming own cancel
     const single: "uploading" = view.state
     void single
@@ -177,12 +179,12 @@ export function useUpload(name: "retry" | "cancel") {
     // @ts-expect-error a state without cancel has no file
     void view.data.file
   }
-  if (!view.can(name)) {
+  if (!view.accepts(name)) {
     // @ts-expect-error a dynamic check cannot rule out either owner
     const tag: "idle" | "success" = view.state
     void tag
   }
-  if (view.can("retry")) {
+  if (view.accepts("retry")) {
     view.send.retry({ file: "A" })
     // @ts-expect-error retry still requires the file
     view.send.retry()
@@ -190,7 +192,7 @@ export function useUpload(name: "retry" | "cancel") {
     view.children.dialog?.send.close?.()
   }
   // @ts-expect-error public send only
-  view.can("missing")
+  view.accepts("missing")
   // @ts-expect-error unknown state
   view.is("other")
   // @ts-expect-error missing success
@@ -225,24 +227,24 @@ export function usePlayer() {
     // @ts-expect-error the group cannot replay
     view.send.replay()
   }
-  if (view.can("seek")) {
+  if (view.accepts("seek")) {
     const tag: "active.playing" = view.state
     void tag
   }
   // @ts-expect-error a timer is not an action
-  view.can("timeout.after")
+  view.accepts("timeout.after")
   return view
 }
 
 const possible: { stop?: "ended" } = {}
 const dynamic = machine<{ state: { running: { file: string }; ended: void }; event: { stop: void } }>()(
-  { initial: "running", data: { file: "log" }, states: { running: possible, ended: {} } },
+  { initial: { state: "running", data: { file: "log" } }, states: { running: possible, ended: {} } },
 )
 
 export function useOptionalRow() {
   const view = react.useMachine(dynamic)
   view.send.stop?.()
-  if (view.can("stop")) {
+  if (view.accepts("stop")) {
     view.send.stop()
     view.data.file.trim()
   } else {
@@ -253,8 +255,8 @@ export function useOptionalRow() {
 }
 
 const page = f.machine("left", {
-  left: f.nest("start", { start: { switch: "right", close: "closed" } })(),
-  right: f.nest("start", { start: { back: "left" } })(),
+  left: nest("start", { start: { switch: "right", close: "closed" } })(),
+  right: nest("start", { start: { back: "left" } })(),
   closed: {},
 })
 
@@ -262,7 +264,7 @@ export function usePage(left: boolean) {
   const view = react.useMachine(page)
   const { groups } = page
   // @ts-expect-error a false result must not exclude states outside the actual group
-  const wider: f.Membership<"left.start" | "right.start"> = groups.left
+  const wider: Membership<"left.start" | "right.start"> = groups.left
   void wider
   if (!view.is(left ? groups.left : groups.right)) {
     // @ts-expect-error the untested group is still possible
@@ -293,7 +295,7 @@ export function remaining(view: f.ViewOf<typeof upload>) {
   if (view.is("uploading")) {
     return view.match({ uploading: ({ data, children }) => children.dialog?.state ?? data.file })
   }
-  if (view.can("cancel")) return view.match({ confirming: ({ data }) => data.file })
+  if (view.accepts("cancel")) return view.match({ confirming: ({ data }) => data.file })
   return view.match(
     { failed: ({ send }) => send.retry({ file: "A" }) },
     {
@@ -323,7 +325,7 @@ export function fallback(view: f.ViewOf<typeof upload>) {
     { idle: () => "idle", failed: () => "failed" },
     {
       otherwise(rest) {
-        if (rest.can("cancel")) {
+        if (rest.accepts("cancel")) {
           rest.data.file.trim()
           if (rest.is("uploading")) {
             rest.children.dialog?.send.close?.()
@@ -341,12 +343,12 @@ export function fallback(view: f.ViewOf<typeof upload>) {
 
 const monitoredPlayer = f.machine("paused", {
   paused: { play: "active" },
-  active: f.nest("buffering", {
+  active: nest("buffering", {
     buffering: { ready: "playing" },
     playing: { wait: "buffering" },
-  })({ pause: "paused", feed: f.watch<"pause">()({ match: { pause: "paused" } }) }),
+  })({ pause: "paused", feed: watch<"pause">()({ match: { pause: "paused" } }) }),
 })
-export const monitor: f.WatchOf<typeof monitoredPlayer, "feed"> = (data, channel) => {
+export const monitor: WatchOf<typeof monitoredPlayer, "feed"> = (data, channel) => {
   const none: undefined = data
   void none
   channel.push("pause")
@@ -363,13 +365,13 @@ void missingTask
 import * as v from "valibot"
 const parsed = f.machine("idle", {
   idle: { open: "edit" },
-  edit: f.nest("draft", {
+  edit: nest("draft", {
     draft: f.schema(
       v.pipe(
         v.object({ raw: v.string() }),
         v.transform(({ raw }) => ({ id: Number(raw) })),
       ),
-    )({}),
+    ),
   })(),
 })
 export const form: f.InputOf<typeof parsed, "edit"> = { raw: "1" }
@@ -379,8 +381,8 @@ export const invalidForm: f.InputOf<typeof parsed, "edit.draft"> = { id: 1 }
 
 export const reader = f.machine("closed", {
   closed: { open: "page", peek: "cover" },
-  book: f.group(
-    { page: f.state<{ page: number }>()({}), cover: f.state<{ title: string }>()({}) },
+  book: group(
+    { page: f.state<{ page: number }>(), cover: f.state<{ title: string }>() },
     { close: "closed" },
   ),
 })
@@ -393,8 +395,8 @@ export const author: f.DataOf<typeof reader, "book"> = { author: "Ada" }
 export function usePanel() {
   const gate = f.machine("closed", { closed: { open: "opened" }, opened: { close: "closed" } })
   const panels = f.machine("a", {
-    a: { switch: "b", lamp: f.child(light) },
-    b: { switch: "a", gate: f.child(gate) },
+    a: { switch: "b", lamp: child(light) },
+    b: { switch: "a", gate: child(gate) },
   })
   const view = react.useMachine(panels)
   if (view.is("a")) {
@@ -409,16 +411,16 @@ export function usePanel() {
 }
 f.machine("a", {
   // @ts-expect-error the two nested groups own separate child lifetimes
-  a: f.nest("x", { x: { next: "b" } })({ lamp: f.child(light) }),
+  a: nest("x", { x: { next: "b" } })({ lamp: child(light) }),
   // @ts-expect-error each group reports its own copy
-  b: f.nest("y", { y: {} })({ lamp: f.child(light) }),
+  b: nest("y", { y: {} })({ lamp: child(light) }),
 })
 f.machine("a", {
   // @ts-expect-error a join cannot span two unrelated nested owners
-  a: f.nest("x", { x: { next: "b" } })({
-    pair: f.join({ first: [light, "on"], second: [light, "on"] }, "done"),
+  a: nest("x", { x: { next: "b" } })({
+    pair: join({ first: [light, "on"], second: [light, "on"] }, "done"),
   }),
   // @ts-expect-error each group reports its own copy
-  b: f.nest("y", { y: {} })({ pair: f.join({ first: [light, "on"], second: [light, "on"] }, "done") }),
+  b: nest("y", { y: {} })({ pair: join({ first: [light, "on"], second: [light, "on"] }, "done") }),
   done: {},
 })

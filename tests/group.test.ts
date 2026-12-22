@@ -1,20 +1,8 @@
 import { at } from "./record.js"
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
-import {
-  after,
-  actor,
-  group,
-  history,
-  join,
-  machine,
-  nest,
-  refuse,
-  state,
-  stay,
-  to,
-  type StateOf,
-} from "../src/index.js"
+import { after, actor, machine, refuse, state, stay, to, type StateOf } from "../src/index.js"
+import { group, history, join, nest } from "../src/compose.js"
 import { callbacks } from "../src/follow.js"
 import { analyze, replay, virtualClock } from "../src/verify.js"
 
@@ -46,10 +34,10 @@ test("shared mappers and matches narrow to the member states with their fields",
   const editor = machine("closed", {
     closed: { view: "preview" },
     open: group(
-      { writing: doc({}), preview: doc({ edit: "writing" }) },
+      { writing: doc, preview: doc({ edit: "writing" }) },
       { archive: to("archived", ({ id }) => ({ id })) },
     ),
-    archived: doc({}),
+    archived: doc,
   })
   const id = (s: StateOf<typeof editor>) => (editor.groups.open.matches(s) ? s.data.id : undefined)
   const view = editor.next.view({ id: 8 })

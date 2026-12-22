@@ -1,9 +1,9 @@
-import { emit } from "../src/output.js"
-import { waitFor, Stopped } from "../src/wait.js"
 import { expect, expectTypeOf, test } from "vitest"
 import * as v from "valibot"
 import * as f from "../src/index.js"
-import { observe } from "../src/binding.js"
+import { child, group, nest, observe, position } from "../src/compose.js"
+import { watch } from "../src/activities.js"
+import { emit, Stopped, waitFor } from "../src/workflow.js"
 import { simulate, virtualClock } from "../src/verify.js"
 import { checkout, openCheckout } from "../examples/checkout.js"
 import { editor } from "../examples/editor.js"
@@ -11,7 +11,7 @@ import { editor } from "../examples/editor.js"
 test("a parent exit never publishes a sibling from the previous visit", () => {
   const lamp = f.machine("off", { off: { light: "on" }, on: {} })
   const panel = f.machine("open", {
-    open: { close: "closed", left: f.child(lamp), right: f.child(lamp) },
+    open: { close: "closed", left: child(lamp), right: child(lamp) },
     closed: {},
   })
   const app = f.actor(panel)
@@ -28,10 +28,10 @@ test("a parent exit never publishes a sibling from the previous visit", () => {
 
 test("a completed child disappears from the parent view before its shared work cleans up", () => {
   const leaf = f.machine("open", {
-    all: f.group({ open: { finish: "done" }, done: {} }, { feed: f.watch({}) }),
+    all: group({ open: { finish: "done" }, done: {} }, { feed: watch({}) }),
   })
   const model = f.machine("active", {
-    active: { sub: f.child(leaf, { done: { done: "closed" } }) },
+    active: { sub: child(leaf, { done: { done: "closed" } }) },
     closed: {},
   })
   const seen: unknown[] = []
@@ -102,21 +102,21 @@ test("only the child can send its private completion to a live actor", () => {
 
 const approve = f.machine("asking", {
   asking: { accept: "approved" },
-  approved: f.state<{ amount: number; id: string }>()({}),
+  approved: f.state<{ amount: number; id: string }>(),
 })
 const price = f.state<{ amount: number }>()
 
 test("a shared completion uses the current row and maps child fields once", () => {
   const order = f.machine("review", {
-    pending: f.group(
+    pending: group(
       { review: { next: "confirm" }, confirm: {} },
       {
-        check: f.child(approve, {
+        check: child(approve, {
           done: { approved: f.to("paid", (_, { amount }) => ({ amount: amount * 100 })) },
         }),
       },
     ),
-    paid: price({}),
+    paid: price,
   })
   const app = f.actor(order)
   const accept = app.children.check!.view.send.accept!
@@ -130,11 +130,11 @@ test("a shared completion uses the current row and maps child fields once", () =
 test("a completion queued behind re-entry cannot finish the replacement visit", () => {
   const order = f.machine("review", {
     review: {
-      check: f.child(approve, { done: { approved: "paid" } }),
+      check: child(approve, { done: { approved: "paid" } }),
       update: f.stay(() => {}),
       replace: f.to("review"),
     },
-    paid: price({}),
+    paid: price,
   })
   const app = f.actor(order)
   const off = app.subscribe(() => {
@@ -153,21 +153,20 @@ test("a completion queued behind re-entry cannot finish the replacement visit", 
 test("an initial completion passes stored fields to a schema before any child work starts", () => {
   const clock = virtualClock()
   const result = f.machine(
-    "ready",
-    { raw: "42" },
+    { state: "ready", data: { raw: "42" } },
     {
       ready: f.state<{ raw: string }>()({ leave: f.after(1, "end") }),
       end: {},
     },
   )
   const flow = f.machine("start", {
-    start: { check: f.child(result, { done: { ready: "paid" } }) },
+    start: { check: child(result, { done: { ready: "paid" } }) },
     paid: f.schema(
       v.pipe(
         v.object({ raw: v.string() }),
         v.transform(({ raw }) => ({ amount: Number(raw) })),
       ),
-    )({}),
+    ),
   })
   const app = f.actor(flow, { clock })
   expect(app.get()).toEqual({ state: "paid", data: { amount: 42 } })
@@ -225,18 +224,18 @@ test("invalid child declarations fail when the parent graph is built", () => {
   expect(() =>
     f.machine("review", {
       // @ts-expect-error the completion target must exist
-      review: { check: f.child(approve, { done: { approved: "missing" } }) },
+      review: { check: child(approve, { done: { approved: "missing" } }) },
     }),
   ).toThrow("Unknown target")
   expect(() =>
     f.machine("review", {
       // @ts-expect-error no such child state
-      review: { check: f.child(approve, { done: { typo: "review" } }) },
+      review: { check: child(approve, { done: { typo: "review" } }) },
     }),
   ).toThrow("Unknown child state")
   expect(() =>
     f.machine("review", {
-      review: { check: f.child(approve, { done: { approved: "paid" } }) },
+      review: { check: child(approve, { done: { approved: "paid" } }) },
       // @ts-expect-error private reply names cannot double as public events
       paid: { "check.done.approved": "review" },
     }),
@@ -244,16 +243,16 @@ test("invalid child declarations fail when the parent graph is built", () => {
   expect(() =>
     f.machine("review", {
       // @ts-expect-error a child name belongs to one owner
-      review: { check: f.child(approve), next: "other" },
+      review: { check: child(approve), next: "other" },
       // @ts-expect-error matching declarations do not establish a shared owner
-      other: { check: f.child(approve) },
+      other: { check: child(approve) },
     }),
   ).toThrow("Conflicting child")
 })
 
 test("only an explicit group shares a keyed child across rows", () => {
   const leaf = f.machine("fresh", { fresh: { edit: "changed" }, changed: {} })
-  const items = f.child(leaf).each(() => ["key"])
+  const items = child(leaf).each(() => ["key"])
   expect(() =>
     f.machine("one", {
       // @ts-expect-error reusing a declaration cannot share a visit
@@ -264,8 +263,8 @@ test("only an explicit group shares a keyed child across rows", () => {
   ).toThrow("Conflicting child items")
 
   const model = f.machine("one", {
-    pages: f.group({ one: { go: "two" }, two: { file: "archive" } }, { items }),
-    archive: f.nest("empty", { empty: {} })(),
+    pages: group({ one: { go: "two" }, two: { file: "archive" } }, { items }),
+    archive: nest("empty", { empty: {} })(),
   })
   const app = f.actor(model)
   const first = app.children.items!.get("key")!
@@ -273,7 +272,7 @@ test("only an explicit group shares a keyed child across rows", () => {
   app.attempt("go")
   expect(app.children.items!.get("key")).toBe(first)
   app.stop()
-  const step = f.position(model).advance("items", {
+  const step = position(model).advance("items", {
     key: "key",
     step: (node) => {
       if (!node.is("fresh")) throw Error("expected fresh")
@@ -288,12 +287,12 @@ test("bound child outputs precede completion and a throwing completion mapper re
   const events: unknown[] = []
   const receipt = f.machine("waiting", {
     waiting: { issue: f.to("issued", () => emit({ amount: -1 }, { type: "print", copies: 2 })) },
-    issued: f.state<{ amount: number }>()({}),
+    issued: f.state<{ amount: number }>(),
   })
   const invalid = new RangeError("Negative total")
   const flow = f.machine("review", {
     review: {
-      receipt: f.child(receipt, {
+      receipt: child(receipt, {
         done: {
           issued: f.to("paid", (_, { amount }) => {
             if (amount < 0) throw invalid
@@ -302,7 +301,7 @@ test("bound child outputs precede completion and a throwing completion mapper re
         },
       }),
     },
-    paid: price({}),
+    paid: price,
   })
   const app = f.actor(flow, {
     children: { receipt: { onOutput: ({ copies }) => events.push(copies) } },
@@ -337,10 +336,10 @@ test("malformed rows report the event location", () => {
 
 test("a completed shared child stays absent until the next group visit", () => {
   const flow = f.machine("first", {
-    panel: f.group(
+    panel: group(
       { first: {}, second: { back: "first" } },
       {
-        check: f.child(approve, { done: { approved: "second" } }),
+        check: child(approve, { done: { approved: "second" } }),
         leave: "closed",
       },
     ),
@@ -374,12 +373,12 @@ test("an explicit parent routes the child's task result and cancels its sibling 
     initial: "review",
     states: {
       review: {
-        check: f.child(approve, { done: { approved: "paid" } }),
-        upload: f.child(upload, { done: { saved: "closed" } }),
+        check: child(approve, { done: { approved: "paid" } }),
+        upload: child(upload, { done: { saved: "closed" } }),
         timeout: f.after(100, "closed"),
         cancel: "closed",
       },
-      paid: price({}),
+      paid: price,
       closed: {},
     },
   })
@@ -404,9 +403,9 @@ test("an initial completion aborts running siblings and skips later work", () =>
   const running = f.machine("busy", { busy: { load: f.task({ done: "end", fail: "end" }) }, end: {} })
   const flow = f.machine("opening", {
     opening: {
-      first: f.child(running),
-      ready: f.child(approve, { done: { asking: "closed" } }),
-      last: f.child(running),
+      first: child(running),
+      ready: child(approve, { done: { asking: "closed" } }),
+      last: child(running),
       timeout: f.after(100, "closed"),
     },
     closed: {},
@@ -429,7 +428,7 @@ test("an initial completion aborts running siblings and skips later work", () =>
 
 test("a completion that re-enters its only row starts a fresh child", () => {
   const flow = f.machine("review", {
-    review: { check: f.child(approve, { done: { approved: "review" } }) },
+    review: { check: child(approve, { done: { approved: "review" } }) },
   })
   const app = f.actor(flow)
   const accept = app.children.check!.view.send.accept!
@@ -444,13 +443,13 @@ test("grouped tasks, timers, and watches share one lifetime across sibling state
   const signals: AbortSignal[] = []
   const work = Promise.withResolvers<void>()
   const model = f.machine("editing", {
-    open: f.group(
+    open: group(
       { editing: { preview: "preview" }, preview: { edit: "editing" } },
       {
         close: "closed",
         limit: f.after(100, "closed"),
         sync: f.task({ done: "closed", fail: "closed" }),
-        feed: f.watch({}),
+        feed: watch({}),
       },
     ),
     closed: {},

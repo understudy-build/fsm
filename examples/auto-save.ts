@@ -4,7 +4,7 @@ import * as f from "../src/index.js"
 const fields = v.object({ draft: v.string() })
 const draft = f.schema(fields)
 const saving = f.schema(v.object({ current: v.string(), queued: v.exactOptional(v.string()) }))
-const save = draft.to("saving", ({ draft }) => ({ current: draft }))
+const save = f.to("saving", ({ draft }: v.InferOutput<typeof fields>) => ({ current: draft }))
 
 export const drafts = f.machine("idle", {
   idle: { edit: "editing" },

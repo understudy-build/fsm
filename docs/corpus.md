@@ -34,7 +34,7 @@ pnpm exec vitest run tests/scoreboards.test.ts tests/documents.test.ts tests/int
 
 ### Changing dashboards need per-subscription ownership
 
-In [`corpus/supervision.ts`](../corpus/supervision.ts), closing an old B subscription drops a replacement B, and visibility checks alone accept a stale score after B rejoins. [`examples/scoreboards.ts`](../examples/scoreboards.ts) fixes both defects with keyed `f.watch<number>()("games", ...)`.
+In [`corpus/supervision.ts`](../corpus/supervision.ts), closing an old B subscription drops a replacement B, and visibility checks alone accept a stale score after B rejoins. [`examples/scoreboards.ts`](../examples/scoreboards.ts) fixes both defects with keyed `watch<number>()("games", ...)`.
 
 [`tests/scoreboards.test.ts`](../tests/scoreboards.test.ts) compares the keyed watch against a hand-written registry: both keep A, close old B, accept new B, and drop stale scores (including when a reply is already queued across removal and re-addition). Each uninterrupted key membership gets a fresh revocable scope; include a generation in the key when replacement happens within one commit.
 
@@ -54,4 +54,4 @@ The live model serializes creation, pairs responses with their drafts, and block
 
 - [`corpus/suite.ts`](../corpus/suite.ts) maps 198 imperative fixtures onto `stay` transitions (cloning inputs and outputs to isolate source mutations) and replays [`examples/quote.ts`](../examples/quote.ts) and [`examples/release.ts`](../examples/release.ts) directly. The harness stays outside the published package.
 - The library leaves structural sharing to transition mappers. Keyed work scans its active key set on each commit. `interleave` grows combinatorially, so include only the independent callbacks under investigation.
-- Core runtime covers nested states with history (`f.nest`, `f.history`) and in-memory compensating cleanup (`f.resource`), but intentionally omits durable job stores, distributed locks, crash-safe compensation across restarts, and parallel statechart regions. Those concerns remain in application code.
+- Core runtime covers nested states with history (`nest`, `history`) and in-memory compensating cleanup (`resource`), but intentionally omits durable job stores, distributed locks, crash-safe compensation across restarts, and parallel statechart regions. Those concerns remain in application code.

@@ -1,12 +1,14 @@
 import { at } from "./record.js"
-import { emit, type OutputOf } from "../src/output.js"
 import { expect, test } from "vitest"
 import * as f from "../src/index.js"
+import * as compose from "../src/compose.js"
+import { watch } from "../src/activities.js"
+import { emit, type OutputOf, when } from "../src/workflow.js"
 
 const instant = f.machine("done", { done: {} })
 const noisy = f.machine("boot", {
   boot: {
-    ready: f.when(
+    ready: when(
       () => true,
       f.to("live", () => emit(undefined, { type: "started" })),
     ),
@@ -18,15 +20,15 @@ test("an immediate parent exit prevents a later sibling from starting", () => {
   const panel = f.machine("idle", {
     idle: { open: "open" },
     open: {
-      first: f.child(instant, { done: { done: "closed" } }),
-      second: f.child(noisy),
+      first: compose.child(instant, { done: { done: "closed" } }),
+      second: compose.child(noisy),
     },
     closed: {},
   })
   const outputs: OutputOf<typeof noisy>[] = []
   const app = f.actor(panel, { children: { second: { onOutput: (out) => outputs.push(out) } } })
   app.view.send.open!()
-  const step = f.position(panel).next.open()
+  const step = compose.position(panel).next.open()
   expect(app.get()).toEqual({ state: "closed" })
   expect(at(step)).toEqual(app.get())
   expect(outputs).toEqual([])
@@ -36,17 +38,17 @@ test("an immediate parent exit prevents a later sibling from starting", () => {
 
 test("nested startup replies settle before the caller narrows the parent", () => {
   const check = f.machine("checking", {
-    checking: { result: f.child(instant, { done: { done: "approved" } }) },
+    checking: { result: compose.child(instant, { done: { done: "approved" } }) },
     approved: {},
   })
   const panel = f.machine("idle", {
     idle: { submit: "waiting" },
-    waiting: { check: f.child(check, { done: { approved: "accepted" } }) },
+    waiting: { check: compose.child(check, { done: { approved: "accepted" } }) },
     accepted: { reset: "idle" },
   })
   const app = f.actor(panel)
   app.view.send.submit!()
-  const { position } = f.position(panel).next.submit()
+  const { position } = compose.position(panel).next.submit()
   expect(at(position)).toEqual(app.get())
   // @ts-expect-error a child reply may have already left the declared destination
   const waiting: "waiting" = position.state
@@ -60,7 +62,7 @@ test("nested startup replies settle before the caller narrows the parent", () =>
 test("a keyed completion removes later keys before their startup outputs", () => {
   const jobs = f.machine("boot", {
     boot: {
-      finish: f.when(
+      finish: when(
         () => true,
         f.to("done", () => emit(undefined, { type: "started" })),
       ),
@@ -70,7 +72,7 @@ test("a keyed completion removes later keys before their startup outputs", () =>
   const parent = f.machine("idle", {
     idle: { open: "open" },
     open: f.state<{ ids: readonly number[] }>()({
-      jobs: f.child(jobs).each("ids", {
+      jobs: compose.child(jobs).each("ids", {
         done: { done: f.stay(() => ({ ids: [] })) },
       }),
     }),
@@ -79,7 +81,7 @@ test("a keyed completion removes later keys before their startup outputs", () =>
   const app = f.actor(parent, { children: { jobs: { onOutput: (out) => outputs.push(out) } } })
   const input = { ids: [1, 2, 3] }
   app.view.send.open!(input)
-  const step = f.position(parent).next.open(input)
+  const step = compose.position(parent).next.open(input)
   expect(at(step)).toEqual(app.get())
   expect(outputs).toEqual([{ type: "started" }])
   expect(step.outputs).toEqual(outputs)
@@ -90,12 +92,12 @@ test("join results preserve own names on either immutable branch", () => {
   const side = f.machine("on", { on: { stop: "off" }, off: {} })
   const panel = f.machine("open", {
     open: {
-      both: f.join({ ["__proto__"]: [side, "off"], right: [side, "off"] }, "closed"),
-      constructor: f.child(side, { when: () => false }),
+      both: compose.join({ ["__proto__"]: [side, "off"], right: [side, "off"] }, "closed"),
+      constructor: compose.child(side, { when: () => false }),
     },
     closed: {},
   })
-  const start = f.position(panel)
+  const start = compose.position(panel)
   expect(start.children.constructor).toBeUndefined()
   const app = f.actor(panel)
   for (const name of ["__proto__", "right"] as const) {
@@ -122,9 +124,9 @@ test("a completion can activate a large family without reselecting keys for ever
   let selections = 0
   const ids = Array.from({ length: size }, (_, i) => i)
   const model = f.machine("boot", {
-    boot: { ready: f.child(instant, { done: { done: f.to("open", () => ({ count: 0 })) } }) },
+    boot: { ready: compose.child(instant, { done: { done: f.to("open", () => ({ count: 0 })) } }) },
     open: f.state<{ count: number }>()({
-      jobs: f.child(instant).each(
+      jobs: compose.child(instant).each(
         () => {
           selections++
           return ids
@@ -135,7 +137,7 @@ test("a completion can activate a large family without reselecting keys for ever
       ),
     }),
   })
-  const pure = f.position(model)
+  const pure = compose.position(model)
   expect(at(pure)).toEqual({ state: "open", data: { count: size } })
   expect(selections).toBe(size + 1)
   selections = 0
@@ -148,9 +150,9 @@ test("a completion can activate a large family without reselecting keys for ever
 test("mixed work keeps declaration order and revokes an earlier watch on immediate exit", () => {
   const model = f.machine("open", {
     open: {
-      first: f.watch({}),
-      check: f.child(instant, { done: { done: "closed" } }),
-      last: f.watch({}),
+      first: watch({}),
+      check: compose.child(instant, { done: { done: "closed" } }),
+      last: watch({}),
     },
     closed: {},
   })
@@ -168,26 +170,25 @@ test("mixed work keeps declaration order and revokes an earlier watch on immedia
       },
     },
   })
-  expect(app.get()).toEqual(at(f.position(model)))
+  expect(app.get()).toEqual(at(compose.position(model)))
   expect(events).toEqual(["first", "closed"])
   app.stop()
 })
 
 test("a same-tag completion may start a fresh visit after a stay", () => {
   const panel = f.machine(
-    "open",
-    { enabled: false },
+    { state: "open", data: { enabled: false } },
     {
       open: f.state<{ enabled: boolean }>()({
         enable: f.stay(() => ({ enabled: true })),
-        item: f.child(instant, {
+        item: compose.child(instant, {
           when: ({ enabled }) => enabled,
           done: { done: f.to("open", () => ({ enabled: false })) },
         }),
       }),
     },
   )
-  const step = f.position(panel).next.enable()
+  const step = compose.position(panel).next.enable()
   expect(step.kind).toBe("enter")
   // @ts-expect-error a startup completion may re-enter even when the public route stays
   const stayed: "stay" = step.kind
@@ -202,19 +203,19 @@ test("a same-tag completion may start a fresh visit after a stay", () => {
 
 test("a terminal position has no descendants, even when its row declares a child", () => {
   const leaf = f.machine("on", { on: {} })
-  const inner = f.machine("ready", { ready: { finish: "done" }, done: { desc: f.child(leaf) } })
+  const inner = f.machine("ready", { ready: { finish: "done" }, done: { desc: compose.child(leaf) } })
   const outer = f.machine("open", {
-    open: { sub: f.child(inner, { done: { done: "closed" } }) },
+    open: { sub: compose.child(inner, { done: { done: "closed" } }) },
     closed: {},
   })
-  const start = f.position(outer)
+  const start = compose.position(outer)
   if (!start.is("open")) throw Error()
   const result = start.advance("sub", (sub) => {
     if (!sub.is("ready")) throw Error()
     const step = sub.next.finish()
     expect(step.position.children.desc).toBeUndefined()
     // @ts-expect-error reaching the owning exit suppresses descendants
-    const desc: f.TreeOf<typeof leaf> = step.position.children.desc
+    const desc: compose.TreeOf<typeof leaf> = step.position.children.desc
     void desc
     return step
   })
@@ -228,12 +229,11 @@ test("key changes and child steps agree with a live actor for all three-action t
     saved: {},
   })
   const panel = f.machine(
-    "open",
-    { ids: [1, 2] as readonly number[], count: 0 },
+    { state: "open", data: { ids: [1, 2] as readonly number[], count: 0 } },
     {
       open: f.state<{ ids: readonly number[]; count: number }>()({
         select: f.stay(({ count }, { ids }: { ids: number[] }) => ({ ids, count })),
-        items: f.child(item).each("ids", {
+        items: compose.child(item).each("ids", {
           done: {
             saved: f.stay(({ ids, count }, { id }) =>
               emit({ ids, count: count + 1 }, { type: "counted", id }),
@@ -251,7 +251,7 @@ test("key changes and child steps agree with a live actor for all three-action t
       children: { items: { onOutput: (out) => outputs.push(out) } },
       onOutput: (out) => outputs.push(out),
     })
-    const initial = f.position(panel)
+    const initial = compose.position(panel)
     let pos = initial
     for (const action of trace) {
       outputs.length = 0
@@ -287,7 +287,7 @@ test("key changes and child steps agree with a live actor for all three-action t
 })
 
 test("stopping the parent while computing child input prevents startup", () => {
-  const model = f.machine("open", { open: { child: f.child(noisy) } })
+  const model = f.machine("open", { open: { child: compose.child(noisy) } })
   let starts = 0
   const app = f.actor(model, {
     run: "observed",
@@ -309,8 +309,10 @@ test("stopping the parent while computing child input prevents startup", () => {
 })
 
 test("a reader returning during cleanup keeps the replacement sibling visible", () => {
-  const item = f.machine("live", { live: { listen: f.watch({}) } })
-  const model = f.machine("open", { open: { first: f.child(item), second: f.child(instant) } })
+  const item = f.machine("live", { live: { listen: watch({}) } })
+  const model = f.machine("open", {
+    open: { first: compose.child(item), second: compose.child(instant) },
+  })
   let restart = true
   const app = f.actor(model, {
     run: "observed",
@@ -329,7 +331,7 @@ test("a reader returning during cleanup keeps the replacement sibling visible", 
   leave()
   restart = false
   expect(app.children.second).not.toBe(ref)
-  expect(f.observe(app).get().children.second).toMatchObject({ state: "done" })
+  expect(compose.observe(app).get().children.second).toMatchObject({ state: "done" })
   app.stop()
 })
 
@@ -339,12 +341,12 @@ test("an owned exit skips descendant selectors and work guards, then cleans up t
   const check = f.machine("ready", {
     ready: {
       finish: f.to("done", () => emit(undefined, { type: "finished" })),
-      feed: f.watch({}),
-      current: f.child(leaf),
+      feed: watch({}),
+      current: compose.child(leaf),
     },
     done: {
-      items: f.child(leaf).each(() => [NaN]),
-      monitor: f.watch({
+      items: compose.child(leaf).each(() => [NaN]),
+      monitor: watch({
         when: () => {
           throw Error("terminal guard")
         },
@@ -352,10 +354,10 @@ test("an owned exit skips descendant selectors and work guards, then cleans up t
     },
   })
   const panel = f.machine("checking", {
-    checking: { check: f.child(check, { done: { done: "closed" } }) },
+    checking: { check: compose.child(check, { done: { done: "closed" } }) },
     closed: {},
   })
-  const start = f.position(panel)
+  const start = compose.position(panel)
   if (!start.is("checking")) throw Error()
   const pure = start.advance("check", (child) => {
     if (!child.is("ready")) throw Error()
@@ -386,24 +388,23 @@ test("an owned exit skips descendant selectors and work guards, then cleans up t
 test("live child views follow selection order without replacing retained children", () => {
   const item = f.machine("active", { active: { edit: "changed" }, changed: {} })
   const model = f.machine(
-    "open",
-    { ids: [1, 2] as readonly number[] },
+    { state: "open", data: { ids: [1, 2] as readonly number[] } },
     {
       open: f.state<{ ids: readonly number[] }>()({
         select: f.stay((_, { ids }: { ids: number[] }) => ({ ids })),
-        items: f.child(item).each("ids"),
+        items: compose.child(item).each("ids"),
       }),
     },
   )
   const app = f.actor(model)
-  const source = f.observe(app)
+  const source = compose.observe(app)
   const before = source.get().children.items!
   const first = app.children.items!.get(1)!
   const orders: number[][] = []
   const leave = source.subscribe(() => orders.push([...source.get().children.items!.keys()]))
   const ids = [2, 1]
   app.view.send.select!({ ids })
-  const pure = f.position(model).next.select({ ids }).position
+  const pure = compose.position(model).next.select({ ids }).position
   expect(orders).toEqual([ids])
   expect([...before.keys()]).toEqual([1, 2])
   expect([...source.get().children.items!.keys()]).toEqual([...pure.children.items.keys()])

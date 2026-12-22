@@ -1,5 +1,5 @@
-import { emit } from "../src/output.js"
 import * as f from "../src/index.js"
+import { emit } from "../src/workflow.js"
 
 type State = {
   idle: void

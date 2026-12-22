@@ -4,11 +4,13 @@ import { validKey, type ChildModel, type ChildPlan, type Row } from "./activity.
 import type { StateRow } from "./author.js"
 import type { ChildNames, Member, RowsOf } from "./child.js"
 import { shape } from "./edge.js"
+import type { Waiter } from "./send.js"
 import { historyModels } from "./history.js"
 import type { Machine } from "./machine.js"
 import {
   invalid,
   snapshot as snapshotOf,
+  stopped,
   type IsVoid,
   type Snapshot,
   type StateOf,
@@ -707,20 +709,20 @@ function watchActor(
     unlisten?.()
     unlisten = undefined
   }
-  function onState(state?: Snapshot) {
-    if (!state) return detach()
-    if (isTree) {
-      if (!isTreeBusy(app as Live)) onCommit(app)
-    } else {
-      onCommit(state)
-    }
+  function save() {
+    if (!isTree) onCommit(app.get())
+    else if (!isTreeBusy(app as Live)) onCommit(app)
+  }
+  function onState(step: Parameters<Waiter>[0]) {
+    if (step === stopped) detach()
+    else if ("state" in step) save()
   }
   waiters.add(onState)
   if (isTree) {
     const branch = app.children?.[treeSymbol]
     if (branch) {
       const onTree = () => {
-        if (active && !isTreeBusy(app as Live)) onCommit(app)
+        if (active) save()
       }
       branch.hooks.add(onTree)
       unlisten = () => branch.hooks.delete(onTree)
@@ -728,7 +730,7 @@ function watchActor(
   }
   // The caller gets no handle when its error handler throws here.
   try {
-    if (moved) onState(app.get())
+    if (moved) save()
   } catch (cause) {
     detach()
     throw cause

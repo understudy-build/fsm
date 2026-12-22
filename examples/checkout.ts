@@ -1,20 +1,21 @@
 import * as f from "../src/index.js"
+import { child } from "../src/compose.js"
 
 const price = f.state<{ amount: number }>()
 const approval = f.machine("asking", {
   asking: { approve: "approved", reject: "denied" },
-  approved: price({}),
+  approved: price,
   denied: {},
 })
 
 export const checkout = f.machine("review", {
   review: {
-    approval: f.child(approval, {
+    approval: child(approval, {
       done: { approved: "paid", denied: "closed" },
     }),
     cancel: "closed",
   },
-  paid: price({}),
+  paid: price,
   closed: { retry: "review" },
 })
 

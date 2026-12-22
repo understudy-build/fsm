@@ -1,4 +1,6 @@
 import * as f from "../src/index.js"
+import { child, group } from "../src/compose.js"
+import { watch, type WatchOf } from "../src/activities.js"
 
 export const controls = f.machine("visible", {
   visible: { wake: f.to("visible"), focus: "pinned", hide: f.after(2_500, "hidden") },
@@ -11,15 +13,15 @@ export type PlaybackEvent = "playing" | "waiting" | "pause" | "ended" | "denied"
 export const player = f.machine("paused", {
   paused: { play: "starting" },
   // One play request stays alive across stalls. Leaving the group cancels it.
-  active: f.group(
+  active: group(
     {
       starting: {},
-      playing: { controls: f.child(controls) },
+      playing: { controls: child(controls) },
       buffering: {},
     },
     {
       pause: "paused",
-      playback: f.watch<PlaybackEvent>()({
+      playback: watch<PlaybackEvent>()({
         match: {
           playing: "playing",
           waiting: "buffering",
@@ -38,7 +40,7 @@ export const player = f.machine("paused", {
 
 export function play(
   video: HTMLVideoElement,
-  { signal, push }: Parameters<f.WatchOf<typeof player, "playback">>[1],
+  { signal, push }: Parameters<WatchOf<typeof player, "playback">>[1],
 ) {
   if (video.error) video.load()
   if (video.ended) video.currentTime = 0

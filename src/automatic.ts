@@ -17,11 +17,10 @@ type Test = {
 export type Flow = {
   mount?: typeof import("./mount.js").mount
   tasks?: Map<string, string[]>
-  workflows?: typeof import("./request.js").workflows
   open?: (
     routes: readonly import("./graph.js").Target[],
     from: string,
-  ) => import("./request.js").Call | undefined
+  ) => import("./send.js").Call | undefined
   children?: Map<string, ReadonlySet<string>>
   rules?: Map<string, Test[]>
   start?: (state: Snapshot) => Success

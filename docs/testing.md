@@ -22,7 +22,7 @@ const search = f.machine("idle", {
     search: f.to("loading"),
     lookup: f.task({ done: "ready", fail: "idle" }),
   }),
-  ready: f.state<string>()({}),
+  ready: f.state<string>(),
 })
 
 const page = check.simulate(search)

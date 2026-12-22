@@ -1,10 +1,10 @@
 import { at } from "./record.js"
-import { emit } from "../src/output.js"
 import { runInNewContext } from "node:vm"
 import { expect, expectTypeOf, test } from "vitest"
 import * as v from "valibot"
 import { z } from "zod"
 import * as f from "../src/index.js"
+import { emit } from "../src/workflow.js"
 import { decode } from "../src/persist.js"
 import { explore, simulate, virtualClock } from "../src/verify.js"
 
@@ -21,8 +21,8 @@ const checkout = f.machine("idle", {
     deadline: f.after(10, "expired"),
     reserve: f.task({ input: "amount", done: "paid", fail: "idle" }),
   }),
-  expired: f.schema(v.object({ amount: v.number() }))({}),
-  paid: f.schema(v.object({ amount: v.number() }))({}),
+  expired: f.schema(v.object({ amount: v.number() })),
+  paid: f.schema(v.object({ amount: v.number() })),
 })
 
 const purchase = { amount: "42", lines: [{ sku: "abc" }] }
@@ -117,7 +117,7 @@ test("a schema controls extra fields and never receives the FSM tag", () => {
   const shape = v.object({ id: v.number(), active: v.optional(v.boolean()) })
   const model = f.machine("idle", {
     idle: { choose: "selected" },
-    selected: f.schema(shape)({}),
+    selected: f.schema(shape),
   })
   const input = { id: 0, active: false, secret: "discard" }
   expect(at(model.next.choose(input))).toEqual({ state: "selected", data: { id: 0, active: false } })
@@ -127,7 +127,7 @@ test("a schema controls extra fields and never receives the FSM tag", () => {
   const open = f.machine("idle", {
     idle: { choose: "selected" },
     selected: f.schema(z.looseObject({ id: z.number() }))({ clear: "cleared" }),
-    cleared: f.schema(z.object({}).transform(() => ({ count: 0 })))({}),
+    cleared: f.schema(z.object({}).transform(() => ({ count: 0 }))),
   })
   const selected = open.next.choose(input)
   expectTypeOf(selected.data.id).toEqualTypeOf<number>()
@@ -138,7 +138,7 @@ test("a schema controls extra fields and never receives the FSM tag", () => {
 test("a schema can supply all required fields when a payload omits them", () => {
   const cart = f.machine("empty", {
     empty: { add: "filled" },
-    filled: f.schema(z.object({ gift: z.boolean().default(false) }))({}),
+    filled: f.schema(z.object({ gift: z.boolean().default(false) })),
   })
   const added = cart.next.add({})
   expectTypeOf(added.data.gift).toEqualTypeOf<boolean>()
@@ -171,7 +171,7 @@ test("async validators belong at the decode boundary, including rejected promise
       return { name: name.trim() }
     }),
   )
-  const model = f.machine("idle", { idle: { load: "ready" }, ready: f.schema(schema)({}) })
+  const model = f.machine("idle", { idle: { load: "ready" }, ready: f.schema(schema) })
   for (const name of ["", " Ada "]) {
     expect(() => model.next.load({ name })).toThrow(/synchronously/)
   }
@@ -236,7 +236,7 @@ test("queued validation issues reach onError without swallowing the next send", 
   const model = f.machine("idle", {
     idle: { begin: "waiting" },
     waiting: { save: "ready" },
-    ready: name({}),
+    ready: name,
   })
   const errors: unknown[] = []
   const app = f.actor(model, { onError: (cause) => errors.push(cause) })
@@ -255,7 +255,10 @@ test("initial snapshots already contain parsed fields and repeated entries start
   const entry = f.schema(
     z.strictObject({ text: z.string() }).transform(({ text }) => ({ length: text.length })),
   )
-  const model = f.machine("ready", { length: 1 }, { ready: entry({ edit: f.to("ready") }) })
+  const model = f.machine(
+    { state: "ready", data: { length: 1 } },
+    { ready: entry({ edit: f.to("ready") }) },
+  )
   const app = f.actor(model, { initial: { state: "ready", data: { length: 2 } } })
   expect(model.initial).toEqual({ state: "ready", data: { length: 1 } })
   expect(app.get()).toEqual({ state: "ready", data: { length: 2 } })
@@ -268,7 +271,7 @@ test("rejected data prevents the commit and its outputs", () => {
     idle: {
       publish: f.to("ready", (_, id: string) => emit({ id }, { type: "published", id })),
     },
-    ready: f.schema(z.object({ id: z.string().min(1) }))({}),
+    ready: f.schema(z.object({ id: z.string().min(1) })),
   })
   const seen: unknown[] = []
   const outputs: unknown[] = []
@@ -293,8 +296,8 @@ test("a state stores a schema's output as it is, whatever its type or realm", ()
   const foreign = fields.transform(({ id }): { id: string } => runInNewContext("({ id })", { id }))
   const model = f.machine("idle", {
     idle: { create: "created", load: "loaded" },
-    loaded: f.schema(foreign)({}),
-    created: f.schema(z.number().transform((time) => new Date(time)))({}),
+    loaded: f.schema(foreign),
+    created: f.schema(z.number().transform((time) => new Date(time))),
   })
   expect(at(model.next.load({ id: "1" }))).toEqual({ state: "loaded", data: { id: "1" } })
   expect(model.next.create(1234).data.getTime()).toBe(1234)

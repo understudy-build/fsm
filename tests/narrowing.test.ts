@@ -1,23 +1,8 @@
 import { at } from "./record.js"
-import { emit } from "../src/output.js"
 import { expect, expectTypeOf, test } from "vitest"
-import {
-  actor,
-  child,
-  group,
-  machine,
-  nest,
-  observe,
-  position,
-  refuse,
-  state,
-  stay,
-  to,
-  when,
-  type StateOf,
-  type TreeOf,
-  type ViewOf,
-} from "../src/index.js"
+import { actor, machine, refuse, state, stay, to, type StateOf, type ViewOf } from "../src/index.js"
+import { child, group, nest, observe, position, type TreeOf } from "../src/compose.js"
+import { emit, when } from "../src/workflow.js"
 import { player } from "../examples/player.js"
 import { checkout } from "../examples/checkout.js"
 import { socket } from "../examples/socket.js"
@@ -196,8 +181,7 @@ test("position provides non-optional unconditional children and settles parent t
 test("position enforces hasChild narrowing for conditional children before advance", () => {
   const toggle = machine("off", { off: { flip: "on" }, on: { flip: "off" } })
   const panel = machine(
-    "open",
-    { show: false },
+    { state: "open", data: { show: false } },
     {
       open: state<{ show: boolean }>()({
         toggle: stay(({ show }) => ({ show: !show })),
@@ -255,8 +239,10 @@ test("position settles join completions, keyed children, and automatic when chai
   })
   type Board = { games: readonly string[]; scores: ReadonlyMap<string, number> }
   const boardModel = machine(
-    "live",
-    { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+    {
+      state: "live",
+      data: { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+    },
     {
       live: state<Board>()({
         games: child(game).each("games", {
@@ -353,8 +339,7 @@ test("position settles stay/group completions once, keeps sibling completions, t
   // 1. Single child completing via stay() settles once and marks child optional in type.
   const upload = machine("idle", { idle: { send: "done" }, done: {} })
   const stayParent = machine(
-    "active",
-    { count: 0 },
+    { state: "active", data: { count: 0 } },
     {
       active: state<{ count: number }>()({
         transfer: child(upload, { done: { done: stay(({ count }) => ({ count: count + 1 })) } }),
@@ -389,8 +374,7 @@ test("position settles stay/group completions once, keeps sibling completions, t
   // 3. Two initially-complete keyed children both increment parent counter (matching actor) and separate 1 vs "1".
   const alreadyDone = machine("done", { done: {} })
   const keyedParent = machine(
-    "open",
-    { ids: [1, "1"] as readonly (string | number)[], count: 0 },
+    { state: "open", data: { ids: [1, "1"] as readonly (string | number)[], count: 0 } },
     {
       open: state<{ ids: readonly (string | number)[]; count: number }>()({
         items: child(alreadyDone).each("ids", {
@@ -443,8 +427,7 @@ test("position settles stay/group completions once, keeps sibling completions, t
 test("position startup and flat dotted-tag narrowing stay type-sound", () => {
   // Object initial state keeps narrow tag.
   const counter = machine(
-    "open",
-    { count: 0 },
+    { state: "open", data: { count: 0 } },
     {
       open: state<{ count: number }>()({ close: "closed" }),
       closed: {},
@@ -481,7 +464,7 @@ test("position startup and flat dotted-tag narrowing stay type-sound", () => {
 
   // Flat machine with both "a" and "a.b" narrows is("a") to "a" | "a.b".
   const dotted = machine("a.b", {
-    a: state<{ onlyA: number }>()({}),
+    a: state<{ onlyA: number }>(),
     "a.b": { go: "c" },
     c: { open: "a" },
   })
@@ -503,8 +486,7 @@ test("position() matches actor() on cancelled keyed completions, terminal child 
   // Cancelled keyed completion when an earlier completion removes another key via stay().
   const instantDone = machine("done", { done: {} })
   const pruneKeyed = machine(
-    "open",
-    { ids: ["a", "b"] as readonly string[], seen: "" },
+    { state: "open", data: { ids: ["a", "b"] as readonly string[], seen: "" } },
     {
       open: state<{ ids: readonly string[]; seen: string }>()({
         items: child(instantDone).each("ids", {
@@ -606,8 +588,7 @@ test("position() matches actor() on cancelled keyed completions, terminal child 
   // 101 independently completing keyed children settle cleanly in position() just like actor().
   const manyIds = Array.from({ length: 101 }, (_, i) => `k${i}`)
   const manyKeyed = machine(
-    "open",
-    { ids: manyIds as readonly string[], count: 0 },
+    { state: "open", data: { ids: manyIds as readonly string[], count: 0 } },
     {
       open: state<{ ids: readonly string[]; count: number }>()({
         items: child(instantDone).each("ids", {

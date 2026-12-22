@@ -1,9 +1,10 @@
 import { at } from "./record.js"
-import { emit } from "../src/output.js"
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
 import * as v from "valibot"
 import * as f from "../src/index.js"
+import { child, group, join, position } from "../src/compose.js"
+import { emit, when } from "../src/workflow.js"
 import * as persist from "../src/persist.js"
 import { virtualClock } from "../src/verify.js"
 import { socket } from "../examples/socket.js"
@@ -62,8 +63,8 @@ const upload = f.machine("idle", {
   }),
   saving: f.state<{ text: string }>()({ write: f.task({ done: "idle", fail: "idle" }) }),
 })
-const page = f.machine("open", { open: { upload: f.child(upload) } })
-const root = f.machine("view", { view: { page: f.child(page) } })
+const page = f.machine("open", { open: { upload: child(upload) } })
+const root = f.machine("view", { view: { page: child(page) } })
 const text = v.strictObject({ text: v.string() })
 const codec = persist.tree(root, {
   children: { page: { children: { upload: { states: { typing: text, saving: text } } } } },
@@ -108,10 +109,10 @@ test.each(["typing", "saving"])("a %s grandchild restarts work with restored fie
 test("a completed child in a group remains absent across restore until the next visit", async () => {
   const choice = f.machine("asking", { asking: { finish: "done" }, done: {} })
   const model = f.machine("a", {
-    open: f.group(
+    open: group(
       { a: {}, b: { back: "a" } },
       {
-        dialog: f.child(choice, { done: { done: "b" } }),
+        dialog: child(choice, { done: { done: "b" } }),
         leave: "closed",
       },
     ),
@@ -136,9 +137,9 @@ test("a completed child in a group remains absent across restore until the next 
 })
 
 const side = f.machine("open", { open: { finish: "closed", delay: f.after(1, "closed") }, closed: {} })
-const pair = f.join({ reader: [side, "closed"], writer: [side, "closed"] }, "released")
+const pair = join({ reader: [side, "closed"], writer: [side, "closed"] }, "released")
 const grouped = f.machine("connected", {
-  linked: f.group({ connected: {}, released: { back: "connected" } }, { io: pair, leave: "away" }),
+  linked: group({ connected: {}, released: { back: "connected" } }, { io: pair, leave: "away" }),
   away: { retry: "connected" },
 })
 const groupedStore = persist.tree(grouped)
@@ -175,17 +176,17 @@ test.each(["inside", "outside"] as const)(
     let move = false
     const leaf = f.machine("fresh", { fresh: { change: "changed" }, changed: {} })
     const model = f.machine("open", {
-      pages: f.group(
+      pages: group(
         {
           open: {
-            old: f.child(leaf),
-            go: f.when(() => move, path === "inside" ? "preview" : "away"),
+            old: child(leaf),
+            go: when(() => move, path === "inside" ? "preview" : "away"),
           },
-          preview: { current: f.child(leaf) },
+          preview: { current: child(leaf) },
         },
-        { shared: f.child(leaf) },
+        { shared: child(leaf) },
       ),
-      away: { back: f.when(() => true, "preview") },
+      away: { back: when(() => true, "preview") },
     })
     const codec = persist.tree(model)
     const app = f.actor(model)
@@ -255,10 +256,10 @@ test("a parent refusal preserves the child exit and output across advance, pause
     sent: {},
   })
   const panel = f.machine("open", {
-    open: { form: f.child(form, { done: { sent: f.to("closed", () => f.refuse("denied")) } }) },
+    open: { form: child(form, { done: { sent: f.to("closed", () => f.refuse("denied")) } }) },
     closed: {},
   })
-  const before = f.position(panel)
+  const before = position(panel)
   if (!before.hasChild("form")) throw Error("missing form")
   expect(
     before.advance("form", (c) => {
@@ -317,13 +318,13 @@ test("refused keyed startup completions close each member once", async () => {
   const model = f.machine("initial", {
     initial: { start: "busy" },
     busy: {
-      items: f.child(instant).each(() => ["a", "b"], {
+      items: child(instant).each(() => ["a", "b"], {
         done: { done: f.to("closed", (_, { id }) => f.refuse(id)) },
       }),
     },
     closed: {},
   })
-  const step = f.position(model).next.start()
+  const step = position(model).next.start()
   expect(step.refusals).toEqual(["a", "b"])
   const codec = persist.tree(model)
   const app = f.actor(model)
@@ -346,13 +347,13 @@ test("refused keyed startup completions close each member once", async () => {
 test("a thrown completion cannot be saved as a finished member, even inside a group", async () => {
   const failure = new Error("declined")
   const flow = f.machine("connected", {
-    linked: f.group(
+    linked: group(
       {
         connected: {},
         released: {},
       },
       {
-        reader: f.child(side, {
+        reader: child(side, {
           done: {
             closed: f.to("released", () => {
               throw failure
@@ -383,7 +384,7 @@ test("a thrown completion cannot be saved as a finished member, even inside a gr
 test("tree checks missing, extra and malformed descendant schemas at construction", () => {
   const panel = f.machine("hidden", {
     hidden: { show: "shown" },
-    shown: { socket: f.child(socket) },
+    shown: { socket: child(socket) },
   })
   const bytes = v.strictObject({ bytes: v.number() })
   const side = { states: { closed: bytes } }
@@ -481,13 +482,12 @@ test("pausing a restored parent keeps the latest child state, including edits si
 test("tree persistence honors conditional when children and keyed children", async () => {
   const toggle = f.machine("off", { off: { flip: "on" }, on: { flip: "off" } })
   const panel = f.machine(
-    "open",
-    { show: false, tabs: ["a", "b"] as readonly string[] },
+    { state: "open", data: { show: false, tabs: ["a", "b"] as readonly string[] } },
     {
       open: f.state<{ show: boolean; tabs: readonly string[] }>()({
         toggle: f.stay(({ show, tabs }) => ({ show: !show, tabs })),
-        detail: f.child(toggle, { when: ({ show }) => show }),
-        tabs: f.child(toggle).each("tabs"),
+        detail: child(toggle, { when: ({ show }) => show }),
+        tabs: child(toggle).each("tabs"),
       }),
     },
   )
@@ -536,12 +536,11 @@ test("tree persistence honors conditional when children and keyed children", asy
 test("keyed tree persistence separates 1, '1', and 1n, allows empty families, and rejects impossible completions", async () => {
   const toggle = f.machine("off", { off: { flip: "on" }, on: { flip: "off" } })
   const mixed = f.machine(
-    "open",
-    { ids: [1, "1", 1n] as readonly (string | number | bigint)[] },
+    { state: "open", data: { ids: [1, "1", 1n] as readonly (string | number | bigint)[] } },
     {
       open: f.state<{ ids: readonly (string | number | bigint)[] }>()({
         set: f.stay((_, { ids }: { ids: readonly (string | number | bigint)[] }) => ({ ids })),
-        items: f.child(toggle).each("ids", { done: { on: "done" } }),
+        items: child(toggle).each("ids", { done: { on: "done" } }),
       }),
       done: {},
     },
@@ -554,12 +553,11 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
 
   const counter = f.machine("a", { a: { step: "b" }, b: { step: "a" } })
   const multi = f.machine(
-    "open",
-    { ids: [1, "1", 1n] as readonly (string | number | bigint)[] },
+    { state: "open", data: { ids: [1, "1", 1n] as readonly (string | number | bigint)[] } },
     {
       open: f.state<{ ids: readonly (string | number | bigint)[] }>()({
         set: f.stay((_, { ids }: { ids: readonly (string | number | bigint)[] }) => ({ ids })),
-        items: f.child(counter).each("ids"),
+        items: child(counter).each("ids"),
       }),
     },
   )
@@ -577,12 +575,11 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
 
   // Save/restore with string + numeric keys (JSON-representable) preserves both distinctly, and empty family saves cleanly.
   const jsonKeys = f.machine(
-    "open",
-    { ids: [1, "1"] as readonly (string | number)[] },
+    { state: "open", data: { ids: [1, "1"] as readonly (string | number)[] } },
     {
       open: f.state<{ ids: readonly (string | number)[] }>()({
         set: f.stay((_, { ids }: { ids: readonly (string | number)[] }) => ({ ids })),
-        items: f.child(counter).each("ids"),
+        items: child(counter).each("ids"),
       }),
     },
   )
@@ -610,11 +607,10 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
 
   // Forged completed keyed child whose completion exits the parent is rejected.
   const exitMachine = f.machine(
-    "open",
-    { ids: ["a"] as readonly string[] },
+    { state: "open", data: { ids: ["a"] as readonly string[] } },
     {
       open: f.state<{ ids: readonly string[] }>()({
-        items: f.child(toggle).each("ids", { done: { on: "done" } }),
+        items: child(toggle).each("ids", { done: { on: "done" } }),
       }),
       done: {},
     },
@@ -643,11 +639,10 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
 
   // Multi-target done choice whose every branch leaves the owner also rejects forged completed snapshots.
   const multiExit = f.machine(
-    "open",
-    { ids: ["a"] as readonly string[] },
+    { state: "open", data: { ids: ["a"] as readonly string[] } },
     {
       open: f.state<{ ids: readonly string[] }>()({
-        items: f.child(toggle).each("ids", {
+        items: child(toggle).each("ids", {
           done: {
             on: [f.to("doneA", (_, { id }) => (id === "a" ? undefined : f.skip)), "doneB"],
           },
@@ -688,7 +683,7 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
 test("model-driven persist.tree works with zero boilerplate and round-trips pure f.position", () => {
   // Dataless parent + dataless joined children need zero manual schemas.
   const autoCodec = persist.tree(grouped)
-  const pos = f.position(grouped)
+  const pos = position(grouped)
   if (!pos.hasChild("reader")) throw Error("expected reader")
   const half = pos.advance("reader", (reader) => {
     if (!reader.is("open")) throw Error("expected open")
@@ -699,7 +694,7 @@ test("model-driven persist.tree works with zero boilerplate and round-trips pure
   const restored = autoCodec.restore(saved.value)
   if (restored.status !== "ok") throw Error(restored.status)
 
-  const resumed = f.position(grouped, { restore: restored.value })
+  const resumed = position(grouped, { restore: restored.value })
   if (!resumed.is("connected")) throw Error("expected connected")
   expect(resumed.hasChild("reader")).toBe(false)
   if (!resumed.hasChild("writer")) throw Error("expected writer")
@@ -710,7 +705,7 @@ test("model-driven persist.tree works with zero boilerplate and round-trips pure
   expect(at(finished.position)).toEqual({ state: "released" })
 
   // Undefined restore starts from initial position under exactOptionalPropertyTypes.
-  expect(at(f.position(grouped, { restore: undefined }))).toEqual({ state: "connected" })
+  expect(at(position(grouped, { restore: undefined }))).toEqual({ state: "connected" })
 
   // Per-state schema overrides work on trees with f.state rows too.
   const closed = v.strictObject({ bytes: v.pipe(v.number(), v.minValue(0)) })
@@ -725,7 +720,7 @@ test("model-driven persist.tree works with zero boilerplate and round-trips pure
       writer: { states: { closed } },
     },
   })
-  const sPos = f.position(socket)
+  const sPos = position(socket)
   if (!sPos.hasChild("reader")) throw Error("expected reader")
   const sHalf = sPos.advance("reader", (reader) => {
     if (!reader.is("open")) throw Error("expected open")
@@ -735,7 +730,7 @@ test("model-driven persist.tree works with zero boilerplate and round-trips pure
   if (sSaved.status !== "ok") throw Error(sSaved.status)
   const sRestored = socketCodec.restore(sSaved.value)
   if (sRestored.status !== "ok") throw Error(sRestored.status)
-  const sResumed = f.position(socket, { restore: sRestored.value })
+  const sResumed = position(socket, { restore: sRestored.value })
   if (!sResumed.is("connected") || !sResumed.hasChild("writer")) throw Error("expected writer")
   const sDone = sResumed.advance("writer", (writer) => {
     if (!writer.is("open")) throw Error("expected open")
@@ -801,7 +796,7 @@ test("persister and asyncPersister attach to tree actors on child commits, joins
     sent: {},
   })
   const panel = f.machine("open", {
-    open: { form: f.child(form, { done: { sent: f.to("closed", () => f.refuse("denied")) } }) },
+    open: { form: child(form, { done: { sent: f.to("closed", () => f.refuse("denied")) } }) },
     closed: {},
   })
   const panelCodec = persist.tree(panel)

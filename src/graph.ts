@@ -29,8 +29,7 @@ type Dispatch<T = Result> = (state: Snapshot, payload: unknown) => T
 export const expand = Symbol()
 export const compound = Symbol()
 export type Definition = {
-  initial: string
-  data?: unknown
+  initial: string | Snapshot
   states: Record<string, Row>
   internal?: readonly string[]
 }
@@ -47,7 +46,6 @@ type Compound = { [compound]: (definition: Definition) => ReturnType<typeof comp
 
 export type Target = {
   to: string | null
-  until?: readonly string[]
   automatic?: true
   map?: (data: unknown, payload: unknown) => unknown
   /** Take the leaf that this group remembers, if it matches the destination. */
@@ -70,12 +68,13 @@ export function choices(choice: Outcome, location: string) {
 }
 
 export function checkRow(row: unknown, name: string) {
-  if (!row || typeof row !== "object" || Array.isArray(row))
+  // A row without events can be the function that declares its data.
+  if (!row || !(typeof row === "object" || shape in (row as object)) || Array.isArray(row))
     invalid(`Expected an event table for "${name}"`)
 }
 
 export function compile(
-  { initial: entry, data: stored, states: definitions, internal = [] }: Definition,
+  { initial: entry, states: definitions, internal = [] }: Definition,
   record?: (from: Snapshot, step: Result) => Result,
 ) {
   const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
@@ -170,7 +169,7 @@ export function compile(
     rowFor(state.state)
     return flow.start?.(state) ?? state
   }
-  const first = settle(snapshot({ state: entry, data: stored }))
+  const first = settle(snapshot(entry))
   const finish = flow.finish ?? record
   function attempt(source: Snapshot | string, input: Event | string): Result {
     const state = typeof source === "string" ? snapshot(source) : source

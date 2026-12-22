@@ -63,7 +63,7 @@ import * as f from "@local/fsm"
 const fields = v.object({ draft: v.string() })
 const draft = f.schema(fields)
 const saving = f.schema(v.object({ current: v.string(), queued: v.exactOptional(v.string()) }))
-const save = draft.to("saving", ({ draft }) => ({ current: draft }))
+const save = f.to("saving", ({ draft }: v.InferOutput<typeof fields>) => ({ current: draft }))
 
 export const drafts = f.machine("idle", {
   idle: { edit: "editing" },
@@ -84,7 +84,7 @@ export const drafts = f.machine("idle", {
 })
 ```
 
-A list of branches runs in order. Only `f.skip` moves to the next one, a refusal stops there, and the last branch must decide. The test is `queued === undefined` so that clearing the text still saves.
+The save finishes with a [list of branches](api.md#try-branches-in-order). The test is `queued === undefined` so that clearing the text still saves.
 
 ```ts
 // auto-save-http.ts
@@ -109,24 +109,25 @@ export function draftWork(id: string): f.TasksOf<typeof drafts> {
 
 ## Absolute deadlines and debounce
 
-| Timer                  | Fires                                    | Resets on `f.stay` when                                                                   |
-| ---------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `f.after(ms, next)`    | After a delay from entry                 | Never, unless you pass `f.after(ms, { key, when, next })` and `key` or `when` changes     |
-| `f.deadline(at, next)` | At the timestamp that `at(data)` returns | The timestamp changes                                                                     |
-| `f.debounce(ms, next)` | After a quiet period                     | Any accepted event arrives, even one that changes nothing. Replies from work do not count |
+| Timer                | Fires                                    | Resets on `f.stay` when                                                                   |
+| -------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `f.after(ms, next)`  | After a delay from entry                 | Never, unless you pass `f.after(ms, { key, when, next })` and `key` or `when` changes     |
+| `deadline(at, next)` | At the timestamp that `at(data)` returns | The timestamp changes                                                                     |
+| `debounce(ms, next)` | After a quiet period                     | Any accepted event arrives, even one that changes nothing. Replies from work do not count |
 
-Here the quote expires at a fixed time even though each edit postpones the submit.
+Import `deadline` and `debounce` from `@local/fsm/activities`. Here the quote expires at a fixed time even though each edit postpones the submit.
 
 ```ts
 import * as f from "@local/fsm"
+import { deadline, debounce } from "@local/fsm/activities"
 import * as check from "@local/fsm/verify"
 
 const quote = f.machine("idle", {
   idle: { open: "editing" },
   editing: f.state<{ expires: number; text: string }>()({
     edit: f.stay(({ expires }, { text }: { text: string }) => ({ expires, text })),
-    expire: f.deadline(({ expires }) => expires, "closed"),
-    submit: f.debounce(300, "sent"),
+    expire: deadline(({ expires }) => expires, "closed"),
+    submit: debounce(300, "sent"),
   }),
   closed: {},
   sent: {},

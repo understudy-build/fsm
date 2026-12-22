@@ -217,6 +217,13 @@ type Out<A extends Spec> = A extends { output: infer O } ? O : unknown
 type Reason<A extends Spec> = A extends { reason: infer R } ? R : unknown
 type NeedsData<D, I> =
   IsVoid<D> extends true ? unknown : Problem<`State "${I & string}" needs its starting data`>
+// Data belongs to one state. With several possible names it could reach the wrong one.
+type OneName<I> = [Single<I>] extends [never] ? Problem<"Name one state of this machine"> : unknown
+/** The place where a machine starts, written like the `initial` of an actor. */
+type Place<Row, D, I, V> =
+  IsVoid<D> extends true
+    ? { readonly state: I; readonly data?: undefined }
+    : { readonly state: I & OneName<NoInfer<I>>; readonly data: Stored<NoInfer<Row>, NoInfer<D>, V> }
 type Define<
   A extends Spec,
   S extends Snapshot = Snapshots<A["state"]>,
@@ -227,21 +234,21 @@ type Define<
   const P extends E["type"] = never,
   const D = never,
   const X extends S["state"] = never,
->(
-  definition: {
-    readonly initial: I
-    readonly states: T &
-      NoInfer<
-        CheckContract<T, Table<S, E>, Exact<Rows<T>, S, E, Out<A>, Reason<A>>, I | X> &
-          ([Extract<E["type"], `${string}.${string}`>] extends [never]
-            ? unknown
-            : Record<Extract<E["type"], ReplyNames<Rows<T>>>, never>)
-      >
-    readonly internal?: readonly (P & NoInfer<TreeNames<T>>)[]
-    /** Other states an actor can start in. No event has to lead to them. */
-    readonly starts?: readonly X[]
-  } & Starting<NoInfer<Rows<T>[I & keyof Rows<T>]>, NoInfer<A["state"][I]>, NoInfer<I>, D>,
-) => Machine<
+>(definition: {
+  readonly initial:
+    | (I & NoInfer<NeedsData<A["state"][I], I>>)
+    | Place<Rows<T>[I & keyof Rows<T>], A["state"][I], I, D>
+  readonly states: T &
+    NoInfer<
+      CheckContract<T, Table<S, E>, Exact<Rows<T>, S, E, Out<A>, Reason<A>>, I | X> &
+        ([Extract<E["type"], `${string}.${string}`>] extends [never]
+          ? unknown
+          : Record<Extract<E["type"], ReplyNames<Rows<T>>>, never>)
+    >
+  readonly internal?: readonly (P & NoInfer<TreeNames<T>>)[]
+  /** Other states an actor can start in. No event has to lead to them. */
+  readonly starts?: readonly X[]
+}) => Machine<
   S,
   E | Outcomes<Rows<T>>,
   A extends { output: infer O } ? O : Outputs<AllBranches<WithShapes<Rows<T>>, true>>,
@@ -253,21 +260,15 @@ type Define<
 >
 // A group holds some of the declared states, so the table alone need not list them all.
 type Grouped<T> = { readonly [K in keyof T]?: T[K] } & { readonly [name: string]: object }
-// Data belongs to one state. With several possible names it could reach the wrong one.
-type Starting<Row, D, I, V> =
-  IsVoid<D> extends true
-    ? { readonly data?: undefined }
-    : { readonly initial: Single<I>; readonly data: Stored<Row, D, V> }
 
-/** Infer public events and service bindings from the direct rows. */
-export function machine<const T extends Layout, const I extends Initial<T>>(
-  initial: I & NoInfer<NeedsData<InitialData<T, I>, I>>,
-  states: T & NoInfer<CheckTree<T, I>>,
-): Built<T, I>
-/** Start in a state that stores data. */
-export function machine<const T extends Layout, const I extends Initial<T>, const D>(
-  initial: I & NoInfer<Single<I>>,
-  data: Stored<NoInfer<InitialRow<T, I>>, NoInfer<InitialData<T, I>>, D>,
+/**
+ * Start in a state, or in `{ state, data }` when it stores data. The rows determine the public
+ * events and the services an actor needs.
+ */
+export function machine<const T extends Layout, const I extends Initial<T>, const D = never>(
+  initial:
+    | (I & NoInfer<NeedsData<InitialData<T, I>, I>>)
+    | Place<InitialRow<T, I>, InitialData<T, I>, I, D>,
   states: T & NoInfer<CheckTree<T, I>>,
 ): Built<T, I>
 export function machine<
@@ -276,22 +277,22 @@ export function machine<
   const P extends TreeNames<T> = never,
   const D = never,
   const X extends Initial<T> = never,
->(
-  definition: {
-    readonly initial: I
-    readonly states: T & NoInfer<CheckTree<T, I | X>>
-    readonly internal?: readonly P[]
-    /** Other states an actor can start in. No event has to lead to them. */
-    readonly starts?: readonly X[]
-  } & Starting<NoInfer<InitialRow<T, I>>, NoInfer<InitialData<T, I>>, NoInfer<I>, D>,
-): Built<T, I, P>
+>(definition: {
+  readonly initial:
+    | (I & NoInfer<NeedsData<InitialData<T, I>, I>>)
+    | Place<InitialRow<T, I>, InitialData<T, I>, I, D>
+  readonly states: T & NoInfer<CheckTree<T, I | X>>
+  readonly internal?: readonly P[]
+  /** Other states an actor can start in. No event has to lead to them. */
+  readonly starts?: readonly X[]
+}): Built<T, I, P>
 /** Declare the states and events up front. The table still determines each edge and its result. */
 export function machine<A extends Spec>(): Define<A>
 export function machine(
-  ...args: [] | [Definition] | [string, unknown, Definition["states"]?]
+  ...args: [] | [Definition] | [Definition["initial"], Definition["states"]]
 ): unknown {
   if (!args.length) return build
   if (args.length === 1) return build(args[0])
-  const [initial, data, states] = args
-  return build(states ? { initial, data, states } : { initial, states: data as Definition["states"] })
+  const [initial, states] = args
+  return build({ initial, states })
 }

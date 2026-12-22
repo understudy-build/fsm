@@ -97,10 +97,13 @@ import * as f from "@local/fsm"
 import * as persist from "@local/fsm/persist"
 import { z } from "zod"
 
-const wizard = f.machine("name", "", {
-  name: f.schema(z.string())({ rename: f.stay(), next: "email" }),
-  email: f.schema(z.string())({ rename: f.stay() }),
-})
+const wizard = f.machine(
+  { state: "name", data: "" },
+  {
+    name: f.schema(z.string())({ rename: f.stay(), next: "email" }),
+    email: f.schema(z.string())({ rename: f.stay() }),
+  },
+)
 
 // In a browser, use `localStorage` instead.
 const entries = new Map<string, string>()
@@ -143,14 +146,13 @@ import { z } from "zod"
 
 const step = z.strictObject({ name: z.string() })
 const wizard = f.machine(
-  "step",
-  { name: "" },
+  { state: "step", data: { name: "" } },
   {
     step: f.schema(step)({
       rename: f.stay(),
       finish: f.to("done", ({ name }) => ({ name })),
     }),
-    done: f.schema(step)({}),
+    done: f.schema(step),
   },
 )
 
@@ -184,9 +186,12 @@ import * as f from "@local/fsm"
 import * as persist from "@local/fsm/persist"
 import { z } from "zod"
 
-const notes = f.machine("editing", "", {
-  editing: f.schema(z.string())({ type: f.stay() }),
-})
+const notes = f.machine(
+  { state: "editing", data: "" },
+  {
+    editing: f.schema(z.string())({ type: f.stay() }),
+  },
+)
 
 const entries = new Map<string, string>()
 const asyncStorage: persist.AsyncStorage = {
@@ -220,15 +225,14 @@ console.log(reloaded.value) // { state: "editing", data: "Final" }
 In a request handler or a queue consumer, no actor is needed: restore the state, take one pure step, and save it with the outputs in one transaction.
 
 ```ts
-import { emit, type OutputOf } from "@local/fsm/output"
 import * as f from "@local/fsm"
+import { emit, type OutputOf } from "@local/fsm/workflow"
 import * as persist from "@local/fsm/persist"
 import { z } from "zod"
 
 const total = z.strictObject({ cents: z.number().int().nonnegative() })
 const order = f.machine(
-  "draft",
-  { cents: 0 },
+  { state: "draft", data: { cents: 0 } },
   {
     draft: f.schema(total)({
       add: f.stay(({ cents }, item: { cents: number }) => ({ cents: cents + item.cents })),
@@ -236,7 +240,7 @@ const order = f.machine(
         cents ? emit({ cents }, { charge: cents }) : f.refuse("empty order"),
       ),
     }),
-    submitted: f.schema(total)({}),
+    submitted: f.schema(total),
   },
 )
 const codec = persist.snapshot(order)
@@ -278,11 +282,11 @@ export async function handle(orders: Orders, { id, body }: { id: string; body: u
 
 - Report a snapshot that does not restore. Falling back to `order.initial` would overwrite a live order after a forgotten migration.
 - Store the snapshot in a `TEXT` column, and `state` beside it to query by. A `JSONB` column returns a parsed value, so pass `JSON.stringify(row.snapshot)` to `restore`.
-- With children, step an [`f.position`](composition.md#step-a-child-tree-without-an-actor) and pass `step.position` to the `save` of a [`persist.tree`](#save-a-child-tree-and-resume-a-partial-join) codec.
+- With children, step a [`position`](composition.md#step-a-child-tree-without-an-actor) and pass `step.position` to the `save` of a [`persist.tree`](#save-a-child-tree-and-resume-a-partial-join) codec.
 
 ### Restore a running actor
 
-`f.actor(machine, { initial: restored.value, tasks })` starts the work of the restored state again. Use idempotency keys on writes that must not happen twice. `f.after` restarts with its full delay: when a deadline must survive a restart, store a timestamp and use [`f.deadline`](timing.md#absolute-deadlines-and-debounce).
+`f.actor(machine, { initial: restored.value, tasks })` starts the work of the restored state again. Use idempotency keys on writes that must not happen twice. `f.after` restarts with its full delay: when a deadline must survive a restart, store a timestamp and use [`deadline`](timing.md#absolute-deadlines-and-debounce).
 
 ## Migrate versions and encode non-JSON values
 
@@ -351,7 +355,7 @@ if (state === "released") console.log(data.reader.bytes + data.writer.bytes) // 
 next.stop()
 ```
 
-- Call `save(app)` before `app.stop()`. Stopping closes the children, so a later save returns `invalid`. `save` also takes an [`f.position`](composition.md#step-a-child-tree-without-an-actor).
+- Call `save(app)` before `app.stop()`. Stopping closes the children, so a later save returns `invalid`. `save` also takes a [`position`](composition.md#step-a-child-tree-without-an-actor).
 - Pass `restore` or `initial`, not both. Active tasks and `f.after` delays start again, and deadlines keep their timestamps. A join member that had finished keeps its result: it does not run or emit again.
 - Persisters accept a tree codec in both `attach` and `bind`. They save child commits too.
 - If you write a `migrate` schema for keyed children, their JSON keys carry a type prefix: `s:` for strings, `n:` for numbers, `b:` for bigints.

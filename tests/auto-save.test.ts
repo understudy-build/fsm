@@ -1,4 +1,4 @@
-import { waitFor } from "../src/wait.js"
+import { waitFor } from "../src/workflow.js"
 import { expect, it, vi } from "vitest"
 import { autoSave } from "../examples/auto-save.js"
 import { virtualClock } from "../src/clock.js"

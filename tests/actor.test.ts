@@ -1,20 +1,9 @@
-import { emit } from "../src/output.js"
-import { waitFor, Stopped } from "../src/wait.js"
-import { match as matchOutput } from "../src/index.js"
+import { group } from "../src/compose.js"
+import { watch } from "../src/activities.js"
+import { emit, match as matchOutput, Stopped, waitFor } from "../src/workflow.js"
 import { record } from "./record.js"
 import { afterEach, expect, expectTypeOf, test, vi } from "vitest"
-import {
-  after,
-  group,
-  actor,
-  machine,
-  refuse,
-  state,
-  to,
-  stay,
-  watch,
-  type ActorOf,
-} from "../src/index.js"
+import { after, actor, machine, refuse, state, to, stay, type ActorOf } from "../src/index.js"
 import { search, searchBox, type Lookup } from "../examples/search.js"
 
 afterEach(() => {
@@ -350,7 +339,7 @@ const syncSearch = machine("idle", {
       each: to("ready", ({ query }, hits) => emit({ query, hits }, { type: "record", query })),
     }),
   }),
-  ready: state<{ query: string; hits: readonly string[] }>()({}),
+  ready: state<{ query: string; hits: readonly string[] }>(),
 })
 
 test("an observer defect does not swallow the next listener, an output or a work startup", () => {
@@ -600,8 +589,7 @@ test("direct reducer errors reach the sender, queued failures leave later messag
 
 test("an update replaces only the keyed subscription and drops messages from its old source", () => {
   const rooms = machine(
-    "online",
-    { room: "one", message: "" },
+    { state: "online", data: { room: "one", message: "" } },
     {
       online: state<{ room: string; message: string }>()({
         switch: stay((_, { room }: { room: string }) => ({ room, message: "" })),
@@ -794,7 +782,7 @@ test("a watch narrows a record with multiple possible tags before running its ma
         },
       }),
     },
-    added: state<{ kind: "add"; count: number }>()({}),
+    added: state<{ kind: "add"; count: number }>(),
     closed: {},
   })
   const app = actor(panel, {
@@ -844,8 +832,7 @@ test("a throwing watch guard leaves the visit intact for queued and direct sends
 test("startup and retention reuse each guard decision for the selected state", () => {
   const seen: number[] = []
   const model = machine(
-    "open",
-    { revision: 0 },
+    { state: "open", data: { revision: 0 } },
     {
       open: state<{ revision: number }>()({
         update: stay(({ revision }) => ({ revision: revision + 1 })),

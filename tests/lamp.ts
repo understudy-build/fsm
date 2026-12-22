@@ -1,4 +1,5 @@
-import { actor, machine, watch } from "../src/index.js"
+import { actor, machine } from "../src/index.js"
+import { watch } from "../src/activities.js"
 
 const light = machine("off", {
   off: { toggle: "on", idle: watch({}) },

@@ -1,10 +1,11 @@
-import { emit } from "../src/output.js"
-import { waitFor } from "../src/wait.js"
 import { expect, expectTypeOf, test } from "vitest"
 import { checkout } from "../examples/quote.js"
 import { drafts } from "../examples/auto-save.js"
 import { paymentMachine } from "../examples/payment.js"
-import { actor, after, child, machine, state, stay, task, watch } from "../src/index.js"
+import { actor, after, machine, state, stay, task } from "../src/index.js"
+import { child } from "../src/compose.js"
+import { watch } from "../src/activities.js"
+import { emit, waitFor } from "../src/workflow.js"
 import { search } from "../examples/search.js"
 import { dashboard } from "../examples/scoreboards.js"
 import { simulate, explore, virtualClock, replay } from "../src/verify.js"
@@ -372,8 +373,7 @@ test.each([5, 8])(
   "an invariant catches a visible commit before the next deadline at %i ms",
   (second) => {
     const deadlines = machine(
-      "busy",
-      { bad: false },
+      { state: "busy", data: { bad: false } },
       {
         busy: state<{ bad: boolean }>()({
           first: after(
@@ -452,8 +452,7 @@ test("simulate and replay cover task progress and keyed watches", () => {
 
 test("explore searches declared watch streams and replays counterexamples", () => {
   const model = machine(
-    "open",
-    { total: 0 },
+    { state: "open", data: { total: 0 } },
     {
       open: state<{ total: number }>()({
         feed: watch<number>()({
@@ -476,8 +475,7 @@ test("explore searches declared watch streams and replays counterexamples", () =
 
 test("explore searches task progress samples and replays counterexamples", () => {
   const model = machine(
-    "busy",
-    { ticks: 0 },
+    { state: "busy", data: { ticks: 0 } },
     {
       busy: state<{ ticks: number }>()({
         work: task<void, number>()({

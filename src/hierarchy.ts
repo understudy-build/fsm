@@ -1,4 +1,3 @@
-import type { Start as Workflow } from "./request.js"
 import type { Rule } from "./automatic.js"
 import type { CheckReach, Data, Definition, EventNames, Inferred, Valid } from "./author.js"
 import type { Child, Join, DeclarationOf } from "./child.js"
@@ -107,39 +106,35 @@ type Resume<P, G> = P extends keyof G
     ? readonly [Route<unknown, unknown, K, never> & History<P & string>, I]
     : never
   : { readonly unknownGroup: P }
-type ResolveRow<T, A, G> = { [K in keyof T]: Target<T[K], A, G> }
-type Cell<B, A, G> =
-  B extends Workflow<infer C, infer P extends { until: readonly string[] }>
-    ? Workflow<Branch<C, A, G>, { until: ResolveRow<P["until"], A, G> }>
-    : B extends string
-      ? Target<B, A, G>
-      : B extends { readonly to: string | null }
-        ? Branch<B, A, G>
-        : B extends History<infer K>
-          ? Resume<Resolve<K, A>, G>
-          : B extends Declaration
-            ? B extends { readonly kind: "task" }
-              ? B extends Request<infer S, infer V, infer J, infer P>
-                ? Request<S, V, Spec<J, A, G>, P>
+type Cell<B, A, G> = B extends string
+  ? Target<B, A, G>
+  : B extends { readonly to: string | null }
+    ? Branch<B, A, G>
+    : B extends History<infer K>
+      ? Resume<Resolve<K, A>, G>
+      : B extends Declaration
+        ? B extends { readonly kind: "task" }
+          ? B extends Request<infer S, infer V, infer J, infer P>
+            ? Request<S, V, Spec<J, A, G>, P>
+            : B
+          : B extends { readonly kind: "watch" }
+            ? B extends Stream<infer S, infer V, infer J>
+              ? Stream<S, V, Spec<J, A, G>>
+              : B
+            : B extends { readonly kind: "when" }
+              ? B extends Rule<infer C, infer S>
+                ? Rule<Branch<C, A, G>, S>
                 : B
-              : B extends { readonly kind: "watch" }
-                ? B extends Stream<infer S, infer V, infer J>
-                  ? Stream<S, V, Spec<J, A, G>>
+              : B extends { readonly kind: "timer" }
+                ? B extends Timer<infer C, infer S>
+                  ? Timer<Branch<C, A, G>, S>
                   : B
-                : B extends { readonly kind: "when" }
-                  ? B extends Rule<infer C, infer S>
-                    ? Rule<Branch<C, A, G>, S>
+                : B extends Child<infer M, infer D, infer S, infer K, infer Cond>
+                  ? Child<M, { [L in keyof D]: Branch<D[L], A, G> }, S, K, Cond>
+                  : B extends Join<infer M, infer D>
+                    ? Join<M, Target<D, A, G> & string>
                     : B
-                  : B extends { readonly kind: "timer" }
-                    ? B extends Timer<infer C, infer S>
-                      ? Timer<Branch<C, A, G>, S>
-                      : B
-                    : B extends Child<infer M, infer D, infer S, infer K, infer Cond>
-                      ? Child<M, { [L in keyof D]: Branch<D[L], A, G> }, S, K, Cond>
-                      : B extends Join<infer M, infer D>
-                        ? Join<M, Target<D, A, G> & string>
-                        : B
-            : Branch<B, A, G>
+        : Branch<B, A, G>
 
 // A shared declaration becomes a private event on each leaf, with a single service binding.
 declare const owner: unique symbol

@@ -1,4 +1,4 @@
-import { install } from "./request.js"
+import { install } from "./send.js"
 import type { Rule, Flow } from "./automatic.js"
 import { expand, choices, type Target } from "./graph.js"
 import { manage } from "./lifetime.js"
@@ -40,7 +40,7 @@ import {
   type Variant,
 } from "./model.js"
 import type { Child, Exit, Join, Completions, Results } from "./child.js"
-import type { Shape } from "./author.js"
+import type { Shape, State } from "./author.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
@@ -117,7 +117,6 @@ export type Handler<S> =
   | { readonly to: string | null; map(data: S, payload: unknown): unknown }
 export type Local<S> = Record<
   string,
-  | import("./request.js").Start
   | Handler<S>
   | readonly Handler<S>[]
   | Scheduled<S>
@@ -126,14 +125,12 @@ export type Local<S> = Record<
   | History
 >
 type TableRow<S extends Snapshot, E extends Event, From> = {
-  readonly [T in E["type"]]?:
-    | Choice<From, Named<E, T>["data"]>
-    | S["state"]
-    | Scheduled<From>
-    | import("./request.js").Start
+  readonly [T in E["type"]]?: Choice<From, Named<E, T>["data"]> | S["state"] | Scheduled<From>
 } & Local<From>
 export type Table<S extends Snapshot, E extends Event> = {
-  readonly [F in S["state"]]: TableRow<S, E, Variant<S, F>["data"]>
+  readonly [F in S["state"]]:
+    | TableRow<S, E, Variant<S, F>["data"]>
+    | State<Variant<S, F>["data"], unknown>
 }
 
 type Success<T> = T extends { match: infer M } ? M[keyof M] : T extends { done: infer D } ? D : never
@@ -588,7 +585,7 @@ export function request(spec: object, options: { bind: TaskPlan[typeof bind]; re
     spec,
     [expand](context: Context) {
       const { name, jobs, state, scope } = context
-      install(context, name)
+      install(context)
       const {
         input,
         when,

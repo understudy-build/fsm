@@ -1,23 +1,8 @@
-export { request, type Start } from "./request.js"
 export { schema, ValidationError, type Issue } from "./schema.js"
 export { state, type Inferred, type StateRow, type State, type Outcomes } from "./author.js"
 export { after, task, type Request, type Timer, type Provider } from "./activity.js"
-export { watch, type Stream, type WatchChannel, type WatchRunner } from "./watch.js"
 export { machine, type Machine, type Next } from "./machine.js"
-export { group } from "./group.js"
-export { nest, history, type History } from "./scope.js"
-export type { Chart, Compound, Membership, Group, Scope } from "./hierarchy.js"
-export {
-  child,
-  join,
-  type Join,
-  type Child,
-  type EachChild,
-  type ChildRef,
-  type ChildOf,
-} from "./child.js"
-export { position, type TreeNode, type TreeOf, type TreePosition } from "./position.js"
-export { refuse, skip, stay, to, type Direct, type Route, type Refusal } from "./edge.js"
+export { refuse, skip, stay, to, type Direct, type Route, type Refusal, type Emission } from "./edge.js"
 export type {
   Bare,
   Accepted,
@@ -44,11 +29,8 @@ export {
   type ActorOf,
   type Actions,
 } from "./actor.js"
-export type { Clock, Task, TaskScope, Tasks, TasksOf, Watches, WatchesOf } from "./work.js"
-export { match } from "./model.js"
-export { observe, type ViewOf, type Source } from "./binding.js"
+export type { Clock, Task, TaskScope, Tasks, TasksOf } from "./work.js"
+export type { Followed } from "./send.js"
+export type { ViewOf } from "./binding.js"
 export type { View, ViewMethods } from "./view.js"
-export type { DataOf, InputOf, TaskOf, WatchOf } from "./derive.js"
-export { when, type Rule } from "./automatic.js"
-export { deadline, debounce } from "./time.js"
-export { resource, ReleaseFailed } from "./resource.js"
+export type { DataOf, InputOf, TaskOf } from "./derive.js"

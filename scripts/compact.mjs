@@ -24,8 +24,6 @@ const internal = [
   "guard",
   "parent",
   "targets",
-  "workflows",
-  "workflow",
   "complete",
   "detach",
   "reconcile",
@@ -49,6 +47,8 @@ const internal = [
   "close",
   "request",
   "outcome",
+  "waited",
+  "waiters",
 ]
 const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 const mangleCache = Object.fromEntries(internal.map((key, i) => [key, alphabet[i]]))

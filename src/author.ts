@@ -1,4 +1,3 @@
-import type { Start as Begin, ValidStart } from "./request.js"
 import type { Schema } from "./schema.js"
 import type { Rule } from "./automatic.js"
 import type { Scope, Shared } from "./hierarchy.js"
@@ -22,13 +21,11 @@ import type {
 import type { Stream } from "./watch.js"
 import {
   shape,
-  to,
   type BareData,
   type ChoiceOk,
   type Destinations,
   type Direct as Unmapped,
   type Emission,
-  type One,
   type Target,
   type Outputs,
   type Reasons,
@@ -54,13 +51,11 @@ export type Shape = {
 export type StateRow<S, I = never> = {
   readonly [shape]: { data: S; input: I }
 }
-export type State<S, I = never> = {
-  <const R extends Local<S>>(row: R): R & StateRow<S, I>
-  readonly to: <const K extends string, const D>(
-    target: K,
-    map: (data: S) => D,
-  ) => Route<S, unknown, K, D>
-}
+// Keep this an intersection. TypeScript checks a call that returns a plain function type after its
+// siblings, and `f.schema(validator)` in a table would then come too late to infer the table.
+/** A state's data. Use it alone for a state without events or work, or call it with them. */
+export type State<S, I = never> = StateRow<S, I> &
+  (<const R extends Local<S>>(row: R) => R & StateRow<S, I>)
 
 /** Declare the data a state stores: any type, kept as it is. */
 export function state<S>(): State<S>
@@ -69,7 +64,7 @@ export function state(): unknown {
 }
 
 export function row(data: Shape): unknown {
-  return Object.assign((row: object) => ({ ...row, [shape]: data }), { to })
+  return Object.assign((row: object) => ({ ...row, [shape]: data }), { [shape]: data })
 }
 
 export type Definition = Record<string, object>
@@ -77,24 +72,21 @@ export type Data<R> = R extends StateRow<infer S, unknown> ? S : void
 export type Incoming<R> = R extends StateRow<unknown, infer I> ? I : never
 type InputOf<R> = R extends StateRow<infer S, infer I> ? ([I] extends [never] ? S : I) : never
 type States<T> = { [K in keyof T & string]: StateAt<K, Data<T[K]>> }[keyof T & string]
-type EventData<T, C, Row> =
-  C extends Begin<infer B>
-    ? EventData<T, B, Row>
-    : C extends string
-      ? C extends keyof T
-        ? InputOf<T[C]>
+type EventData<T, C, Row> = C extends string
+  ? C extends keyof T
+    ? InputOf<T[C]>
+    : never
+  : C extends Unmapped<infer K>
+    ? K extends keyof T
+      ? InputOf<T[K]>
+      : InputOf<Row>
+    : C extends Route<infer _S, infer E, infer _K, infer _D>
+      ? unknown extends E
+        ? never
+        : E
+      : C extends readonly (infer B)[]
+        ? EventData<T, B, Row>
         : never
-      : C extends Unmapped<infer K>
-        ? K extends keyof T
-          ? InputOf<T[K]>
-          : InputOf<Row>
-        : C extends Route<infer _S, infer E, infer _K, infer _D>
-          ? unknown extends E
-            ? never
-            : E
-          : C extends readonly (infer B)[]
-            ? EventData<T, B, Row>
-            : never
 type Site<T, R, J> = R extends unknown ? (J extends keyof R ? EventData<T, R[J], R> : never) : never
 type PublicKeys<R> = R extends unknown ? RowEventKeys<R> : never
 type PublicMap<T, R = T[keyof T]> = {
@@ -144,40 +136,33 @@ type Routes<T, J, V> = {
         ? Edge<T, J[K], true>
         : J[K]
 } & (J extends Provider<infer P> ? Provider<P> : {})
-type Mark<T, B> =
-  Edge<T, B> extends infer E ? (E extends string ? Route<unknown, unknown, E, void> : E) : never
-type Cell<T, C, HasSchema extends boolean, Row> =
-  C extends Begin<infer B, infer P>
-    ? ValidStart<T, P> extends true
-      ? Mark<T, B> & C
-      : { invalidRequest: true }
-    : C extends { readonly to: string | null }
-      ? C extends Unmapped<infer K>
-        ? Direction<T, K, Row>
-        : C
-      : C extends Declaration
-        ? C extends Request<infer S, infer V, infer J, infer P>
-          ? HasSchema extends false
-            ? [Direct<T, J>] extends [never]
-              ? [V] extends [never]
-                ? Request<S, void, J, P>
-                : C
-              : Value<T, J, V> extends infer Val
-                ? Request<S, Val, Routes<T, J, Val>, P>
-                : never
-            : Value<T, J, V> extends infer Val
-              ? Request<S, Val, Routes<T, J, Val>, P>
-              : never
-          : HasSchema extends false
-            ? C
-            : C extends Stream<infer S, infer V, infer J>
-              ? Stream<S, V, Routes<T, J, V>>
-              : C extends Rule<infer D, infer S>
-                ? Rule<Edge<T, D, true>, S>
-                : C extends Timer<infer D, infer S>
-                  ? Timer<Edge<T, D, true>, S>
-                  : C
-        : Edge<T, C>
+type Cell<T, C, HasSchema extends boolean, Row> = C extends { readonly to: string | null }
+  ? C extends Unmapped<infer K>
+    ? Direction<T, K, Row>
+    : C
+  : C extends Declaration
+    ? C extends Request<infer S, infer V, infer J, infer P>
+      ? HasSchema extends false
+        ? [Direct<T, J>] extends [never]
+          ? [V] extends [never]
+            ? Request<S, void, J, P>
+            : C
+          : Value<T, J, V> extends infer Val
+            ? Request<S, Val, Routes<T, J, Val>, P>
+            : never
+        : Value<T, J, V> extends infer Val
+          ? Request<S, Val, Routes<T, J, Val>, P>
+          : never
+      : HasSchema extends false
+        ? C
+        : C extends Stream<infer S, infer V, infer J>
+          ? Stream<S, V, Routes<T, J, V>>
+          : C extends Rule<infer D, infer S>
+            ? Rule<Edge<T, D, true>, S>
+            : C extends Timer<infer D, infer S>
+              ? Timer<Edge<T, D, true>, S>
+              : C
+    : Edge<T, C>
 // A direct route stores its payload: the input of its destination, or of its own row for a stay.
 // A schema decides what its row stores, so a stay there makes no emission, which marks stored data.
 type Direction<T, K extends string | null, Row> = K extends keyof T
@@ -193,7 +178,6 @@ type DataRows<T> = Extract<T[keyof T], StateRow<unknown, unknown>>
 type NormalRow<T, R, HasSchema extends boolean> = [
   Extract<
     R[keyof R & string],
-    | Begin
     | Unmapped<string | null>
     | (HasSchema extends false
         ? string | readonly unknown[] | { readonly kind: "task" }
@@ -207,7 +191,7 @@ type Normal<T> = [DataRows<T>] extends [never]
   ? [
       Extract<
         CellValues<T>,
-        Begin | Unmapped<null> | { readonly kind: "task"; readonly result?: (source: never) => never }
+        Unmapped<null> | { readonly kind: "task"; readonly result?: (source: never) => never }
       >,
     ] extends [never]
     ? T
@@ -338,7 +322,7 @@ type Restarts<J> = [J] extends [
         : false
       : true
     : false
-type Lands<C> = Target<C extends Begin<infer B> ? One<B> : Branches<C, false>>
+type Lands<C> = Target<Branches<C, false>>
 // Automatic rules run before work starts or after an edge that already counts. The activity's
 // own replies cannot make it stale.
 type Others<Row, K> = Lands<Row[Exclude<keyof Row & string, K>]>
@@ -468,13 +452,11 @@ type Explain<
   C,
   From,
   Missing = Exclude<Destinations<C, never>, keyof T>,
-> = C extends { invalidRequest: true }
-  ? Problem<`Choose valid completion states at ${F}.${J}`>
-  : [Missing] extends [never]
-    ? Stale<T, F, J, C, From> extends true
-      ? StaleProblem<F, J>
-      : Problem<`Check input and destination data at ${F}.${J}`>
-    : Problem<`Unknown destination "${Missing & string}" at ${F}.${J}`>
+> = [Missing] extends [never]
+  ? Stale<T, F, J, C, From> extends true
+    ? StaleProblem<F, J>
+    : Problem<`Check input and destination data at ${F}.${J}`>
+  : Problem<`Unknown destination "${Missing & string}" at ${F}.${J}`>
 type Diagnose<T, Map, N, Pub, Rep extends string> = {
   [F in keyof T & keyof N & string]: {
     [J in keyof N[F] & string]: SelfNamed<F, T[F][J & keyof T[F]]> extends true
@@ -484,12 +466,10 @@ type Diagnose<T, Map, N, Pub, Rep extends string> = {
         : Explain<T, F, J, N[F][J], Data<T[F]>>
   }
 }
+// State<S> is a function too. Its shape tells it apart from one passed by mistake.
+type NotRow = (((...args: never[]) => unknown) & { readonly [shape]?: never }) | readonly unknown[]
 export type InvalidRows<T> = {
-  [
-    F in keyof T as T[F] extends undefined | ((...args: never[]) => unknown) | readonly unknown[]
-      ? F
-      : never
-  ]: Problem<"Expected an event table">
+  [F in keyof T as T[F] extends undefined | NotRow ? F : never]: Problem<"Expected an event table">
 }
 type ValidWith<T, I, Map, N, Pub, Rep extends string> = [TableInvalid<T, Map, N, Pub, Rep>] extends [
   never,
@@ -524,9 +504,7 @@ export type CheckReach<
       ]: Problem<`No event leads to "${K}". Add it to starts if an actor can start there`>
     }
 type FastEntryMap<T> = [DataRows<T>] extends [never] ? Record<keyof T, void> : EntryMap<T>
-export type Valid<T, I> = [
-  Extract<T[keyof T], ((...args: never[]) => unknown) | readonly unknown[]>,
-] extends [never]
+export type Valid<T, I> = [Extract<T[keyof T], NotRow>] extends [never]
   ? Normal<T> extends infer N
     ? ValidWith<T, I, FastEntryMap<T>, N, PublicMap<T>, Replies<N>["type"]>
     : never
@@ -535,7 +513,9 @@ export type WithShapes<T, N = Normal<T>> = [DataRows<T>] extends [never]
   ? N
   : {
       [F in keyof T]: T[F] extends StateRow<infer S, infer Input>
-        ? N[F & keyof N] & StateRow<S, Input>
+        ? [keyof T[F] & string] extends [never]
+          ? StateRow<S, Input>
+          : N[F & keyof N] & StateRow<S, Input>
         : N[F & keyof N]
     }
 type InferredFrom<

@@ -2,9 +2,30 @@ import type { session } from "./actor.js"
 import type { MachineView } from "./binding.js"
 import type { ChildRef } from "./child.js"
 import type { Machine } from "./machine.js"
+import type { Sending } from "./send.js"
 import { invalid, toEvent, type Event, type Snapshot } from "./model.js"
 
 export const observers = Symbol()
+
+class Itself {
+  constructor(step: object) {
+    return step
+  }
+}
+/**
+ * Link a step to the message behind it, so `waitFor` can follow the step. A private field adds
+ * nothing to a logged or compared step, and costs a send no time, unlike a hidden property.
+ */
+export class Trail extends Itself {
+  #sent: Sending
+  constructor(step: object, sent: Sending) {
+    super(step)
+    this.#sent = sent
+  }
+  static of(step: object) {
+    return #sent in step && step.#sent
+  }
+}
 
 /** The handle of an actor or a child. Its session refuses every call once it closes. */
 export function expose<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(

@@ -1,5 +1,6 @@
 import * as f from "../src/index.js"
-import { emit, type OutputOf } from "../src/output.js"
+import { child, position } from "../src/compose.js"
+import { emit, type OutputOf } from "../src/workflow.js"
 import * as persist from "../src/persist.js"
 import { simulate } from "../src/verify.js"
 import { object, string } from "valibot"
@@ -12,7 +13,7 @@ const inbox = f.machine("idle", {
     ring: f.to("done", () => emit(undefined, "rang")),
     drop: f.to("done", () => f.refuse("busy")),
   },
-  held: f.state<unknown>()({}),
+  held: f.state<unknown>(),
   done: {},
 })
 export const reason: f.ReasonOf<typeof inbox> = "busy"
@@ -26,47 +27,46 @@ f.machine("a", {
   // @ts-expect-error go may carry no data
   a: { go: "text", next: "b" },
   b: { go: "maybe" },
-  text: f.state<string>()({}),
-  maybe: f.state<string | undefined>()({}),
+  text: f.state<string>(),
+  maybe: f.state<string | undefined>(),
 })
 f.machine("a", {
   // @ts-expect-error go may carry a string
   a: { go: "nothing", next: "b" },
   b: { go: "maybe" },
-  nothing: f.state<undefined>()({}),
-  maybe: f.state<string | undefined>()({}),
+  nothing: f.state<undefined>(),
+  maybe: f.state<string | undefined>(),
 })
 
 // A result that no mapper touched is data, so a refusal has to fit the destination too.
 f.machine("due", {
   // @ts-expect-error a refusal is not a number
   due: { pay: f.task<number | f.Refusal<"no">>()({ done: "paid", fail: "due" }) },
-  paid: f.state<number>()({}),
+  paid: f.state<number>(),
 })
 
 // Untyped data enters only a state that promises nothing about it.
 const parse = (): any => JSON.parse("{}")
 f.machine("idle", {
   idle: { load: f.to("ready", parse), note: f.to("ready", () => emit(parse(), 1)) },
-  ready: f.state<unknown>()({}),
+  ready: f.state<unknown>(),
 })
 f.machine("idle", {
   idle: { load: f.to("ready", parse), count: f.to("ready", () => 1), clear: f.to("ready", () => {}) },
-  ready: f.state<any>()({}),
+  ready: f.state<any>(),
 })
 f.machine("idle", {
   // @ts-expect-error decode untyped data first
   idle: { load: f.to("ready", parse) },
-  ready: f.state<{ n: number }>()({}),
+  ready: f.state<{ n: number }>(),
 })
 f.machine("idle", {
   // @ts-expect-error an output does not make the data typed
   idle: { load: f.to("ready", () => emit(parse(), 1)) },
-  ready: f.state<{ n: number }>()({}),
+  ready: f.state<{ n: number }>(),
 })
 const untyped = f.machine<{ state: { empty: void; full: any }; event: { put: void } }>()({
-  initial: "full",
-  data: { a: 1 },
+  initial: { state: "full", data: { a: 1 } },
   starts: ["empty"],
   states: { empty: { put: f.to("full", () => 1) }, full: {} },
 })
@@ -77,12 +77,12 @@ persist.snapshot(untyped)
 declare const names: readonly string[]
 f.machine("idle", {
   idle: { load: f.to("ready", () => names), add: f.to("ready", () => [...names, "Ada"]) },
-  ready: f.state<readonly string[]>()({}),
+  ready: f.state<readonly string[]>(),
 })
 f.machine("idle", {
   // @ts-expect-error the state lets its readers change the list
   idle: { load: f.to("ready", () => names) },
-  ready: f.state<string[]>()({}),
+  ready: f.state<string[]>(),
 })
 
 // A direct transition stores its data as it arrives, so it takes only the fields of its state.
@@ -144,23 +144,22 @@ reader.attempt({ type: "open", data: article })
 reader.can("open", article)
 // @ts-expect-error the page would store secret
 simulate(doc).send("open", article)
-const cursor = f.position(doc)
+const cursor = position(doc)
 // @ts-expect-error the page would store secret
 if (cursor.is("idle")) cursor.next.open(article)
 // A send still works as a callback.
 export const onOpen: ((article: Article) => void) | undefined = send.open
 export const onClose: (() => void) | undefined = send.close
 
-f.machine("page", clean, { page: page({}) })
-f.machine("page", { title: "", kind: "news" }, { page: page({}) })
+f.machine({ state: "page", data: clean }, { page })
+f.machine({ state: "page", data: { title: "", kind: "news" } }, { page })
 // @ts-expect-error the page would start with secret
-f.machine("page", article, { page: page({}) })
+f.machine({ state: "page", data: article }, { page })
 // @ts-expect-error the page would start with secret
-f.machine({ initial: "page", data: article, states: { page: page({}) } })
+f.machine({ initial: { state: "page", data: article }, states: { page } })
 f.machine<{ state: { page: Article }; event: {} }>()({
-  initial: "page",
   // @ts-expect-error the page would start with secret
-  data: article,
+  initial: { state: "page", data: article },
   states: { page: {} },
 })
 f.actor(doc, { initial: { state: "page", data: clean } })
@@ -173,7 +172,7 @@ const load = f.machine("busy", {
     raw: f.task({ done: "page", fail: "busy" }),
     mapped: f.task<Article>()({ done: f.to("page", (_, { title }) => ({ title })), fail: "busy" }),
   },
-  page: page({}),
+  page,
 })
 const fetchClean = async () => clean
 const fetchArticle = async () => article
@@ -184,7 +183,7 @@ f.actor(load, { tasks: { raw: fetchArticle, mapped: fetchClean } })
 load.next["mapped.done"](article)
 // @ts-expect-error the page would store secret
 load.next["raw.done"](article)
-const parent = f.machine("open", { open: { job: f.child(load) } })
+const parent = f.machine("open", { open: { job: child(load) } })
 // @ts-expect-error the child's page would store secret
 f.actor(parent, { children: { job: { tasks: { raw: fetchArticle, mapped: fetchClean } } } })
 
@@ -192,7 +191,7 @@ f.actor(parent, { children: { job: { tasks: { raw: fetchArticle, mapped: fetchCl
 type Shape = { kind: "circle"; radius: number } | { kind: "square"; side: number }
 declare const circle: { kind: "circle"; radius: number }
 declare const both: { kind: "circle"; radius: number; side: number }
-const shapes = f.machine("idle", { idle: { draw: "drawn" }, drawn: f.state<Shape>()({}) })
+const shapes = f.machine("idle", { idle: { draw: "drawn" }, drawn: f.state<Shape>() })
 shapes.next.draw(circle)
 // @ts-expect-error side belongs to a square
 shapes.next.draw(both)
@@ -209,8 +208,8 @@ class Price extends Money {
 }
 const wallet = f.machine("empty", {
   empty: { pay: "held", index: "listed" },
-  held: f.state<Money>()({}),
-  listed: f.state<ReadonlyMap<string, number>>()({}),
+  held: f.state<Money>(),
+  listed: f.state<ReadonlyMap<string, number>>(),
 })
 wallet.next.pay(new Price(1))
 wallet.next.index(new Map([["a", 1]]))

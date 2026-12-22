@@ -1,6 +1,6 @@
-import { emit } from "../src/output.js"
 import * as v from "valibot"
 import * as f from "../src/index.js"
+import { emit, match } from "../src/workflow.js"
 
 const charge = f.task<"paid" | "challenged">()
 const confirm = f.task<{ type: "paid" } | { type: "redirect"; url: string }>()
@@ -42,7 +42,7 @@ export function createPayment(tasks: PaymentDeps, { redirect, payFailed, ...opti
   return f.actor(paymentMachine, {
     ...options,
     onOutput: (item) =>
-      f.match(item, {
+      match(item, {
         by: "type",
         match: {
           redirect: ({ url }) => redirect(url),

@@ -96,8 +96,8 @@ export interface ViewMethods<
   is<G extends GroupCheck<keyof V & string>>(group: G & Single<G>): this is V[G["names"][number]]
   // The compiler explains the last overload, so it checks a name against names and a group against groups.
   is<T>(target: Target<T, Names, GroupCheck<keyof V & string>>): boolean
-  can<A extends E>(event: A & Single<A>): this is Owners<V, A>
-  can(event: E): boolean
+  accepts<A extends E>(event: A & Single<A>): this is Owners<V, A>
+  accepts(event: E): boolean
   match<T extends { state: string }, const A extends PartialArms<V> = never>(
     this: T,
     arms: Complete<A, V, Eligible<V, T>>,
@@ -149,7 +149,7 @@ export function render(
         ? state === target || state.startsWith(target + ".")
         : target.matches(current)
     },
-    can(event: string) {
+    accepts(event: string) {
       return Object.hasOwn(send, event)
     },
     match(

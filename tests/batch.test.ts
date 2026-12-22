@@ -1,7 +1,7 @@
-import { batch, type Item } from "../src/batch.js"
-import { waitFor } from "../src/wait.js"
 import { expect, expectTypeOf, test } from "vitest"
 import * as f from "../src/index.js"
+import { batch, type Item } from "../src/activities.js"
+import { waitFor } from "../src/workflow.js"
 import { simulate } from "../src/verify.js"
 
 const build = f.machine("testing", {
@@ -13,8 +13,8 @@ const build = f.machine("testing", {
     }),
   },
   idle: { run: "testing" },
-  ready: f.state<{ results: readonly Item<string, number>[] }>()({}),
-  failed: f.state<{ id: string }>()({}),
+  ready: f.state<{ results: readonly Item<string, number>[] }>(),
+  failed: f.state<{ id: string }>(),
 })
 test("batch settlements are independent and ordered by ID selection", () => {
   const sim = simulate(build)
@@ -76,8 +76,7 @@ test("empty batches settle without a service call", () => {
 test("changing ordered IDs replaces the batch, an equal selection keeps each pending item", () => {
   const selections: string[][] = []
   const checks = f.machine(
-    "testing",
-    { ids: ["one", "two"] },
+    { state: "testing", data: { ids: ["one", "two"] } },
     {
       testing: f.state<{ ids: string[] }>()({
         edit: f.stay((_, { ids }: { ids: string[] }) => ({ ids })),
@@ -94,8 +93,8 @@ test("changing ordered IDs replaces the batch, an equal selection keeps each pen
           }),
         ),
       }),
-      done: f.state<{ total: number }>()({}),
-      failed: f.state<{ id: string }>()({}),
+      done: f.state<{ total: number }>(),
+      failed: f.state<{ id: string }>(),
     },
   )
   const sim = simulate(checks)
@@ -129,7 +128,7 @@ test("duplicate IDs cannot replace a live batch, even on re-entry", () => {
       }),
     }),
     done: {},
-    failed: f.state<{ id: string }>()({}),
+    failed: f.state<{ id: string }>(),
   })
   const sim = simulate(checks)
   const bad = { ids: ["api", "api"] }

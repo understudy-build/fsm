@@ -1,5 +1,6 @@
 import { expect, test } from "vitest"
 import * as f from "../src/index.js"
+import { ReleaseFailed, resource } from "../src/activities.js"
 import { simulate } from "../src/verify.js"
 
 const rooms = f.machine("idle", {
@@ -7,7 +8,7 @@ const rooms = f.machine("idle", {
   open: f.state<{ room: string; receipt?: string }>()({
     close: "idle",
     move: f.stay((_, { room }: { room: string }) => ({ room })),
-    reserve: f.resource<string>()({
+    reserve: resource<string>()({
       input: "room",
       done: f.stay(({ room }, receipt) => ({ room, receipt })),
       fail: "failed",
@@ -54,7 +55,7 @@ test("a failed release after stop reports its receipt and supports a single retr
   app.stop()
   late.resolve("hotel")
   const issue = await failed.promise
-  if (!(issue instanceof f.ReleaseFailed)) throw issue
+  if (!(issue instanceof ReleaseFailed)) throw issue
   expect(issue.name).toBe("ReleaseFailed")
   expect(issue.receipt).toBe("hotel")
   expect(issue.cause).toEqual(Error("offline"))

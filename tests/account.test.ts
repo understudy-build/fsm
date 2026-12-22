@@ -1,8 +1,8 @@
-import { waitFor } from "../src/wait.js"
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
 import { account, loadAccount, type Permissions } from "../examples/account.js"
 import { type EventOf, actor, after, to, machine, state, stay, task } from "../src/index.js"
+import { waitFor } from "../src/workflow.js"
 import { explore, simulate, virtualClock } from "../src/verify.js"
 
 const load = { type: "load", data: { user: "Ada", team: "A" } } as const
@@ -221,8 +221,7 @@ test("a pause cancels one pending read, lets a write finish and keeps spent jobs
 
 test("a queued timer from a replaced key or visit cannot land on the new activation", () => {
   const timer = machine(
-    "open",
-    { id: 1 },
+    { state: "open", data: { id: 1 } },
     {
       open: state<{ id: number }>()({
         increment: stay(({ id }) => ({ id: id + 1 })),
@@ -256,8 +255,7 @@ test("a queued timer from a replaced key or visit cannot land on the new activat
 
 test("selected inputs restart independently, including a missing field, unless a key overrides them", () => {
   const m = machine(
-    "open",
-    {},
+    { state: "open", data: {} },
     {
       open: state<{ team?: string }>()({
         change: stay((_, fields: { team?: string }) => ({ ...(fields.team && { team: fields.team }) })),
@@ -289,8 +287,7 @@ test("selected inputs restart independently, including a missing field, unless a
 
 test("a write with a fixed key finishes its entry draft while edits replace the selected read", async () => {
   const editor = machine(
-    "saving",
-    { draft: "A" },
+    { state: "saving", data: { draft: "A" } },
     {
       saving: state<{ draft: string }>()({
         edit: stay((_, { draft }: { draft: string }) => ({ draft })),

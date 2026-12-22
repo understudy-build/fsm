@@ -1,8 +1,8 @@
 import { at } from "./record.js"
-import { waitFor } from "../src/wait.js"
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
 import * as f from "../src/index.js"
+import { waitFor } from "../src/workflow.js"
 import { replay, simulate } from "../src/verify.js"
 import { search } from "../examples/city.js"
 
@@ -68,7 +68,7 @@ test("trusted rows store what they receive, keep their name apart and never fill
 test("a bare task result supplies data even when it looks like a reducer decision", () => {
   const request = f.machine("busy", {
     busy: { load: f.task({ done: "complete", fail: "failed" }) },
-    complete: f.state<{ reason: string }>()({}),
+    complete: f.state<{ reason: string }>(),
     failed: {},
   })
   const value = f.refuse("unavailable")

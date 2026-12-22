@@ -6,7 +6,7 @@ import { bundle } from "./bundle.mjs"
 const baseline = process.argv[2]
 assert(baseline, "Pass the reference build's dist directory")
 const toggle = 'const m=f.machine("off",{off:{flip:"on"},on:{flip:"off"}});'
-const parent = toggle + 'const parent=f.machine("open",{open:{item:f.child(m)}});'
+const parent = toggle + 'const parent=f.machine("open",{open:{item:c.child(m)}});'
 const fixtures = {
   machine:
     toggle +
@@ -19,12 +19,13 @@ const fixtures = {
     "const a=f.actor(parent);export function run(n){for(let i=0;i<n;i++)a.children.item.view.send.flip();return a.children.item.get().state}",
   position:
     parent +
-    'let p=f.position(parent);export function run(n){for(let i=0;i<n;i++)p=p.advance("item",c=>c.next.flip()).position;return p.children.item.state}',
+    'let p=c.position(parent);export function run(n){for(let i=0;i<n;i++)p=p.advance("item",c=>c.next.flip()).position;return p.children.item.state}',
 }
 for (const [name, source] of Object.entries(fixtures)) {
   const versions = await Promise.all(
     [baseline, "dist"].map(async (path) => {
-      const intro = "import * as f from " + JSON.stringify(resolve(path, "index.js")) + ";"
+      const load = (name, file) => `import * as ${name} from ${JSON.stringify(resolve(path, file))};`
+      const intro = load("f", "index.js") + load("c", "compose.js")
       const { code } = await bundle(intro + source)
       const { run } = await import(
         "data:text/javascript;base64," + Buffer.from(code).toString("base64") + "#" + path

@@ -1,22 +1,23 @@
 import { at } from "./record.js"
-import { emit, type OutputOf } from "../src/output.js"
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
 import * as f from "../src/index.js"
+import * as compose from "../src/compose.js"
+import { emit, type OutputOf, when } from "../src/workflow.js"
 import { analyze, verify, simulate, replay } from "../src/verify.js"
 
 const model = f.machine("idle", {
   idle: { start: "checking" },
   checking: f.state<{ amount: number }>()({
-    discard: f.when(({ amount }) => amount < 0, "failed"),
-    accept: f.when(
+    discard: when(({ amount }) => amount < 0, "failed"),
+    accept: when(
       ({ amount }) => amount > 0,
       f.to("logging", ({ amount }) => emit({ amount }, { type: "log" })),
     ),
-    later: f.when(() => true, "failed"),
+    later: when(() => true, "failed"),
     job: f.task({ done: "ready", fail: "failed" }),
   }),
-  logging: f.state<{ amount: number }>()({ finish: f.when(() => true, "ready") }),
+  logging: f.state<{ amount: number }>()({ finish: when(() => true, "ready") }),
   ready: {},
   failed: {},
 })
@@ -53,11 +54,11 @@ test("a refused automatic rule falls through without publishing a refusal", () =
   const approval = f.machine("idle", {
     idle: { submit: "review", deny: f.stay(() => f.refuse("denied")) },
     review: {
-      first: f.when(
+      first: when(
         () => true,
         f.to("failed", () => f.refuse("unavailable")),
       ),
-      fallback: f.when(
+      fallback: when(
         () => true,
         f.to("ready", () => emit(undefined, { type: "approved" })),
       ),
@@ -82,14 +83,14 @@ test("a refused automatic rule falls through without publishing a refusal", () =
 })
 
 test("initial rules settle before the first read and cycles cannot commit", () => {
-  const boot = f.machine("start", { start: { init: f.when(() => true, "idle") }, idle: {} })
+  const boot = f.machine("start", { start: { init: when(() => true, "idle") }, idle: {} })
   expect(boot.initial.state).toBe("idle")
   expect(analyze(boot).unreachable).toEqual([])
   expect(verify(boot)).toMatchObject({ covered: [{ event: "init.when", trace: [] }], uncovered: [] })
   const cycle = f.machine("idle", {
     idle: { go: "a" },
-    a: { again: f.when(() => true, "b") },
-    b: { again: f.when(() => true, "a") },
+    a: { again: when(() => true, "b") },
+    b: { again: when(() => true, "a") },
   })
   const app = f.actor(cycle)
   expect(() => app.attempt("go")).toThrow(/cycle/)
@@ -100,7 +101,7 @@ test("initial rules settle before the first read and cycles cannot commit", () =
 test("the first activation delivers initial outputs once, before settled work", () => {
   const boot = f.machine("start", {
     start: {
-      init: f.when(
+      init: when(
         () => true,
         f.to("ready", () => emit(undefined, { type: "loaded" })),
       ),
@@ -152,11 +153,11 @@ test("an initial override settles before the first read and delivers its own out
 test("an automatic return across a group boundary starts a fresh owner", () => {
   const lamp = f.machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
   const screen = f.machine("open", {
-    open: f.nest("first", { first: { refresh: "reset" } })({
+    open: compose.nest("first", { first: { refresh: "reset" } })({
       request: f.task({ done: "done", fail: "done" }),
-      panel: f.child(lamp),
+      panel: compose.child(lamp),
     }),
-    reset: { reopen: f.when(() => true, "open") },
+    reset: { reopen: when(() => true, "open") },
     done: {},
   })
   const sim = simulate(screen)
@@ -171,7 +172,7 @@ test("an automatic return across a group boundary starts a fresh owner", () => {
 test("an initially completed child delivers its automatic output before replying to the parent", () => {
   const child = f.machine("start", {
     start: {
-      init: f.when(
+      init: when(
         () => true,
         f.to("ready", () => emit(undefined, { type: "loaded" })),
       ),
@@ -180,7 +181,7 @@ test("an initially completed child delivers its automatic output before replying
     done: {},
   })
   const parent = f.machine("start", {
-    start: { page: f.child(child, { done: { ready: "done" } }) },
+    start: { page: compose.child(child, { done: { ready: "done" } }) },
     done: {},
   })
   const log: string[] = []
@@ -205,7 +206,7 @@ test("an initially completed child delivers its automatic output before replying
 test("stop() during initial output delivery drops the triggering first send", () => {
   const boot = f.machine("start", {
     start: {
-      init: f.when(
+      init: when(
         () => true,
         f.to("ready", () => emit(undefined, { type: "loaded" })),
       ),
@@ -226,9 +227,9 @@ test("stop() during initial output delivery drops the triggering first send", ()
 
 test("history metadata does not hide a bare cycle", () => {
   const book = f.machine("open", {
-    open: f.nest("page", { page: { close: "closed" } })(),
-    closed: { resume: f.history("open"), retry: f.when(() => true, "waiting") },
-    waiting: { done: f.when(() => true, "closed") },
+    open: compose.nest("page", { page: { close: "closed" } })(),
+    closed: { resume: compose.history("open"), retry: when(() => true, "waiting") },
+    waiting: { done: when(() => true, "closed") },
   })
   expect(() => book.next.close()).toThrow(/^Automatic transition cycle$/)
 })
@@ -236,11 +237,10 @@ test("history metadata does not hide a bare cycle", () => {
 test("revisiting a state with symbol data can make progress", () => {
   const remaining = Symbol("remaining")
   const countdown = f.machine(
-    "active",
-    { [remaining]: 3 },
+    { state: "active", data: { [remaining]: 3 } },
     {
       active: f.state<{ [remaining]: number }>()({
-        tick: f.when(
+        tick: when(
           (data) => data[remaining] > 0,
           f.stay((data) => ({ [remaining]: data[remaining] - 1 })),
         ),
@@ -252,19 +252,18 @@ test("revisiting a state with symbol data can make progress", () => {
 
 test("a state can lose its data and regain them during one automatic chain", () => {
   const model = f.machine(
-    "editing",
-    { draft: "old" },
+    { state: "editing", data: { draft: "old" } },
     {
       editing: f.state<{ draft: string } | undefined>()({
-        clear: f.when(
+        clear: when(
           (data) => data?.draft === "old",
           f.stay(() => undefined),
         ),
-        fill: f.when(
+        fill: when(
           (data) => data === undefined,
           f.stay(() => ({ draft: "new" })),
         ),
-        finish: f.when(() => true, "saved"),
+        finish: when(() => true, "saved"),
       }),
       saved: {},
     },
@@ -276,7 +275,7 @@ test("an intervening visit with data does not erase a bare cycle", () => {
   const model = f.machine("idle", {
     idle: { start: "editing" },
     editing: f.state<{ draft: string } | undefined>()({
-      toggle: f.when(
+      toggle: when(
         () => true,
         f.stay((data) => (data ? undefined : { draft: "retry" })),
       ),

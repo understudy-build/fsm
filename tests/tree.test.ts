@@ -1,11 +1,12 @@
 import { socket } from "../examples/socket.js"
 import { expect, test } from "vitest"
 import * as f from "../src/index.js"
+import { child, type ChildOf, join } from "../src/compose.js"
 import { explore, simulate, virtualClock } from "../src/verify.js"
 import { editor } from "../examples/editor.js"
 
 const workspace = f.machine("open", {
-  open: { document: f.child(editor), close: "closed" },
+  open: { document: child(editor), close: "closed" },
   closed: { reopen: "open" },
 })
 
@@ -81,7 +82,7 @@ test("old descendant commands cannot target a replacement child", () => {
 
 test("exploration cuts a shared clock between tied child deadlines", () => {
   const timer = f.machine("waiting", { waiting: { timeout: f.after(5, "late") }, late: {} })
-  const both = f.machine("watching", { watching: { a: f.child(timer), b: f.child(timer) } })
+  const both = f.machine("watching", { watching: { a: child(timer), b: child(timer) } })
   const samples = { events: [], tasks: {} }
   const result = explore(both, {
     ...samples,
@@ -129,7 +130,7 @@ test("exploration schedules both joined tasks by child even with identical servi
     loaded: {},
   })
   const screen = f.machine("loading", {
-    loading: { ready: f.join({ a: [job, "loaded"], b: [job, "loaded"] }, "ready") },
+    loading: { ready: join({ a: [job, "loaded"], b: [job, "loaded"] }, "ready") },
     ready: {},
   })
   const samples = { events: [], tasks: { load: [{ value: undefined }] } } as const
@@ -149,8 +150,8 @@ test("explore replays a paused grandchild with fresh work and preserves its late
     idle: { run: "busy" },
     busy: { load: f.task({ done: "idle", fail: "idle" }) },
   })
-  const page = f.machine("here", { here: { job: f.child(job) } })
-  const root = f.machine("view", { view: { page: f.child(page) } })
+  const page = f.machine("here", { here: { job: child(job) } })
+  const root = f.machine("view", { view: { page: child(page) } })
   const result = explore(root, {
     events: [],
     tasks: {},
@@ -176,12 +177,12 @@ test("explore replays a paused grandchild with fresh work and preserves its late
 })
 
 test("a nested child exposes its declared grandchildren only while it owns them", () => {
-  const panel = f.machine("here", { here: { close: "away", document: f.child(editor) }, away: {} })
+  const panel = f.machine("here", { here: { close: "away", document: child(editor) }, away: {} })
   const app = f.actor(panel, {
     clock: virtualClock(),
     children: { document: { children: { draft: { tasks: { save: async () => {} } } } } },
   })
-  const handle: f.ChildOf<typeof editor> = app.children.document!
+  const handle: ChildOf<typeof editor> = app.children.document!
   const draft = handle.children.draft!
   draft.view.send.edit!({ draft: "hello" })
   expect(draft.get()).toEqual({ state: "editing", data: { draft: "hello" } })

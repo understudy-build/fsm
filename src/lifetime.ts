@@ -65,7 +65,7 @@ export type Work = {
   interrupt(): void
   release(
     step: Exit & Path,
-    mail?: { event: Event; request?: import("./request.js").Call | undefined },
+    mail?: { event: Event; request?: import("./send.js").Call | undefined },
   ): () => void
 }
 

@@ -13,6 +13,8 @@ import {
   type SyncStorage,
 } from "../src/persist.js"
 import * as f from "../src/index.js"
+import * as compose from "../src/compose.js"
+import { watch } from "../src/activities.js"
 
 const Draft = z.strictObject({
   state: z.literal("editing"),
@@ -269,8 +271,7 @@ it("accepts null options as default codec settings", () => {
 it("derives a snapshot codec directly from a machine using f.schema and dataless rows", () => {
   const stepFields = z.strictObject({ index: z.number().int().min(1), name: z.string() })
   const wizard = f.machine(
-    "step",
-    { index: 1, name: "" },
+    { state: "step", data: { index: 1, name: "" } },
     {
       step: f.schema(stepFields)({
         rename: f.stay(({ index }, { name }: { name: string }) => ({ index, name })),
@@ -349,10 +350,10 @@ it("requires per-state overrides for f.state and entry-transforming f.schema row
 it("automatically validates and normalizes history on nested history machines", () => {
   const pageSchema = z.strictObject({ page: z.number().int().min(1) })
   const book = f.machine("closed", {
-    closed: { resume: f.history("open"), reset: "open" },
-    open: f.nest("cover", {
+    closed: { resume: compose.history("open"), reset: "open" },
+    open: compose.nest("cover", {
       cover: { read: "reading" },
-      reading: f.nest("page", {
+      reading: compose.nest("page", {
         page: f.schema(pageSchema)({ turn: f.to("page") }),
       })(),
     })({ close: "closed" }),
@@ -393,7 +394,7 @@ it("sync persister loads, saves, removes, handles storage errors, and attaches p
         fail: "idle",
       }),
     }),
-    done: f.schema(z.strictObject({ hits: z.number() }))({}),
+    done: f.schema(z.strictObject({ hits: z.number() })),
   })
   const codec = snapshot(model)
   const { map, storage } = memorySyncStorage()
@@ -466,8 +467,7 @@ it("sync persister loads, saves, removes, handles storage errors, and attaches p
 
 it("asyncPersister serializes concurrent writes, coalesces throttled edits, and flushes cleanly", async () => {
   const model = f.machine(
-    "edit",
-    { text: "" },
+    { state: "edit", data: { text: "" } },
     {
       edit: f.schema(z.strictObject({ text: z.string() }))({
         type: f.stay((_, { text }: { text: string }) => ({ text })),
@@ -564,9 +564,12 @@ it("asyncPersister serializes concurrent writes, coalesces throttled edits, and 
 })
 
 it("saves what the actor committed while it was being created", async () => {
-  const count = f.machine("n", 0, {
-    n: f.schema(z.number())({ read: f.watch<number>()({ each: f.stay((_, n) => n), key: () => 0 }) }),
-  })
+  const count = f.machine(
+    { state: "n", data: 0 },
+    {
+      n: f.schema(z.number())({ read: watch<number>()({ each: f.stay((_, n) => n), key: () => 0 }) }),
+    },
+  )
   const app = f.actor(count, { watch: { read: (_, { push }) => push(5) } })
   const sync = memorySyncStorage()
   persister(sync.storage, snapshot(count)).attach(app, "n")
@@ -578,7 +581,7 @@ it("saves what the actor committed while it was being created", async () => {
 })
 
 it("asks for a schema for every state that declares data, even undefined", () => {
-  const model = f.machine("empty", undefined, { empty: f.state<undefined>()({}) })
+  const model = f.machine({ state: "empty", data: undefined }, { empty: f.state<undefined>() })
   // @ts-expect-error a declared state has no schema of its own
   expect(() => snapshot(model)).toThrow('Missing state schema "empty"')
   const codec = snapshot(model, { states: { empty: z.undefined() } })
@@ -588,11 +591,14 @@ it("asks for a schema for every state that declares data, even undefined", () =>
 })
 
 it("a codec made from a union schema saves the state of a step or a view", () => {
-  const editor = f.machine("editing", draft().data, {
-    editing: f.state<Draft["data"]>()({
-      type: f.stay(({ revision }, text: string) => ({ text, revision: revision + 1 })),
-    }),
-  })
+  const editor = f.machine(
+    { state: "editing", data: draft().data },
+    {
+      editing: f.state<Draft["data"]>()({
+        type: f.stay(({ revision }, text: string) => ({ text, revision: revision + 1 })),
+      }),
+    },
+  )
   const codec = snapshot(Draft)
   const app = f.actor(editor)
   const step = app.view.send.type("Bye")

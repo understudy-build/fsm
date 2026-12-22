@@ -165,7 +165,8 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
   }
   const absolute = (name: string) => entries.get(name) ?? name
   visit(definition.states, { prefix: "", lookup: (name) => name, parent: {} })
-  const initial = absolute(definition.initial)
+  const first = snapshot(definition.initial)
+  const initial = { ...first, state: absolute(first.state) }
   const compiled = compile({ ...definition, initial, states }, remembered.size ? record : undefined)
   const built = Object.freeze({ ...compiled, groups: Object.freeze(groups) })
   if (remembered.size) historyModels.set(built, Object.freeze([...remembered]))

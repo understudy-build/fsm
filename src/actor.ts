@@ -1,6 +1,6 @@
 import type { MachineView } from "./binding.js"
-import type { Call, Sent } from "./request.js"
-import { expose, observers } from "./ref.js"
+import type { Call, Moment, Sending, Sent, Waiter } from "./send.js"
+import { expose, observers, Trail } from "./ref.js"
 import { tree } from "./tree.js"
 import { render } from "./view.js"
 import type { Owner, Reply } from "./lifetime.js"
@@ -93,13 +93,9 @@ export interface ActorRef<out S extends Snapshot, E extends Event, in out T, out
   readonly can: Deliver<E, Ways<T>, boolean>
 }
 
-interface Waiters<S> {
-  add: (visit: Waiter<S>) => void
-  delete: (visit: Waiter<S>) => void
-}
 export interface Observable<S> {
   readonly get: () => S
-  readonly [observers]: Waiters<S> | undefined
+  readonly [observers]: Set<Waiter> | undefined
 }
 
 export interface Actor<
@@ -118,20 +114,23 @@ export type ActorOf<M> =
     ? Actor<S, Exclude<E, { type: P }>, T, O, R>
     : never
 
-type Mail<E> = {
+interface Mail<E> extends Moment {
   readonly event: E
   readonly accept?: () => boolean
-  readonly request?: Call | undefined
   readonly outcome?: Reply["outcome"]
   readonly actions?: object
   readonly commit?: (accepted: boolean) => void
 }
-type Waiter<S> = (state?: S) => void
 
 const idle = Object.freeze({})
-// Pending outcomes stay out of enumeration, so a logged, stored or compared step is plain data.
-// Every send gets here, so the descriptors that never change are shared.
-const none = { value: idle }
+// Tasks already run side by side and none of these promises reject, so waiting in turn is enough.
+async function collect(tasks: Call["tasks"]) {
+  const outcomes: [string, Status][] = []
+  for (const name in tasks) outcomes.push([name, await tasks[name]!])
+  // A task can be called __proto__, which an assignment would lose.
+  return Object.fromEntries(outcomes)
+}
+// One getter serves every step: a getter per step would give each object a layout of its own.
 const settled = {
   configurable: true,
   // Read once per step: React's use() needs a stable promise.
@@ -141,17 +140,12 @@ const settled = {
     return value
   },
 }
-// Tasks already run side by side and none of these promises reject, so waiting in turn is enough.
-async function collect(tasks: Call["tasks"]) {
-  const outcomes: [string, Status][] = []
-  for (const name of Object.keys(tasks)) outcomes.push([name, await tasks[name]!])
-  return Object.fromEntries(outcomes)
-}
-function sent(source: object, call: Call | undefined): object {
+// Pending outcomes stay out of enumeration, so a logged, stored or compared step is plain data.
+function sent(source: object, mail: Sending) {
+  // Every send gets here, and one defineProperties call takes twice as long as these two.
   const define = Object.defineProperty
-  const step = define({ ...source }, "tasks", call ? { value: call.tasks } : none)
-  if (call?.workflow) define(step, "finished", { value: call.workflow.promise })
-  return define(step, "settled", settled)
+  const step = define({ ...source }, "tasks", { value: mail.request?.tasks ?? idle })
+  return new Trail(define(step, "settled", settled), mail)
 }
 
 type Run = {
@@ -217,14 +211,17 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   let state: S = snapshot<S>(entry)
   const get = () => state
   const internal = new Set<string>(model.internal)
-  const waiters = new Set<Waiter<S>>()
+  const waiters = new Set<Waiter>()
   const listeners = new Set<(state: S) => void>()
   // Every send wraps its event in a fresh envelope, including repeated events.
   const queue = new Set<Mail<E>>()
   const maxSteps = opts?.maxSteps ?? 10_000
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) throw new RangeError("Invalid maxSteps")
   const features = model[runtime]
-  const workflows = features.workflows?.()
+  // Kept only while the code that made a send still runs, so holding on to a step never holds on to
+  // everything the actor did after it.
+  let last: Moment | null = null
+  let sends = 0
   let lifetime = 0
   let closed = false
   let actions: object | undefined
@@ -267,15 +264,33 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
       internal,
       send(event, routes) {
         const request = routes && features.open?.(routes, from)
-        const live = !closed && current === actions
-        if (!live) request?.end(stale)
-        return sent(
-          live ? drain({ event: event as Public, actions: current, request }) : stale,
-          request,
-        )
+        const mail = { event: event as Public, actions: current, request, waiters }
+        // A loop that never yields would keep its whole past alive. Only a new send cuts the record,
+        // so a wait right after a send always finds what that send led to.
+        if (steps === undefined && sends++ > maxSteps) cut()
+        if (!last) {
+          last = {}
+          queueMicrotask(cut)
+        }
+        return sent(current === actions ? drain(mail) : trace(stale, mail), mail)
       },
     })
     return current
+  }
+
+  function cut() {
+    if (last) last = last.next = null
+    sends = 0
+  }
+
+  /** Tell everyone who waits what became of a message, or that none can arrive for now. */
+  function trace<A extends NonNullable<Moment["step"]>>(step: A, moment: Moment = {}) {
+    // A message that already ran can still fail, but it keeps its place.
+    if (last && !moment.step) last = last.next = moment
+    moment.step = step
+    if (!("state" in step)) moment.request?.end(step)
+    for (const visit of waiters) visit(step, moment)
+    return step
   }
 
   function report(cause: unknown, routed?: true) {
@@ -311,7 +326,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
 
   function dispatch(mail: Mail<E>) {
     if ((mail.actions && mail.actions !== actions) || mail.accept?.() === false) {
-      mail.request?.end(stale)
+      trace(stale, mail)
       return
     }
     // A callback can stop and restart synchronously. An old batch must never resume.
@@ -321,15 +336,13 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     const accepted = step.status === "accepted"
     // A guard or key can still throw here, before anything changes.
     const abort = accepted && work?.release(step, mail)
-    if (accepted) workflows?.commit(step, mail.request)
-    else mail.request?.end(step)
     mail.commit?.(accepted)
     if (accepted) {
       if (step.kind === "enter") actions = undefined
       state = snapshot<S>(step)
       if (abort) abort()
-      for (const visit of waiters) visit(state)
     }
+    trace(step, mail)
     control?.onStep({ prev, event: mail.event, step })
     if (accepted) {
       // New subscriptions start with the next commit.
@@ -341,14 +354,14 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
 
   function discard(reason: Status = cancelled) {
     for (const mail of queue) {
-      mail.request?.end(reason)
+      trace(reason, mail)
       mail.outcome?.complete(reason)
     }
     queue.clear()
   }
 
   function drain(message?: Mail<E> | Reply) {
-    if (closed) return stale
+    if (closed) return trace(stale, message as Mail<E>)
     if (message) queue.add(message as Mail<E>)
     if (steps !== undefined) return queued
     steps = 0
@@ -364,7 +377,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
           if (++steps > maxSteps) {
             // The queue was interrupted before the surviving visit could start work.
             work?.interrupt()
-            workflows?.close()
+            trace(cancelled)
             throw new FeedbackLoop(maxSteps)
           }
           queue.delete(mail)
@@ -372,7 +385,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
             const step = dispatch(mail)
             if (mail === message) first = step
           } catch (cause) {
-            mail.request?.end()
+            trace(cancelled, mail)
             // Only a direct caller can catch a reducer error. A nested sender already got "queued".
             if (mail === message && !mail.accept) throw cause
             report(cause)
@@ -398,10 +411,9 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   function detach() {
     lifetime++
     discard(stopped)
-    workflows?.close(stopped)
     listeners.clear()
     actions = undefined
-    for (const visit of waiters) visit()
+    trace(stopped)
     return work?.release({ kind: "stop", ...state })
   }
 
@@ -412,7 +424,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     listeners.add(entry)
     function remove() {
       if (listeners.delete(entry) && !listeners.size) {
-        workflows?.close()
+        trace(cancelled)
         work?.release({ kind: "pause", ...state })()
       }
     }

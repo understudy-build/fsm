@@ -1,18 +1,9 @@
-import { emit } from "../src/output.js"
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
-import {
-  actor,
-  after,
-  child,
-  machine,
-  state,
-  stay,
-  task,
-  to,
-  watch,
-  type ChildOf,
-} from "../src/index.js"
+import { actor, after, machine, state, stay, task, to } from "../src/index.js"
+import { child, type ChildOf } from "../src/compose.js"
+import { watch } from "../src/activities.js"
+import { emit } from "../src/workflow.js"
 import { virtualClock } from "../src/verify.js"
 import { openEditor } from "../examples/editor.js"
 
@@ -82,7 +73,7 @@ test("a write can fail in preview and retry on the same draft after returning", 
 const price = state<{ amount: number }>()
 const approval = machine("asking", {
   asking: { approve: "approved", reject: "denied" },
-  approved: price({}),
+  approved: price,
   denied: {},
 })
 
@@ -102,7 +93,7 @@ test("a typed child result only reaches the owning parent, including after re-en
         },
       }),
     },
-    paid: price({}),
+    paid: price,
     closed: {},
   })
   const create = () => actor(checkout)
@@ -165,7 +156,7 @@ test("stopping an ancestor aborts a pending grandchild and suppresses late repli
       reject: "denied",
       worker: child(taskModel, { done: { complete: "denied" } }),
     },
-    approved: price({}),
+    approved: price,
     denied: {},
   })
   const checkout = machine("review", {
@@ -213,8 +204,10 @@ test("each key seeds one child and only removed games lose their visit", () => {
   })
   type Board = { games: readonly string[]; scores: ReadonlyMap<string, number> }
   const keyedBoard = machine(
-    "live",
-    { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+    {
+      state: "live",
+      data: { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+    },
     {
       live: state<Board>()({
         show: stay(({ scores }, { games }: { games: string[] }) => {
@@ -267,7 +260,7 @@ test("the parent state seeds a child and an initial result is queued without sta
     review: price({
       review: child(tracked, { done: { approved: "paid" } }),
     }),
-    paid: price({}),
+    paid: price,
   })
   const app = actor(order, {
     children: {
@@ -315,7 +308,7 @@ test("the last parent reader releases descendants even if the child has readers"
   const cleanups: string[] = []
   const dialogModel = machine("asking", {
     asking: { approve: "approved", reject: "denied", observe: watch({}) },
-    approved: price({}),
+    approved: price,
     denied: {},
   })
   const checkout = machine("review", {
@@ -420,16 +413,15 @@ test("the entire outgoing tree is stale before the first sibling cleanup", () =>
 test("keyed child done passes { id, value } to trusted destinations and restricts .each to unconfigured builders", () => {
   const worker = machine("running", {
     running: { finish: "finished" },
-    finished: state<{ score: number }>()({}),
+    finished: state<{ score: number }>(),
   })
   const parent = machine(
-    "open",
-    { ids: ["A"] as readonly string[] },
+    { state: "open", data: { ids: ["A"] as readonly string[] } },
     {
       open: state<{ ids: readonly string[] }>()({
         workers: child(worker).each("ids", { done: { finished: "recorded" } }),
       }),
-      recorded: state<{ id: string; value: { readonly score: number } }>()({}),
+      recorded: state<{ id: string; value: { readonly score: number } }>(),
     },
   )
   const app = actor(parent)

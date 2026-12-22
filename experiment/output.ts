@@ -1,8 +1,8 @@
 import * as f from "@local/fsm"
-import { emit } from "@local/fsm/output"
+import { emit, when } from "@local/fsm/workflow"
 export const timed = f.machine("idle", {
   idle: {
-    init: f.when(
+    init: when(
       () => true,
       f.to("ready", () => emit(undefined, { type: "loaded" })),
     ),

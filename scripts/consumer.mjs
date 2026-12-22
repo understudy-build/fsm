@@ -54,7 +54,11 @@ const mistakes = {
   'f.machine("draft", { draft: { edit: "draft" } })': [
     'draft\\" names its own state at draft.edit. Use stay() to update it or to(\\"draft\\") to start it again',
   ],
-  'f.machine("draft", "", { draft: f.state<string>()({ edit: "draft" }) })': [
+  'f.machine("draft", { draft: f.state<string>() })': ['State \\"draft\\" needs its starting data'],
+  'f.machine({ state: "draf", data: "" }, { draft: f.state<string>()({ send: "sent" }), sent: {} })': [
+    "Name one state of this machine",
+  ],
+  'f.machine({ state: "draft", data: "" }, { draft: f.state<string>()({ edit: "draft" }) })': [
     'draft\\" names its own state at draft.edit. Use stay() to update it or to(\\"draft\\") to start it again',
   ],
   "view.match({ idle: () => 1, loading: () => 2, ready: () => 3 })": ['MissingCases<"failed">'],
@@ -85,7 +89,7 @@ try {
   const consumerSource = (file) =>
     read(file)
       .replaceAll("../src/index.js", "@local/fsm")
-      .replace(/\.\.\/src\/(react|solid|vue|svelte|output|wait|batch)\.js/g, "@local/fsm/$1")
+      .replace(/\.\.\/src\/(react|solid|vue|svelte|compose|activities|workflow)\.js/g, "@local/fsm/$1")
       .replaceAll("../src/verify.js", "@local/fsm/verify")
       .replaceAll("../src/persist.js", "@local/fsm/persist")
       .replaceAll("../examples/", "./")
@@ -116,7 +120,7 @@ try {
       "corpus/" + name,
       read("corpus/" + name)
         .replaceAll("../src/index.js", "@local/fsm")
-        .replaceAll("../src/output.js", "@local/fsm/output")
+        .replaceAll("../src/workflow.js", "@local/fsm/workflow")
         .replaceAll("../examples/", "../"),
     )
   }
@@ -155,7 +159,7 @@ try {
     import "./corpus/index.js"
     import {searchBox} from "./search.js"
     import {drafts} from "./auto-save.js"
-    import {waitFor} from "@local/fsm/wait"
+    import {waitFor} from "@local/fsm/workflow"
     import {verify, replay} from "@local/fsm/verify"
     import {snapshot} from "@local/fsm/persist"
 
@@ -229,7 +233,7 @@ try {
     selected.next.run({ids:["docs"]})
     // @ts-expect-error automatic refusals stay inside the rule chain
     const refused:f.ReasonOf<typeof pipeline>="skip"
-    const finished:import("@local/fsm/output").OutputOf<typeof pipeline>={type:"finished"}
+    const finished:import("@local/fsm/workflow").OutputOf<typeof pipeline>={type:"finished"}
     void feedRunner
     run.send("run",{ids:["lint"]})
     run.job("check","lint").resolve(1)
@@ -253,11 +257,11 @@ try {
       // @ts-expect-error only failed uploads can retry
       upload.send.retry()
     }
-    if(upload.can("cancel"))upload.data.file.trim()
+    if(upload.accepts("cancel"))upload.data.file.trim()
     // @ts-expect-error omitted arms
     upload.match({idle:()=>0})
     const player=usePlayer()
-    if(player.can("seek"))player.send.pause()
+    if(player.accepts("seek"))player.send.pause()
     const file=workspace.next.resume().next.close().history?.open
     if(file?.state==="open.draft")file.data.text.trim()
     const shelf=actor(workspace,{tasks:{sync:async()=>{}}})
@@ -280,7 +284,8 @@ try {
     // @ts-expect-error a simulated task requires the declared result
     visit.job("pay").resolve("typo")
     import { drafts } from "../lib/auto-save.js"
-    import { actor,child,group,machine,state,type TasksOf } from "@local/fsm"
+    import { actor,machine,state,type TasksOf } from "@local/fsm"
+    import { child,group,position } from "@local/fsm/compose"
     import { useEditors, useDocument } from "../lib/adapter-contracts.js"
     import { editor as editorModel, openEditor, pages } from "../lib/editor.js"
     import { openCheckout } from "../lib/checkout.js"
@@ -293,12 +298,12 @@ try {
     const savedSocket = store.restore("")
     if(savedSocket.status==="ok"){
       actor(socket,{restore:savedSocket.value})
-      f.position(socket,{restore:savedSocket.value})
+      position(socket,{restore:savedSocket.value})
     }
     // @ts-expect-error a codec only captures its own model
     store.save(openCheckout())
     const order = openCheckout()
-    import {waitFor} from "@local/fsm/wait"
+    import {waitFor} from "@local/fsm/workflow"
     const approved: Promise<{data:{amount:number}}> = waitFor(order.children.approval!, "approved")
     // @ts-expect-error a child cannot wait for a parent state
     waitFor(order.children.approval!, "paid")
@@ -383,6 +388,31 @@ try {
     ]
   `,
   )
+  // A module that imports only the core must be able to name every type it exports.
+  mkdirSync(join(dir, "core"))
+  write(
+    "core/tsconfig.json",
+    read(join(dir, "tsconfig.json")).replace(/"include":\[.*?\]/, '"include":["*.ts"]'),
+  )
+  write("core/city.ts", consumerSource("examples/city.ts"))
+  write("core/account.ts", consumerSource("examples/account.ts"))
+  write(
+    "core/index.ts",
+    `
+    import * as f from "@local/fsm"
+    import { account } from "./account.js"
+    import { search } from "./city.js"
+    export { account, search }
+    export const city = f.actor(search, { tasks: { lookup: async (city) => ({ place: city }) } })
+    export const { view } = city
+    export const cancel = f.after(1_000, "idle")
+    export const lookup = f.task<string>()({ done: "ready", fail: "idle" })
+    export const sent = city.view.send.search?.({ city: "Paris" })
+    export const opened = search.next.search({ city: "Paris" })
+    export const draft = f.state<{ text: string }>()({ edit: "draft" })
+    export const save = f.to("saving", ({ text }: { text: string }) => text || f.refuse("empty"))
+  `,
+  )
   mkdirSync(join(dir, "loose"))
   write(
     "loose/tsconfig.json",
@@ -400,13 +430,13 @@ try {
   write(
     "loose/check.ts",
     `
-    import type * as f from "@local/fsm"
+    import type { ChildRef } from "@local/fsm/compose"
     type A = { readonly state: "a" }
     type B = { readonly state: "b" }
     type Go = { readonly type: "go" }
     type Back = { readonly type: "back" }
-    declare const narrowChild: f.ChildRef<A, Go | Back, {}, A, "r1">
-    const widerChild: f.ChildRef<A | B, Go, {}, A | B, "r1" | "r2"> = narrowChild
+    declare const narrowChild: ChildRef<A, Go | Back, {}, A, "r1">
+    const widerChild: ChildRef<A | B, Go, {}, A | B, "r1" | "r2"> = narrowChild
     void widerChild
   `,
   )
@@ -439,15 +469,16 @@ try {
         search:stay((_,{query}:{query:string})=>({query})),
         lookup:task<string>()({done:to("ready",({query},hit)=>({query,hit})),fail:"idle"}),
       }),
-      ready:state<{query:string;hit:string}>()({}),
+      ready:state<{query:string;hit:string}>(),
     })
     machine("idle",{idle:{go:"done"},done:{},never:{}})
     const article={title:"Field notes",secret:1}
-    machine("idle",{idle:{open:"page"},page:state<{title:string}>()({})}).next.open(article)
+    machine("idle",{idle:{open:"page"},page:state<{title:string}>()}).next.open(article)
   `,
   )
   const setup = `
     import * as f from "@local/fsm"
+    import { child } from "@local/fsm/compose"
     import * as react from "@local/fsm/react"
     import * as vue from "@local/fsm/vue"
     import * as solid from "@local/fsm/solid"
@@ -455,12 +486,12 @@ try {
     const search = f.machine("idle", {
       idle: { search: "loading" },
       loading: f.state<string>()({ cancel: "idle", lookup: f.task({ done: "ready", fail: "failed" }) }),
-      ready: f.state<string>()({}),
+      ready: f.state<string>(),
       failed: {},
     })
-    const parent = f.machine("open", { open: { box: f.child(search) } })
+    const parent = f.machine("open", { open: { box: child(search) } })
     const both = f.machine("open", {
-      open: { box: f.child(search), load: f.task({ done: "open", fail: "open" }) },
+      open: { box: child(search), load: f.task({ done: "open", fail: "open" }) },
     })
     const load = async () => {}
     const count = async (city: string) => city.length
@@ -517,6 +548,7 @@ try {
       throw Error("Unexpected elided/any in compatibility.d.ts:\n" + emitted)
     }
     run(process.execPath, [tsc, "--project", "downstream"])
+    run(process.execPath, [tsc, "--project", "core"])
     run(process.execPath, [tsc, "--project", "loose"])
     run(process.execPath, [tsc, "--project", "optional"])
     // Parallel checkers repeat work, so TypeScript 7 counts with one.

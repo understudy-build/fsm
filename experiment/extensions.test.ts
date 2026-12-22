@@ -1,8 +1,8 @@
 import * as f from "@local/fsm"
+import { batch } from "@local/fsm/activities"
+import { emit, waitFor } from "@local/fsm/workflow"
 import { simulate } from "@local/fsm/verify"
 import { it, expect, expectTypeOf } from "vitest"
-import { batch } from "@local/fsm/batch"
-import { emit } from "@local/fsm/output"
 import { run } from "./extensions.js"
 it("observes batch completion and termination through the public subpaths", run)
 it("keeps timer and service events in simulation without application callbacks", () => {
@@ -57,14 +57,8 @@ it("infers workflow outputs and refusals from an explicit state and event contra
     initial: "idle",
     states: {
       idle: {
-        go: f.request(
-          f.to("busy", () => emit(undefined, { type: "report" })),
-          { until: ["busy"] },
-        ),
-        deny: f.request(
-          f.to("busy", () => f.refuse("no")),
-          { until: ["busy"] },
-        ),
+        go: f.to("busy", () => emit(undefined, { type: "report" })),
+        deny: f.to("busy", () => f.refuse("no")),
       },
       busy: {},
     },
@@ -74,8 +68,8 @@ it("infers workflow outputs and refusals from an explicit state and event contra
   f.actor(model)
   const reports: string[] = []
   const app = f.actor(model, { onOutput: (item) => reports.push(item.type) })
-  expect(await app.view.send.deny!().finished).toEqual({ status: "refused", reason: "no" })
-  expect(await app.view.send.go!().finished).toEqual({ status: "done", state: "busy" })
+  expect(await waitFor(app.view.send.deny!(), "busy")).toEqual({ status: "refused", reason: "no" })
+  expect(await waitFor(app.view.send.go!(), "busy")).toEqual({ status: "done", state: "busy" })
   expect(reports).toEqual(["report"])
   app.stop()
 })

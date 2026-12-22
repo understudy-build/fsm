@@ -1,16 +1,16 @@
-import { waitFor } from "@local/fsm/wait"
 import { it, expect } from "vitest"
 import * as f from "@local/fsm"
+import { waitFor } from "@local/fsm/workflow"
 import { virtualClock } from "@local/fsm/verify"
-import { loadAccount, type Permissions } from "./account.js"
-import { paymentMachine } from "./payment.js"
-import { autoSave } from "./drafts.js"
+import { loadAccount, loaded, type Permissions } from "./account.js"
+import { paymentMachine, settled } from "./payment.js"
+import { autoSave, flushed } from "./drafts.js"
 
 it.each(["profile", "permissions"])("waits for both tasks with %s first", async (first) => {
   const profile = Promise.withResolvers<{ name: string }>()
   const permissions = Promise.withResolvers<Permissions>()
   const app = loadAccount({ profile: () => profile.promise, permissions: () => permissions.promise })
-  const result = app.view.send.load!({ user: "Eli", team: "A" })
+  const result = waitFor(app.view.send.load!({ user: "Eli", team: "A" }), loaded)
   const updated = waitFor(app, "ready")
   const partial = Promise.withResolvers<void>()
   app.subscribe((s) => {
@@ -23,7 +23,7 @@ it.each(["profile", "permissions"])("waits for both tasks with %s first", async 
   resolve[first as keyof typeof resolve]()
   await partial.promise
   resolve[first === "profile" ? "permissions" : "profile"]()
-  expect(await result.finished).toEqual({
+  expect(await result).toEqual({
     status: "done",
     state: "ready",
     data: { profile: { name: "Eli" }, permissions: ["read"] },
@@ -37,11 +37,11 @@ it("replaces a load and returns the deadline as a domain failure", async () => {
     { profile: () => new Promise(() => {}), permissions: () => new Promise(() => {}) },
     { clock },
   )
-  const first = app.view.send.load!({ user: "Eli", team: "A" })
-  const second = app.view.send.load!({ user: "Ana", team: "B" })
+  const first = waitFor(app.view.send.load!({ user: "Eli", team: "A" }), loaded)
+  const second = waitFor(app.view.send.load!({ user: "Ana", team: "B" }), loaded)
   clock.advance(2000)
-  expect(await first.finished).toEqual({ status: "cancelled" })
-  expect(await second.finished).toEqual({
+  expect(await first).toEqual({ status: "cancelled" })
+  expect(await second).toEqual({
     status: "done",
     state: "failed",
     data: { reason: "timeout" },
@@ -55,7 +55,7 @@ it("keeps the original payment open through confirmation", async () => {
       confirm: async () => ({ type: "redirect" as const, url: "/next" }),
     },
   })
-  const result = await app.view.send.pay!({ invoice: "1" }).finished
+  const result = await waitFor(app.view.send.pay!({ invoice: "1" }), settled)
   const redirecting = { state: "redirecting", data: { invoice: "1", url: "/next" } }
   expect(result).toEqual({ status: "done", ...redirecting })
   expect(app.get()).toEqual(redirecting)
@@ -71,15 +71,18 @@ it("distinguishes paid, rejected and cancelled and allows the next payment", asy
       confirm: async () => ({ type: "paid" as const }),
     },
   })
-  expect(await app.view.send.pay!({ invoice: "1" }).finished).toEqual({ status: "done", state: "paid" })
-  expect(await app.view.send.pay!({ invoice: "2" }).finished).toEqual({
+  expect(await waitFor(app.view.send.pay!({ invoice: "1" }), settled)).toEqual({
+    status: "done",
+    state: "paid",
+  })
+  expect(await waitFor(app.view.send.pay!({ invoice: "2" }), settled)).toEqual({
     status: "done",
     state: "payFailed",
     data: { error: "declined" },
   })
-  const third = app.view.send.pay!({ invoice: "3" })
+  const third = waitFor(app.view.send.pay!({ invoice: "3" }), settled)
   app.view.send.cancel!()
-  expect(await third.finished).toEqual({ status: "done", state: "idle" })
+  expect(await third).toEqual({ status: "done", state: "idle" })
   expect(app.get()).toEqual({ state: "idle" })
   app.stop()
 })
@@ -94,18 +97,18 @@ it("flush skips debounce, joins an in-flight save and waits for queued changes",
     next.resolve()
     return second.promise
   })
-  expect(await app.view.send.flush!().finished).toEqual({ status: "done", state: "idle" })
+  expect(await waitFor(app.view.send.flush!(), flushed)).toEqual({ status: "done", state: "idle" })
   app.view.send.edit!({ draft: "A" })
-  const saving = app.view.send.flush!()
+  const saving = waitFor(app.view.send.flush!(), flushed)
   expect(writes).toEqual(["A"])
   app.view.send.edit!({ draft: "B" })
-  const joined = app.view.send.flush!()
+  const joined = waitFor(app.view.send.flush!(), flushed)
   first.resolve()
   await next.promise
   expect(writes).toEqual(["A", "B"])
   second.resolve()
   const done = { status: "done", state: "idle" }
-  expect(await Promise.all([saving.finished, joined.finished])).toEqual([done, done])
+  expect(await Promise.all([saving, joined])).toEqual([done, done])
   app.stop()
 })
 it("returns the failed draft on flush", async () => {
@@ -113,7 +116,7 @@ it("returns the failed draft on flush", async () => {
     throw "offline"
   })
   app.view.send.edit!({ draft: "A" })
-  expect(await app.view.send.flush!().finished).toEqual({
+  expect(await waitFor(app.view.send.flush!(), flushed)).toEqual({
     status: "done",
     state: "failed",
     data: { draft: "A" },

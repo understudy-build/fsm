@@ -3,8 +3,9 @@ import { it, expect } from "vitest"
 import { act, fireEvent, render } from "@testing-library/react"
 import { StrictMode } from "react"
 import * as f from "@local/fsm"
+import { waitFor } from "@local/fsm/workflow"
 import { Directory, directory } from "./subset.js"
-import { loadAccount } from "./account.js"
+import { loadAccount, loaded } from "./account.js"
 import { parallel } from "./evolution.js"
 
 const input = { user: "Eli", team: "A" }
@@ -109,12 +110,13 @@ it("preserves explicit workflow settlement when the team changes", async () => {
     permissions: (team) => (team === "B" ? next.promise : new Promise(() => {})),
   })
   const run = app.view.send.load!(input)
+  const finished = waitFor(run, loaded)
   app.view.send.switchTeam!({ team: "B" })
   expect(await run.tasks.permissions).toEqual(cancelled)
   profile.resolve(name)
   expect(await run.tasks.profile).toEqual(found)
   next.resolve(["read"])
-  expect(await run.finished).toEqual({
+  expect(await finished).toEqual({
     status: "done",
     state: "ready",
     data: { profile: name, permissions: ["read"] },

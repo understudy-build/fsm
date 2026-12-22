@@ -5,7 +5,9 @@ import { expect, it } from "vitest"
 import { z } from "zod"
 import { socket } from "../examples/socket.js"
 import { store } from "../examples/socket-store.js"
-import { child, machine, schema, stay, watch } from "../src/index.js"
+import { machine, schema, stay } from "../src/index.js"
+import { child } from "../src/compose.js"
+import { watch } from "../src/activities.js"
 import * as persist from "../src/persist.js"
 import { useMachine } from "../src/react.js"
 
@@ -23,8 +25,7 @@ function memory() {
 it("hydrates, persists, switches keys, and forwards latest callbacks via persister.bind in Strict Mode", () => {
   const step = z.strictObject({ count: z.number().int().nonnegative() })
   const counter = machine(
-    "open",
-    { count: 0 },
+    { state: "open", data: { count: 0 } },
     {
       open: schema(step)({
         inc: stay(({ count }) => ({ count: count + 1 })),
@@ -169,8 +170,7 @@ it("persists and restores child trees and flushes asyncPersister.bind on unmount
 
   // asyncPersister.bind flushes throttled writes on unmount.
   const notes = machine(
-    "edit",
-    { text: "" },
+    { state: "edit", data: { text: "" } },
     {
       edit: schema(z.strictObject({ text: z.string() }))({
         type: stay((_, { text }: { text: string }) => ({ text })),
@@ -215,9 +215,12 @@ it("persists and restores child trees and flushes asyncPersister.bind on unmount
 
 it("a persisted component stores what its work commits on mount", () => {
   const map = new Map<string, string>()
-  const count = machine("n", 0, {
-    n: schema(z.number())({ read: watch<number>()({ each: stay((_, n) => n), key: () => 0 }) }),
-  })
+  const count = machine(
+    { state: "n", data: 0 },
+    {
+      n: schema(z.number())({ read: watch<number>()({ each: stay((_, n) => n), key: () => 0 }) }),
+    },
+  )
   const stored = persist.persister(
     { getItem: (key) => map.get(key) ?? null, setItem: (key, value) => void map.set(key, value) },
     persist.snapshot(count),

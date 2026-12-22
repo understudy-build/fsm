@@ -1,6 +1,4 @@
 import { at } from "./record.js"
-import { emit } from "../src/output.js"
-import { waitFor } from "../src/wait.js"
 import { record } from "./record.js"
 import * as v from "valibot"
 import { expect, expectTypeOf, test } from "vitest"
@@ -16,10 +14,12 @@ import {
   stay,
   task,
   to,
-  watch,
   type EventOf,
   type StateOf,
 } from "../src/index.js"
+import { watch } from "../src/activities.js"
+import { group, nest } from "../src/compose.js"
+import { emit, waitFor } from "../src/workflow.js"
 import { virtualClock } from "../src/verify.js"
 import { paymentMachine } from "../examples/payment.js"
 import { drafts } from "../examples/auto-save.js"
@@ -70,7 +70,7 @@ test("a schema selects customer fields and a deadline mapper keeps only the id",
         to("expired", ({ id }) => ({ id })),
       ),
     }),
-    expired: state<{ id: number }>()({}),
+    expired: state<{ id: number }>(),
   })
   const input = { id: 0, vip: false, contacts: ["email"], secret: "should not leak" }
   const selected = m.next.choose(input)
@@ -104,7 +104,7 @@ test("a named task selects its input and carries source fields even when a resul
         to("expired", ({ id }) => ({ id })),
       ),
     }),
-    expired: priced({}),
+    expired: priced,
   })
   const clock = virtualClock()
   const ids: number[] = []
@@ -129,8 +129,7 @@ test("a named task selects its input and carries source fields even when a resul
 test("reducer annotations define an input and preserve branch-specific domain errors", () => {
   const counter = state<{ n: number }>()
   const m = machine(
-    "ready",
-    { n: 0 },
+    { state: "ready", data: { n: 0 } },
     {
       ready: counter({
         add: stay(({ n }, { amount }: { amount: number }) =>
@@ -153,15 +152,44 @@ test("ordered choices can fall through to a field-bearing destination", () => {
   const waiting = state<{ id: number }>()
   const m = machine("idle", {
     idle: { start: [to("idle", (_, e: { id: number }) => (e.id < 0 ? undefined : skip)), "waiting"] },
-    waiting: waiting({}),
+    waiting,
   })
   expect(at(m.next.start({ id: 42 }))).toEqual({ state: "waiting", data: { id: 42 } })
   expect(at(m.next.start({ id: -1 }))).toEqual({ state: "idle" })
 })
 
+test("a state that only declares its data is final and still takes the work its group shares", () => {
+  const read = { read: "page" } as const
+  const page = state<{ title: string }>()
+  const input = { title: "Pier" }
+  const plain = machine("idle", { idle: read, page })
+  expect(at(plain.next.read(input))).toEqual({ state: "page", data: input })
+  expect(plain.attempt({ state: "page", data: input }, { type: "read", data: input }).status).toBe(
+    "ignored",
+  )
+  const parsed = schema(v.object({ title: v.pipe(v.string(), v.trim()) }))
+  const trimmed = machine("idle", { idle: read, page: parsed })
+  expect(at(trimmed.next.read({ title: " Pier " }))).toEqual({ state: "page", data: input })
+  expect(() => trimmed.next.read({ title: 1 } as never)).toThrow(ValidationError)
+
+  const flat = machine("idle", { idle: read, open: group({ page }, { close: "idle" }) })
+  expect(at(flat.next.read(input).next.close())).toEqual({ state: "idle" })
+  const nested = machine("idle", {
+    idle: { read: "open" },
+    open: nest("page", { page })({ close: "idle" }),
+  })
+  expect(at(nested.next.read(input))).toEqual({ state: "open.page", data: input })
+  expect(at(nested.next.read(input).next.close())).toEqual({ state: "idle" })
+  type Contract = { state: { idle: void; page: { title: string } }; event: { read: { title: string } } }
+  const declared = machine<Contract>()({ initial: "idle", states: { idle: read, page } })
+  expect(at(declared.next.read(input))).toEqual({ state: "page", data: input })
+  // @ts-expect-error the contract stores a title, not an id
+  machine<Contract>()({ initial: "idle", states: { idle: read, page: state<{ id: string }>() } })
+})
+
 test("incomplete rows and activities fail when the machine is defined", () => {
-  // @ts-expect-error a state still needs its events
-  expect(() => machine("idle", { idle: state<{ id: string }>() })).toThrow(/event table for "idle"/)
+  // @ts-expect-error a row needs the data that state() declares, not the function itself
+  expect(() => machine("idle", { idle: state })).toThrow(/event table for "idle"/)
   // @ts-expect-error a deadline needs a destination
   expect(() => after(10)).toThrow(/delay and a destination/)
   // @ts-expect-error a task needs a failure edge
@@ -187,7 +215,7 @@ test("optional fields survive direct entry while a mapper selects the fields of 
       edit: "draft",
       select: to("draft", (_, { caption }: Caption) => (caption === undefined ? {} : { caption })),
     },
-    draft: state<Caption>()({}),
+    draft: state<Caption>(),
   })
   const input = { caption: "draft", extra: true }
   const draft = { state: "draft", data: { caption: "draft" } }
@@ -290,9 +318,8 @@ test("task progress does not inherit match destination type, watch does not leak
     open: { readonly mode: "one"; readonly a: number } | { readonly mode: "two"; readonly b: number }
   }
   machine<{ state: Split; event: { noop: void } }>()({
-    initial: "open",
     // @ts-expect-error the data belongs to neither mode
-    data: { mode: "one", b: 2 },
+    initial: { state: "open", data: { mode: "one", b: 2 } },
     states: {
       open: {
         noop: stay((s) => (s.mode === "one" ? { mode: s.mode, a: s.a } : { mode: s.mode, b: s.b })),
@@ -337,6 +364,6 @@ test("task progress does not inherit match destination type, watch does not leak
       // @ts-expect-error required extra property typed undefined is rejected
       go: to("b", () => ({ x: 1, extra: undefined as undefined })),
     },
-    b: state<{ x: number }>()({}),
+    b: state<{ x: number }>(),
   })
 })

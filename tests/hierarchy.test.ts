@@ -1,9 +1,10 @@
 import { at } from "./record.js"
-import { emit } from "../src/output.js"
 import * as v from "valibot"
 import * as persist from "../src/persist.js"
 import { expect, expectTypeOf, test } from "vitest"
 import * as f from "../src/index.js"
+import { child, history, join, nest } from "../src/compose.js"
+import { emit } from "../src/workflow.js"
 import { analyze, replay, simulate, verify, virtualClock } from "../src/verify.js"
 import { player } from "../examples/player.js"
 
@@ -34,8 +35,8 @@ test("group targets enter their initial leaf, with inherited edges visible to th
 
 test("nested initial paths resolve at the declaring scope and local refusals consume the event", () => {
   const editor = f.machine("open", {
-    open: f.nest("menu", {
-      menu: f.nest("empty", {
+    open: nest("menu", {
+      menu: nest("empty", {
         empty: { choose: "selected", escape: f.stay(() => f.refuse("required")) },
         selected: {},
       })({ escape: "empty", close: "outside" }),
@@ -66,25 +67,25 @@ test("nested initial paths resolve at the declaring scope and local refusals con
 const dialog = f.machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
 
 test("overriding an event cannot silently remove work along a nested path", () => {
-  const active = f.nest("a", {
+  const active = nest("a", {
     a: { next: "b" },
-    b: f.nest("ready", { ready: { deadline: "done" } })(),
+    b: nest("ready", { ready: { deadline: "done" } })(),
   })({ deadline: f.after(5, "done") })
   // @ts-expect-error a descendant event would shadow the parent timer
   expect(() => f.machine("active", { active, done: {} })).toThrow("deadline")
-  const editor = f.nest("draft", { draft: { close: f.child(dialog) } })({ close: "done", exit: "done" })
+  const editor = nest("draft", { draft: { close: child(dialog) } })({ close: "done", exit: "done" })
   // @ts-expect-error a child declaration cannot replace an inherited event
   expect(() => f.machine("editor", { editor, done: {} })).toThrow("close")
 })
 
 const session = f.machine("closed", {
   closed: { open: "inside" },
-  inside: f.nest("one", {
+  inside: nest("one", {
     one: { next: "two", local: f.after(25, "expired") },
     two: { prev: "one" },
   })({
     close: "closed",
-    lamp: f.child(dialog),
+    lamp: child(dialog),
     token: f.task({ done: "ended", fail: "expired" }),
     deadline: f.after(100, "expired"),
   }),
@@ -132,10 +133,10 @@ test("a parent owns one task, child and deadline through sibling visits and drop
 })
 
 const book = f.machine("closed", {
-  closed: { resume: f.history("open"), reset: "open" },
-  open: f.nest("cover", {
+  closed: { resume: history("open"), reset: "open" },
+  open: nest("cover", {
     cover: { read: "reading" },
-    reading: f.nest("page", {
+    reading: nest("page", {
       page: f.state<{ page: number }>()({ turn: f.to("page") }),
     })(),
   })({ close: "closed" }),
@@ -160,13 +161,13 @@ test("parent requests use the entry fields once and route their result from the 
   const doc = f.state<{ id: string }>()
   const model = f.machine("closed", {
     closed: { open: "editor" },
-    editor: f.nest("writing", {
+    editor: nest("writing", {
       writing: doc({ preview: f.to("preview", ({ id }) => ({ id })) }),
-      preview: doc({}),
+      preview: doc,
     })({
       lookup: f.task({ input: "id", done: "ready", fail: "closed" }),
     }),
-    ready: f.state<{ title: string }>()({}),
+    ready: f.state<{ title: string }>(),
   })
   const sim = simulate(model)
   sim.send("open", { id: "42" })
@@ -180,12 +181,12 @@ test("parent requests use the entry fields once and route their result from the 
 
 test("history and a partially completed join round-trip through the tree codec", async () => {
   const model = f.machine("active", {
-    active: f.nest("first", {
+    active: nest("first", {
       first: { next: "second" },
       second: {},
       ready: {},
-    })({ join: f.join({ left: [dialog, "on"], right: [dialog, "on"] }, "ready"), close: "closed" }),
-    closed: { resume: f.history("active") },
+    })({ join: join({ left: [dialog, "on"], right: [dialog, "on"] }, "ready"), close: "closed" }),
+    closed: { resume: history("active") },
   })
   const store = persist.tree(model)
   const app = f.actor(model)
@@ -213,9 +214,9 @@ test("history and a partially completed join round-trip through the tree codec",
 
 test("a one-leaf group owns work across re-entry while leaf actions expire", () => {
   const model = f.machine("inside", {
-    inside: f.nest("edit", { edit: { reset: f.to("edit") } })({
+    inside: nest("edit", { edit: { reset: f.to("edit") } })({
       timer: f.after(100, "outside"),
-      lamp: f.child(dialog),
+      lamp: child(dialog),
     }),
     outside: {},
   })
@@ -236,16 +237,16 @@ test("a one-leaf group owns work across re-entry while leaf actions expire", () 
 
 test("history restores schema outputs without reapplying the input transform", () => {
   const model = f.machine("active", {
-    active: f.nest("home", {
+    active: nest("home", {
       home: { open: "article" },
       article: f.schema(
         v.pipe(
           v.object({ raw: v.string() }),
           v.transform(({ raw }) => ({ id: Number(raw) })),
         ),
-      )({}),
+      ),
     })({ close: "closed" }),
-    closed: { resume: f.history("active") },
+    closed: { resume: history("active") },
   })
   const closed = model.next.open({ raw: "12" }).next.close()
   expect(at(closed.next.resume())).toMatchObject({ state: "active.article", data: { id: 12 } })
@@ -254,14 +255,14 @@ test("history restores schema outputs without reapplying the input transform", (
 test("history is stored beside the data, so a mapper and a schema only see their own data", () => {
   const seen: unknown[] = []
   const model = f.machine("open", {
-    open: f.nest("edit", { edit: { close: "closed" } })(),
-    closed: f.nest("waiting", { waiting: f.state<{ history: number }>()({}) })({
+    open: nest("edit", { edit: { close: "closed" } })(),
+    closed: nest("waiting", { waiting: f.state<{ history: number }>() })({
       save: f.to("idle", (data) => {
         seen.push(data)
         return data
       }),
     }),
-    idle: f.schema(v.strictObject({ history: v.number() }))({ resume: f.history("open") }),
+    idle: f.schema(v.strictObject({ history: v.number() }))({ resume: history("open") }),
   })
   const idle = model.next.close({ history: 1 }).next.save()
   expect(seen).toEqual([{ history: 1 }])
@@ -275,7 +276,7 @@ test("history is stored beside the data, so a mapper and a schema only see their
 
 test("malformed nested handlers identify the failing row", () => {
   // @ts-expect-error a null branch is invalid JavaScript input
-  expect(() => f.machine("active", { active: f.nest("x", { x: { go: null } })() })).toThrow(
+  expect(() => f.machine("active", { active: nest("x", { x: { go: null } })() })).toThrow(
     "Missing mapper at active.x.go",
   )
 })
@@ -283,8 +284,8 @@ test("malformed nested handlers identify the failing row", () => {
 test("nested work leaves the inner scope independently and rekeys on sibling input changes", () => {
   const page = f.machine("closed", {
     closed: { open: "account" },
-    account: f.nest("details", {
-      details: f.nest("info", {
+    account: nest("details", {
+      details: nest("info", {
         info: f.state<{ team: string }>()({ back: "home" }),
       })({ detail: f.task({ done: "closed", fail: "closed" }) }),
       home: f.state<{ team: string }>()({ edit: "details" }),
@@ -362,10 +363,10 @@ test("history is plain data that a snapshot and a tree save and restore", () => 
 
 test("outputs survive history recording on group exit", () => {
   const emitted = f.machine("open", {
-    open: f.nest("page", {
+    open: nest("page", {
       page: { close: f.to("closed", () => emit(undefined, { type: "left" })) },
     })(),
-    closed: { resume: f.history("open") },
+    closed: { resume: history("open") },
   })
   const outputs: string[] = []
   const live = f.actor(emitted, { onOutput: ({ type }) => outputs.push(type) })

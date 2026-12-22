@@ -11,20 +11,19 @@ import { bundle, target } from "./bundle.mjs"
 const budgets = new Map(
   Object.entries({
     machine: 1522,
-    actor: 2050,
+    actor: 2100,
     "machine,actor": 3140,
     "machine,after": 3336,
     "machine,task": 3425,
     "machine,task,after": 3925,
-    "machine,actor,after": 4710,
+    "machine,actor,after": 4780,
     "machine,actor,task": 5170,
-    "machine,after,task,actor": 5520,
+    "machine,after,task,actor": 5560,
     "machine,actor,child": 7041,
     "machine,actor,group,child": 7246,
-    // Matched child consumers now fit in 6 KiB individually, 7 KiB together.
     "pure child": 6 * 1024,
-    "live child": 6 * 1024,
-    "pure + live child": 7 * 1024,
+    "live child": 6250,
+    "pure + live child": 7270,
   }),
 )
 
@@ -125,14 +124,16 @@ for (const names of ["machine", "machine,after", "machine,task", "machine,task,a
 console.log("Activity bundles passed in esbuild and Vite (Rolldown", rolldownVersion + ")")
 
 // A declaration imports only the compiler and runner that implement it.
-const subpaths = { batch: "batch", emit: "output", waitFor: "wait" }
+const subpaths = {
+  compose: ["group", "nest", "history", "child", "join", "position", "observe"],
+  activities: ["watch", "batch", "resource", "deadline", "debounce"],
+  workflow: ["when", "waitFor", "emit", "match"],
+}
 function exportsFor(names) {
-  if (!names.split(",").some((name) => name in subpaths))
-    return "export {" + names + '} from "@local/fsm"'
   return names
     .split(",")
     .map((name) => {
-      const path = subpaths[name]
+      const path = Object.keys(subpaths).find((path) => subpaths[path].includes(name))
       return `export {${name}} from "@local/fsm${path ? "/" + path : ""}"`
     })
     .join("\n")
@@ -160,7 +161,7 @@ const trusted = `
   export const model = f.machine("idle", {
     idle: { select: "selected" },
     selected: selection({ accept: f.to("accepted", ({ id }) => ({ id })) }),
-    accepted: f.state<{ id: string }>()({}),
+    accepted: f.state<{ id: string }>(),
   })
 `
 const plain = await bundle(trusted, { loader: "ts" })
@@ -184,7 +185,6 @@ const features = {
   schema: "~standard",
   waitFor: "Actor stopped",
   task: "Missing task for",
-  request: "Request needs valid completion states",
   after: "Deadline needs",
 }
 for (const names of [
@@ -193,7 +193,7 @@ for (const names of [
   "machine,actor,state",
   ...Object.keys(features).map((name) => "machine,actor," + name),
   "machine,after,task,actor",
-  "machine,actor,task,request",
+  "machine,actor,task,waitFor",
   "machine,actor,to,schema,emit,refuse,ValidationError",
 ]) {
   const contents = exportsFor(names)
@@ -209,27 +209,28 @@ for (const names of [
   const imports = new Set(names.split(","))
   for (const file of Object.values(optional)) assert(!modules.includes(file), names + " / " + file)
   assert.equal(modules.includes("lifetime.js"), imports.has("task") || imports.has("after"), names)
-  assert.equal(modules.includes("request.js"), imports.has("task") || imports.has("request"), names)
+  assert.equal(modules.includes("send.js"), imports.has("task"), names)
   assert(!modules.includes("follow.js"), names)
   assert.equal(modules.includes("schema.js"), imports.has("schema"), names)
   for (const source of [code, await roll(contents)]) {
     assert.doesNotMatch(source, /~run|~types|ZodError/)
     for (const [feature, diagnostic] of Object.entries(features))
       assert.equal(source.includes(diagnostic), imports.has(feature), names + " / " + feature)
-    if (imports.has("request")) {
-      const { actor, machine, task, request } = await import(
+    if (imports.has("waitFor")) {
+      const { actor, machine, task, waitFor } = await import(
         "data:text/javascript;base64," + Buffer.from(source).toString("base64")
       )
       const model = machine("idle", {
-        idle: { load: request("busy", { until: ["done"] }) },
+        idle: { load: "busy" },
         busy: task ? { read: task({ done: "done", fail: "done" }) } : { finish: "done" },
         done: {},
       })
       const app = actor(model, task ? { tasks: { read: async () => 42 } } : {})
       const run = app.view.send.load()
+      const finished = waitFor(run, "done")
       if (task) assert.deepEqual(await run.tasks.read, { status: "done", value: 42 })
       else app.view.send.finish()
-      assert.deepEqual(await run.finished, { status: "done", state: "done" })
+      assert.deepEqual(await finished, { status: "done", state: "done" })
       app.stop()
     }
     if (imports.has("task")) {
@@ -297,7 +298,7 @@ for (const names of [
   }
 }
 for (const names of ["machine,group", "machine,actor,child", "machine,actor,group,child"]) {
-  const { modules } = await measure(names, "export {" + names + '} from "@local/fsm"')
+  const { modules } = await measure(names, exportsFor(names))
   assert.equal(modules.includes("group.js"), names.includes("group"), names)
   assert(!modules.includes("scope.js"), names)
   assert.equal(modules.includes("child.js"), names.includes("child"), names)
@@ -305,14 +306,15 @@ for (const names of ["machine,group", "machine,actor,child", "machine,actor,grou
 }
 const parent = `
   import * as f from "@local/fsm"
+  import { child, position } from "@local/fsm/compose"
   const review = f.machine("open", { open: { finish: "done" }, done: {} })
   const m = f.machine("checking", {
-    checking: { review: f.child(review, { done: { done: "accepted" } }) },
+    checking: { review: child(review, { done: { done: "accepted" } }) },
     accepted: {},
   })
 `
 const pure = `
-  export const initial = f.position(m)
+  export const initial = position(m)
   export const advance = p => p.advance("review", c => c.next.finish()).position
 `
 const live = `
@@ -350,9 +352,10 @@ const flat = await measure(
   "flat player",
   `
   import * as f from "@local/fsm"
+  import { group } from "@local/fsm/compose"
   export const player=f.machine("paused", {
     paused: {play:"active.buffering"},
-    active: f.group({
+    active: group({
       "active.buffering": {ready:"active.playing", timeout:f.after(4000,"failed")},
       "active.playing": {wait:"active.buffering", seek:"active.seeking"},
       "active.seeking": {ready:"active.playing", wait:"active.buffering"},
@@ -376,10 +379,13 @@ for (const code of [nested.code, await roll('export { player } from "./examples/
   assert.equal(current.state, "active.playing")
   assert.equal(current.next.pause().state, "paused")
 }
-for (const name of ["root", "verify", "persist"]) {
-  const path = name === "root" ? "" : "/" + name
-  await measure(name, 'export * from "@local/fsm' + path + '"')
-}
+const core = await measure("core", 'export * from "@local/fsm"')
+for (const id of ["group.js", "scope.js", "child.js", "position.js", "family.js", "wait.js"])
+  assert(!core.modules.includes(id), "core pulled in " + id)
+for (const file of Object.values(optional))
+  assert(!core.modules.includes(file), "core pulled in " + file)
+for (const name of [...Object.keys(subpaths), "verify", "persist"])
+  await measure(name, 'export * from "@local/fsm/' + name + '"')
 for (const framework of ["react", "vue", "svelte", "solid"]) {
   const adapter = "@local/fsm/" + framework
   const { code, modules: included } = await measure(

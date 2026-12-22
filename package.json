@@ -39,17 +39,17 @@
       "types": "./dist/svelte.d.ts",
       "default": "./dist/svelte.js"
     },
-    "./wait": {
-      "types": "./dist/wait.d.ts",
-      "default": "./dist/wait.js"
+    "./compose": {
+      "types": "./dist/compose.d.ts",
+      "default": "./dist/compose.js"
     },
-    "./batch": {
-      "types": "./dist/batch.d.ts",
-      "default": "./dist/batch.js"
+    "./activities": {
+      "types": "./dist/activities.d.ts",
+      "default": "./dist/activities.js"
     },
-    "./output": {
-      "types": "./dist/output.d.ts",
-      "default": "./dist/output.js"
+    "./workflow": {
+      "types": "./dist/workflow.d.ts",
+      "default": "./dist/workflow.js"
     }
   },
   "scripts": {

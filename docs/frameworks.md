@@ -1,6 +1,6 @@
 # UI frameworks
 
-`useMachine` creates an actor that stops with the component. [`useActor`](#share-an-actor-across-screens) reads one that another part of the app owns. For a self-contained React component, start with [the post form](../README.md#in-react).
+`useMachine` creates an actor that stops with the component. [`useActor`](#share-an-actor-across-screens) reads one that another part of the app owns. For a self-contained React component, start with [the post form](../README.md#build-a-form-in-react).
 
 Install your framework separately. All four adapters export both hooks, and both return the same [view](api.md#narrow-a-live-view).
 

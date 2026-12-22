@@ -15,7 +15,7 @@ const search = f.machine("idle", {
     search: f.to("loading"),
     lookup: f.task({ input: "city", done: "ready", fail: "offline" }),
   }),
-  ready: f.state<{ place: string }>()({}),
+  ready: f.state<{ place: string }>(),
   offline: {},
 })
 
@@ -49,8 +49,7 @@ Re-entering `loading` ends the previous visit, even for the same city. Pass `sig
 import * as f from "@local/fsm"
 
 const post = f.machine(
-  "draft",
-  { title: "" },
+  { state: "draft", data: { title: "" } },
   {
     draft: f.state<{ title: string }>()({
       submit: f.to("saving", ({ title }) => title || f.refuse("missing title")),
@@ -71,7 +70,7 @@ if (view.is("draft")) {
 app.stop()
 ```
 
-Read `step.status` to react at once, for example to move focus to a field. To show a message on screen, [keep it in the state](../README.md#in-react) instead.
+Read `step.status` to react at once, for example to move focus to a field. To show a message on screen, [keep it in the state](../README.md#build-a-form-in-react) instead.
 
 ## Await a subset of tasks
 
@@ -150,7 +149,7 @@ try {
 
 A promise waits for its task to start. That matters when nothing subscribes yet: an actor created with `run: "observed"`, or a [send made before a React component subscribes](frameworks.md#adapter-lifecycle-notes). If no subscriber ever arrives, the promise stays pending until another event ends the visit or you call `stop()`. Without a subscriber, read `step.status` and `actor.get()` instead of awaiting the task.
 
-`done` reports the service, not the machine: the reply can still be refused or fail validation. Use [`f.request`](workflows.md#follow-a-payment-through-confirmation) when you need the state the workflow reaches.
+`done` reports the service, not the machine: the reply can still be refused or fail validation. Pass the send to [`waitFor`](workflows.md#follow-a-payment-through-confirmation) when you need the state the workflow reaches.
 
 ### Tasks that might not start
 
@@ -160,8 +159,7 @@ An ordered list of branches can enter a state with a task or stay where it is. `
 import * as f from "@local/fsm"
 
 const editor = f.machine(
-  "draft",
-  { text: "" },
+  { state: "draft", data: { text: "" } },
   {
     draft: f.state<{ text: string }>()({
       blur: [f.to("saving", ({ text }) => (text ? text : f.skip)), f.stay((data) => data)],
@@ -175,18 +173,18 @@ console.log(await app.view.send.blur!().tasks.save) // { status: "skipped" }
 app.stop()
 ```
 
-`tasks` covers the states the event itself leads to, including every leaf that `f.history` can restore. A task that starts only because an `f.when` rule moved the machine on is not there: use [`waitFor`](workflows.md#observe-a-state-reached-elsewhere). Pure steps and `actor.attempt` have no `tasks`.
+`tasks` covers the states the event itself leads to, including every leaf that [`history`](composition.md#nest-states-and-restore-history) can restore. A task that starts only because a [`when`](workflows.md#skip-a-state-that-has-nothing-to-do) rule moved the machine on is not there: use [`waitFor`](workflows.md#observe-a-state-reached-elsewhere). Pure steps and `actor.attempt` have no `tasks`.
 
 ## Choose where the result goes
 
 With `f.task({ done: "ready", fail: "offline" })`, TypeScript infers the service result from `ready`.
 
-| Declaration of `ready`                    | Service resolves to | Data stored on success                            |
-| ----------------------------------------- | ------------------- | ------------------------------------------------- |
-| `ready: {}`                               | `void`              | None                                              |
-| `ready: f.state<{ place: string }>()({})` | `{ place: string }` | The result, as returned                           |
-| `ready: f.state<number>()({})`            | A number            | The number                                        |
-| `ready: f.schema(validator)({})`          | `void` by default   | The validator's output for the latest source data |
+| Declaration of `ready`                | Service resolves to | Data stored on success                            |
+| ------------------------------------- | ------------------- | ------------------------------------------------- |
+| `ready: {}`                           | `void`              | None                                              |
+| `ready: f.state<{ place: string }>()` | `{ place: string }` | The result, as returned                           |
+| `ready: f.state<number>()`            | A number            | The number                                        |
+| `ready: f.schema(validator)`          | `void` by default   | The validator's output for the latest source data |
 
 A service whose result decides the next state can use `match` in place of `done`. For string results, name each one: `match: { paid: "paid", challenged: "confirming" }`. For a tagged union, `by` names the field that tells the members apart, as in [`examples/payment.ts`](../examples/payment.ts): `by: "type", match: { paid: "idle", redirect: f.to(...) }`. TypeScript requires an arm for every member.
 
@@ -204,7 +202,7 @@ const meter = f.machine("idle", {
       fail: "offline",
     }),
   },
-  ready: f.schema(z.strictObject({ reading: z.string().regex(/^\d+$/).transform(Number) }))({}),
+  ready: f.schema(z.strictObject({ reading: z.string().regex(/^\d+$/).transform(Number) })),
   offline: {},
 })
 
@@ -230,7 +228,7 @@ import * as f from "@local/fsm"
 const report = f.machine("idle", {
   idle: { open: "loading" },
   loading: { load: f.task<string>()({ done: "ready", fail: "failed" }) },
-  ready: f.state<string>()({}),
+  ready: f.state<string>(),
   failed: { retry: "loading" },
 })
 
@@ -267,7 +265,7 @@ A task starts on entry, so an event that [re-enters the state](api.md#re-enter-o
 
 Without one, a reply for Rome could land on a query the user has since changed to Paris. TypeScript rejects such a machine with `Declare input or key at loading.lookup. Its state can change while it runs`.
 
-The rule counts every other edge that can change the data: `f.stay` in the row, its group and its parents, and the replies of other tasks, timers, watches and children. For a task shared by a group it also counts moves between the group's states. It applies to `f.resource` and to any single `f.watch` with a reply. A watch that reads the latest data through `get()` can pass `key: () => 0`. TypeScript cannot check a table whose types were widened or cast.
+The rule counts every other edge that can change the data: `f.stay` in the row, its group and its parents, and the replies of other tasks, timers, watches and children. For a task shared by a group it also counts moves between the group's states. It applies to [`resource`](activities.md#compensating-resource-cleanup) and to any single [`watch`](activities.md#streams-and-subscriptions) with a reply. A watch that reads the latest data through `get()` can pass `key: () => 0`. TypeScript cannot check a table whose types were widened or cast.
 
 ### Reuse a running task
 

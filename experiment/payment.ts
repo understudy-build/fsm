@@ -5,7 +5,9 @@ const charge = f.task<"paid" | "challenged">()
 const confirm = f.task<{ type: "paid" } | { type: "redirect"; url: string }>()
 const invoice = f.schema(v.object({ invoice: v.string() }))
 const fail = f.to("payFailed", (_, error: unknown) => ({ error }))
-const submit = { pay: f.request("paying", { until: ["paid", "payFailed", "redirecting", "idle"] }) }
+const submit = { pay: "paying" } as const
+/** The states that end a payment. */
+export const settled = ["paid", "payFailed", "redirecting", "idle"] as const
 export const paymentMachine = f.machine("idle", {
   idle: submit,
   paid: submit,

@@ -1,5 +1,6 @@
 import { test, expect } from "vitest"
-import { actor, machine, state, stay, watch } from "../src/index.js"
+import { actor, machine, state, stay } from "../src/index.js"
+import { watch } from "../src/activities.js"
 import { virtualClock } from "../src/verify.js"
 import { dashboard, liveScores } from "../examples/scoreboards.js"
 
@@ -7,8 +8,10 @@ import { dashboard, liveScores } from "../examples/scoreboards.js"
 function manualScores(follow: Parameters<typeof liveScores>[0]) {
   type Board = { games: readonly string[]; scores: ReadonlyMap<string, number> }
   const manual = machine(
-    "live",
-    { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+    {
+      state: "live",
+      data: { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+    },
     {
       live: state<Board>()({
         show: stay(({ scores }, { games }: { games: string[] }) => {
@@ -163,8 +166,7 @@ test("a synchronous member may remove a sibling before startup, and a late clean
   const started: string[] = []
   let closed = 0
   const clearable = machine(
-    "live",
-    { games: ["A", "B"] as readonly string[] },
+    { state: "live", data: { games: ["A", "B"] as readonly string[] } },
     {
       live: state<{ games: readonly string[] }>()({
         scores: watch()("games", {
@@ -194,8 +196,7 @@ test("a synchronous member may remove a sibling before startup, and a late clean
 
 test("selector faults are atomic and settled keys stay spent", () => {
   const table = machine(
-    "live",
-    { ids: [1] as readonly number[], received: [] as readonly number[] },
+    { state: "live", data: { ids: [1] as readonly number[], received: [] as readonly number[] } },
     {
       live: state<{ ids: readonly number[]; received: readonly number[] }>()({
         set: stay(({ received }, { ids }: { ids: number[] }) => ({ ids, received })),
@@ -223,8 +224,10 @@ test("a failing sibling selector cannot orphan a live subscription during rollba
   const { streams, follow } = feed()
   type Board = { games: readonly string[]; scores: ReadonlyMap<string, number> }
   const guarded = machine(
-    "live",
-    { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+    {
+      state: "live",
+      data: { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+    },
     {
       live: state<Board>()({
         show: stay(({ scores }, { games }: { games: string[] }) => {

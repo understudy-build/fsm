@@ -1,13 +1,14 @@
 import { record } from "./record.js"
 import { expect, test } from "vitest"
 import * as f from "../src/index.js"
+import { deadline, debounce, watch } from "../src/activities.js"
 import { simulate, virtualClock } from "../src/verify.js"
 
 const offer = f.machine("idle", {
   idle: { open: "live" },
   live: f.state<{ expires: number }>()({
     amend: f.stay((_, fields: { expires: number }) => fields),
-    cutoff: f.deadline(({ expires }) => expires, "closed"),
+    cutoff: deadline(({ expires }) => expires, "closed"),
     cancel: "idle",
   }),
   closed: {},
@@ -46,12 +47,12 @@ test("repeated identical edits reset debounce and private updates retain the lat
         done: f.stay(({ text }, progress) => ({ text, progress })),
         fail: "idle",
       }),
-      flush: f.debounce(
+      flush: debounce(
         100,
         f.to("saved", ({ text, progress }) => ({ text, progress })),
       ),
     }),
-    saved: f.state<{ text: string; progress: number }>()({}),
+    saved: f.state<{ text: string; progress: number }>(),
   })
   const sim = simulate(m)
   const edit = { text: "A", progress: 0 }
@@ -69,11 +70,10 @@ test("repeated identical edits reset debounce and private updates retain the lat
 test("a spent deadline stays spent until its timestamp changes", () => {
   const selections: number[] = []
   const m = f.machine(
-    "open",
-    { due: 5, n: 0 },
+    { state: "open", data: { due: 5, n: 0 } },
     {
       open: f.state<{ due: number; n: number }>()({
-        tick: f.deadline(
+        tick: deadline(
           ({ due }) => {
             selections.push(due)
             return due
@@ -103,8 +103,8 @@ test("an invalid deadline rejects entry before publishing or replacing the curre
     idle: { open: "live" },
     live: f.state<{ expires: number }>()({
       amend: f.stay((_, { expires }: { expires: number }) => ({ expires })),
-      expire: f.deadline(({ expires }) => expires, "closed"),
-      track: f.watch({}),
+      expire: deadline(({ expires }) => expires, "closed"),
+      track: watch({}),
     }),
     closed: {},
   })
@@ -163,7 +163,7 @@ test("a timer reports an invalid destination key and leaves the previous visit u
       ),
     },
     live: f.state<{ expires: number }>()({
-      cutoff: f.deadline(({ expires }) => expires, "closed"),
+      cutoff: deadline(({ expires }) => expires, "closed"),
     }),
     closed: {},
   })
@@ -180,7 +180,7 @@ test("a timer reports an invalid destination key and leaves the previous visit u
 
 test("a live debounce starts a full delay when the last subscriber returns", () => {
   const draft = f.machine("editing", {
-    editing: { edit: f.stay(() => {}), save: f.debounce(100, "saved") },
+    editing: { edit: f.stay(() => {}), save: debounce(100, "saved") },
     saved: {},
   })
   const clock = virtualClock()

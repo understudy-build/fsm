@@ -1,4 +1,5 @@
 import * as f from "../src/index.js"
+import { child, group } from "../src/compose.js"
 import { drafts } from "./auto-save.js"
 
 export const pages = {
@@ -7,7 +8,7 @@ export const pages = {
 } as const
 
 export const editor = f.machine("writing", {
-  open: f.group(pages, { draft: f.child(drafts), close: "closed" }),
+  open: group(pages, { draft: child(drafts), close: "closed" }),
   closed: { reopen: "writing" },
 })
 

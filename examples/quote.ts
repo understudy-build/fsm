@@ -5,8 +5,7 @@ export const desk = f.machine<{
   state: { open: { price: number | null; receipt: number | null } }
   event: { quote: { amount: number }; timeout: void; checkout: void }
 }>()({
-  initial: "open",
-  data: { price: null, receipt: null },
+  initial: { state: "open", data: { price: null, receipt: null } },
   internal: ["quote", "timeout"],
   states: {
     open: {
@@ -32,5 +31,5 @@ export const checkout = f.machine("waiting", {
     ),
   },
   priced: price({ checkout: f.to("charged", ({ price }) => ({ price })) }),
-  charged: price({}),
+  charged: price,
 })

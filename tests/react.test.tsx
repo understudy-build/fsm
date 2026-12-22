@@ -1,23 +1,12 @@
 // @vitest-environment happy-dom
-import { emit } from "../src/output.js"
-import { match as matchOutput } from "../src/index.js"
+import { child, group } from "../src/compose.js"
+import { watch } from "../src/activities.js"
+import { emit, match as matchOutput } from "../src/workflow.js"
 import { record } from "./record.js"
 import { player } from "../examples/player.js"
 import { socket } from "../examples/socket.js"
 import { store } from "../examples/socket-store.js"
-import {
-  group,
-  actor,
-  child,
-  after,
-  state,
-  task,
-  to,
-  machine,
-  stay,
-  watch,
-  type ViewOf,
-} from "../src/index.js"
+import { actor, after, state, task, to, machine, stay, type ViewOf } from "../src/index.js"
 import { editor, openEditor } from "../examples/editor.js"
 import { virtualClock } from "../src/verify.js"
 import { act, fireEvent, render, waitFor } from "@testing-library/react"
@@ -309,7 +298,7 @@ it("reports a changed machine key requirement when a later render removes a task
         fail: to("failed", (_, cause) => ({ message: String(cause) })),
       }),
     },
-    failed: state<{ message: string }>()({}),
+    failed: state<{ message: string }>(),
   })
   function Screen({ enabled }: { enabled: boolean }) {
     const tasks = { fetch: async () => {} }
@@ -374,8 +363,7 @@ it("a parent keeps its child's save running across unmounts and cancels it on cl
 it("exposes a keyed view per game and revokes the old buttons on removal", () => {
   const match = machine("off", { off: { play: "live" }, live: { pause: "off" } })
   const boardModel = machine(
-    "live",
-    { games: ["A", "B"] as readonly string[] },
+    { state: "live", data: { games: ["A", "B"] as readonly string[] } },
     {
       live: state<{ games: readonly string[] }>()({
         show: stay((_, { games }: { games: string[] }) => ({ games: [...games] })),
@@ -589,7 +577,7 @@ it("matches the current visit and keeps captured send stale after re-entry", () 
   let previous: (() => unknown) | undefined
   function Switch() {
     const view = useActor(lamp)
-    if (view.is("off") && view.can("toggle")) previous ??= view.send.toggle
+    if (view.is("off") && view.accepts("toggle")) previous ??= view.send.toggle
     return view.match({
       off: ({ send }) => <button onClick={() => send.toggle()}>Light</button>,
       on: ({ send }) => <button onClick={() => send.toggle()}>Darken</button>,
@@ -639,7 +627,7 @@ it("observes a shared actor and the declared children of its children", () => {
       home: ({ children, send }) => {
         const light = children.room?.children.lamp
         if (!light) return <p>Loading</p>
-        if (light.can("light")) return <button onClick={() => light.send.light()}>Dim</button>
+        if (light.accepts("light")) return <button onClick={() => light.send.light()}>Dim</button>
         return <button onClick={() => send.leave()}>Lit</button>
       },
       away: () => <p>Away</p>,
@@ -696,8 +684,7 @@ it("a retained child view can render its last state but cannot affect its replac
 
 it("a keyed watch restarts when its key changes while a keyless watch stays active", () => {
   const panel = machine(
-    "open",
-    { room: "A" },
+    { state: "open", data: { room: "A" } },
     {
       open: state<{ room: string }>()({
         refresh: stay((_, { room }: { room: string }) => ({ room })),

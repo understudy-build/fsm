@@ -1,10 +1,8 @@
 import { at } from "./record.js"
-import { emit, type OutputOf } from "../src/output.js"
 import { expect, expectTypeOf, test } from "vitest"
 import {
   actor,
   after,
-  match,
   machine,
   refuse,
   skip,
@@ -15,6 +13,7 @@ import {
   type StateOf,
   type ReasonOf,
 } from "../src/index.js"
+import { emit, match, type OutputOf } from "../src/workflow.js"
 import { replay } from "../src/verify.js"
 
 const light = machine({ initial: "off", states: { off: { turnOn: "on" }, on: { turnOff: "off" } } })
@@ -144,8 +143,7 @@ test("the pure methods follow loops, branch independently and preserve the refus
 
 test("a same-state update and re-entry are distinct edges even with equal data", () => {
   const flow = machine<{ state: { saving: { text: string } }; event: { save: { text: string } } }>()({
-    initial: "saving",
-    data: { text: "A" },
+    initial: { state: "saving", data: { text: "A" } },
     states: {
       saving: {
         save: [
@@ -306,7 +304,7 @@ test("spread-copied refuse and emit decisions retain captured values", () => {
         return { ...step, data: { x: 2 }, outputs: [{ type: "pong" }] } as unknown as typeof step
       }),
     },
-    b: state<{ x: number }>()({}),
+    b: state<{ x: number }>(),
   })
   expect(m.attempt("a", "deny")).toEqual({ status: "refused", reason: "old" })
   expect(m.attempt("a", "send")).toEqual({
