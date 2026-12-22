@@ -1,3 +1,4 @@
+import { at } from "./record.js"
 import { waitFor } from "../src/wait.js"
 import {} from "../src/index.js"
 import { expect, expectTypeOf, it } from "vitest"
@@ -14,29 +15,32 @@ function checkout(overrides: Partial<PaymentDeps> = {}) {
   const payment = createPayment(
     {
       pay: async () => "challenged",
-      confirm: async () => ({ _tag: "redirect", url }),
+      confirm: async () => ({ type: "redirect", url }),
       ...overrides,
     },
     { clock, redirect: (value) => redirects.push(value), payFailed: (error) => failures.push(error) },
   )
   payment.subscribe(() => {})
-  payment.at("idle")!.pay({ invoice: "inv-42" })
+  payment.view.send.pay!({ invoice: "inv-42" })
   return { payment, clock, redirects, failures }
 }
 
 it("keeps the invoice through the challenge, redirects once and resets at ten seconds", async () => {
   const { payment, clock, redirects, failures } = checkout()
-  expectTypeOf<EventOf<typeof payment>["_tag"]>().toEqualTypeOf<"pay" | "cancel">()
+  expectTypeOf<EventOf<typeof payment>["type"]>().toEqualTypeOf<"pay" | "cancel">()
   expect(isPaymentBusy(payment.get())).toBe(true)
   expect(payment.can("cancel")).toBe(true)
-  expect(payment.can({ _tag: "pay", invoice: "inv-42" })).toBe(false)
-  expect(await waitFor(payment, "redirecting")).toEqual({ _tag: "redirecting", invoice: "inv-42" })
+  expect(payment.can("pay", { invoice: "inv-42" })).toBe(false)
+  expect(await waitFor(payment, "redirecting")).toEqual({
+    state: "redirecting",
+    data: { invoice: "inv-42" },
+  })
   expect(isPaymentBusy(payment.get())).toBe(false)
-  expect(payment.attempt("cancel")).toEqual({ _tag: "ignored" })
+  expect(payment.attempt("cancel")).toEqual({ status: "ignored" })
   clock.advance(9999)
-  expect(payment.get()._tag).toBe("redirecting")
+  expect(payment.get().state).toBe("redirecting")
   clock.advance(1)
-  expect(payment.get()).toEqual({ _tag: "idle" })
+  expect(payment.get()).toEqual({ state: "idle" })
   expect(redirects).toEqual([url])
   expect(failures).toEqual([])
   payment.stop()
@@ -47,7 +51,7 @@ it.each(["paid", "challenged"] as const)(
   async (result) => {
     const { payment, redirects, failures } = checkout({
       pay: async () => result,
-      confirm: async () => ({ _tag: "paid" }),
+      confirm: async () => ({ type: "paid" }),
     })
     await waitFor(payment, "idle")
     expect(redirects).toEqual([])
@@ -79,13 +83,13 @@ for (const phase of ["pay", "confirm"] as const) {
         requests.push(signal)
         if (requests.length === 1) return first.promise
         if (phase === "pay") return Promise.resolve("challenged")
-        return Promise.resolve({ _tag: "redirect", url })
+        return Promise.resolve({ type: "redirect", url })
       },
     })
     await waitFor(payment, phase === "pay" ? "paying" : "confirming")
     payment.attempt("cancel")
     expect(requests[0]?.aborted).toBe(true)
-    payment.attempt({ _tag: "pay", invoice: "inv-42" })
+    payment.attempt("pay", { invoice: "inv-42" })
     first.reject(new Error("late"))
     await waitFor(payment, "redirecting")
     expect(redirects).toEqual([url])
@@ -96,21 +100,24 @@ for (const phase of ["pay", "confirm"] as const) {
 
 it("replays an exact bank result with only that branch's destination and outputs", () => {
   const started = paymentMachine.next.pay({ invoice: "inv-42" })
-  const challenge = paymentMachine.step(started.state, { _tag: "pay.done", value: "challenged" })
-  expectTypeOf(challenge.state._tag).toEqualTypeOf<"confirming">()
-  const redirect = paymentMachine.step(challenge.state, {
-    _tag: "confirm.done",
-    value: { _tag: "redirect", url },
+  const challenge = paymentMachine.step(at(started), {
+    type: "pay.done",
+    data: "challenged",
   })
-  expectTypeOf(redirect.state._tag).toEqualTypeOf<"redirecting">()
-  const bank = started.next["pay.done"]({ value: "challenged" })
-  const redirected = bank.next["confirm.done"]({ value: { _tag: "redirect", url } })
-  expectTypeOf(redirected.state._tag).toEqualTypeOf<"redirecting">()
-  expect(redirected.state).toEqual(redirect.state)
-  expect(redirected.next["reset.after"]().state).toEqual({ _tag: "idle" })
-  expect(redirect.outputs).toEqual([{ _tag: "redirect", url }])
-  expect(paymentMachine.step(redirect.state, "reset.after").state).toEqual({ _tag: "idle" })
-  const paid = paymentMachine.step(started.state, { _tag: "pay.done", value: "paid" })
+  expectTypeOf(challenge.state).toEqualTypeOf<"confirming">()
+  const redirect = paymentMachine.step(at(challenge), {
+    type: "confirm.done",
+    data: { type: "redirect", url },
+  })
+  expectTypeOf(redirect.state).toEqualTypeOf<"redirecting">()
+  const bank = started.next["pay.done"]("challenged")
+  const redirected = bank.next["confirm.done"]({ type: "redirect", url })
+  expectTypeOf(redirected.state).toEqualTypeOf<"redirecting">()
+  expect(at(redirected)).toEqual(at(redirect))
+  expect(at(redirected.next["reset.after"]())).toEqual({ state: "idle" })
+  expect(redirect.outputs).toEqual([{ type: "redirect", url }])
+  expect(at(paymentMachine.step(at(redirect), "reset.after"))).toEqual({ state: "idle" })
+  const paid = paymentMachine.step(at(started), { type: "pay.done", data: "paid" })
   expectTypeOf(paid.outputs).toEqualTypeOf<readonly never[]>()
-  expect(paid.state).toEqual({ _tag: "idle" })
+  expect(at(paid)).toEqual({ state: "idle" })
 })

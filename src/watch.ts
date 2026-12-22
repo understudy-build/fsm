@@ -7,8 +7,8 @@ import {
   type Bindings,
   type Choice,
   type Context,
-  type Label,
-  type Matched,
+  type Field,
+  type Match,
   type Outcome,
   type Provider,
   type WatchPlan,
@@ -17,15 +17,15 @@ import type { BatchFailure, Item } from "./batch.js"
 import { keyedRunner } from "./family.js"
 import { expand } from "./graph.js"
 import { manage } from "./lifetime.js"
-import { bind, runtime, invalid, type Tagged } from "./model.js"
+import { bind, runtime, invalid, message } from "./model.js"
 import type { Key } from "./actor.js"
 import { schedule, type Launch, type Runner } from "./work.js"
 
 type KeyField<S> = {
-  [K in keyof S]-?: S[K] extends Iterable<Key> ? K & string : never
-}[keyof S]
-type KeysArg<S> = KeyField<S> | ((state: S) => Iterable<Key>)
-type KeyOf<S, I> = I extends (state: never) => Iterable<infer K extends Key>
+  [K in Field<S>]: S[K] extends Iterable<Key> ? K : never
+}[Field<S>]
+type KeysArg<S> = KeyField<S> | ((data: S) => Iterable<Key>)
+type KeyOf<S, I> = I extends (data: never) => Iterable<infer K extends Key>
   ? K
   : I extends keyof S
     ? S[I] extends Iterable<infer K extends Key>
@@ -34,24 +34,17 @@ type KeyOf<S, I> = I extends (state: never) => Iterable<infer K extends Key>
     : never
 
 export type WatchSpec<S, V> = {
-  readonly when?: (state: S) => boolean
-  readonly key?: (state: S) => unknown
-  readonly input?: Exclude<keyof S & string, "_tag">
+  readonly when?: (data: S) => boolean
+  readonly key?: (data: S) => unknown
+  readonly input?: Field<S>
   readonly fail?: Choice<S, unknown>
 } & (
-  | { readonly each?: Choice<S, V>; readonly match?: never }
-  | ([V] extends [string | Tagged]
-      ? string extends Label<V>
-        ? never
-        : {
-            readonly each?: never
-            readonly match: { [K in Label<V>]: Choice<S, Matched<V, K>> }
-          }
-      : never)
+  | { readonly each?: Choice<S, V>; readonly by?: never; readonly match?: never }
+  | ({ readonly each?: never } & Match<S, V>)
 )
 
 export type KeyedWatchSpec<S, K extends Key, V> = {
-  readonly when?: (state: S) => boolean
+  readonly when?: (data: S) => boolean
   readonly each?: Choice<S, Item<K, V>>
   readonly fail?: Choice<S, BatchFailure<K>>
 }
@@ -87,7 +80,7 @@ type Declare<V> = {
   >
   <
     S,
-    const I extends string | ((state: S) => Iterable<Key>),
+    const I extends string | ((data: S) => Iterable<Key>),
     const R extends KeyedWatchSpec<S, KeyOf<S, I>, V> & Exact<R>,
   >(
     keys: I & KeysArg<S>,
@@ -110,7 +103,7 @@ type Declare<V> = {
 type WatchCleanup = void | (() => void)
 export type WatchChannel<S, V, HasEach extends boolean, HasFail extends boolean, K = never> = {
   readonly signal: AbortSignal
-  /** Read the latest state of this visit, even after stay updates. */
+  /** Read the latest data of this visit, even after stay updates. */
   readonly get: () => S
 } & ([K] extends [never] ? {} : { readonly id: K }) &
   (HasEach extends true
@@ -159,7 +152,7 @@ function attachCleanup(
   } else settle(result)
 }
 
-function readVisit(signal: AbortSignal, current: () => boolean, get: () => Tagged) {
+function readVisit(signal: AbortSignal, current: () => boolean, get: () => unknown) {
   return () => {
     signal.throwIfAborted()
     if (!current()) throw new DOMException("Scope ended", "AbortError")
@@ -182,7 +175,7 @@ function startWatch(
   const channel: Record<string, unknown> = {
     ...(id !== undefined && { id }),
     signal,
-    get: readVisit(signal, current, parent.get),
+    get: readVisit(signal, current, () => parent.get().data),
   }
   if (push) {
     channel.push = push
@@ -211,21 +204,21 @@ function bindSingle(this: WatchPlan, { watches, control }: Bindings): Runner {
     ...lifetime(this),
     key: this.key,
     when: this.when,
-    run(source, launch) {
+    run(data, launch) {
       const { signal, send, current } = launch
-      const data = input === undefined ? source : select(source, input)
+      const arg = input === undefined ? data : select(data, input)
       const push = each
         ? (value?: unknown) => {
-            if (current()) send({ _tag: each, ...(value !== undefined && { value }) }, { stream: true })
+            if (current()) send(message(each, value), { stream: true })
           }
         : undefined
       const reject = fail
         ? (error: unknown) => {
-            if (current()) send({ _tag: fail, error } as Tagged, { stream: true })
+            if (current()) send(message(fail, error), { stream: true })
           }
         : undefined
-      if (control) return control.watch({ name, input: data, signal, push, fail: reject })
-      startWatch(fn!, data, launch, { push, reject })
+      if (control) return control.watch({ name, input: arg, signal, push, fail: reject })
+      startWatch(fn!, arg, launch, { push, reject })
     },
   }
 }
@@ -236,17 +229,17 @@ function bindKeyed(this: WatchPlan, { watches, control }: Bindings): Runner {
   return keyedRunner({
     ...lifetime(this),
     when: this.when,
-    keys: (state) => selectKeys(readKeys!, state),
+    keys: (data) => selectKeys(readKeys!, data),
     start(id, _, launch) {
       const { signal, send, current } = launch
       const push = each
         ? (value?: unknown) => {
-            if (current()) send({ _tag: each, value: { id, value } } as Tagged, { stream: true })
+            if (current()) send(message(each, { id, value }), { stream: true })
           }
         : undefined
       const reject = fail
         ? (cause: unknown) => {
-            if (current()) send({ _tag: fail, error: { id, cause } } as Tagged, { stream: true })
+            if (current()) send(message(fail, { id, cause }), { stream: true })
           }
         : undefined
       if (control) return control.watch({ name, item: id, input: id, signal, push, fail: reject })
@@ -274,7 +267,7 @@ export function watch<S, const R extends WatchSpec<S, void>>(
 >
 export function watch<
   S,
-  const I extends string | ((state: S) => Iterable<Key>),
+  const I extends string | ((data: S) => Iterable<Key>),
   const R extends KeyedWatchSpec<S, KeyOf<S, I>, void> & Exact<R>,
 >(
   keys: I & KeysArg<S>,
@@ -297,16 +290,17 @@ export function watch(first?: unknown, second?: unknown): unknown {
   const keyed = typeof first === "string" || typeof first === "function"
   const keys =
     typeof first === "string"
-      ? (state: Tagged) => select(state, first) as Iterable<Key>
+      ? (data: unknown) => select(data, first) as Iterable<Key>
       : typeof first === "function"
-        ? (first as (state: Tagged) => Iterable<Key>)
+        ? (first as (data: unknown) => Iterable<Key>)
         : undefined
   const spec = keyed ? second : first
   const job = spec as {
-    when?: (state: Tagged) => boolean
-    key?: (state: Tagged) => unknown
+    when?: (data: unknown) => boolean
+    key?: (data: unknown) => unknown
     input?: string
     each?: Outcome
+    by?: string
     match?: Record<string, Outcome>
     fail?: Outcome
   }
@@ -325,20 +319,19 @@ export function watch(first?: unknown, second?: unknown): unknown {
       if (each) {
         reply(context, {
           event: each,
-          field: "value",
-          ...(job.match ? { match: job.match } : { choice: job.each! }),
+          ...(job.match ? { by: job.by, match: job.match } : { choice: job.each! }),
         })
       }
-      if (fail) reply(context, { event: fail, choice: job.fail!, field: "error" })
+      if (fail) reply(context, { event: fail, choice: job.fail! })
       if (scope?.size) return
       const {
         input,
         when,
-        key = input === undefined ? undefined : (source: Tagged) => select(source, input),
+        key = input === undefined ? undefined : (data: unknown) => select(data, input),
       } = job
       jobs.push(
         Object.freeze({
-          ...(scope ? { keep: (tag: string) => scope.has(tag) } : { state }),
+          ...(scope ? { keep: (state: string) => scope.has(state) } : { state }),
           name,
           kind: "watch",
           [runtime]: manage,

@@ -19,8 +19,8 @@ export const active = f.group(
     pause: "paused",
     playback: f.watch<PlaybackEvent>()({
       match: {
-        playing: [f.stay(({ _tag }) => (_tag === "playing" ? {} : f.skip)), "playing"],
-        waiting: [f.stay(({ _tag }) => (_tag === "buffering" ? {} : f.skip)), "buffering"],
+        playing: "playing",
+        waiting: "buffering",
         pause: "paused",
         ended: "ended",
         denied: "blocked",
@@ -45,8 +45,16 @@ export function play(
   if (video.error) video.load()
   if (video.ended) video.currentTime = 0
 
+  let last: PlaybackEvent | undefined
   for (const event of ["playing", "waiting", "ended", "error"] as const) {
-    video.addEventListener(event, () => push(event), { signal })
+    video.addEventListener(
+      event,
+      () => {
+        // Browsers repeat these events. Entering playing again would reset the controls.
+        if (event !== last) push((last = event))
+      },
+      { signal },
+    )
   }
   video.addEventListener(
     "pause",

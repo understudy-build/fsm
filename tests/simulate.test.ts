@@ -19,7 +19,7 @@ test("explore reports a child startup fault on the trace that entered its owner"
     invariants: {},
   })
   expect(result).toMatchObject({
-    _tag: "crashed",
+    status: "crashed",
     trace: [{ kind: "send", event: "start" }],
     cause: { message: "Work keys must be strings, finite numbers or bigints" },
   })
@@ -28,10 +28,10 @@ test("explore reports a child startup fault on the trace that entered its owner"
 test("pure edges accept synthetic replies, a scheduled quote can only settle once", () => {
   expect(
     replay(checkout, [
-      { _tag: "quote.fail", error: "offline" },
-      { _tag: "quote.done", value: 0 },
+      { type: "quote.fail", data: "offline" },
+      { type: "quote.done", data: 0 },
     ]).at(-1)?.step,
-  ).toMatchObject({ state: { price: 0 } })
+  ).toMatchObject({ data: { price: 0 } })
   const desk = simulate(checkout)
   const carrier = desk.job("quote")
   desk.advance(1999)
@@ -40,7 +40,7 @@ test("pure edges accept synthetic replies, a scheduled quote can only settle onc
   expect(desk.pending).toHaveLength(0)
   expect(desk.next).toBe(2000)
   desk.advance(1)
-  expect(desk.get()).toEqual({ _tag: "priced", price: 12 })
+  expect(desk.get()).toEqual({ state: "priced", data: { price: 12 } })
   expect(simulate(checkout, desk.trace).steps).toEqual(desk.steps)
   expect(() =>
     simulate(checkout, [...desk.trace, { kind: "settle", name: "quote", id: carrier.id, value: 0 }]),
@@ -56,23 +56,23 @@ test("exploration keeps the spent request distinct and returns a replayable shor
     ...samples,
     invariants: {
       once: ({ steps }) =>
-        steps.filter(({ event }) => event._tag === "quote.done" || event._tag === "quote.fail")
+        steps.filter(({ event }) => event.type === "quote.done" || event.type === "quote.fail")
           .length <= 1,
     },
   })
-  expect(report).toMatchObject({ _tag: "checked" })
+  expect(report).toMatchObject({ status: "checked" })
   const broken = explore(checkout, {
     ...samples,
     invariants: {
       fallback: ({ steps }) =>
-        !(steps[0]?.event._tag === "quote.fail" && steps[1]?.event._tag === "deadline.after"),
+        !(steps[0]?.event.type === "quote.fail" && steps[1]?.event.type === "deadline.after"),
     },
   })
-  if (broken._tag !== "broken") throw Error("missed fallback")
+  if (broken.status !== "broken") throw Error("missed fallback")
   expect(broken.trace).toHaveLength(2)
-  expect(simulate(checkout, broken.trace).get()).toEqual({ _tag: "priced", price: 12 })
+  expect(simulate(checkout, broken.trace).get()).toEqual({ state: "priced", data: { price: 12 } })
   expect(explore(checkout, { ...samples, depth: 0, invariants: {} })).toMatchObject({
-    _tag: "limited",
+    status: "limited",
     reason: "depth",
   })
 })
@@ -96,17 +96,17 @@ test.each([
     invariants: {
       noZero: ({ get }) => {
         const state = get()
-        return state._tag !== "priced" || state.price !== 0
+        return state.state !== "priced" || state.data.price !== 0
       },
     },
   })
-  expect(report).toMatchObject({ _tag: "broken", invariant: "noZero" })
-  if (report._tag !== "broken") throw Error("missed the free quote")
+  expect(report).toMatchObject({ status: "broken", invariant: "noZero" })
+  if (report.status !== "broken") throw Error("missed the free quote")
   expect(report.trace).toStrictEqual([{ kind: "settle", name: "quote", id: 1, value: 0 }])
   const direct = simulate(checkout)
   direct.job("quote").resolve(answer.value)
   const replayed = simulate(checkout, report.trace)
-  expect(replayed.get()).toEqual({ _tag: "priced", price: 0 })
+  expect(replayed.get()).toEqual({ state: "priced", data: { price: 0 } })
   expect(replayed.steps).toEqual(direct.steps)
 })
 
@@ -133,11 +133,11 @@ test.each([
     events: [],
     tasks: { quote: [answer] },
     invariants: {
-      noFailure: ({ steps }) => steps.every(({ event }) => event._tag !== "quote.fail"),
+      noFailure: ({ steps }) => steps.every(({ event }) => event.type !== "quote.fail"),
     },
   })
-  expect(report).toMatchObject({ _tag: "broken", invariant: "noFailure" })
-  if (report._tag !== "broken") throw Error("missed the rejection")
+  expect(report).toMatchObject({ status: "broken", invariant: "noFailure" })
+  if (report.status !== "broken") throw Error("missed the rejection")
   expect(report.trace).toStrictEqual([{ kind: "settle", name: "quote", id: 1, error: answer.error }])
   const direct = simulate(checkout)
   direct.job("quote").reject(answer.error)
@@ -160,25 +160,25 @@ test("same-tag reentry revokes an old request, and only the fresh challenge can 
         payments.push(p)
         return p.promise
       },
-      confirm: async () => ({ _tag: "redirect", url: "/3ds" }),
+      confirm: async () => ({ type: "redirect", url: "/3ds" }),
     },
-  }).start()
+  })
   const sim = simulate(paymentMachine)
-  const pay = { _tag: "pay", invoice: "i" } as const
-  real.attempt(pay)
-  sim.send(pay)
+  const pay = ["pay", { invoice: "i" }] as const
+  real.attempt(...pay)
+  sim.send(...pay)
   const old = sim.job("pay")
   expectTypeOf(old.input).toEqualTypeOf<string>()
-  for (const event of ["cancel", pay] as const) {
-    real.attempt(event)
-    sim.send(event)
-  }
+  real.attempt("cancel")
+  sim.send("cancel")
+  real.attempt(...pay)
+  sim.send(...pay)
   payments[0]!.resolve("challenged")
   expect(old.resolve("paid")).toBe(false)
   expect(old.signal.aborted).toBe(true)
   payments[1]!.resolve("challenged")
   sim.job("pay").resolve("challenged")
-  sim.job("confirm").resolve({ _tag: "redirect", url: "/3ds" })
+  sim.job("confirm").resolve({ type: "redirect", url: "/3ds" })
   expect(await waitFor(real, "redirecting")).toEqual(sim.get())
   expect(outputs).toEqual(sim.outputs)
   clock.advance(10000)
@@ -188,15 +188,14 @@ test("same-tag reentry revokes an old request, and only the fresh challenge can 
   real.stop()
 })
 
-test("a detached write finishes, a paused successor waits and stop revokes it on restart", () => {
+test("a detached write finishes, a paused successor waits and stop revokes it", () => {
   const sim = simulate(drafts)
-  const edit = { _tag: "edit", draft: "A" } as const
-  sim.send(edit)
+  sim.send("edit", { draft: "A" })
   sim.advance(1499)
-  sim.send(edit)
+  sim.send("edit", { draft: "A" })
   sim.advance(1500)
   const a = sim.job("save")
-  sim.send({ ...edit, draft: "B" })
+  sim.send("edit", { draft: "B" })
   sim.pause()
   expect(a.resolve()).toBe(true)
   expect(sim.pending).toHaveLength(0)
@@ -204,10 +203,10 @@ test("a detached write finishes, a paused successor waits and stop revokes it on
   const b = sim.job("save")
   expect(b.input).toBe("B")
   sim.stop()
-  sim.start()
+  sim.resume()
   expect(b.reject("late")).toBe(false)
-  sim.job("save").resolve()
-  expect(simulate(drafts, sim.trace).get()).toEqual({ _tag: "idle" })
+  expect(sim.pending).toEqual([])
+  expect(simulate(drafts, sim.trace).get()).toEqual({ state: "saving", data: { current: "B" } })
 })
 
 test("exploration replays a paused carrier by activation and rejects a settlement from before pause", () => {
@@ -219,7 +218,7 @@ test("exploration replays a paused carrier by activation and rejects a settlemen
       "one carrier": ({ pending }) => pending.every((operation) => operation.id === 1),
     },
   })
-  if (report._tag !== "broken") throw Error("missed the new carrier")
+  if (report.status !== "broken") throw Error("missed the new carrier")
   expect(report.trace).toEqual([{ kind: "pause" }, { kind: "resume" }])
   const resumed = simulate(checkout, report.trace)
   expect(resumed.job("quote").id).toBe(2)
@@ -227,7 +226,7 @@ test("exploration replays a paused carrier by activation and rejects a settlemen
     simulate(checkout, [...report.trace, { kind: "settle", name: "quote", id: 1, value: 5 }]),
   ).toThrow(/No pending quote #1/)
   resumed.job("quote").resolve(5)
-  expect(simulate(checkout, resumed.trace).get()).toEqual({ _tag: "priced", price: 5 })
+  expect(simulate(checkout, resumed.trace).get()).toEqual({ state: "priced", data: { price: 5 } })
 })
 
 test("equal deadlines follow declaration order and an exit revokes the losing timer", () => {
@@ -237,12 +236,12 @@ test("equal deadlines follow declaration order and an exit revokes the losing ti
     lost: {},
   })
   const clock = virtualClock()
-  const real = actor(race, { clock }).start()
+  const real = actor(race, { clock })
   const sim = simulate(race)
   clock.advance(10)
   sim.advance(10)
-  expect(sim.steps.map(({ event }) => event._tag)).toEqual(["first.after"])
-  expect(sim.get()).toEqual({ _tag: "won" })
+  expect(sim.steps.map(({ event }) => event.type)).toEqual(["first.after"])
+  expect(sim.get()).toEqual({ state: "won" })
   expect(real.get()).toEqual(sim.get())
   expect(clock.pending).toBe(0)
   expect(sim.next).toBeUndefined()
@@ -266,11 +265,11 @@ const reads = { read: [{ value: undefined }] } as const
 test("a read can settle between the debounce and a zero-delay timeout", async () => {
   const tasks = { read: async () => {} }
   const clock = virtualClock()
-  const controlled = actor(debounced, { tasks, clock }).start()
-  const live = actor(debounced, { tasks }).start()
+  const controlled = actor(debounced, { tasks, clock })
+  const live = actor(debounced, { tasks })
   try {
     clock.advance(5, () => true)
-    expect(controlled.get()._tag).toBe("loading")
+    expect(controlled.get().state).toBe("loading")
     expect(clock.next).toBe(5)
     expect(await waitFor(controlled, "ready")).toEqual(await waitFor(live, "ready"))
     expect(clock.pending).toBe(0)
@@ -282,18 +281,18 @@ test("a read can settle between the debounce and a zero-delay timeout", async ()
   const result = explore(debounced, {
     events: [],
     tasks: reads,
-    invariants: { neverReady: ({ get }) => get()._tag !== "ready" },
+    invariants: { neverReady: ({ get }) => get().state !== "ready" },
     depth: 2,
     maxSchedules: 3,
   })
-  expect(result).toMatchObject({ _tag: "broken", invariant: "neverReady", now: 5, step: 2 })
-  if (result._tag !== "broken") throw Error("missed the read")
+  expect(result).toMatchObject({ status: "broken", invariant: "neverReady", now: 5, step: 2 })
+  if (result.status !== "broken") throw Error("missed the read")
   expect(result.trace).toStrictEqual([
     { kind: "advance", ms: 5, through: 1 },
     { kind: "settle", name: "read", id: 1, value: undefined },
   ])
   const replayed = simulate(debounced, result.trace)
-  expect(replayed.get()).toEqual({ _tag: "ready" })
+  expect(replayed.get()).toEqual({ state: "ready" })
   expect(replayed.next).toBeUndefined()
 })
 
@@ -301,12 +300,12 @@ test("a public send between deliveries cancels the pending task and timeout", ()
   const result = explore(debounced, {
     events: ["cancel"],
     tasks: reads,
-    invariants: { neverCancelled: ({ get }) => get()._tag !== "cancelled" },
+    invariants: { neverCancelled: ({ get }) => get().state !== "cancelled" },
   })
-  if (result._tag !== "broken") throw Error("missed cancellation")
+  if (result.status !== "broken") throw Error("missed cancellation")
   expect(result.trace).toEqual([
     { kind: "advance", ms: 5, through: 1 },
-    { kind: "send", event: "cancel" },
+    { kind: "send", event: { type: "cancel" } },
   ])
   const partial = simulate(debounced, result.trace.slice(0, 1))
   const read = partial.job("read")
@@ -314,18 +313,18 @@ test("a public send between deliveries cancels the pending task and timeout", ()
   expect(read.signal.aborted).toBe(true)
   expect(read.resolve()).toBe(false)
   expect(partial.next).toBeUndefined()
-  expect(simulate(debounced, result.trace).get()).toEqual({ _tag: "cancelled" })
+  expect(simulate(debounced, result.trace).get()).toEqual({ state: "cancelled" })
 })
 
 test("timer alternatives respect both search bounds and keep uninterrupted delivery", () => {
   const samples = { events: [], tasks: reads, invariants: {} }
   expect(explore(debounced, { ...samples, depth: 1 })).toEqual({
-    _tag: "limited",
+    status: "limited",
     reason: "depth",
     schedules: 2,
   })
   expect(explore(debounced, { ...samples, maxSchedules: 2 })).toEqual({
-    _tag: "limited",
+    status: "limited",
     reason: "maxSchedules",
     schedules: 2,
   })
@@ -333,11 +332,11 @@ test("timer alternatives respect both search bounds and keep uninterrupted deliv
     ...samples,
     depth: 1,
     maxSchedules: 2,
-    invariants: { neverExpired: ({ get }) => get()._tag !== "expired" },
+    invariants: { neverExpired: ({ get }) => get().state !== "expired" },
   })
-  if (result._tag !== "broken") throw Error("missed the timeout")
+  if (result.status !== "broken") throw Error("missed the timeout")
   expect(result.trace).toHaveLength(1)
-  expect(simulate(debounced, result.trace).steps.map(({ event }) => event._tag)).toEqual([
+  expect(simulate(debounced, result.trace).steps.map(({ event }) => event.type)).toEqual([
     "debounce.after",
     "timeout.after",
   ])
@@ -357,28 +356,29 @@ test("a sampled advance can stop at its second delivery and settle before a late
     tasks: reads,
     advances: [10],
     depth: 2,
-    invariants: { neverReady: ({ get }) => get()._tag !== "ready" },
+    invariants: { neverReady: ({ get }) => get().state !== "ready" },
   })
-  if (result._tag !== "broken") throw Error("missed the second delivery")
+  if (result.status !== "broken") throw Error("missed the second delivery")
   expect(result.trace).toEqual([
     { kind: "advance", ms: 10, through: 2 },
     { kind: "settle", name: "read", id: 1, value: undefined },
   ])
   const replayed = simulate(delayed, result.trace)
   expect(replayed.now).toBe(5)
-  expect(replayed.get()).toEqual({ _tag: "ready" })
+  expect(replayed.get()).toEqual({ state: "ready" })
 })
 
 test.each([5, 8])(
   "an invariant catches a visible commit before the next deadline at %i ms",
   (second) => {
     const deadlines = machine(
-      { _tag: "busy", bad: false },
+      "busy",
+      { bad: false },
       {
         busy: state<{ bad: boolean }>()({
           first: after(
             5,
-            stay(() => emit({ bad: true }, { _tag: "warning" })),
+            stay(() => emit({ bad: true }, { type: "warning" })),
           ),
           second: after(second, "ok"),
         }),
@@ -387,10 +387,10 @@ test.each([5, 8])(
     )
     const clock = virtualClock()
     const seen: unknown[] = []
-    const app = actor(deadlines, { clock, onOutput() {} }).start()
+    const app = actor(deadlines, { clock, onOutput() {} })
     app.subscribe((s) => seen.push(s))
     clock.advance(10)
-    expect(seen).toEqual([{ _tag: "busy", bad: true }, { _tag: "ok" }])
+    expect(seen).toEqual([{ state: "busy", data: { bad: true } }, { state: "ok" }])
     app.stop()
 
     const report = explore(deadlines, {
@@ -402,17 +402,17 @@ test.each([5, 8])(
       invariants: {
         safe: ({ get }) => {
           const s = get()
-          return s._tag !== "busy" || !s.bad
+          return s.state !== "busy" || !s.data.bad
         },
       },
     })
-    expect(report).toMatchObject({ _tag: "broken", invariant: "safe", schedules: 2, step: 1, now: 5 })
-    if (report._tag !== "broken") throw Error("missing the transient state")
+    expect(report).toMatchObject({ status: "broken", invariant: "safe", schedules: 2, step: 1, now: 5 })
+    if (report.status !== "broken") throw Error("missing the transient state")
     expect(report.trace).toHaveLength(1)
     const replayed = simulate(deadlines, report.trace)
     expect(replayed.get()).toEqual(seen[0])
-    expect(replayed.outputs).toEqual([{ _tag: "warning" }])
-    expect(replayed.steps.map((step) => step.event._tag)).toEqual(["first.after"])
+    expect(replayed.outputs).toEqual([{ type: "warning" }])
+    expect(replayed.steps.map((step) => step.event.type)).toEqual(["first.after"])
     expect(replayed.now).toBe(5)
     expect(replayed.next).toBe(second)
     replayed.advance(second - 5)
@@ -425,23 +425,23 @@ test("unknown replay commands do not pause active timers", () => {
   const timed = machine("a", { a: { wait: after(5, "b") }, b: {} })
   const sim = simulate(timed, [{ kind: "typo" } as never])
   sim.advance(8)
-  expect(sim.get()).toEqual({ _tag: "b" })
+  expect(sim.get()).toEqual({ state: "b" })
 })
 
 test("simulate and replay cover task progress and keyed watches", () => {
   const sim = simulate(search)
-  sim.send({ _tag: "search", query: "lake" })
+  sim.send("search", { query: "lake" })
   sim.job("fetch").push(2)
-  expect(sim.get()).toEqual({ _tag: "loading", query: "lake", received: 2 })
+  expect(sim.get()).toEqual({ state: "loading", data: { query: "lake", received: 2 } })
   sim.job("fetch").resolve(["lake-1"])
-  expect(sim.get()).toEqual({ _tag: "ready", query: "lake", hits: ["lake-1"] })
+  expect(sim.get()).toEqual({ state: "ready", data: { query: "lake", hits: ["lake-1"] } })
   expect(simulate(search, sim.trace).get()).toEqual(sim.get())
 
   const board = simulate(dashboard)
   board.watch("scores", "A").push(7)
-  board.send({ _tag: "show", games: ["A", "C"] })
+  board.send("show", { games: ["A", "C"] })
   board.watch("scores", "C").push(3)
-  expect(board.get().scores).toEqual(
+  expect(board.get().data.scores).toEqual(
     new Map([
       ["A", 7],
       ["C", 3],
@@ -452,7 +452,8 @@ test("simulate and replay cover task progress and keyed watches", () => {
 
 test("explore searches declared watch streams and replays counterexamples", () => {
   const model = machine(
-    { _tag: "open", total: 0 },
+    "open",
+    { total: 0 },
     {
       open: state<{ total: number }>()({
         feed: watch<number>()({
@@ -466,16 +467,17 @@ test("explore searches declared watch streams and replays counterexamples", () =
     tasks: {},
     watch: { feed: [{ value: 1 }, { value: 2 }] },
     depth: 3,
-    invariants: { bounded: ({ get }) => get().total < 5 },
+    invariants: { bounded: ({ get }) => get().data.total < 5 },
   })
-  expect(report._tag).toBe("broken")
-  if (report._tag !== "broken") throw Error("expected broken")
-  expect(simulate(model, report.trace).get().total).toBeGreaterThanOrEqual(5)
+  expect(report.status).toBe("broken")
+  if (report.status !== "broken") throw Error("expected broken")
+  expect(simulate(model, report.trace).get().data.total).toBeGreaterThanOrEqual(5)
 })
 
 test("explore searches task progress samples and replays counterexamples", () => {
   const model = machine(
-    { _tag: "busy", ticks: 0 },
+    "busy",
+    { ticks: 0 },
     {
       busy: state<{ ticks: number }>()({
         work: task<void, number>()({
@@ -495,13 +497,13 @@ test("explore searches task progress samples and replays counterexamples", () =>
     invariants: {
       neverTwo: ({ get }) => {
         const s = get()
-        return s._tag !== "busy" || s.ticks < 2
+        return s.state !== "busy" || s.data.ticks < 2
       },
     },
   })
-  expect(report._tag).toBe("broken")
-  if (report._tag !== "broken") throw Error("expected broken")
-  expect(simulate(model, report.trace).get()).toEqual({ _tag: "busy", ticks: 2 })
+  expect(report.status).toBe("broken")
+  if (report.status !== "broken") throw Error("expected broken")
+  expect(simulate(model, report.trace).get()).toEqual({ state: "busy", data: { ticks: 2 } })
 })
 
 test("explore skips passive watches even when their names are inherited by the samples", () => {
@@ -513,12 +515,9 @@ test("explore skips passive watches even when their names are inherited by the s
     events: [],
     tasks: {},
     watch: { feed: [{ value: 1 }] },
-    invariants: { open: ({ get }) => get()._tag === "open" },
+    invariants: { open: ({ get }) => get().state === "open" },
   })
-  expect(result).toMatchObject({
-    _tag: "broken",
-    trace: [{ kind: "watch", name: "feed", value: 1 }],
-  })
+  expect(result).toMatchObject({ status: "broken", trace: [{ kind: "watch", name: "feed", value: 1 }] })
 })
 
 test("an inherited sample cannot stand in for an interactive watch", () => {
@@ -533,7 +532,7 @@ test("an inherited sample cannot stand in for an interactive watch", () => {
     invariants: {},
   })
   expect(result).toMatchObject({
-    _tag: "crashed",
+    status: "crashed",
     trace: [],
     cause: { message: "Missing samples for watch feed" },
   })

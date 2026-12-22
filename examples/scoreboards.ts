@@ -6,7 +6,8 @@ type Board = {
 }
 
 export const dashboard = f.machine(
-  { _tag: "live", games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+  "live",
+  { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
   {
     live: f.state<Board>()({
       show: f.stay(({ scores }, { games }: { games: string[] }) => {

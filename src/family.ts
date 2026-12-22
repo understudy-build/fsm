@@ -1,20 +1,19 @@
 import type { Key } from "./actor.js"
-import type { Tagged } from "./model.js"
 import type { Launch, Lifetime, Runner } from "./work.js"
 
 /** A keyed watch owns one stream per selected key. */
 export function keyedRunner(
   owner: Lifetime & {
-    readonly when?: ((state: Tagged) => boolean) | undefined
-    readonly keys: (state: Tagged) => ReadonlySet<Key>
-    readonly start: (id: Key, state: Tagged, launch: Launch) => void
+    readonly when?: ((data: unknown) => boolean) | undefined
+    readonly keys: (data: unknown) => ReadonlySet<Key>
+    readonly start: (id: Key, data: unknown, launch: Launch) => void
   },
 ): Runner {
   type Entry = { controller: AbortController }
   const family = new Map<Key, Entry>()
   let host: Launch | undefined
 
-  function startMissing(state: Tagged, ids: ReadonlySet<Key> | undefined) {
+  function startMissing(data: unknown, ids: ReadonlySet<Key> | undefined) {
     if (!ids?.size || !host) return
     const launch = host
     for (const id of ids) {
@@ -23,7 +22,7 @@ export function keyedRunner(
       family.set(id, entry)
       const current = () => launch.current() && family.get(id) === entry
       try {
-        owner.start(id, state, {
+        owner.start(id, data, {
           key: id,
           signal: entry.controller.signal,
           parent: launch.parent,
@@ -58,12 +57,12 @@ export function keyedRunner(
       if (controllers.length) return () => controllers.forEach((c) => c.abort())
       return undefined
     },
-    sync(state, key) {
-      startMissing(state, key as ReadonlySet<Key> | undefined)
+    sync(data, key) {
+      startMissing(data, key as ReadonlySet<Key> | undefined)
     },
-    run(state, launch) {
+    run(data, launch) {
       host = launch
-      startMissing(state, launch.key as ReadonlySet<Key> | undefined)
+      startMissing(data, launch.key as ReadonlySet<Key> | undefined)
     },
   }
 }

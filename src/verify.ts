@@ -1,15 +1,13 @@
-import { tagged, trail, startup, type Entry, type Path } from "./model.js"
-import type { Bare, Edge, Input, Model, Tagged, Transition } from "./model.js"
+import { snapshot, toEvent, trail, startup, type Entry, type Path } from "./model.js"
+import type { Bare, Edge, Event, Input, Model, Snapshot, Transition } from "./model.js"
 export { virtualClock, type VirtualClock } from "./clock.js"
 
-function boot(model: { [startup]?: () => Entry<Tagged> }) {
+function boot(model: { [startup]?: () => Entry<Snapshot> }) {
   return model[startup]?.()[trail]?.path ?? []
 }
 
 /** Structural paths ignore guards and require no samples or running actor. */
-export function analyze<S extends Tagged, E extends Tagged, O extends Tagged, R>(
-  model: Model<S, E, O, R>,
-) {
+export function analyze<S extends Snapshot, E extends Event, O, R>(model: Model<S, E, O, R>) {
   const outgoing = new Map<string, Edge<S, E>[]>()
   for (const edge of model.edges) {
     const row = outgoing.get(edge.from) ?? []
@@ -17,7 +15,7 @@ export function analyze<S extends Tagged, E extends Tagged, O extends Tagged, R>
     outgoing.set(edge.from, row)
   }
   const incoming = new Map<string, Edge<S, E>>()
-  const reached = new Set([boot(model)[0]?.from ?? model.initial._tag])
+  const reached = new Set([boot(model)[0]?.from ?? model.initial.state])
   for (const from of reached) {
     for (const edge of outgoing.get(from) ?? []) {
       if (reached.has(edge.to)) continue
@@ -26,76 +24,69 @@ export function analyze<S extends Tagged, E extends Tagged, O extends Tagged, R>
     }
   }
   return {
-    unreachable: model.states.filter((tag) => !reached.has(tag)),
-    terminal: model.states.filter((tag) => !outgoing.has(tag)),
-    pathTo(tag: S["_tag"]) {
-      if (!reached.has(tag)) return undefined
+    unreachable: model.states.filter((state) => !reached.has(state)),
+    terminal: model.states.filter((state) => !outgoing.has(state)),
+    pathTo(state: S["state"]) {
+      if (!reached.has(state)) return undefined
       const path: Edge<S, E>[] = []
-      for (let edge = incoming.get(tag); edge; edge = incoming.get(edge.from)) path.push(edge)
+      for (let edge = incoming.get(state); edge; edge = incoming.get(edge.from)) path.push(edge)
       return path.reverse()
     },
   }
 }
 
 type StateKey<S> = (state: S) => string | number | boolean | bigint
-function identity<S extends Tagged>(state: S, key?: StateKey<S>) {
-  return key ? { _tag: state._tag, key: key(state) } : state
+function identity<S extends Snapshot>(state: S, key?: StateKey<S>) {
+  return key ? { state: state.state, key: key(state) } : state
 }
 
 type Rules<A> = Readonly<Record<string, (value: A) => boolean>>
-type Samples<S, E extends Tagged> = readonly Input<E>[] | ((state: S) => readonly Input<E>[])
+type Samples<S, E extends Event> = readonly Input<E>[] | ((state: S) => readonly Input<E>[])
 
-export type Options<S extends Tagged, E extends Tagged, O extends Tagged = never, R = never> = {
+export type Options<S extends Snapshot, E extends Event, O = never, R = never> = {
   /** The furthest state to expand. Its outgoing transitions are checked too. */
   readonly depth?: number
   readonly maxStates?: number
   readonly maxSteps?: number
-  /** Distinguish variants within each state tag. Equal keys must have equivalent futures. */
+  /** Distinguish variants within each state name. Equal keys must have equivalent futures. */
   readonly key?: StateKey<S>
   readonly invariants?: Rules<S>
   readonly transitions?: Rules<Transition<S, E, O, R>>
   /** Does every sampled state have some path to a goal? Only checked after complete exploration. */
   readonly goal?: (state: S) => boolean
-} & ([E["_tag"]] extends [Bare<E>]
+} & ([E["type"]] extends [Bare<E>]
   ? { readonly events?: Samples<S, E> }
   : { readonly events: Samples<S, E> })
 
-type Limit<S, E extends Tagged> =
+type Limit<S, E extends Event> =
   | { readonly reason: "depth" | "maxStates" | "maxSteps" }
-  | {
+  | (S & {
       readonly reason: "events"
-      readonly state: S
       readonly trace: readonly E[]
-      readonly missing: readonly E["_tag"][]
-    }
+      readonly missing: readonly E["type"][]
+    })
 
-export type Covered<S extends Tagged, E extends Tagged> = Edge<S, E> & {
+export type Covered<S extends Snapshot, E extends Event> = Edge<S, E> & {
   /** A shortest sampled route through this edge. Materialized on demand. */
   readonly trace: readonly E[]
 }
 
-export type Report<S extends Tagged, E extends Tagged> = {
+export type Report<S extends Snapshot, E extends Event> = {
   readonly states: number
   readonly steps: number
   readonly covered: readonly Covered<S, E>[]
   readonly uncovered: readonly Edge<S, E>[]
 } & (
-  | { readonly _tag: "checked" }
-  | ({ readonly _tag: "limited" } & Limit<S, E>)
-  | { readonly _tag: "stranded"; readonly state: S; readonly trace: readonly E[] }
-  | {
-      readonly _tag: "crashed"
-      readonly state: S
-      readonly trace: readonly E[]
-      readonly cause: unknown
-    }
-  | {
-      readonly _tag: "broken"
+  | { readonly status: "checked" }
+  | ({ readonly status: "limited" } & Limit<S, E>)
+  | (S & { readonly status: "stranded"; readonly trace: readonly E[] })
+  | (S & { readonly status: "crashed"; readonly trace: readonly E[]; readonly cause: unknown })
+  | (S & {
+      readonly status: "broken"
       readonly kind: "state" | "transition"
       readonly invariant: string
-      readonly state: S
       readonly trace: readonly E[]
-    }
+    })
 )
 
 // Build a graph of data-only arrays. Assign reference numbers in traversal order
@@ -207,7 +198,7 @@ function structuralKey(state: unknown): string {
   return serialize(root)
 }
 
-function edgeKey({ from, event, to, kind }: Edge<Tagged, Tagged>): string {
+function edgeKey({ from, event, to, kind }: Edge<Snapshot, Event>): string {
   return JSON.stringify([from, event, to, kind])
 }
 
@@ -217,16 +208,16 @@ function violation<A>(rules?: Rules<A>) {
 }
 
 /** Apply events from the initial state without starting activities or delivering outputs. */
-export function replay<S extends Tagged, E extends Tagged, O extends Tagged, R>(
+export function replay<S extends Snapshot, E extends Event, O, R>(
   model: Model<S, E, O, R>,
   events: readonly NoInfer<Input<E>>[],
 ): readonly Transition<S, E, O, R>[] {
   let prev = model.initial
   return events.map((input) => {
-    const event = tagged<E>(input)
+    const event = toEvent<E>(input)
     const step = model.attempt(prev, event)
     const record = { prev, event, step }
-    if (step._tag === "accepted") prev = step.state
+    if (step.status === "accepted") prev = snapshot<S>(step)
     return record
   })
 }
@@ -247,9 +238,9 @@ function path<S, E>(visit: Visit<S, E>): E[] {
 }
 
 /** Breadth-first search of the sampled event space. Returns a shortest counterexample on failure. */
-export function verify<S extends Tagged, E extends Tagged, O extends Tagged, R>(
+export function verify<S extends Snapshot, E extends Event, O, R>(
   model: Model<S, E, O, R>,
-  ...[options]: [E["_tag"]] extends [Bare<E>]
+  ...[options]: [E["type"]] extends [Bare<E>]
     ? [options?: NoInfer<Options<S, E, O, R>>]
     : [options: NoInfer<Options<S, E, O, R>>]
 ): Report<S, E> {
@@ -262,13 +253,13 @@ export function verify<S extends Tagged, E extends Tagged, O extends Tagged, R>(
   }
   const stateRule = violation<S>(options?.invariants)
   const transitionRule = violation<Transition<S, E, O, R>>(options?.transitions)
-  const expected = new Map<string, Set<E["_tag"]>>()
+  const expected = new Map<string, Set<E["type"]>>()
   for (const { from, event, automatic } of model.edges) {
     if (automatic) continue
     if (!expected.has(from)) expected.set(from, new Set())
     expected.get(from)?.add(event)
   }
-  // Omitting samples is allowed only if every event accepts a bare tag.
+  // Omitting samples is allowed only if every event accepts a bare name.
   const samples =
     options?.events ??
     (Array.from(
@@ -302,10 +293,10 @@ export function verify<S extends Tagged, E extends Tagged, O extends Tagged, R>(
   if (initial !== undefined)
     return {
       ...counts(),
-      _tag: "broken",
+      status: "broken",
       kind: "state",
       invariant: initial,
-      state: model.initial,
+      ...model.initial,
       trace: [],
     }
 
@@ -313,25 +304,25 @@ export function verify<S extends Tagged, E extends Tagged, O extends Tagged, R>(
   for (const visit of seen.values()) {
     const prev = visit.state
     const events = typeof samples === "function" ? samples(prev) : samples
-    const missing = new Set(expected.get(prev._tag))
+    const missing = new Set(expected.get(prev.state))
     for (const input of events) {
-      if (steps === maxSteps) return { ...counts(), _tag: "limited", reason: "maxSteps" }
-      const event = tagged<E>(input)
-      missing.delete(event._tag)
+      if (steps === maxSteps) return { ...counts(), status: "limited", reason: "maxSteps" }
+      const event = toEvent<E>(input)
+      missing.delete(event.type)
       steps++
       let step
       try {
         step = model.attempt(prev, event)
       } catch (cause) {
-        return { ...counts(), _tag: "crashed", state: prev, trace: [...path(visit), event], cause }
+        return { ...counts(), status: "crashed", ...prev, trace: [...path(visit), event], cause }
       }
-      const state = step._tag === "accepted" ? step.state : prev
-      if (step._tag === "accepted") {
+      const state = step.status === "accepted" ? snapshot<S>(step) : prev
+      if (step.status === "accepted") {
         const chain = (step as Path)[trail]
         const first = {
-          from: prev._tag,
-          event: event._tag,
-          to: chain?.path[0]?.from ?? state._tag,
+          from: prev.state,
+          event: event.type,
+          to: chain?.path[0]?.from ?? state.state,
           kind: chain?.kind ?? step.kind,
         }
         for (const edge of [first, ...(chain?.path ?? [])]) {
@@ -344,13 +335,13 @@ export function verify<S extends Tagged, E extends Tagged, O extends Tagged, R>(
       if (failed !== undefined)
         return {
           ...counts(),
-          _tag: "broken",
+          status: "broken",
           kind: "transition",
           invariant: failed,
-          state,
+          ...state,
           trace: [...path(visit), event],
         }
-      if (step._tag !== "accepted") continue
+      if (step.status !== "accepted") continue
 
       const id = identify(state)
       const known = seen.get(id)
@@ -370,17 +361,17 @@ export function verify<S extends Tagged, E extends Tagged, O extends Tagged, R>(
       if (invariant !== undefined)
         return {
           ...counts(),
-          _tag: "broken",
+          status: "broken",
           kind: "state",
           invariant,
-          state,
+          ...state,
           trace: [...path(visit), event],
         }
     }
     if (missing.size > 0)
-      limit ??= { reason: "events", state: prev, trace: path(visit), missing: [...missing] }
+      limit ??= { ...prev, reason: "events", trace: path(visit), missing: [...missing] }
   }
-  if (limit) return { ...counts(), _tag: "limited", ...limit }
+  if (limit) return { ...counts(), status: "limited", ...limit }
   if (options?.goal) {
     // Follow accepted edges backwards, including returns to previously visited states.
     const safe = new Set<Visit<S, E>>()
@@ -388,26 +379,24 @@ export function verify<S extends Tagged, E extends Tagged, O extends Tagged, R>(
     for (const visit of safe) for (const prev of parents.get(visit) ?? []) safe.add(prev)
     for (const visit of seen.values()) {
       if (!safe.has(visit))
-        return { ...counts(), _tag: "stranded", state: visit.state, trace: path(visit) }
+        return { ...counts(), status: "stranded", ...visit.state, trace: path(visit) }
     }
   }
-  return { ...counts(), _tag: "checked" }
+  return { ...counts(), status: "checked" }
 }
 
-function label(tag: string) {
-  if (tag.length === 0) return "∅"
-  return tag.replace(/[^\p{L}\p{N}_ ]/gu, (char) => `#${char.codePointAt(0)};`)
+function label(name: string) {
+  if (name.length === 0) return "∅"
+  return name.replace(/[^\p{L}\p{N}_ ]/gu, (char) => `#${char.codePointAt(0)};`)
 }
 
 /** Render the declared edges. Guards are not executed. */
-export function mermaid<S extends Tagged, E extends Tagged, O extends Tagged, R>(
-  model: Model<S, E, O, R>,
-): string {
-  const ids = new Map(model.states.map((tag, i) => [tag, `s${i}`]))
+export function mermaid<S extends Snapshot, E extends Event, O, R>(model: Model<S, E, O, R>): string {
+  const ids = new Map(model.states.map((state, i) => [state, `s${i}`]))
   return [
     "stateDiagram-v2",
-    ...model.states.map((tag) => `  state "${label(tag)}" as ${ids.get(tag)}`),
-    `  [*] --> ${ids.get(boot(model)[0]?.from ?? model.initial._tag)}`,
+    ...model.states.map((state) => `  state "${label(state)}" as ${ids.get(state)}`),
+    `  [*] --> ${ids.get(boot(model)[0]?.from ?? model.initial.state)}`,
     ...model.edges.map(
       ({ from, event, to, kind }) =>
         `  ${ids.get(from)} --> ${ids.get(to)} : ${label(event)}${kind === "stay" ? " (stay)" : ""}`,
@@ -430,32 +419,31 @@ function advanceOrder(order: number[]) {
   return true
 }
 
-type Observation<S, O, R> = {
-  readonly state: S
+type Observation<S, O, R> = S & {
   readonly outputs: readonly O[]
   readonly refusals: readonly R[]
 }
 type Witness<S, E, O, R> = Observation<S, O, R> & { readonly trace: readonly E[] }
 export type Interleavings<S, E, O, R> = { readonly schedules: number; readonly steps: number } & (
-  | { readonly _tag: "same"; readonly first: Witness<S, E, O, R> }
+  | { readonly status: "same"; readonly first: Witness<S, E, O, R> }
   | {
-      readonly _tag: "different"
+      readonly status: "different"
       readonly first: Witness<S, E, O, R>
       readonly other: Witness<S, E, O, R>
     }
-  | { readonly _tag: "limited"; readonly reason: "maxSchedules" | "maxSteps" }
-  | { readonly _tag: "crashed"; readonly trace: readonly E[]; readonly cause: unknown }
+  | { readonly status: "limited"; readonly reason: "maxSchedules" | "maxSteps" }
+  | { readonly status: "crashed"; readonly trace: readonly E[]; readonly cause: unknown }
 )
 
 /** Compare every legal merge of ordered event sources. Stop at the first differing outcome.
  * Supply observe to compare only what the caller can see. Includes fixed setup and follow-up. */
-export function interleave<S extends Tagged, E extends Tagged, O extends Tagged, R>(
+export function interleave<S extends Snapshot, E extends Event, O, R>(
   model: Model<S, E, O, R>,
   options: {
     readonly before?: readonly NoInfer<Input<E>>[]
     readonly lanes: readonly (readonly NoInfer<Input<E>>[])[]
     readonly after?: readonly NoInfer<Input<E>>[]
-    /** Compare states by tag and key while still comparing outputs and refusals. */
+    /** Compare states by name and key while still comparing outputs and refusals. */
     readonly key?: StateKey<S>
     /** Replace the entire comparison, including the state key. */
     readonly observe?: (result: Observation<S, O, R>) => unknown
@@ -478,7 +466,7 @@ export function interleave<S extends Tagged, E extends Tagged, O extends Tagged,
   let steps = 0,
     schedules = 0
   const length = lanes.reduce((n, lane) => n + lane.length, before.length + after.length)
-  if (length > maxSteps) return { _tag: "limited", reason: "maxSteps", schedules, steps }
+  if (length > maxSteps) return { status: "limited", reason: "maxSteps", schedules, steps }
   const feeds = lanes.filter((lane) => lane.length)
   const order = feeds.flatMap((lane, index) => lane.map(() => index))
   function* schedule() {
@@ -493,42 +481,43 @@ export function interleave<S extends Tagged, E extends Tagged, O extends Tagged,
   }
   let first: Witness<S, E, O, R> | undefined, baseline: string | undefined
   do {
-    if (schedules === maxSchedules) return { _tag: "limited", reason: "maxSchedules", schedules, steps }
-    if (steps + length > maxSteps) return { _tag: "limited", reason: "maxSteps", schedules, steps }
+    if (schedules === maxSchedules)
+      return { status: "limited", reason: "maxSchedules", schedules, steps }
+    if (steps + length > maxSteps) return { status: "limited", reason: "maxSteps", schedules, steps }
     const trace: E[] = []
     const outputs: O[] = []
     const refusals: R[] = []
     let state = model.initial
     for (const input of schedule()) {
-      const event = tagged<E>(input)
+      const event = toEvent<E>(input)
       trace.push(event)
       steps++
       try {
         const result = model.attempt(state, event)
-        if (result._tag === "accepted") {
-          state = result.state
+        if (result.status === "accepted") {
+          state = snapshot<S>(result)
           for (const effect of result.outputs) outputs.push(effect)
-        } else if (result._tag === "refused") refusals.push(result.reason)
+        } else if (result.status === "refused") refusals.push(result.reason)
       } catch (cause) {
-        return { _tag: "crashed", cause, trace, schedules, steps }
+        return { status: "crashed", cause, trace, schedules, steps }
       }
     }
     schedules++
-    const result = { state, outputs, refusals }
+    const result = { ...state, outputs, refusals }
     let outcome: string
     try {
       outcome = structuralKey(
         observe ? observe(result) : { state: identity(state, key), outputs, refusals },
       )
     } catch (cause) {
-      return { _tag: "crashed", cause, trace, schedules, steps }
+      return { status: "crashed", cause, trace, schedules, steps }
     }
     if (!first) {
       first = { ...result, trace }
       baseline = outcome
     } else if (outcome !== baseline)
-      return { _tag: "different", first, other: { ...result, trace }, schedules, steps }
+      return { status: "different", first, other: { ...result, trace }, schedules, steps }
   } while (advanceOrder(order))
-  return { _tag: "same", first, schedules, steps }
+  return { status: "same", first, schedules, steps }
 }
 export { simulate, explore, type Simulation } from "./simulate.js"

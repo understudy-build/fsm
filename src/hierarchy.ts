@@ -1,11 +1,11 @@
 import type { Start as Workflow } from "./request.js"
 import type { Rule } from "./automatic.js"
-import type { Definition, EventNames, Inferred, Start, Valid } from "./author.js"
+import type { Data, Definition, EventNames, Inferred, Valid } from "./author.js"
 import type { Child, Join, DeclarationOf } from "./child.js"
 import type { Declaration, Request, Timer } from "./activity.js"
 import type { Stream } from "./watch.js"
 import type { Route } from "./edge.js"
-import type { Single, Tagged, Variant, StateOf } from "./model.js"
+import type { Single, Snapshot, StateAt, StateOf, Variant } from "./model.js"
 import type { History } from "./scope.js"
 import type { compound } from "./graph.js"
 
@@ -16,23 +16,22 @@ export type Compound<I = string, T = Definition, C = object> = {
   readonly common: C
 }
 
-// A negative membership check rules out every tag in K. Widening K or calling on a union
+// A negative membership check rules out every state in K. Widening K or calling on a union
 // of groups would incorrectly rule out extra states when the predicate returns false.
 declare const members: unique symbol
 export type Membership<K extends string> = GroupCheck<K, K>
 export type GroupCheck<K extends string, Input = never> = {
-  readonly [members]: (tag: Input) => K
-  readonly tags: readonly [K, ...K[]]
+  readonly [members]: (name: Input) => K
+  readonly names: readonly [K, ...K[]]
   readonly matches: {
-    <Self extends GroupCheck<K, Input>, S extends Tagged>(
-      this: [Single<Self["tags"]>] extends [never] ? never : Self,
+    <Self extends GroupCheck<K, Input>, S extends Snapshot>(
+      this: [Single<Self["names"]>] extends [never] ? never : Self,
       state: S,
-    ): state is S & { readonly _tag: K }
-    (state: Tagged): boolean
+    ): state is S & { readonly state: K }
+    (state: Snapshot): boolean
   }
 }
 
-type States<T> = Extract<Start<T>, Tagged>
 type GroupCommon<Common, P extends string> = [Extract<Common[keyof Common], Declaration>] extends [
   never,
 ]
@@ -47,20 +46,18 @@ export type Group<T, Common, C = GroupCommon<Common, keyof T & string>> = Member
 }
 type Inherit<Row, Common> = [keyof Common] extends [never] ? Row : Row & Omit<Common, keyof Row>
 type Path<P extends string, K extends string> = P extends "" ? K : `${P}.${K}`
-type Initial<Row, P extends string> =
-  Row extends Compound<infer I extends string, infer T, unknown>
-    ? Initial<T[I & keyof T], Path<P, I>>
-    : P
+type First<Row, P extends string> =
+  Row extends Compound<infer I extends string, infer T, unknown> ? First<T[I & keyof T], Path<P, I>> : P
 
 // The symbol distinguishes group nodes from rows with events called "states" or "initial".
-type Tags<T, P extends string> = {
+type LeafNames<T, P extends string> = {
   [K in keyof T & string]: T[K] extends Compound<string, infer Children, unknown>
-    ? Tags<Children, Path<P, K>>
+    ? LeafNames<Children, Path<P, K>>
     : Path<P, K>
 }[keyof T & string]
 type Groups<T, P extends string = ""> = {
   [K in keyof T & string]: T[K] extends Compound<string, infer Children, unknown>
-    ? | { path: Path<P, K>; entry: Initial<T[K], Path<P, K>>; tags: Tags<Children, Path<P, K>> }
+    ? | { path: Path<P, K>; entry: First<T[K], Path<P, K>>; leaves: LeafNames<Children, Path<P, K>> }
       | Groups<Children, Path<P, K>>
     : never
 }[keyof T & string]
@@ -85,14 +82,14 @@ type Spec<J, A, G> = {
 // History compiles to an ordered choice: try the saved leaf, then the
 // initial leaf with its ordinary input. Both paths dispatch synchronously.
 type Resume<P, G> = P extends keyof G
-  ? G[P] extends { entry: infer I; tags: infer K extends string }
+  ? G[P] extends { entry: infer I; leaves: infer K extends string }
     ? readonly [Route<unknown, unknown, K, never> & History<P & string>, I]
     : never
   : { readonly unknownGroup: P }
-type ResolveTags<T, A, G> = { [K in keyof T]: Target<T[K], A, G> }
+type ResolveRow<T, A, G> = { [K in keyof T]: Target<T[K], A, G> }
 type Cell<B, A, G> =
   B extends Workflow<infer C, infer P extends { until: readonly string[] }>
-    ? Workflow<Branch<C, A, G>, { until: ResolveTags<P["until"], A, G> }>
+    ? Workflow<Branch<C, A, G>, { until: ResolveRow<P["until"], A, G> }>
     : B extends string
       ? Target<B, A, G>
       : B extends { readonly to: string | null }
@@ -160,17 +157,18 @@ type Leaves<T, G, P extends string = "", Outer = {}, Common = {}, A = Aliases<T,
           ? Common
           : Inherit<Row<C, Aliases<Children, Path<P, K>, A>, G, Path<P, K>>, Common>
       >
-    : { tag: Path<P, K>; row: Inherit<Row<T[K], A, G>, Common> }
+    : { name: Path<P, K>; row: Inherit<Row<T[K], A, G>, Common> }
 }[keyof T & string]
-type Flat<T> = { [L in Leaves<T, Entries<T>> as L["tag"]]: L["row"] }
+type Flat<T> = { [L in Leaves<T, Entries<T>> as L["name"]]: L["row"] }
 type Nested<T> = Extract<T[keyof T], { readonly [compound]: unknown }>
 export type Table<T> = [Nested<T>] extends [never] ? T : Flat<T>
-type InitialOf<R, E, S = Start<R>, B = Extract<S, string>> =
-  | S
-  | {
-      [P in keyof E]: Enter<P, E> extends B ? P : never
-    }[keyof E]
-export type InitialState<T> = [Nested<T>] extends [never] ? Start<T> : InitialOf<Flat<T>, Entries<T>>
+/** Every state or group a machine can start in. */
+export type Initial<T> =
+  | (keyof Table<T> & string)
+  | ([Nested<T>] extends [never] ? never : keyof Entries<T> & string)
+type Leaf<T, I> = [Nested<T>] extends [never] ? I : Enter<I, Entries<T>>
+/** The stored data of the state where the machine starts. */
+export type InitialData<T, I> = Data<Table<T>[Leaf<T, I> & keyof Table<T>]>
 export type Names<T> = EventNames<Table<T>>
 type Conflicts<Row, Parent> = {
   [K in keyof Row & keyof Parent & string]: Extract<Row[K] | Parent[K], Declaration> extends never
@@ -184,28 +182,25 @@ type InvalidNames<T, Parent = {}> = {
       ? Conflicts<Common, Parent> | InvalidNames<Children, Inherit<Common, Parent>>
       : Conflicts<T[K], Parent>
 }[keyof T & string]
-type CheckLayoutWith<R, V> = unknown extends V
-  ? [HistoryNames<R>] extends [never]
-    ? unknown
-    : Extract<States<R>, { _history?: unknown }> extends never
-      ? unknown
-      : { readonly reservedHistory: never }
-  : { readonly invalidHierarchy: V }
+type CheckLayoutWith<V> = unknown extends V ? unknown : { readonly invalidHierarchy: V }
 type CheckLayout<T, R = Flat<T>> = [InvalidNames<T>] extends [never]
-  ? CheckLayoutWith<R, Valid<R>>
+  ? CheckLayoutWith<Valid<R>>
   : { readonly invalidStateOrActivityName: InvalidNames<T> }
 export type CheckTree<T> = [Nested<T>] extends [never] ? Valid<T> : CheckLayout<T>
 type Saved<C> = C extends readonly [History<infer P>, unknown] ? P : never
 type HistoryNames<R> = { [K in keyof R]: Saved<R[K][keyof R[K]]> }[keyof R]
-type Remembered<R, S extends Tagged = States<R>, N extends string = HistoryNames<R>> = [N] extends [
+// Declared here, not imported: an exported alias would appear in the declarations an app emits,
+// and drag every flattened row with it.
+type States<T> = { [K in keyof T & string]: StateAt<K, Data<T[K]>> }[keyof T & string]
+type Remembered<R, S extends Snapshot = States<R>, N extends string = HistoryNames<R>> = [N] extends [
   never,
 ]
   ? S
   : S & {
-      readonly _history?: { readonly [G in N]?: Variant<S, `${G}.${string}`> }
+      readonly history?: { readonly [G in N]?: Variant<S, `${G}.${string}`> }
     }
 declare const domain: unique symbol
-export type Domain<M> = M extends { readonly [domain]: infer S extends Tagged } ? S : StateOf<M>
+export type Domain<M> = M extends { readonly [domain]: infer S extends Snapshot } ? S : StateOf<M>
 declare const entry: unique symbol
 export type Entry<G> = G extends { readonly [entry]: infer K } ? K : never
 interface ChartFrom<F, E, I, P extends string> extends Inferred<F, Enter<I, E>, P, Remembered<F>> {

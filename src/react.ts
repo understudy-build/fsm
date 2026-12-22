@@ -7,67 +7,54 @@ import {
   own,
   projection,
   type ActorArgs,
-  type ActorSource,
+  type Viewed,
   type CheckOptions,
   type RequiredBindings,
   type MachineView,
   type OwnOptions,
-  type PublicView,
 } from "./binding.js"
 import type { Machine } from "./machine.js"
-import type { Readable, Tagged } from "./model.js"
+import type { Event, Readable, Snapshot } from "./model.js"
 import { callbacks } from "./follow.js"
 
 /** Follow an existing actor. The caller retains ownership. */
-export function useActor<S extends Tagged, E extends Tagged, T, O extends Tagged, R>(
-  app: ActorSource<S, E, T, O, R>,
-): PublicView<S, E, T>
-export function useActor<S extends Tagged, A>(app: Readable<S>, select: (state: S) => A): A
-export function useActor<S extends Tagged, E extends Tagged, T, O extends Tagged, R, A>(
-  ...args: ActorArgs<S, E, T, O, R, A>
-) {
-  const [app, select] = args
+export function useActor<V>(app: Viewed<V>): V
+export function useActor<S extends Snapshot, A>(app: Readable<S>, select: (state: S) => A): A
+export function useActor<V, S extends Snapshot, A>(...args: ActorArgs<V, S, A>) {
   // Scope the cache to this render's selector. A new closure can capture new props
   // even when the actor hasn't changed, and a suspended render must not publish it.
   const source = useMemo(() => {
     if (args.length === 1) return observe(args[0])
-    const project = projection(args[1])
+    const [app, select] = args
+    const project = projection(select)
     return { subscribe: app.subscribe, get: () => project(app.get()) }
-  }, [app, select])
-  return useSyncExternalStore<PublicView<S, E, T> | A>(source.subscribe, source.get, source.get)
+  }, [args[0], args[1]])
+  return useSyncExternalStore<V | A>(source.subscribe, source.get, source.get)
 }
 
 /** Own a machine until unmount or a change of model or key. */
 export function useMachine<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
+  S extends Snapshot,
+  E extends Event,
+  O,
   R,
   T,
   I,
-  P extends E["_tag"],
+  P extends E["type"],
   const C extends object = {},
 >(
   model: Machine<S, E, O, R, T, I, P>,
   options: OwnOptions<S, E, O, T> & { readonly key?: Key } & C &
     NoInfer<CheckOptions<C, T, "key" | "persist">>,
-): MachineView<S, Exclude<E, { _tag: P }>, T>
-export function useMachine<S extends Tagged, E extends Tagged, R, T, I, P extends E["_tag"]>(
+): MachineView<S, Exclude<E, { type: P }>, T>
+export function useMachine<S extends Snapshot, E extends Event, R, T, I, P extends E["type"]>(
   model: Machine<S, E, never, R, T, I, P> &
     ([RequiredBindings<NoInfer<T>>] extends [never] ? unknown : never),
-): MachineView<S, Exclude<E, { _tag: P }>, T>
-export function useMachine<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
-  R,
-  T,
-  I,
-  P extends E["_tag"],
->(
+): MachineView<S, Exclude<E, { type: P }>, T>
+export function useMachine<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
   model: Machine<S, E, O, R, T, I, P>,
   options?: OwnOptions<S, E, O, T> & { readonly key?: Key },
-): MachineView<S, Exclude<E, { _tag: P }>, T> {
+): MachineView<S, Exclude<E, { type: P }>, T> {
   const owner = useMemo(() => {
     let current = options
     const source = own<S, E, O, R, T, I, P>(model, callbacks(() => current) as OwnOptions<S, E, O, T>)

@@ -38,16 +38,16 @@ export function useEditors(draft: ChildOf<typeof drafts>) {
     svelte.useActor(session).current,
     solid.useActor(session)(),
   ]
-  local.actions.edit({ draft: "" })
-  local.actions.retry?.()
+  local.send.edit({ draft: "" })
+  local.send.retry?.()
   // @ts-expect-error only the failed state offers retry
-  local.actions.retry()
+  local.send.retry()
   // @ts-expect-error an edit requires the draft
-  local.actions.edit()
+  local.send.edit()
   // @ts-expect-error only the worker can finish a save
-  local.actions["save.done"]()
-  // @ts-expect-error no deadline actions on a shared actor either
-  vue.useActor(session).value.actions["debounce.after"]()
+  local.send["save.done"]()
+  // @ts-expect-error no deadline send on a shared actor either
+  vue.useActor(session).value.send["debounce.after"]()
   // @ts-expect-error a task needs its service
   react.useMachine(drafts)
   // @ts-expect-error the supplied work must cover saving
@@ -57,7 +57,7 @@ export function useEditors(draft: ChildOf<typeof drafts>) {
   vue.useMachine(paymentMachine, {
     tasks: {
       pay: async () => "paid" as const,
-      confirm: async () => ({ _tag: "paid" }) as const,
+      confirm: async () => ({ type: "paid" }) as const,
     },
     // @ts-expect-error payment also emits failures
     onOutput: { redirect() {} },
@@ -66,19 +66,19 @@ export function useEditors(draft: ChildOf<typeof drafts>) {
 }
 
 export function useLight() {
-  react.useMachine(light).actions.toggle()
-  vue.useMachine(light).value.actions.toggle()
-  svelte.useMachine(light).current.actions.toggle()
-  solid.useMachine(light)().actions.toggle()
+  react.useMachine(light).send.toggle()
+  vue.useMachine(light).value.send.toggle()
+  svelte.useMachine(light).current.send.toggle()
+  solid.useMachine(light)().send.toggle()
   const observed = machine("off", {
     off: { toggle: "on", idle: watch({}), rooms: watch()(() => [1], {}) },
     on: { toggle: "off" },
   })
   return react.useMachine(observed, {
     watch: {
-      idle(state) {
-        const tag: "off" = state._tag
-        void tag
+      idle(data) {
+        const none: undefined = data
+        void none
       },
       rooms(room) {
         room.toFixed()
@@ -95,25 +95,25 @@ const keyedDoor = machine("open", {
 export function useDocument() {
   const app = react.useMachine(editor, { children: { draft: { tasks } } })
   const { children } = app
-  children.draft?.actions.edit({ draft: "hello" })
-  children.draft?.actions.retry?.()
-  if (children.draft?.state._tag === "saving") children.draft.state.current.toLowerCase()
+  children.draft?.send.edit({ draft: "hello" })
+  children.draft?.send.retry?.()
+  if (children.draft?.state === "saving") children.draft.data.current.toLowerCase()
   // @ts-expect-error a child may be inactive
-  children.draft.actions.edit({ draft: "hi" })
+  children.draft.send.edit({ draft: "hi" })
   // @ts-expect-error named children are checked
   void children.other
   // @ts-expect-error task outcomes stay private
-  children.draft?.actions["save.done"]()
+  children.draft?.send["save.done"]()
   // @ts-expect-error child's inputs stay typed
-  children.draft?.actions.edit({ draft: 123 })
+  children.draft?.send.edit({ draft: 123 })
   // @ts-expect-error option names stay checked
   react.useMachine(door, { watcher: [] })
   const options = { children: { draft: { tasks } } }
-  vue.useMachine(editor, options).value.children.draft?.actions.edit({ draft: "text" })
-  solid.useMachine(editor, options)().children.draft?.actions.edit({ draft: "text" })
-  svelte.useMachine(editor, options).current.children.draft?.actions.edit({ draft: "text" })
+  vue.useMachine(editor, options).value.children.draft?.send.edit({ draft: "text" })
+  solid.useMachine(editor, options)().children.draft?.send.edit({ draft: "text" })
+  svelte.useMachine(editor, options).current.children.draft?.send.edit({ draft: "text" })
   const games = react.useMachine(keyedDoor, { children: { draft: { tasks } } })
-  games.children.draft?.get("a")?.actions.edit({ draft: "hi" })
+  games.children.draft?.get("a")?.send.edit({ draft: "hi" })
   // @ts-expect-error string keys only
   games.children.draft?.get(1)
 
@@ -123,15 +123,17 @@ export function useDocument() {
   react.useMachine(editor, { children: { draft: {} } })
   react
     .useMachine(editor, {
-      children: { draft: { initial: { _tag: "editing", draft: "hi" }, tasks } },
+      children: { draft: { initial: { state: "editing", data: { draft: "hi" } }, tasks } },
     })
-    .children.draft?.actions.edit({ draft: "next" })
+    .children.draft?.send.edit({ draft: "next" })
   // @ts-expect-error a static starting state cannot widen the child's state union
-  react.useMachine(editor, { children: { draft: { initial: { _tag: "misspelled" }, tasks } } })
+  react.useMachine(editor, { children: { draft: { initial: { state: "misspelled" }, tasks } } })
   // @ts-expect-error a static starting state needs its fields
-  react.useMachine(editor, { children: { draft: { initial: { _tag: "editing" }, tasks } } })
-  // @ts-expect-error the starting state must use the declared field types
-  react.useMachine(editor, { children: { draft: { initial: { _tag: "editing", draft: 12 }, tasks } } })
+  react.useMachine(editor, { children: { draft: { initial: { state: "editing" }, tasks } } })
+  react.useMachine(editor, {
+    // @ts-expect-error the starting state must use the declared field types
+    children: { draft: { initial: { state: "editing", data: { draft: 12 } }, tasks } },
+  })
   return app
 }
 
@@ -146,68 +148,68 @@ export const upload = f.machine("idle", {
 
 export function useUpload(name: "retry" | "cancel") {
   const view = react.useMachine(upload)
-  view.actions.cancel?.()
-  if (view.actions.cancel) {
-    view.actions.cancel()
+  view.send.cancel?.()
+  if (view.send.cancel) {
+    view.send.cancel()
     // @ts-expect-error a nested property check narrows that property alone
-    view.state.file.trim()
+    view.data.file.trim()
   }
   if (view.is("uploading")) {
-    view.state.file.trim()
-    view.actions.cancel()
-    view.children.dialog?.actions.close?.()
+    view.data.file.trim()
+    view.send.cancel()
+    view.children.dialog?.send.close?.()
     // @ts-expect-error a child may still be mounting
-    view.children.dialog.actions.close?.()
+    view.children.dialog.send.close?.()
     // @ts-expect-error only a failed upload can retry
-    view.actions.retry()
+    view.send.retry()
   }
   if (view.can("cancel")) {
     // @ts-expect-error both uploading and confirming own cancel
-    const single: "uploading" = view.state._tag
+    const single: "uploading" = view.state
     void single
-    const tag: "uploading" | "confirming" = view.state._tag
+    const tag: "uploading" | "confirming" = view.state
     void tag
-    view.state.file.trim()
-    view.actions.cancel()
+    view.data.file.trim()
+    view.send.cancel()
     // @ts-expect-error both states can cancel, only one can accept
-    view.actions.accept()
+    view.send.accept()
   } else {
     // @ts-expect-error a state without cancel has no file
-    void view.state.file
+    void view.data.file
   }
   if (!view.can(name)) {
     // @ts-expect-error a dynamic check cannot rule out either owner
-    const tag: "idle" | "success" = view.state._tag
+    const tag: "idle" | "success" = view.state
     void tag
   }
   if (view.can("retry")) {
-    view.actions.retry({ file: "A" })
+    view.send.retry({ file: "A" })
     // @ts-expect-error retry still requires the file
-    view.actions.retry()
+    view.send.retry()
     // @ts-expect-error the failed row cannot own a dialog
-    view.children.dialog?.actions.close?.()
+    view.children.dialog?.send.close?.()
   }
-  // @ts-expect-error public actions only
+  // @ts-expect-error public send only
   view.can("missing")
   // @ts-expect-error unknown state
   view.is("other")
   // @ts-expect-error missing success
   view.match({ idle: () => 0, uploading: () => 1, confirming: () => 2, failed: () => 3 })
   const label: string | number = view.match({
-    idle: ({ actions }) => {
-      // @ts-expect-error absent actions are not keys inside an exact arm
-      void actions.retry
+    idle: ({ send }) => {
+      // @ts-expect-error absent send are not keys inside an exact arm
+      void send.retry
       return 0
     },
-    uploading: ({ state, actions, children }) => {
-      actions.cancel()
-      children.dialog?.actions.close?.()
+    uploading: ({ data, send, children }) => {
+      send.cancel()
+      children.dialog?.send.close?.()
       // @ts-expect-error mount is still optional
-      children.dialog.actions.close?.()
-      return state.file
+      children.dialog.send.close?.()
+      return data.file
     },
-    confirming: ({ actions }) => actions.accept()._tag,
-    failed: ({ actions }) => actions.retry({ file: "B" })._tag,
+    confirming: ({ send }) => send.accept().status,
+    failed: ({ send }) => send.retry({ file: "B" }).status,
     success: () => 4,
   })
   void label
@@ -217,14 +219,14 @@ export function useUpload(name: "retry" | "cancel") {
 export function usePlayer() {
   const view = react.useMachine(player)
   if (view.is(player.groups.active)) {
-    view.actions.pause()
+    view.send.pause()
     // @ts-expect-error not every active leaf can seek
-    view.actions.seek()
+    view.send.seek()
     // @ts-expect-error the group cannot replay
-    view.actions.replay()
+    view.send.replay()
   }
   if (view.can("seek")) {
-    const tag: "active.playing" = view.state._tag
+    const tag: "active.playing" = view.state
     void tag
   }
   // @ts-expect-error a timer is not an action
@@ -233,23 +235,19 @@ export function usePlayer() {
 }
 
 const possible: { stop?: "ended" } = {}
-const dynamic = machine<{
-  state: f.Cases<{ running: { file: string }; ended: void }>
-  event: f.Cases<{ stop: void }>
-}>()({
-  initial: { _tag: "running", file: "log" },
-  states: { running: possible, ended: {} },
-})
+const dynamic = machine<{ state: { running: { file: string }; ended: void }; event: { stop: void } }>()(
+  { initial: "running", data: { file: "log" }, states: { running: possible, ended: {} } },
+)
 
 export function useOptionalRow() {
   const view = react.useMachine(dynamic)
-  view.actions.stop?.()
+  view.send.stop?.()
   if (view.can("stop")) {
-    view.actions.stop()
-    view.state.file.trim()
+    view.send.stop()
+    view.data.file.trim()
   } else {
     // @ts-expect-error a missing optional action cannot rule out its row
-    const ended: "ended" = view.state._tag
+    const ended: "ended" = view.state
     void ended
   }
 }
@@ -268,41 +266,41 @@ export function usePage(left: boolean) {
   void wider
   if (!view.is(left ? groups.left : groups.right)) {
     // @ts-expect-error the untested group is still possible
-    const tag: "closed" = view.state._tag
+    const tag: "closed" = view.state
     void tag
   }
   if (view.is(groups.right)) {
-    view.actions.back()
+    view.send.back()
     // @ts-expect-error only the left page has switch
-    view.actions.switch()
+    view.send.switch()
   }
 }
 
 export function activeControls(view: f.ViewOf<typeof player, "active">) {
-  view.actions.pause()
+  view.send.pause()
   // @ts-expect-error a state outside this group cannot be assumed
-  view.actions.retry()
+  view.send.retry()
   // @ts-expect-error seeking must be handled too
   view.match({ "active.buffering": () => 1, "active.playing": () => 2 })
   return view.match({
-    "active.buffering": ({ actions }) => actions.ready(),
-    "active.playing": ({ actions }) => actions.seek(),
-    "active.seeking": ({ actions }) => actions.wait(),
+    "active.buffering": ({ send }) => send.ready(),
+    "active.playing": ({ send }) => send.seek(),
+    "active.seeking": ({ send }) => send.wait(),
   })
 }
 
 export function remaining(view: f.ViewOf<typeof upload>) {
   if (view.is("uploading")) {
-    return view.match({ uploading: ({ state, children }) => children.dialog?.state._tag ?? state.file })
+    return view.match({ uploading: ({ data, children }) => children.dialog?.state ?? data.file })
   }
-  if (view.can("cancel")) return view.match({ confirming: ({ state }) => state.file })
+  if (view.can("cancel")) return view.match({ confirming: ({ data }) => data.file })
   return view.match(
-    { failed: ({ actions }) => actions.retry({ file: "A" }) },
+    { failed: ({ send }) => send.retry({ file: "A" }) },
     {
-      otherwise: ({ state, actions }) => {
-        const tag: "idle" | "success" = state._tag
+      otherwise: ({ state, send }) => {
+        const tag: "idle" | "success" = state
         // @ts-expect-error retry was already handled
-        actions.retry()
+        send.retry()
         return tag
       },
     },
@@ -326,15 +324,15 @@ export function fallback(view: f.ViewOf<typeof upload>) {
     {
       otherwise(rest) {
         if (rest.can("cancel")) {
-          rest.state.file.trim()
+          rest.data.file.trim()
           if (rest.is("uploading")) {
-            rest.children.dialog?.actions.close?.()
-            return rest.actions.cancel()._tag
+            rest.children.dialog?.send.close?.()
+            return rest.send.cancel().status
           }
-          return rest.match({ confirming: ({ actions }) => actions.accept()._tag })
+          return rest.match({ confirming: ({ send }) => send.accept().status })
         }
         // @ts-expect-error the failed branch was handled
-        rest.actions.retry({ file: "x" })
+        rest.send.retry({ file: "x" })
         return rest.match({ success: () => "ok" })
       },
     },
@@ -348,9 +346,9 @@ const monitoredPlayer = f.machine("paused", {
     playing: { wait: "buffering" },
   })({ pause: "paused", feed: f.watch<"pause">()({ match: { pause: "paused" } }) }),
 })
-export const monitor: f.WatchOf<typeof monitoredPlayer, "feed"> = (state, channel) => {
-  const tag: "active.buffering" | "active.playing" = state._tag
-  void tag
+export const monitor: f.WatchOf<typeof monitoredPlayer, "feed"> = (data, channel) => {
+  const none: undefined = data
+  void none
   channel.push("pause")
   // @ts-expect-error only declared match arms are accepted
   channel.push("timeout")
@@ -387,13 +385,13 @@ export function usePanel() {
   })
   const view = react.useMachine(panels)
   if (view.is("a")) {
-    view.children.lamp?.actions.toggle()
+    view.children.lamp?.send.toggle()
     // @ts-expect-error gate is inactive in state a
-    view.children.gate?.actions.open()
+    view.children.gate?.send.open()
   }
   view.match({
-    a: ({ children }) => children.lamp?.actions.toggle(),
-    b: ({ children }) => children.gate?.actions.open?.(),
+    a: ({ children }) => children.lamp?.send.toggle(),
+    b: ({ children }) => children.gate?.send.open?.(),
   })
 }
 // @ts-expect-error the two nested groups own separate child lifetimes

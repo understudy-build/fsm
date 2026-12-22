@@ -4,13 +4,13 @@ export const timed = f.machine("idle", {
   idle: {
     init: f.when(
       () => true,
-      f.to("ready", () => emit({}, { _tag: "loaded" })),
+      f.to("ready", () => emit(undefined, { type: "loaded" })),
     ),
   },
   ready: {
     timeout: f.after(
       20,
-      f.to("expired", () => emit({}, { _tag: "expired" })),
+      f.to("expired", () => emit(undefined, { type: "expired" })),
     ),
   },
   expired: {},

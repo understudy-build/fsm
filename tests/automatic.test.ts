@@ -1,3 +1,4 @@
+import { at } from "./record.js"
 import { emit, type OutputOf } from "../src/output.js"
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
@@ -10,7 +11,7 @@ const model = f.machine("idle", {
     discard: f.when(({ amount }) => amount < 0, "failed"),
     accept: f.when(
       ({ amount }) => amount > 0,
-      f.to("logging", ({ amount }) => emit({ amount }, { _tag: "log" })),
+      f.to("logging", ({ amount }) => emit({ amount }, { type: "log" })),
     ),
     later: f.when(() => true, "failed"),
     job: f.task({ done: "ready", fail: "failed" }),
@@ -20,11 +21,11 @@ const model = f.machine("idle", {
   failed: {},
 })
 test("one event settles an ordered chain before observers, work, replay and simulation", () => {
-  const event = { _tag: "start", amount: 3 } as const
+  const event = { type: "start", data: { amount: 3 } } as const
   const step = model.next.start({ amount: 3 })
-  expectTypeOf(step.state._tag).toEqualTypeOf<"checking" | "logging" | "ready" | "failed">()
-  expect(step.state).toEqual({ _tag: "ready" })
-  expect(step.outputs).toEqual([{ _tag: "log" }])
+  expectTypeOf(step.state).toEqualTypeOf<"checking" | "logging" | "ready" | "failed">()
+  expect(at(step)).toEqual({ state: "ready" })
+  expect(step.outputs).toEqual([{ type: "log" }])
   const seen: string[] = []
   const app = f.actor(model, {
     tasks: {
@@ -32,20 +33,20 @@ test("one event settles an ordered chain before observers, work, replay and simu
         seen.push("job")
       },
     },
-    onOutput: ({ _tag }) => seen.push(_tag),
+    onOutput: ({ type }) => seen.push(type),
   })
-  app.subscribe((s) => seen.push(s._tag))
-  app.attempt(event)
+  app.subscribe((s) => seen.push(s.state))
+  app.attempt("start", { amount: 3 })
   expect(seen).toEqual(["ready", "log"])
   const sim = simulate(model)
-  sim.send(event)
-  expect(sim.get()).toEqual(step.state)
+  sim.send("start", { amount: 3 })
+  expect(sim.get()).toEqual(at(step))
   expect(sim.pending).toEqual([])
   expect(replay(model, [event])[0]?.step).toEqual(model.step("idle", event))
-  expect(verify(model, { events: [event, { ...event, amount: -1 }] })).toMatchObject({
-    _tag: "checked",
+  expect(verify(model, { events: [event, { type: "start", data: { amount: -1 } }] })).toMatchObject({
+    status: "checked",
   })
-  expect(model.next.start({ amount: -1 }).state._tag).toBe("failed")
+  expect(model.next.start({ amount: -1 }).state).toBe("failed")
   app.stop()
 })
 test("a refused automatic rule falls through without publishing a refusal", () => {
@@ -58,31 +59,31 @@ test("a refused automatic rule falls through without publishing a refusal", () =
       ),
       fallback: f.when(
         () => true,
-        f.to("ready", () => emit({}, { _tag: "approved" })),
+        f.to("ready", () => emit(undefined, { type: "approved" })),
       ),
     },
     ready: {},
     failed: {},
   })
   expectTypeOf<f.ReasonOf<typeof approval>>().toEqualTypeOf<"denied">()
-  expectTypeOf<OutputOf<typeof approval>["_tag"]>().toEqualTypeOf<"approved">()
-  expect(approval.attempt("idle", "deny")).toEqual({ _tag: "refused", reason: "denied" })
+  expectTypeOf<OutputOf<typeof approval>["type"]>().toEqualTypeOf<"approved">()
+  expect(approval.attempt("idle", "deny")).toEqual({ status: "refused", reason: "denied" })
   const steps: string[] = []
   const app = f.actor(
-    record(approval, ({ step }) => steps.push(step._tag)),
+    record(approval, ({ step }) => steps.push(step.status)),
     {
-      onOutput: ({ _tag }) => steps.push(_tag),
+      onOutput: ({ type }) => steps.push(type),
     },
   )
   app.attempt("submit")
-  expect(app.get()._tag).toBe("ready")
+  expect(app.get().state).toBe("ready")
   expect(steps).toEqual(["accepted", "approved"])
   app.stop()
 })
 
 test("initial rules settle before the first read and cycles cannot commit", () => {
   const boot = f.machine("start", { start: { init: f.when(() => true, "idle") }, idle: {} })
-  expect(boot.initial._tag).toBe("idle")
+  expect(boot.initial.state).toBe("idle")
   expect(analyze(boot).unreachable).toEqual([])
   expect(verify(boot)).toMatchObject({ covered: [{ event: "init.when", trace: [] }], uncovered: [] })
   const cycle = f.machine("idle", {
@@ -92,8 +93,8 @@ test("initial rules settle before the first read and cycles cannot commit", () =
   })
   const app = f.actor(cycle)
   expect(() => app.attempt("go")).toThrow(/cycle/)
-  expect(app.get()).toEqual({ _tag: "idle" })
-  expect(verify(cycle)).toMatchObject({ _tag: "crashed" })
+  expect(app.get()).toEqual({ state: "idle" })
+  expect(verify(cycle)).toMatchObject({ status: "crashed" })
 })
 
 test("the first activation delivers initial outputs once, before settled work", () => {
@@ -101,7 +102,7 @@ test("the first activation delivers initial outputs once, before settled work", 
     start: {
       init: f.when(
         () => true,
-        f.to("ready", () => emit({}, { _tag: "loaded" })),
+        f.to("ready", () => emit(undefined, { type: "loaded" })),
       ),
     },
     ready: { load: f.task({ done: "done", fail: "done" }) },
@@ -109,7 +110,8 @@ test("the first activation delivers initial outputs once, before settled work", 
   })
   const log: string[] = []
   const app = f.actor(boot, {
-    onOutput: ({ _tag }) => log.push(_tag),
+    run: "observed",
+    onOutput: ({ type }) => log.push(type),
     tasks: {
       load: () => {
         log.push("work")
@@ -117,32 +119,32 @@ test("the first activation delivers initial outputs once, before settled work", 
       },
     },
   })
-  expect(app.get()).toEqual({ _tag: "ready" })
+  expect(app.get()).toEqual({ state: "ready" })
   expect(log).toEqual([])
   const unsubscribe = app.subscribe(() => {})
   unsubscribe()
-  app.start()
+  app.subscribe(() => {})
   expect(log).toEqual(["loaded", "work", "work"])
-  expect(simulate(boot).outputs).toEqual([{ _tag: "loaded" }])
+  expect(simulate(boot).outputs).toEqual([{ type: "loaded" }])
   app.stop()
 })
 
 test("an initial override settles before the first read and delivers its own outputs once", () => {
   const seen: string[] = []
   const app = f.actor(model, {
-    initial: { _tag: "checking", amount: 3 },
-    onOutput: ({ _tag }) => seen.push(_tag),
+    run: "observed",
+    initial: { state: "checking", data: { amount: 3 } },
+    onOutput: ({ type }) => seen.push(type),
     tasks: {
       job: async () => {
         seen.push("job")
       },
     },
   })
-  expect(app.get()).toEqual({ _tag: "ready" })
+  expect(app.get()).toEqual({ state: "ready" })
   expect(seen).toEqual([])
-  app.start()
-  app.stop()
-  app.start()
+  app.subscribe(() => {})()
+  app.subscribe(() => {})
   expect(seen).toEqual(["log"])
   app.stop()
 })
@@ -163,7 +165,7 @@ test("an automatic return across a group boundary starts a fresh owner", () => {
   sim.send("refresh")
   expect(first.signal.aborted).toBe(true)
   expect(sim.job("request").signal.aborted).toBe(false)
-  expect(sim.children.panel!.get()).toEqual({ _tag: "off" })
+  expect(sim.children.panel!.get()).toEqual({ state: "off" })
 })
 
 test("an initially completed child delivers its automatic output before replying to the parent", () => {
@@ -171,7 +173,7 @@ test("an initially completed child delivers its automatic output before replying
     start: {
       init: f.when(
         () => true,
-        f.to("ready", () => emit({}, { _tag: "loaded" })),
+        f.to("ready", () => emit(undefined, { type: "loaded" })),
       ),
     },
     ready: { load: f.task({ done: "done", fail: "done" }) },
@@ -183,9 +185,10 @@ test("an initially completed child delivers its automatic output before replying
   })
   const log: string[] = []
   const app = f.actor(parent, {
+    run: "observed",
     children: {
       page: {
-        onOutput: ({ _tag }) => log.push(_tag),
+        onOutput: ({ type }) => log.push(type),
         tasks: {
           load: async () => {
             log.push("work")
@@ -194,7 +197,7 @@ test("an initially completed child delivers its automatic output before replying
       },
     },
   })
-  app.subscribe((state) => log.push(state._tag))
+  app.subscribe((state) => log.push(state.state))
   expect(log).toEqual(["loaded", "done"])
   app.stop()
 })
@@ -204,19 +207,21 @@ test("stop() during initial output delivery drops the triggering first send", ()
     start: {
       init: f.when(
         () => true,
-        f.to("ready", () => emit({}, { _tag: "loaded" })),
+        f.to("ready", () => emit(undefined, { type: "loaded" })),
       ),
     },
     ready: { go: "sent" },
     sent: {},
   })
   const app = f.actor(boot, {
+    run: "observed",
     onOutput: () => {
       app.stop()
     },
   })
-  expect(app.attempt("go")).toEqual({ _tag: "queued" })
-  expect(app.get()).toEqual({ _tag: "ready" })
+  app.subscribe(() => {})
+  expect(app.attempt("go")).toEqual({ status: "stale" })
+  expect(app.get()).toEqual({ state: "ready" })
 })
 
 test("history metadata does not hide a bare cycle", () => {
@@ -228,48 +233,35 @@ test("history metadata does not hide a bare cycle", () => {
   expect(() => book.next.close()).toThrow(/^Automatic transition cycle$/)
 })
 
-test("a user field named _history still counts as data for automatic transitions", () => {
-  const countdown = f.machine(
-    { _tag: "idle", _history: 3 },
-    {
-      idle: f.state<{ _history: number }>()({
-        tick: f.when(
-          ({ _history }) => _history > 0,
-          f.stay(({ _history }) => ({ _history: _history - 1 })),
-        ),
-      }),
-    },
-  )
-  expect(countdown.initial._history).toBe(0)
-})
-
-test("revisiting a tag with symbol data can make progress", () => {
+test("revisiting a state with symbol data can make progress", () => {
   const remaining = Symbol("remaining")
   const countdown = f.machine(
-    { _tag: "active", [remaining]: 3 },
+    "active",
+    { [remaining]: 3 },
     {
       active: f.state<{ [remaining]: number }>()({
         tick: f.when(
-          (state) => state[remaining] > 0,
-          f.stay((state) => ({ [remaining]: state[remaining] - 1 })),
+          (data) => data[remaining] > 0,
+          f.stay((data) => ({ [remaining]: data[remaining] - 1 })),
         ),
       }),
     },
   )
-  expect(countdown.initial[remaining]).toBe(0)
+  expect(countdown.initial.data[remaining]).toBe(0)
 })
 
-test("a tag can lose its fields and regain them during one automatic chain", () => {
+test("a state can lose its data and regain them during one automatic chain", () => {
   const model = f.machine(
-    { _tag: "editing", draft: "old" },
+    "editing",
+    { draft: "old" },
     {
-      editing: f.state<{ draft?: string }>()({
+      editing: f.state<{ draft: string } | undefined>()({
         clear: f.when(
-          ({ draft }) => draft === "old",
-          f.stay(() => ({})),
+          (data) => data?.draft === "old",
+          f.stay(() => undefined),
         ),
         fill: f.when(
-          ({ draft }) => draft === undefined,
+          (data) => data === undefined,
           f.stay(() => ({ draft: "new" })),
         ),
         finish: f.when(() => true, "saved"),
@@ -277,16 +269,16 @@ test("a tag can lose its fields and regain them during one automatic chain", () 
       saved: {},
     },
   )
-  expect(model.initial).toEqual({ _tag: "saved" })
+  expect(model.initial).toEqual({ state: "saved" })
 })
 
 test("an intervening visit with data does not erase a bare cycle", () => {
   const model = f.machine("idle", {
     idle: { start: "editing" },
-    editing: f.state<{ draft?: string }>()({
+    editing: f.state<{ draft: string } | undefined>()({
       toggle: f.when(
         () => true,
-        f.stay(({ draft }) => (draft === undefined ? { draft: "retry" } : {})),
+        f.stay((data) => (data ? undefined : { draft: "retry" })),
       ),
     }),
   })

@@ -2,10 +2,11 @@ import * as f from "../src/index.js"
 
 // The corpus version keeps one empty price slot. Zero is a valid quote.
 export const desk = f.machine<{
-  state: f.Cases<{ open: { price: number | null; receipt: number | null } }>
-  event: f.Cases<{ quote: { amount: number }; timeout: void; checkout: void }>
+  state: { open: { price: number | null; receipt: number | null } }
+  event: { quote: { amount: number }; timeout: void; checkout: void }
 }>()({
-  initial: { _tag: "open", price: null, receipt: null },
+  initial: "open",
+  data: { price: null, receipt: null },
   internal: ["quote", "timeout"],
   states: {
     open: {
@@ -23,7 +24,7 @@ export const checkout = f.machine("waiting", {
   waiting: {
     quote: f.task<number>()({
       done: f.to("priced", (_, price) => ({ price })),
-      fail: f.stay(() => ({})),
+      fail: f.stay(() => {}),
     }),
     deadline: f.after(
       2_000,

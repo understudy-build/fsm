@@ -16,10 +16,8 @@ export const editor = f.machine("writing", {
 })
 
 export function openEditor(save: f.TasksOf<typeof drafts>["save"], clock?: f.Clock) {
-  return f
-    .actor(editor, {
-      ...(clock && { clock }),
-      children: { draft: { tasks: { save } } },
-    })
-    .start()
+  return f.actor(editor, {
+    ...(clock && { clock }),
+    children: { draft: { tasks: { save } } },
+  })
 }

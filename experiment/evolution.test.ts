@@ -5,17 +5,17 @@ import { parallel, guarded } from "./evolution.js"
 
 it("an added audit task preserves await and records its cancellation on exit", async () => {
   const lookup = Promise.withResolvers<void>()
-  const app = f
-    .actor(parallel, { tasks: { lookup: () => lookup.promise, audit: () => new Promise(() => {}) } })
-    .start()
-  const result = app.at("idle")!.search()
-  expect(app.get()._tag).toBe("loading")
-  lookup.resolve()
-  expect(await result).toEqual({
-    lookup: { _tag: "done", value: undefined },
-    audit: { _tag: "cancelled" },
+  const app = f.actor(parallel, {
+    tasks: { lookup: () => lookup.promise, audit: () => new Promise(() => {}) },
   })
-  expect(app.get()._tag).toBe("ready")
+  const result = app.view.send.search!()
+  expect(app.get().state).toBe("loading")
+  lookup.resolve()
+  expect(await result.settled).toEqual({
+    lookup: { status: "done", value: undefined },
+    audit: { status: "cancelled" },
+  })
+  expect(app.get().state).toBe("ready")
   app.stop()
 })
 it("rejects an empty workflow completion list", () => {
@@ -30,50 +30,45 @@ it("rejects an empty workflow completion list", () => {
 })
 it("a named request follows lookup across the audit completion", async () => {
   const pending = Promise.withResolvers<void>()
-  const app = f
-    .actor(parallel, { tasks: { lookup: () => pending.promise, audit: async () => {} } })
-    .start()
-  const result = app.at("idle")!.search().lookup
+  const app = f.actor(parallel, { tasks: { lookup: () => pending.promise, audit: async () => {} } })
+  const result = app.view.send.search!().tasks.lookup
   pending.resolve()
-  expect(await result).toEqual({ _tag: "done", value: undefined })
-  expect(app.get()._tag).toBe("ready")
+  expect(await result).toEqual({ status: "done", value: undefined })
+  expect(app.get().state).toBe("ready")
   app.stop()
 })
 it("refusals settle immediately and a changed key cancels the exact task", async () => {
-  const app = f.actor(guarded, { tasks: { lookup: () => new Promise(() => {}) } }).start()
-  expect(await app.at("idle")!.search({ city: "" })).toEqual({
-    lookup: { _tag: "refused", reason: "empty" },
+  const app = f.actor(guarded, { tasks: { lookup: () => new Promise(() => {}) } })
+  expect(await app.view.send.search!({ city: "" }).settled).toEqual({
+    lookup: { status: "refused", reason: "empty" },
   })
-  const result = app.at("idle")!.search({ city: "Paris" })
-  app.at("busy")!.change({ city: "Lyon" })
-  expect(await result).toEqual({ lookup: { _tag: "cancelled" } })
+  const result = app.view.send.search!({ city: "Paris" })
+  app.view.send.change!({ city: "Lyon" })
+  expect(await result.settled).toEqual({ lookup: { status: "cancelled" } })
   app.stop()
 })
 
-it("reports refusal before considering whether the actor is active", async () => {
-  const app = f.actor(guarded, { tasks: { lookup: () => new Promise(() => {}) } })
-  expect(await app.at("idle")!.search({ city: "" })).toEqual({
-    lookup: { _tag: "refused", reason: "empty" },
+it("reports a refusal at once, and other outcomes when an unobserved actor stops", async () => {
+  const app = f.actor(guarded, { run: "observed", tasks: { lookup: () => new Promise(() => {}) } })
+  expect(await app.view.send.search!({ city: "" }).settled).toEqual({
+    lookup: { status: "refused", reason: "empty" },
   })
-  expect(await app.at("idle")!.search({ city: "Paris" })).toEqual({
-    lookup: { _tag: "stopped" },
-  })
+  const { settled } = app.view.send.search!({ city: "Paris" })
   app.stop()
+  expect(await settled).toEqual({ lookup: { status: "stopped" } })
 })
 
 it("a passive waiter can see a later visit after the original request is cancelled", async () => {
   const later = Promise.withResolvers<void>()
-  const app = f
-    .actor(guarded, {
-      tasks: { lookup: (city) => (city === "Paris" ? new Promise(() => {}) : later.promise) },
-    })
-    .start()
+  const app = f.actor(guarded, {
+    tasks: { lookup: (city) => (city === "Paris" ? new Promise(() => {}) : later.promise) },
+  })
   const ready = waitFor(app, "ready")
-  const original = app.at("idle")!.search({ city: "Paris" })
-  app.at("busy")!.change({ city: "London" })
-  expect(await original).toEqual({ lookup: { _tag: "cancelled" } })
+  const original = app.view.send.search!({ city: "Paris" })
+  app.view.send.change!({ city: "London" })
+  expect(await original.settled).toEqual({ lookup: { status: "cancelled" } })
   later.resolve()
-  expect((await ready)._tag).toBe("ready")
+  expect((await ready).state).toBe("ready")
   app.stop()
 })
 
@@ -91,11 +86,12 @@ it("settles the service even when its result mapper throws", async () => {
     },
   })
   const errors: unknown[] = []
-  const app = f
-    .actor(model, { tasks: { read: async () => "ok" }, onError: (error) => errors.push(error) })
-    .start()
-  expect(await app.at("idle")!.load()).toEqual({ read: { _tag: "done", value: "ok" } })
+  const app = f.actor(model, {
+    tasks: { read: async () => "ok" },
+    onError: (error) => errors.push(error),
+  })
+  expect(await app.view.send.load!().settled).toEqual({ read: { status: "done", value: "ok" } })
   expect(errors).toEqual([problem])
-  expect(app.get()._tag).toBe("busy")
+  expect(app.get().state).toBe("busy")
   app.stop()
 })

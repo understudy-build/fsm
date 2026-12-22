@@ -12,7 +12,7 @@ import type {
 } from "./activity.js"
 import type { Bindings, ChildNames, Member, RawChildNames } from "./child.js"
 import type { WatchRunner } from "./watch.js"
-import type { Tagged, Variant, Edge, Transition } from "./model.js"
+import type { Edge, Event, Named, Snapshot, Transition, Variant } from "./model.js"
 
 // Keep ownership and inherited services private to the session and its children.
 export const host = Symbol("host")
@@ -21,12 +21,17 @@ export type TaskScope<P = never> = {
   readonly signal: AbortSignal
 } & ([P] extends [never] ? {} : { readonly push: [P] extends [void] ? () => void : (value: P) => void })
 
-export type Task<S, V, P = never> = (state: S, scope: TaskScope<P>) => PromiseLike<V>
-type Value<E extends Tagged, K extends string> =
-  Variant<E, `${K}.done`> extends { readonly value: infer V } ? V : void
+export type Task<I, V, P = never> = (input: I, scope: TaskScope<P>) => PromiseLike<V>
+type Value<E extends Event, K extends string, V = Named<E, `${K}.done`>["data"]> = [V] extends [
+  undefined,
+]
+  ? void
+  : V
+/** What a service receives: the field that `input` names, or all the data. */
+type Arg<J, D> = J extends { spec: { input: infer F extends keyof D } } ? D[F] : D
 type TaskFn<
-  S extends Tagged,
-  E extends Tagged,
+  S extends Snapshot,
+  E extends Event,
   T,
   N extends string,
   F extends string = Source<T, N, "task">,
@@ -34,9 +39,7 @@ type TaskFn<
   ? ProviderOf<J> extends { item: infer K; result: infer R }
     ? (item: K, scope: { readonly id: K; readonly signal: AbortSignal }) => PromiseLike<R>
     : Task<
-        J extends { spec: { input: infer Field extends keyof Variant<S, F> } }
-          ? Variant<S, F>[Field]
-          : Variant<S, F>,
+        Arg<J, Variant<S, F>["data"]>,
         Value<E, N>,
         J extends Request<infer _S, infer _V, { each: unknown }, infer P> ? P : never
       >
@@ -48,18 +51,18 @@ type ReleaseNames<T, N extends string> = [
   : {
       [K in N]: ProviderOf<Service<T, K, "task">> extends { release: unknown } ? K : never
     }[N]
-type TasksFor<S extends Tagged, E extends Tagged, T, N extends string> = [N] extends [never]
+type TasksFor<S extends Snapshot, E extends Event, T, N extends string> = [N] extends [never]
   ? {}
   : { readonly [K in N]: TaskFn<S, E, T, K> } & ([ReleaseNames<T, N>] extends [never]
       ? {}
       : { readonly [K in ReleaseNames<T, N> as `${K}.release`]: Task<Value<E, K>, void> })
-export type Tasks<S extends Tagged, E extends Tagged, T> = TasksFor<S, E, T, Names<T>>
+export type Tasks<S extends Snapshot, E extends Event, T> = TasksFor<S, E, T, Names<T>>
 export type TasksOf<M> =
   M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer _P>
     ? Tasks<S, E, T>
     : never
 
-type WatchFn<S extends Tagged, T, N extends string, F extends string = Source<T, N, "watch">> = T[F &
+type WatchFn<S extends Snapshot, T, N extends string, F extends string = Source<T, N, "watch">> = T[F &
   keyof T][N & keyof T[F & keyof T]] extends infer J
   ? ProviderOf<J> extends {
       watch: true
@@ -69,12 +72,8 @@ type WatchFn<S extends Tagged, T, N extends string, F extends string = Source<T,
       key: infer K
     }
     ? WatchRunner<
-        Variant<S, F>,
-        [K] extends [never]
-          ? J extends { spec: { input: infer Field extends keyof Variant<S, F> } }
-            ? Variant<S, F>[Field]
-            : Variant<S, F>
-          : K,
+        Variant<S, F>["data"],
+        [K] extends [never] ? Arg<J, Variant<S, F>["data"]> : K,
         V,
         HasEach,
         HasFail,
@@ -82,10 +81,10 @@ type WatchFn<S extends Tagged, T, N extends string, F extends string = Source<T,
       >
     : never
   : never
-type WatchesFor<S extends Tagged, T, N extends string> = [N] extends [never]
+type WatchesFor<S extends Snapshot, T, N extends string> = [N] extends [never]
   ? {}
   : { readonly [K in N]: WatchFn<S, T, K> }
-export type Watches<S extends Tagged, T> = WatchesFor<S, T, Names<T, "watch">>
+export type Watches<S extends Snapshot, T> = WatchesFor<S, T, Names<T, "watch">>
 export type WatchesOf<M> =
   M extends Machine<infer S, infer _E, infer _O, infer _R, infer T, infer _I, infer _P>
     ? Watches<S, T>
@@ -158,8 +157,8 @@ type ServiceKinds<T> = Extract<
   { readonly kind: "task" | "watch" | "child" | "join" }
 >["kind"]
 export type ServiceOptions<
-  S extends Tagged,
-  E extends Tagged,
+  S extends Snapshot,
+  E extends Event,
   T,
   K extends string = ServiceKinds<T>,
 > = [K] extends [never]
@@ -175,7 +174,7 @@ export type ServiceOptions<
         : Bindings<T, S, RawChildNames<T>>)
 
 export interface ParentHost {
-  readonly get: () => Tagged
+  readonly get: () => Snapshot
   readonly clock: Clock | undefined
   readonly report: (cause: unknown) => void
   readonly notify: Notify
@@ -184,23 +183,23 @@ export interface ParentHost {
 export interface Launch {
   readonly key: unknown
   readonly signal: AbortSignal
-  readonly send: (event: Tagged, options?: { stream?: true; guard?: () => boolean }) => void
+  readonly send: (event: Event, options?: { stream?: true; guard?: () => boolean }) => void
   readonly current: () => boolean
   readonly ready: () => boolean
   readonly parent: ParentHost
 }
 export type Lifetime =
   | { readonly state: string; readonly keep?: never }
-  | { readonly state?: never; readonly keep: (tag: string) => boolean }
+  | { readonly state?: never; readonly keep: (state: string) => boolean }
 export type Runner = Lifetime & {
   readonly taskName?: string
-  readonly when?: ((state: Tagged) => boolean) | undefined
+  readonly when?: ((data: unknown) => boolean) | undefined
   readonly same?: (before: unknown, after: unknown) => boolean
   readonly debounce?: true | undefined
   readonly reconcile?: ((nextKey: unknown) => (() => void) | undefined) | undefined
-  readonly sync?: ((state: Tagged, key: unknown) => void) | undefined
-  readonly run: (state: Tagged, launch: Launch) => void
-  readonly key?: ((state: Tagged) => unknown) | undefined
+  readonly sync?: ((data: unknown, key: unknown) => void) | undefined
+  readonly run: (data: unknown, launch: Launch) => void
+  readonly key?: ((data: unknown) => unknown) | undefined
   readonly onUnsubscribe?: "finish" | "cancel"
 }
 
@@ -208,13 +207,13 @@ export interface Control {
   child(
     name: string,
     source: {
-      edges: readonly Edge<Tagged, Tagged>[]
-      read: () => { get: () => Tagged; attempt: (event: Tagged) => unknown } | undefined
+      edges: readonly Edge<Snapshot, Event>[]
+      read: () => { get: () => Snapshot; attempt: (event: Event) => unknown } | undefined
     },
     item?: Key,
   ): Control
-  onStep(step: Transition<Tagged, Tagged, Tagged, unknown>): void
-  onOutput(output: Tagged): void
+  onStep(step: Transition<Snapshot, Event, unknown, unknown>): void
+  onOutput(output: unknown): void
   task(operation: {
     name: string
     input: unknown

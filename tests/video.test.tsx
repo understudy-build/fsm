@@ -32,10 +32,10 @@ function mount() {
 
 it("keeps browser notifications out of the public controls", () => {
   const app = f.actor(player, { watch: { playback: () => {} } })
-  expectTypeOf<f.EventOf<typeof app>["_tag"]>().toEqualTypeOf<"play" | "pause" | "replay" | "retry">()
-  expect(Object.keys(app.at("paused")!)).toEqual(["play"])
+  expectTypeOf<f.EventOf<typeof app>["type"]>().toEqualTypeOf<"play" | "pause" | "replay" | "retry">()
+  expect(Object.keys(app.view.send)).toEqual(["play"])
   app.attempt("play")
-  expect(Object.keys(app.at("starting")!)).toEqual(["pause"])
+  expect(Object.keys(app.view.send)).toEqual(["pause"])
   app.stop()
 })
 

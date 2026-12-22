@@ -4,7 +4,7 @@
   import type { makeLamp } from "./lamp.js"
 
   let { lamp }: { lamp: ReturnType<typeof makeLamp>["lamp"] } = $props()
-  const label = useActor(untrack(() => lamp), state => ({ text: state._tag }))
+  const label = useActor(untrack(() => lamp), state => ({ text: state.state }))
   export function readLabel() {
     return label.current
   }

@@ -1,5 +1,8 @@
-import type { Call, Dispatch } from "./request.js"
+import type { MachineView } from "./binding.js"
+import type { Call, Sent } from "./request.js"
 import { expose, observers, stale } from "./ref.js"
+import { tree } from "./tree.js"
+import { render } from "./view.js"
 import type { Owner, Reply } from "./lifetime.js"
 import type { Handles, Position } from "./tree.js"
 import {
@@ -10,16 +13,20 @@ import {
   invalid,
   runtime,
   startup,
+  snapshot,
   type Entry,
   type Args,
+  type Deliver,
+  type Event,
   type Input,
+  type Named,
   type Readable,
-  type Single,
+  type Receiver,
+  type Snapshot,
+  type Status,
   type Step,
-  type Tagged,
-  type Variant,
 } from "./model.js"
-import type { Children, RequiredBindings } from "./child.js"
+import type { ChildRef, Children, RequiredBindings } from "./child.js"
 import type { AutoTable, Machine, RequiredEvents, Strict } from "./machine.js"
 import type { Clock, ServiceOptions, CheckOptions, Control } from "./work.js"
 import { deliver, type Batch, type Delivery } from "./edge.js"
@@ -27,20 +34,19 @@ import { deliver, type Batch, type Delivery } from "./edge.js"
 declare const process: { env: { NODE_ENV?: string } }
 
 export type Key = string | number | bigint
-interface BaseOptions<S extends Tagged, T> {
+interface BaseOptions<S extends Snapshot, T> {
   readonly clock?: Clock | undefined
   /** Maximum synchronous steps in one send, including feedback from observers and work. */
   readonly maxSteps?: number | undefined
   readonly onError?: ((cause: unknown) => void) | undefined
-  readonly initial?: NoInfer<S> | undefined
+  readonly initial?: NoInfer<Input<S>> | undefined
   readonly restore?: NoInfer<Position<S, T>> | undefined
 }
-export type Options<S extends Tagged, E extends Tagged, O extends Tagged, T> = BaseOptions<S, T> &
+export type Options<S extends Snapshot, E extends Event, O, T> = BaseOptions<S, T> &
   NoInfer<ServiceOptions<S, E, T>> &
   ([O] extends [never] ? { readonly onOutput?: never } : NoInfer<{ readonly onOutput: Delivery<O> }>)
 
 export class FeedbackLoop extends Error {
-  readonly _tag = "FeedbackLoop"
   override readonly name = "FeedbackLoop"
   declare readonly limit: number
   constructor(limit: number) {
@@ -54,36 +60,29 @@ export class FeedbackLoop extends Error {
 }
 
 export { observers, stale }
-const queued = Object.freeze({ _tag: "queued" } as const)
+const queued = Object.freeze({ status: "queued" } as const)
 
 // The event is the cheapest parameter to measure. The modifiers spare the compiler the rest.
 export type Actions<
-  out S extends Tagged,
-  E extends Tagged,
+  out S extends Snapshot,
+  E extends Event,
   in out K extends string,
   in out Row,
   in out T = {},
 > = {
-  readonly [J in RequiredEvents<Row> & E["_tag"]]: (
-    ...args: Args<Variant<E, J>>
-  ) => Dispatch<S, T, Row[J], Strict<S, K, Row[J], AutoTable<T>> | typeof queued | typeof stale>
+  readonly [J in RequiredEvents<Row> & E["type"]]: (
+    ...args: Args<Named<E, J>>
+  ) => Sent<S, T, K, Row[J], Strict<S, K, Row[J], AutoTable<T>> | typeof queued | typeof stale>
 }
 
 /** A borrowed actor can receive events but only its owner controls its lifetime. */
-export interface ActorRef<
-  out S extends Tagged,
-  E extends Tagged,
-  in out T,
-  out O extends Tagged,
-  out R,
-> extends Readable<S> {
-  /** Bind public event methods to the current visit. A late call cannot target another visit. */
-  readonly at: <K extends S["_tag"]>(
-    tag: K & Single<K>,
-  ) => Actions<S, E, K, T[K & keyof T], T> | undefined
-  /** Dynamic dispatch for untyped or wire events. Prefer state-scoped at(tag) or observe(actor). */
-  readonly attempt: (event: Input<E>) => Step<S, O, R> | typeof queued | typeof stale
-  readonly can: (event: Input<E>) => boolean
+export interface ActorRef<out S extends Snapshot, E extends Event, in out T, out O, out R>
+  extends Readable<S>, Receiver<E> {
+  /** The current state with its sends. A send belongs to its visit, so a late call returns stale. */
+  readonly view: MachineView<S, E, T>
+  /** Deliver a message from outside, such as a socket or a queue. Use view.send for known events. */
+  readonly attempt: Deliver<E, Step<S, O, R> | typeof queued | typeof stale>
+  readonly can: Deliver<E, boolean>
 }
 
 interface Waiters<S> {
@@ -96,25 +95,19 @@ export interface Observable<S> {
 }
 
 export interface Actor<
-  out S extends Tagged,
-  E extends Tagged,
+  out S extends Snapshot,
+  E extends Event,
   in out T,
-  out O extends Tagged,
+  out O,
   out R,
-> extends ActorRef<S, E, T, O, R> {
-  /** Dynamic dispatch for untyped or wire events. Prefer state-scoped at(tag) or observe(actor). */
-  readonly attempt: (event: Input<E>) => Step<S, O, R> | typeof queued
-  readonly children: Children<T>
-  /** Keep work alive independently of subscribers. Idempotent. */
-  readonly start: () => Actor<S, E, T, O, R>
-  /** Cancel work, drop subscriptions and pending events. The last state survives. */
+> extends ChildRef<S, E, T, O, R> {
+  /** End the actor: cancel work, drop subscriptions and pending events. The last state survives. */
   readonly stop: () => void
-  readonly [observers]: Waiters<S>
 }
 
 export type ActorOf<M> =
   M extends Machine<infer S, infer E, infer O, infer R, infer T, infer _I, infer P>
-    ? Actor<S, Exclude<E, { _tag: P }>, T, O, R>
+    ? Actor<S, Exclude<E, { type: P }>, T, O, R>
     : never
 
 type Mail<E> = {
@@ -127,49 +120,70 @@ type Mail<E> = {
 }
 type Waiter<S> = (state?: S) => void
 
-/** An actor owns a live state and its work. Pure sends need no start or subscription. */
+const idle = Object.freeze({})
+// Pending outcomes stay out of enumeration, so a logged, stored or compared step is plain data.
+// Every send gets here, so the descriptors that never change are shared.
+const none = { value: idle }
+const settled = {
+  configurable: true,
+  // Read once per step: React's use() needs a stable promise.
+  get(this: { tasks: Call["tasks"] }) {
+    const value = collect(this.tasks)
+    Object.defineProperty(this, "settled", { value })
+    return value
+  },
+}
+// Tasks already run side by side and none of these promises reject, so waiting in turn is enough.
+async function collect(tasks: Call["tasks"]) {
+  const outcomes: Record<string, Status> = {}
+  for (const name of Object.keys(tasks)) outcomes[name] = await tasks[name]!
+  return outcomes
+}
+function sent(source: object, call: Call | undefined): object {
+  const define = Object.defineProperty
+  const step = define({ ...source }, "tasks", call ? { value: call.tasks } : none)
+  if (call?.finished) define(step, "finished", { value: call.finished })
+  return define(step, "settled", settled)
+}
+
+type Run = {
+  /** Run work only while someone subscribes. By default work runs from creation until stop. */
+  readonly run?: "observed" | undefined
+}
+
+/** An actor owns a live state and its work, which starts before this call returns. */
 export function actor<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
+  S extends Snapshot,
+  E extends Event,
+  O,
   R,
   T,
   I,
-  P extends E["_tag"],
+  P extends E["type"],
   const C extends object = {},
 >(
   model: Machine<S, E, O, R, T, I, P>,
-  options: Options<S, E, O, T> & C & NoInfer<CheckOptions<C, T>>,
-): Actor<S, Exclude<E, { _tag: P }>, T, O, R>
-export function actor<S extends Tagged, E extends Tagged, R, T, I, P extends E["_tag"]>(
+  options: Options<S, E, O, T> & Run & C & NoInfer<CheckOptions<C, T, "run">>,
+): Actor<S, Exclude<E, { type: P }>, T, O, R>
+export function actor<S extends Snapshot, E extends Event, R, T, I, P extends E["type"]>(
   model: Machine<S, E, never, R, T, I, P> &
     ([RequiredBindings<NoInfer<T>>] extends [never] ? unknown : never),
-): Actor<S, Exclude<E, { _tag: P }>, T, never, R>
-export function actor<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
-  R,
-  T,
-  I,
-  P extends E["_tag"],
->(
+): Actor<S, Exclude<E, { type: P }>, T, never, R>
+export function actor<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
   model: Machine<S, E, O, R, T, I, P>,
-  opts?: Options<S, E, O, T>,
-): Actor<S, Exclude<E, { _tag: P }>, T, O, R> {
-  return expose(model, session(model, { opts }))
+  opts?: Options<S, E, O, T> & Run,
+): Actor<S, Exclude<E, { type: P }>, T, O, R> {
+  const app = session(model, { opts })
+  if (opts?.run !== "observed") app.start()
+  return Object.assign(expose(model, app), {
+    stop() {
+      app.close()?.()
+    },
+  })
 }
 
 /** Actors, component bindings and children all own one session. */
-export function session<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
-  R,
-  T,
-  I,
-  P extends E["_tag"],
->(
+export function session<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
   model: Machine<S, E, O, R, T, I, P>,
   {
     opts,
@@ -181,9 +195,9 @@ export function session<
     owner?: Owner
   },
 ) {
-  type Public = Exclude<E, { _tag: P }>
-  let entry: (Entry<S> & Batch<O>) | undefined = model[startup](opts?.restore?.state ?? opts?.initial)
-  let state = entry.state
+  type Public = Exclude<E, { type: P }>
+  let entry: (Entry<S> & Batch<O>) | undefined = model[startup](opts?.restore ?? opts?.initial)
+  let state: S = snapshot<S>(entry)
   const get = () => state
   const internal = new Set<string>(model.internal)
   const waiters = new Set<Waiter<S>>()
@@ -195,9 +209,10 @@ export function session<
   const features = model[runtime]
   const workflows = features.workflows?.()
   let lifetime = 0
+  let closed = false
   let actions: object | undefined
-  // The pin keeps work active between subscriptions.
-  const pin = () => {}
+  let view: (ReturnType<typeof render> & { children?: object }) | undefined
+  let seen: S | undefined
   // A defined counter means the queue is already draining.
   let steps: number | undefined
   const handles: Children<T> & Handles = Object.create(null)
@@ -228,6 +243,23 @@ export function session<
     Object.keys({ ...opts.children, ...opts.tasks, ...opts.watch }).length
   )
     invalid("Unknown binding")
+
+  function visit() {
+    const from = state.state
+    const current: object = model[bind](state, {
+      internal,
+      send(event, routes) {
+        const request = routes && features.open?.(routes, from)
+        const live = !closed && current === actions
+        if (!live) request?.end(stale)
+        return sent(
+          live ? drain({ event: event as Public, actions: current, request }) : stale,
+          request,
+        )
+      },
+    })
+    return current
+  }
 
   function report(cause: unknown) {
     // Simulation catches faults on the command that caused them.
@@ -267,15 +299,15 @@ export function session<
     const batch = lifetime
     const prev = state
     const step = model.attempt(state, mail.event)
-    const accepted = step._tag === "accepted"
-    const commit = accepted ? workflows?.prepare(step, mail.request) : undefined
+    const accepted = step.status === "accepted"
+    // A guard or key can still throw here, before anything changes.
     const abort = accepted && work?.release(step, mail)
-    if (!accepted || !listeners.size) mail.request?.end(accepted ? stopped : step)
-    else commit?.()
+    if (accepted) workflows?.commit(step, mail.request)
+    else mail.request?.end(step)
     mail.commit?.(accepted)
     if (accepted) {
       if (step.kind === "enter") actions = undefined
-      state = step.state
+      state = snapshot<S>(step)
       if (abort) abort()
       for (const visit of waiters) visit(state)
     }
@@ -288,7 +320,7 @@ export function session<
     return step
   }
 
-  function discard(reason: Tagged = cancelled) {
+  function discard(reason: Status = cancelled) {
     for (const mail of queue) {
       mail.request?.end(reason)
       mail.outcome?.complete(reason)
@@ -297,6 +329,7 @@ export function session<
   }
 
   function drain(message?: Mail<E> | Reply) {
+    if (closed) return stale
     if (message) queue.add(message as Mail<E>)
     if (steps !== undefined) return queued
     steps = 0
@@ -335,6 +368,11 @@ export function session<
     }
   }
 
+  function close() {
+    closed = true
+    return detach()
+  }
+
   // Revoke access to the whole session now. Its owner runs cleanup after all
   // outgoing siblings have also detached.
   function detach() {
@@ -344,18 +382,18 @@ export function session<
     listeners.clear()
     actions = undefined
     for (const visit of waiters) visit()
-    return work?.release({ kind: "stop", state })
+    return work?.release({ kind: "stop", ...state })
   }
 
-  function attach(entry: (state: S) => void) {
+  function subscribe(listener: (state: S) => void) {
+    if (closed) return () => {}
+    // Each subscription to the same callback has an independent lifetime.
+    const entry = (state: S) => listener(state)
     listeners.add(entry)
     function remove() {
       if (listeners.delete(entry) && !listeners.size) {
-        if (entry === pin) detach()?.()
-        else {
-          workflows?.close()
-          work?.release({ kind: "pause", state })()
-        }
+        workflows?.close()
+        work?.release({ kind: "pause", ...state })()
       }
     }
     try {
@@ -368,34 +406,33 @@ export function session<
   }
 
   return {
-    [observers]: waiters,
+    get [observers]() {
+      return closed ? undefined : waiters
+    },
     children: Object.freeze<Children<T>>(handles),
     internal,
     enqueue: drain,
+    // This listener keeps work active between subscriptions. A failed start leaves nothing behind.
     start() {
-      if (!listeners.has(pin)) attach(pin)
+      listeners.add(() => {})
+      try {
+        drain()
+      } catch (error) {
+        close()?.()
+        throw error
+      }
     },
     get,
-    at: ((tag: S["_tag"]) => {
-      if (state._tag !== tag) return undefined
-      if (!actions) {
-        const visit: object = (actions = model[bind](state, {
-          internal,
-          send(event, route) {
-            const request = route && features.open?.(route)
-            const expired = visit !== actions || (owner && !listeners.size)
-            if (expired) request?.end(stale)
-            const step = expired ? stale : drain({ event: event as Public, actions: visit, request })
-            return request?.promise ?? step
-          },
-        }))
-      }
-      return actions
-    }) as ActorRef<S, Public, T, O, R>["at"],
-    subscribe(listener: (state: S) => void) {
-      // Each subscription to the same callback has an independent lifetime.
-      return attach((state) => listener(state))
+    // Repeated reads of one commit return the same view.
+    view() {
+      const send = (actions ??= visit())
+      const children = handles[tree]?.views.get()
+      if (!view || seen !== state || view.send !== send || view.children !== children)
+        view = render((seen = state), { send, children })
+      return view
     },
+    subscribe,
     detach,
+    close,
   }
 }

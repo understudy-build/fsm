@@ -1,8 +1,7 @@
 import { observers, type Observable } from "./actor.js"
-import type { Tagged, Variant } from "./model.js"
+import type { Snapshot, Variant } from "./model.js"
 
 export class Stopped extends Error {
-  readonly _tag = "Stopped"
   override readonly name = "Stopped"
   constructor() {
     super("Actor stopped before reaching the requested state")
@@ -10,17 +9,15 @@ export class Stopped extends Error {
 }
 
 /** Observe even transient commits without starting work or owning a subscription. */
-export function waitFor<S extends Tagged, const K extends S["_tag"]>(
+export function waitFor<S extends Snapshot, const K extends S["state"]>(
   view: Observable<S>,
-  target: K | { readonly tag: K; readonly signal?: AbortSignal },
+  target: K | { readonly state: K; readonly signal?: AbortSignal },
 ) {
-  const { tag, signal } = typeof target === "string" ? { tag: target, signal: undefined } : target
+  const { state, signal } = typeof target === "string" ? { state: target, signal: undefined } : target
   return new Promise<Variant<S, K>>((resolve, reject) => {
-    const waiters = view[observers]
     if (signal?.aborted) return reject(signal.reason)
-    if (!waiters) return reject(new Stopped())
     const clear = () => {
-      waiters.delete(visit)
+      waiters?.delete(visit)
       signal?.removeEventListener("abort", abort)
     }
     function abort() {
@@ -28,13 +25,16 @@ export function waitFor<S extends Tagged, const K extends S["_tag"]>(
       reject(signal?.reason)
     }
     function visit(next?: S) {
-      if (next && next._tag !== tag) return
+      if (next && next.state !== state) return
       clear()
       if (next) resolve(next as Variant<S, K>)
       else reject(new Stopped())
     }
+    const now = view.get()
+    if (now.state === state) return resolve(now as Variant<S, K>)
+    const waiters = view[observers]
+    if (!waiters) return reject(new Stopped())
     signal?.addEventListener("abort", abort, { once: true })
     waiters.add(visit)
-    visit(view.get())
   })
 }

@@ -3,7 +3,15 @@ import { expose } from "./ref.js"
 import { session as createSession, type Key, type Options } from "./actor.js"
 import { virtualClock } from "./clock.js"
 import type { Machine } from "./machine.js"
-import { invalid, tagged, type Input, type Tagged, type Transition } from "./model.js"
+import {
+  invalid,
+  toEvent,
+  type Deliver,
+  type Event,
+  type Input,
+  type Snapshot,
+  type Transition,
+} from "./model.js"
 import type { Control, Task, Tasks, Watches } from "./work.js"
 
 type Jobs = Record<string, (...args: never[]) => PromiseLike<unknown>>
@@ -54,8 +62,8 @@ type StreamCommand<W extends Streams> = {
     : { readonly kind: "watch"; readonly name: K; readonly id: number } & StreamAnswer<W[K]>
 }[Name<W>]
 type Advance = { readonly kind: "advance"; readonly ms: number; readonly through?: number }
-type Lifecycle = "pause" | "resume" | "start" | "stop"
-type Local<E extends Tagged, J extends Jobs, W extends Streams, T> =
+type Lifecycle = "pause" | "resume" | "stop"
+type Local<E extends Event, J extends Jobs, W extends Streams, T> =
   | { readonly kind: "send"; readonly event: Input<E> }
   | Settlement<J>
   | Progress<J>
@@ -70,9 +78,9 @@ type Local<E extends Tagged, J extends Jobs, W extends Streams, T> =
     }[ChildNames<T>]
 type ChildCommand<M> =
   M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer P>
-    ? Local<Exclude<E, { _tag: P }>, Tasks<S, E, T>, Watches<S, T>, T>
+    ? Local<Exclude<E, { type: P }>, Tasks<S, E, T>, Watches<S, T>, T>
     : never
-type Command<E extends Tagged, J extends Jobs, W extends Streams, T> =
+type Command<E extends Event, J extends Jobs, W extends Streams, T> =
   | Local<E, J, W, T>
   | Advance
   | { readonly kind: Lifecycle }
@@ -154,9 +162,9 @@ type Selection<Fn extends (...args: never[]) => unknown> = Parameters<Fn>[1] ext
   ? [item: I]
   : []
 type Branch<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
+  S extends Snapshot,
+  E extends Event,
+  O,
   R,
   P extends string,
   J extends Jobs,
@@ -187,14 +195,14 @@ type Branch<
         ...args: A
       ) => Extract<StreamHandle<W>, { name: K }> &
         (A extends [infer I] ? { readonly input: I; readonly item: I } : {})
-      readonly send: (event: Input<Exclude<E, { _tag: P }>>) => void
+      readonly send: Deliver<Exclude<E, { type: P }>, void>
     })
 
 type Time = { readonly now: number; readonly next: number | undefined }
 export type Simulation<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
+  S extends Snapshot,
+  E extends Event,
+  O,
   R,
   P extends string,
   J extends Jobs,
@@ -202,22 +210,21 @@ export type Simulation<
   T = {},
 > = Branch<S, E, O, R, P, J, W, T, false> &
   Time & {
-    readonly trace: readonly Command<Exclude<E, { _tag: P }>, J, W, T>[]
+    readonly trace: readonly Command<Exclude<E, { type: P }>, J, W, T>[]
     readonly advance: (ms: number) => void
     readonly pause: () => void
     readonly resume: () => void
-    readonly start: () => void
     readonly stop: () => void
   }
 
 type Action =
-  | { kind: "send"; event: Tagged | string }
+  | { kind: "send"; event: Event | string }
   | Settlement<Jobs>
   | { kind: "progress"; name: string; id: number; value: unknown }
   | { kind: "watch"; name: string; id: number; value?: unknown; error?: unknown }
   | { kind: "child"; name: string; item?: Key; id: number; command: Action }
 type SamplesTree = {
-  events: readonly (Tagged | string)[]
+  events: readonly (Event | string)[]
   tasks: Record<string, readonly Answer<unknown>[]>
   progress?: Record<string, readonly unknown[]>
   watch?: Record<string, readonly Answer<unknown>[]>
@@ -252,8 +259,8 @@ function branch(
   const activeStreams = new Map<number, RuntimeStream>()
   const children = new Map<string, { id: number; node: ReturnType<typeof branch> }>()
   const keyedChildren = new Map<string, Map<Key, { id: number; node: ReturnType<typeof branch> }>>()
-  const outputs: Tagged[] = []
-  const steps: Transition<Tagged, Tagged, Tagged, unknown>[] = []
+  const outputs: unknown[] = []
+  const steps: Transition<Snapshot, Event, unknown, unknown>[] = []
   const control: Control = {
     onStep(step) {
       session.step()
@@ -400,16 +407,17 @@ function branch(
       }
       return
     }
-    active().attempt(tagged<Tagged>(action.event))
-    session.record(action)
+    const event = toEvent(action.event)
+    active().attempt(event)
+    session.record({ kind: "send", event })
   }
   function choices(samples: SamplesTree, add: (action: Action) => void): void {
     const app = source.read()
     if (!app) return
-    const current = app.get()._tag
+    const current = app.get().state
     for (const event of samples.events) {
-      const tag = typeof event === "string" ? event : event._tag
-      if (source.edges.some((edge) => edge.from === current && edge.event === tag))
+      const { type } = toEvent(event)
+      if (source.edges.some((edge) => edge.from === current && edge.event === type))
         add({ kind: "send", event })
     }
     for (const job of pending.values()) {
@@ -472,21 +480,13 @@ function branch(
       if (!found) throw new RangeError(`No active watch "${name}"`)
       return found
     },
-    send: (event: Tagged | string) => run({ kind: "send", event }),
+    send: (input: Event | string, data?: unknown) => run({ kind: "send", event: toEvent(input, data) }),
   }
   return { control, view, read: source.read, run, choices }
 }
 
 /** Start with one subscriber. The clock, tasks, and watches are controlled. */
-export function simulate<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
-  R,
-  T,
-  I,
-  P extends E["_tag"],
->(
+export function simulate<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
   model: Machine<S, E, O, R, T, I, P>,
   history: NoInfer<Simulation<S, E, O, R, P, Tasks<S, E, T>, Watches<S, T>, T>["trace"]> = [],
 ): Simulation<S, E, O, R, P, Tasks<S, E, T>, Watches<S, T>, T> {
@@ -503,7 +503,7 @@ export function simulate<
 }
 
 type StepCommand = Action | Advance | { kind: Lifecycle }
-function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P extends E["_tag"]>(
+function play<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
   model: Machine<S, E, O, R, T, I, P>,
   {
     history,
@@ -520,7 +520,7 @@ function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P e
   const root = branch(
     {
       edges: model.edges,
-      read: () => app as unknown as { get: () => Tagged; attempt: (event: Tagged) => unknown },
+      read: () => app as unknown as ReturnType<Source["read"]>,
     },
     {
       serial: () => ++serial,
@@ -532,13 +532,11 @@ function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P e
     clock,
     onOutput: root.control.onOutput,
   }
-  const app = expose(
-    model,
-    createSession(model, {
-      control: root.control,
-      opts: opts as unknown as Options<S, E, O, T>,
-    }),
-  )
+  const session = createSession(model, {
+    control: root.control,
+    opts: opts as unknown as Options<S, E, O, T>,
+  })
+  const app = expose(model, session)
   let leave: (() => void) | undefined = app.subscribe(() => {})
   function run(action: StepCommand, inspect?: (cut: Advance) => boolean) {
     if (action.kind === "advance") {
@@ -575,10 +573,9 @@ function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P e
     )
       return root.run(action)
     trace.push(action)
-    if (action.kind === "start") app.start()
-    else if (action.kind === "resume") leave ??= app.subscribe(() => {})
+    if (action.kind === "resume") leave ??= app.subscribe(() => {})
     else if (action.kind === "stop") {
-      app.stop()
+      session.close()?.()
       leave = undefined
     } else if (action.kind === "pause") {
       leave?.()
@@ -591,7 +588,6 @@ function play<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P e
     advance: (ms: number) => run({ kind: "advance", ms }),
     pause: sendKind("pause"),
     resume: sendKind("resume"),
-    start: sendKind("start"),
     stop: sendKind("stop"),
   })
   Object.defineProperties(view, { now: { get: () => clock.now }, next: { get: () => clock.next } })
@@ -617,7 +613,6 @@ type Runtime = {
     readonly advance: (ms: number) => void
     readonly pause: () => void
     readonly resume: () => void
-    readonly start: () => void
     readonly stop: () => void
   }
   readonly trace: StepCommand[]
@@ -640,9 +635,9 @@ type InteractiveWatches<W extends Streams> = {
 }
 type ChildSamples<M> =
   M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer P>
-    ? Inputs<Exclude<E, { _tag: P }>, Tasks<S, E, T>, Watches<S, T>, T>
+    ? Inputs<Exclude<E, { type: P }>, Tasks<S, E, T>, Watches<S, T>, T>
     : never
-type Inputs<E extends Tagged, J extends Jobs, W extends Streams, T> = {
+type Inputs<E extends Event, J extends Jobs, W extends Streams, T> = {
   readonly events: readonly Input<E>[]
   readonly tasks: Samples<J>
 } & ([keyof ProgressTasks<J>] extends [never]
@@ -655,32 +650,24 @@ type Inputs<E extends Tagged, J extends Jobs, W extends Streams, T> = {
     ? {}
     : { readonly children: { readonly [N in ChildNames<T>]: ChildSamples<Member<T, N>> } })
 type Exploration<A> = { readonly schedules: number } & (
-  | { readonly _tag: "checked" }
-  | { readonly _tag: "limited"; readonly reason: "depth" | "maxSchedules" }
+  | { readonly status: "checked" }
+  | { readonly status: "limited"; readonly reason: "depth" | "maxSchedules" }
   | {
-      readonly _tag: "broken"
+      readonly status: "broken"
       readonly invariant: string
       readonly trace: readonly A[]
       readonly now: number
       readonly step: number
     }
-  | { readonly _tag: "crashed"; readonly cause: unknown; readonly trace: readonly A[] }
+  | { readonly status: "crashed"; readonly cause: unknown; readonly trace: readonly A[] }
 )
 
 /** Breadth-first exploration of sampled public sends, pending replies and the next deadline.
  * Preserve distinct histories even at identical states: their remaining work can differ. */
-export function explore<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
-  R,
-  T,
-  I,
-  P extends E["_tag"],
->(
+export function explore<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
   model: Machine<S, E, O, R, T, I, P>,
   options: NoInfer<
-    Inputs<Exclude<E, { _tag: P }>, Tasks<S, E, T>, Watches<S, T>, T> & {
+    Inputs<Exclude<E, { type: P }>, Tasks<S, E, T>, Watches<S, T>, T> & {
       readonly lifecycle?: readonly Lifecycle[]
       readonly advances?: readonly number[]
       readonly invariants: Record<
@@ -691,19 +678,19 @@ export function explore<
       readonly maxSchedules?: number
     }
   >,
-): Exploration<Command<Exclude<E, { _tag: P }>, Tasks<S, E, T>, Watches<S, T>, T>> {
+): Exploration<Command<Exclude<E, { type: P }>, Tasks<S, E, T>, Watches<S, T>, T>> {
   const { depth = 8, maxSchedules = 10000 } = options
   for (const n of [depth, maxSchedules])
     if (!Number.isSafeInteger(n) || n < 0) throw new RangeError("Invalid exploration bound")
   type J = Tasks<S, E, T>
   type W = Watches<S, T>
-  type Sample = Command<Exclude<E, { _tag: P }>, J, W, T>
+  type Sample = Command<Exclude<E, { type: P }>, J, W, T>
   const invariants = Object.entries(options.invariants)
   const queue: Sample[][] = [[]]
   let schedules = 0
   let limit: "depth" | "maxSchedules" | undefined
   for (const trace of queue) {
-    if (schedules === maxSchedules) return { _tag: "limited", reason: "maxSchedules", schedules }
+    if (schedules === maxSchedules) return { status: "limited", reason: "maxSchedules", schedules }
     schedules++
     try {
       let failure: string | undefined
@@ -736,7 +723,7 @@ export function explore<
       if (failure === undefined) visit(view)
       if (failure !== undefined)
         return {
-          _tag: "broken",
+          status: "broken",
           invariant: failure,
           trace: view.trace as unknown as readonly Sample[],
           schedules,
@@ -744,8 +731,8 @@ export function explore<
           step: view.count,
         }
     } catch (cause) {
-      return { _tag: "crashed", cause, trace: trace as readonly Sample[], schedules }
+      return { status: "crashed", cause, trace: trace as readonly Sample[], schedules }
     }
   }
-  return limit ? { _tag: "limited", reason: limit, schedules } : { _tag: "checked", schedules }
+  return limit ? { status: "limited", reason: limit, schedules } : { status: "checked", schedules }
 }

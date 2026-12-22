@@ -13,5 +13,5 @@ export function start(fetcher: (signal: AbortSignal) => Promise<string>) {
     ready: f.state<{ body: string }>()({}),
     failed: {},
   })
-  return f.actor(request, { tasks: { request: (_, { signal }) => fetcher(signal) } }).start()
+  return f.actor(request, { tasks: { request: (_, { signal }) => fetcher(signal) } })
 }

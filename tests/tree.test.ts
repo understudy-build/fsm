@@ -12,30 +12,28 @@ const workspace = f.machine("open", {
 test("live descendants inherit the clock and release all service bindings on exit", () => {
   const text: string[] = []
   const clock = virtualClock()
-  const app = f
-    .actor(workspace, {
-      clock,
-      children: {
-        document: {
-          children: {
-            draft: {
-              tasks: {
-                save: async (current) => {
-                  text.push(current)
-                },
+  const app = f.actor(workspace, {
+    clock,
+    children: {
+      document: {
+        children: {
+          draft: {
+            tasks: {
+              save: async (current) => {
+                text.push(current)
               },
             },
           },
         },
       },
-    })
-    .start()
+    },
+  })
   const draft = app.children.document!.children.draft!
-  draft.attempt({ _tag: "edit", draft: "first" })
+  draft.attempt("edit", { draft: "first" })
   clock.advance(1500)
   expect(text).toEqual(["first"])
   app.attempt("close")
-  expect(draft.attempt({ _tag: "edit", draft: "late" })).toEqual({ _tag: "stale" })
+  expect(draft.attempt("edit", { draft: "late" })).toEqual({ status: "stale" })
   app.stop()
 })
 
@@ -49,34 +47,36 @@ test("explore finds a grandchild failure through an edit, a timer and a settleme
         tasks: {},
         children: {
           draft: {
-            events: [{ _tag: "edit", draft: "x" }],
+            events: [{ type: "edit", data: { draft: "x" } }],
             tasks: { save: [{ value: undefined }, { error: "offline" }] },
           },
         },
       },
     },
-    invariants: { saved: ({ children }) => children.document?.children.draft?.get()._tag !== "failed" },
+    invariants: {
+      saved: ({ children }) => children.document?.children.draft?.get().state !== "failed",
+    },
   })
-  expect(report._tag).toBe("broken")
-  if (report._tag !== "broken") throw Error("missing counterexample")
+  expect(report.status).toBe("broken")
+  if (report.status !== "broken") throw Error("missing counterexample")
   expect(report.trace).toHaveLength(3)
   const replay = simulate(workspace, report.trace)
-  expect(replay.children.document?.children.draft?.get()._tag).toBe("failed")
+  expect(replay.children.document?.children.draft?.get().state).toBe("failed")
   expect(replay.now).toBe(1500)
 })
 
 test("old descendant commands cannot target a replacement child", () => {
   const sim = simulate(workspace)
   const first = sim.children.document!.children.draft!
-  first.send({ _tag: "edit", draft: "x" })
+  first.send("edit", { draft: "x" })
   sim.advance(1500)
   const save = first.job("save")
   sim.send("close")
   sim.send("reopen")
   expect(save.resolve()).toBe(false)
-  expect(() => first.send({ _tag: "edit", draft: "other" })).toThrow("Inactive child")
+  expect(() => first.send("edit", { draft: "other" })).toThrow("Inactive child")
   expect(() => simulate(workspace, [...sim.trace, sim.trace[0]!])).toThrow("No active child")
-  expect(sim.children.document?.children.draft?.get()).toEqual({ _tag: "idle" })
+  expect(sim.children.document?.children.draft?.get()).toEqual({ state: "idle" })
 })
 
 test("exploration cuts a shared clock between tied child deadlines", () => {
@@ -87,37 +87,36 @@ test("exploration cuts a shared clock between tied child deadlines", () => {
     ...samples,
     children: { a: samples, b: samples },
     invariants: {
-      together: ({ children }) => children.a?.get()._tag === children.b?.get()._tag,
+      together: ({ children }) => children.a?.get().state === children.b?.get().state,
     },
   })
-  if (result._tag !== "broken") throw Error("missed interleaving")
+  if (result.status !== "broken") throw Error("missed interleaving")
   const app = simulate(both, result.trace)
-  expect(app.children.a?.get()._tag).toBe("late")
-  expect(app.children.b?.get()._tag).toBe("waiting")
+  expect(app.children.a?.get().state).toBe("late")
+  expect(app.children.b?.get().state).toBe("waiting")
   app.advance(0)
-  expect(app.children.b?.get()._tag).toBe("late")
+  expect(app.children.b?.get().state).toBe("late")
 })
 
 test.each(["reader", "writer"] as const)(
   "the join accepts %s first and resets on cancellation",
   (first) => {
-    const app = f.actor(socket).start()
+    const app = f.actor(socket)
     const other = first === "reader" ? "writer" : "reader"
-    const finish = app.children[first]!.at("open")!.finish
-    const late = app.children[other]!.at("open")!.finish
+    const finish = app.children[first]!.view.send.finish!
+    const late = app.children[other]!.view.send.finish!
     finish({ bytes: 5 })
     expect(app.children[first]).toBeUndefined()
-    expect(app.get()._tag).toBe("connected")
+    expect(app.get().state).toBe("connected")
     app.attempt("cancel")
     app.attempt("retry")
-    expect(late({ bytes: 42 })).toEqual({ _tag: "stale" })
-    app.children[other]!.at("open")!.finish({ bytes: 1 })
-    expect(app.get()._tag).toBe("connected")
-    app.children[first]!.at("open")!.finish({ bytes: 3 })
+    expect(late({ bytes: 42 })).toEqual({ status: "stale" })
+    app.children[other]!.view.send.finish!({ bytes: 1 })
+    expect(app.get().state).toBe("connected")
+    app.children[first]!.view.send.finish!({ bytes: 3 })
     expect(app.get()).toEqual({
-      _tag: "released",
-      [first]: { _tag: "closed", bytes: 3 },
-      [other]: { _tag: "closed", bytes: 1 },
+      state: "released",
+      data: { [first]: { bytes: 3 }, [other]: { bytes: 1 } },
     })
     expect(app.children[other]).toBeUndefined()
     app.stop()
@@ -138,11 +137,11 @@ test("exploration schedules both joined tasks by child even with identical servi
     events: [],
     tasks: {},
     children: { a: samples, b: samples },
-    invariants: { waiting: ({ get }) => get()._tag === "loading" },
+    invariants: { waiting: ({ get }) => get().state === "loading" },
   })
-  if (result._tag !== "broken") throw Error("join never finished")
+  if (result.status !== "broken") throw Error("join never finished")
   expect(result.trace).toHaveLength(2)
-  expect(simulate(screen, result.trace).get()).toEqual({ _tag: "ready" })
+  expect(simulate(screen, result.trace).get()).toEqual({ state: "ready" })
 })
 
 test("explore replays a paused grandchild with fresh work and preserves its latest state", () => {
@@ -168,30 +167,26 @@ test("explore replays a paused grandchild with fresh work and preserves its late
         !children.page?.children.job?.pending.length || children.page.children.job.steps.length > 0,
     },
   })
-  if (result._tag !== "broken") throw Error("missing restart")
+  if (result.status !== "broken") throw Error("missing restart")
   expect(result.trace.map(({ kind }) => kind)).toEqual(["child", "pause", "resume"])
   const app = simulate(root, result.trace)
-  expect(app.children.page?.children.job?.get()._tag).toBe("busy")
+  expect(app.children.page?.children.job?.get().state).toBe("busy")
   expect(app.children.page?.children.job?.pending).toHaveLength(1)
   app.stop()
-  app.start()
-  expect(app.children.page?.children.job?.get()._tag).toBe("idle")
 })
 
 test("a nested child exposes its declared grandchildren only while it owns them", () => {
   const panel = f.machine("here", { here: { close: "away", document: f.child(editor) }, away: {} })
-  const app = f
-    .actor(panel, {
-      clock: virtualClock(),
-      children: { document: { children: { draft: { tasks: { save: async () => {} } } } } },
-    })
-    .start()
+  const app = f.actor(panel, {
+    clock: virtualClock(),
+    children: { document: { children: { draft: { tasks: { save: async () => {} } } } } },
+  })
   const handle: f.ChildOf<typeof editor> = app.children.document!
   const draft = handle.children.draft!
-  draft.at("idle")!.edit({ draft: "hello" })
-  expect(draft.get()).toEqual({ _tag: "editing", draft: "hello" })
+  draft.view.send.edit!({ draft: "hello" })
+  expect(draft.get()).toEqual({ state: "editing", data: { draft: "hello" } })
   app.attempt("close")
   expect(handle.children.draft).toBeUndefined()
-  expect(draft.attempt({ _tag: "edit", draft: "late" })).toEqual({ _tag: "stale" })
+  expect(draft.attempt("edit", { draft: "late" })).toEqual({ status: "stale" })
   app.stop()
 })

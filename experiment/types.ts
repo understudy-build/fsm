@@ -2,50 +2,49 @@ import * as f from "@local/fsm"
 import { search } from "./cases.js"
 declare const view: f.ViewOf<typeof search>
 declare const session: f.ActorOf<typeof search>
-const result = await view.send.search({ city: "Paris" })
-if (result.lookup._tag === "done") {
+const result = await view.send.search({ city: "Paris" }).settled
+if (result.lookup.status === "done") {
   const _place: string = result.lookup.value.place
   // @ts-expect-error no other result field
   void result.lookup.value.name
 }
 // @ts-expect-error one task is keyed by name, like several
-void result._tag
-const _pending: Promise<typeof result> = session.at("idle")!.search({ city: "Paris" })
+void result.status
+const _pending: Promise<typeof result> = session.view.send.search!({ city: "Paris" }).settled
 // @ts-expect-error city required
 view.send.search({ query: "Paris" })
 if (view.is("loading")) {
   const cancel = view.send.cancel()
-  // @ts-expect-error synchronous
+  // @ts-expect-error a send returns a plain step
   void cancel.then
 }
 import { account } from "./account.js"
 import { paymentMachine } from "./payment.js"
 import { drafts } from "./drafts.js"
 declare const user: f.ViewOf<typeof account>
-const loaded = await user.send.load({ user: "A", team: "B" })
-if (loaded._tag === "ready") {
-  const _name: string = loaded.profile.name
-  const _permissions: readonly ("read" | "write")[] = loaded.permissions
+const loaded = await user.send.load({ user: "A", team: "B" }).finished
+if (loaded.status === "done" && loaded.state === "ready") {
+  const _name: string = loaded.data.profile.name
+  const _permissions: readonly ("read" | "write")[] = loaded.data.permissions
 }
-if (loaded._tag === "failed") {
-  const _reason: "timeout" | "profile" | "permissions" = loaded.reason
+if (loaded.status === "done" && loaded.state === "failed") {
+  const _reason: "timeout" | "profile" | "permissions" = loaded.data.reason
 }
 declare const bill: f.ViewOf<typeof paymentMachine, "idle">
-const paid = await bill.send.pay({ invoice: "inv" })
-if (paid._tag === "redirecting") {
-  const _url: string = paid.url
+const paid = await bill.send.pay({ invoice: "inv" }).finished
+if (paid.status === "done" && paid.state === "redirecting") {
+  const _url: string = paid.data.url
   // @ts-expect-error no unrelated payload
-  void paid.error
+  void paid.data.error
 }
-if (paid._tag === "payFailed") {
-  const _error: unknown = paid.error
+if (paid.status === "done" && paid.state === "payFailed") {
+  const _error: unknown = paid.data.error
 }
-const _tag: "paid" | "payFailed" | "redirecting" | "idle" | "cancelled" | "stale" | "stopped" =
-  paid._tag
+const _ended: "done" | "cancelled" | "stale" | "stopped" = paid.status
 declare const doc: f.ViewOf<typeof drafts>
-const saved = await doc.send.flush()
-if (saved._tag === "failed") {
-  const _draft: string = saved.draft
+const saved = await doc.send.flush().finished
+if (saved.status === "done" && saved.state === "failed") {
+  const _draft: string = saved.data.draft
 }
 const immediate = doc.send.edit({ draft: "A" })
 // @ts-expect-error editing does not await the debounce
@@ -56,24 +55,25 @@ import { parallel, guarded } from "./evolution.js"
 declare const two: f.ViewOf<typeof parallel, "idle">
 declare const guardedView: f.ViewOf<typeof guarded, "idle">
 const parallelRun = two.send.search()
+// @ts-expect-error a send returns a plain step even when it starts tasks
 const _promise: Promise<unknown> = parallelRun
-const { lookup, audit } = await parallelRun
-const _status: "done" | "failed" | "cancelled" | "stale" | "stopped" = lookup._tag
-if (audit._tag === "done") {
+const { lookup, audit } = await parallelRun.settled
+const _status: "done" | "failed" | "cancelled" | "stale" | "stopped" = lookup.status
+if (audit.status === "done") {
   const _empty: void = audit.value
 }
-const profile = await user.send.load({ user: "Eli", team: "B" }).profile
-if (profile._tag === "done") {
+const profile = await user.send.load({ user: "Eli", team: "B" }).tasks.profile
+if (profile.status === "done") {
   const _name: string = profile.value.name
 }
 // @ts-expect-error a timer is not an awaitable task
-void user.send.load({ user: "Eli", team: "B" }).deadline
+void user.send.load({ user: "Eli", team: "B" }).tasks.deadline
 // @ts-expect-error unknown task
-void parallelRun.missing
-const _only: typeof result.lookup = await view.send.search({ city: "Lyon" }).lookup
-const _onlyLookup: Promise<typeof lookup> = parallelRun.lookup
-const guardedResult = await guardedView.send.search({ city: "" })
-if (guardedResult.lookup._tag === "refused") {
+void parallelRun.tasks.missing
+const _only: typeof result.lookup = await view.send.search({ city: "Lyon" }).tasks.lookup
+const _onlyLookup: Promise<typeof lookup> = parallelRun.tasks.lookup
+const guardedResult = await guardedView.send.search({ city: "" }).settled
+if (guardedResult.lookup.status === "refused") {
   const _why: "empty" = guardedResult.lookup.reason
 }
 // @ts-expect-error a workflow must name at least one terminal state
@@ -82,40 +82,29 @@ f.request("busy", { until: [] })
 f.actor(parallel, { tasks: { lookup: async () => {}, audit: async () => {} }, onStep: () => {} })
 import { directory } from "./subset.js"
 declare const app: f.ActorOf<typeof directory>
-const run = app.at("idle")!.load({ user: "Eli", team: "A" })
-const { profile: person, permissions } = run
+const run = app.view.send.load!({ user: "Eli", team: "A" })
+const { profile: person, permissions } = run.tasks
 const [personResult, rights] = await Promise.all([person, permissions])
-if (personResult._tag === "done") {
+if (personResult.status === "done") {
   const _name: string = personResult.value.name
   // @ts-expect-error profile has no permissions
   void personResult.value.permissions
 }
-if (rights._tag === "done") {
+if (rights.status === "done") {
   const _rights: readonly ("read" | "write")[] = rights.value
 }
-if (personResult._tag === "refused") {
+if (personResult.status === "refused") {
   const _reason: "missing user" = personResult.reason
 }
 // @ts-expect-error individual outcomes need await
-void person._tag
-const all = await run
+void person.status
+const all = await run.settled
 const _person: typeof personResult = all.profile
 const _permissions: typeof rights = all.permissions
-if (all.audit._tag === "done") {
+if (all.audit.status === "done") {
   const _audit: void = all.audit.value
 }
 
-const job = f.task({ done: "idle", fail: "idle" })
-declare const reserved: Record<"then", typeof job>
-// @ts-expect-error a task cannot shadow Promise.then
-f.machine("idle", { idle: { go: "busy" }, busy: reserved })
-// @ts-expect-error a task cannot shadow Promise.catch
-f.machine("idle", { idle: { go: "busy" }, busy: { catch: job } })
-// @ts-expect-error a task cannot shadow Promise.finally
-f.machine("idle", { idle: { go: "busy" }, busy: { finally: job } })
-const _then = run.then((results) => results.profile)
-const _catch = run.catch(() => undefined)
-const _finally = run.finally(() => {})
 import { timed } from "./output.js"
 import type { OutputOf } from "@local/fsm/output"
 const log: OutputOf<typeof timed>[] = []

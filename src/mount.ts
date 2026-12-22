@@ -1,18 +1,18 @@
 import { takeTask, takeWatch, type ChildPlan, type Plan, type Services as Bound } from "./activity.js"
 import type { ChildRef } from "./child.js"
 import type { Key, Options } from "./actor.js"
-import { expose, observers, stale } from "./ref.js"
+import { expose } from "./ref.js"
 import { complete, select, start, terminal, type Branches, type Slot } from "./branches.js"
 import type { Machine } from "./machine.js"
-import { invalid, runtime, rawBrowser, type Tagged } from "./model.js"
+import { invalid, runtime, rawBrowser, type Event, type Snapshot } from "./model.js"
 import type { Host, Selection, Work } from "./lifetime.js"
 import { capture, tree } from "./tree.js"
-import { lastActions, snapshot, views, descendants } from "./view.js"
+import { render, views, descendants } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
-type RuntimeModel = Machine<Tagged, Tagged, Tagged, unknown, {}, unknown, never>
-type RuntimeRef = ChildRef<Tagged, Tagged, {}, Tagged, unknown>
+type RuntimeModel = Machine<Snapshot, Event, unknown, unknown, {}, unknown, never>
+type RuntimeRef = ChildRef<Snapshot, Event, {}, unknown, unknown>
 
 // Fail before any parent work starts, including for currently inactive descendants.
 function validate(plans: readonly Plan[], services: Bound | undefined) {
@@ -40,7 +40,7 @@ function validate(plans: readonly Plan[], services: Bound | undefined) {
 
 type Handle = {
   ref: RuntimeRef
-  view: ReturnType<typeof snapshot> | undefined
+  view: ReturnType<typeof render> | undefined
   detach: () => (() => void) | undefined
 }
 
@@ -56,7 +56,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
   const store = views()
   const restore = opts?.restore
   let branches: Branches<Handle> | undefined =
-    restore && !host.owner?.terminal(host.entry.state)
+    restore && !host.owner?.terminal(host.entry)
       ? select(children, { step: host.entry, restore: restore.children })
       : undefined
   // Read handles and snapshots in selection order, including retained visits.
@@ -105,7 +105,11 @@ export function mount(plans: readonly Plan[], host: Host): Work {
     const settings = {
       ...service,
       restore: saved,
-      initial: saved ? undefined : typeof initial === "function" ? initial(id ?? host.get()) : initial,
+      initial: saved
+        ? undefined
+        : typeof initial === "function"
+          ? initial(id ?? host.get().data)
+          : initial,
       clock: opts?.clock,
       // Component bindings publish callback changes after the render commits.
       get onOutput() {
@@ -114,11 +118,11 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       get onError() {
         return service?.onError ?? host.report
       },
-    } as Options<Tagged, Tagged, Tagged, {}>
+    } as Options<Snapshot, Event, unknown, {}>
     const retained = () => branches?.get(plan)?.get(id ?? member) === slot
     const current = () => slot.child.active?.ref === ref
     if (!retained() || !listeners.size) return
-    const exits = (state: Tagged) => terminal(member, state)
+    const exits = (state: Snapshot) => terminal(member, state)
     const session = host.session(model, {
       opts: settings,
       control: childControl,
@@ -127,12 +131,12 @@ export function mount(plans: readonly Plan[], host: Host): Work {
         retain(state, live) {
           if (!exits(state)) return
           const retained: Selection = new Map()
-          for (const [job, visit] of live) if (job.keep?.(state._tag)) retained.set(job, visit)
+          for (const [job, visit] of live) if (job.keep?.(state.state)) retained.set(job, visit)
           return retained
         },
         commit(state) {
           if (!current()) return
-          if (!exits(state)) return show(state)
+          if (!exits(state)) return show(true)
           const event = complete(slot, { family: branches!.get(plan)!, plan, state })
           const result = slot.child.saved!
           if (event) slot.child = { saved: { ...result, completion: "pending" } }
@@ -149,42 +153,29 @@ export function mount(plans: readonly Plan[], host: Host): Work {
         },
       },
     })
-    const app = expose(model, session)
-    const nested = descendants(app)
-    function show(state?: Tagged, notify = true) {
-      handle.view =
-        state && snapshot(state, { actions: app.at(state._tag as never)!, children: nested?.get() })
+    const ref = expose(model, session)
+    const nested = descendants(ref)
+    function show(visible: boolean, notify = true) {
+      handle.view = visible ? session.view() : undefined
       store.publish(
         { name, notify: notify ? host.notify : undefined },
         id === undefined ? handle.view : keyed(plan, "view"),
       )
       if (notify) ping()
     }
-    const ref: RuntimeRef & { [lastActions]: typeof app.at } = {
-      children: app.children,
-      get: app.get,
-      get [observers]() {
-        return current() ? app[observers] : undefined
-      },
-      [lastActions]: app.at,
-      at: (tag) => (current() ? app.at(tag) : undefined),
-      can: (event) => current() && app.can(event),
-      attempt: (event) => (current() ? app.attempt(event) : stale),
-      subscribe: (listener) => (current() ? app.subscribe(listener) : () => {}),
-    }
     const unlisten = nested?.listen(() => {
-      if (current()) show(app.get())
+      if (current()) show(true)
     })
     function detach(notify = false) {
       unlisten?.()
-      const cleanup = session.detach()
-      show(undefined, notify)
+      const cleanup = session.close()
+      show(false, notify)
       return cleanup
     }
     const handle: Handle = { ref, detach, view: undefined }
     slot.child = { active: handle }
     try {
-      app.start()
+      session.start()
     } catch (error) {
       slot.child = { saved }
       detach()?.()
@@ -193,8 +184,8 @@ export function mount(plans: readonly Plan[], host: Host): Work {
   }
 
   return {
-    start(state: Tagged) {
-      branches ??= select(children, { step: { kind: "enter", state } })
+    start(state) {
+      branches ??= select(children, { step: { kind: "enter", ...state } })
       starting = true
       try {
         start(branches, {
@@ -221,7 +212,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       const { kind } = step
       const previous = branches
       const next =
-        step.kind === "stop" || host.owner?.terminal(step.state)
+        step.kind === "stop" || host.owner?.terminal(step)
           ? undefined
           : step.kind === "pause"
             ? previous

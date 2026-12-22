@@ -5,7 +5,7 @@ const side = f.machine("open", {
   closed: f.state<{ bytes: number }>()({}),
 })
 
-type Closed = Extract<f.StateOf<typeof side>, { _tag: "closed" }>
+type Closed = f.DataOf<typeof side, "closed">
 export const socket = f.machine("connected", {
   connected: {
     io: f.join({ reader: [side, "closed"], writer: [side, "closed"] }, "released"),

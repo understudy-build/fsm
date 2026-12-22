@@ -1,24 +1,25 @@
 import { emit } from "../src/output.js"
-import { machine, stay, type Model, type Tagged } from "../src/index.js"
+import { machine, state, stay, type Event, type Model, type Snapshot } from "../src/index.js"
 
-type Result = void | Tagged | readonly Tagged[]
+// The outputs belong to the reviewed model. The library passes them on as they are.
+type Output = { readonly _tag: string }
+type Result = void | Output | readonly Output[]
 type Step<D> = { run(data: D, payload: unknown): Result }["run"]
-type Input = Tagged & { payload?: unknown }
 type Samples<H> = {
   [K in keyof H & string]: H[K] extends (data: never, ...args: infer P) => unknown
-    ? (...args: P) => { _tag: K; payload?: P[0] }
+    ? (...args: P) => { type: K; data?: P[0] }
     : never
 }
 type Sample<H> = ReturnType<Samples<H>[keyof H & string]>
-type Effect<R> = R extends readonly Tagged[] ? R[number] : Extract<R, Tagged>
+type Effect<R> = R extends readonly Output[] ? R[number] : Extract<R, Output>
 
-type Expected<D, O> = { [K in keyof D]?: Readonly<D[K]> } & { _tag?: never; $outputs?: readonly O[] }
+type Expected<D, O> = { [K in keyof D]?: Readonly<D[K]> } & { type?: never; $outputs?: readonly O[] }
 type Rows<D, E, O> = Record<string, [E, ...(E | Expected<D, O>)[], Expected<D, O>][]>
 export type Frame = {
   row: number
-  event: Tagged
+  event: Event
   data: object
-  outputs: readonly Tagged[]
+  outputs: readonly unknown[]
   checks: { field: string; actual: unknown; expected: unknown }[]
 }
 export type Run = { name: string; rows: number; play: () => Frame[] }
@@ -33,29 +34,33 @@ export function suite() {
     path: string,
     { initial, steps }: { initial: D; steps: H },
   ) {
-    type State = { _tag: "active"; data: D }
     const row = Object.fromEntries(
       Object.entries(steps).map(([name, step]) => [
         name,
-        stay((current: State, event: Input) => {
-          const data = structuredClone(current.data)
-          const result = step(data, structuredClone(event.payload))
-          return result === undefined ? { data } : emit({ data }, structuredClone(result))
+        stay((current: D, payload: unknown) => {
+          const data = structuredClone(current)
+          const result = step(data, structuredClone(payload))
+          if (result === undefined) return data
+          const outputs = structuredClone(Array.isArray(result) ? result : [result]) as [Output]
+          return emit(data, ...outputs)
         }),
       ]),
     )
-    const model = machine<{ state: State; event: Input; output: Tagged }>()({
-      initial: { _tag: "active", data: initial },
-      states: { active: row },
-    })
-    // Schedules use the source's positional arguments to build tagged events.
+    type State = { state: "active"; data: D }
+    // A generic row hides its events, so name the model that each case replays.
+    const model = machine({
+      initial: "active",
+      data: initial,
+      states: { active: state<D>()(row) },
+    } as never) as unknown as Model<State, Event, Output>
+    // Schedules use the source's positional arguments to build events.
     const events = Object.fromEntries(
-      Object.keys(steps).map((_tag) => [
-        _tag,
-        (...args: unknown[]) => (args.length ? { _tag, payload: args[0] } : { _tag }),
+      Object.keys(steps).map((type) => [
+        type,
+        (...args: unknown[]) => (args.length ? { type, data: args[0] } : { type }),
       ]),
     ) as Samples<H>
-    const replay = record(path, { model, data: (state) => state.data, events })
+    const replay = record(path, { model, events })
     return {
       runs(build: (events: Samples<H>) => Rows<D, Sample<H>, Effect<ReturnType<H[keyof H]>>>) {
         replay.runs(build)
@@ -63,17 +68,16 @@ export function suite() {
     }
   }
 
-  function example<S extends Tagged, E extends Tagged, O extends Tagged, R>(
-    path: string,
-    model: Model<S, E, O, R>,
-  ) {
-    return record(path, { model, data: ({ _tag, ...fields }) => fields, events: undefined })
+  function example<S extends Snapshot, E extends Event, O, R>(path: string, model: Model<S, E, O, R>) {
+    return record(path, { model, events: undefined })
   }
 
-  function record<S extends Tagged, D extends object, E extends Tagged, O extends Tagged, R, F>(
+  function record<S extends Snapshot, E extends Event, O, R, F>(
     path: string,
-    { model, data, events }: { model: Model<S, E, O, R>; data: (state: S) => D; events: F },
+    { model, events }: { model: Model<S, E, O, R>; events: F },
   ) {
+    type D = S["data"] & object
+    const stored = (state: S) => state.data as D
     return {
       runs(build: (events: F) => Rows<D, E, O>) {
         const runs = Object.entries(build(events)).map(([name, rows]) => ({
@@ -86,16 +90,16 @@ export function suite() {
               const label = path + " / " + name + " row " + (row + 1)
               const outputs: O[] = []
               for (const item of items) {
-                if (item._tag !== undefined) {
+                if (item.type !== undefined) {
                   const step = model.attempt(state, item)
-                  if (step._tag !== "accepted")
-                    throw new Error(label + ": " + item._tag + " was " + step._tag)
-                  state = step.state
+                  if (step.status !== "accepted")
+                    throw new Error(label + ": " + item.type + " was " + step.status)
+                  state = step
                   outputs.push(...step.outputs)
                   frames.push({
                     row,
                     event: item,
-                    data: data(state),
+                    data: stored(state),
                     outputs: step.outputs,
                     checks: [],
                   })
@@ -105,7 +109,7 @@ export function suite() {
                     throw new Error(label + ": each checkpoint needs inputs and observations")
                   for (const [field, expected] of Object.entries(item)) {
                     const actual =
-                      field === "$outputs" ? outputs.slice() : data(state)[field as keyof D]
+                      field === "$outputs" ? outputs.slice() : stored(state)[field as keyof D]
                     frame.checks.push({ field, actual, expected })
                   }
                   outputs.length = 0
@@ -116,7 +120,7 @@ export function suite() {
             return frames
           },
         }))
-        examples.push({ path, initial: data(model.initial), runs })
+        examples.push({ path, initial: stored(model.initial), runs })
       },
     }
   }

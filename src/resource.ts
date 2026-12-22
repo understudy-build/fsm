@@ -6,16 +6,17 @@ import {
   select,
   type Bindings,
   type Choice,
+  type Field,
   type Provider,
   type Request,
   type TaskPlan,
 } from "./activity.js"
-import type { Tagged } from "./model.js"
+import { message } from "./model.js"
 import type { Runner } from "./work.js"
 
 type Settings<S, R> = {
-  readonly input?: Exclude<keyof S & string, "_tag">
-  readonly key?: (state: S) => unknown
+  readonly input?: Field<S>
+  readonly key?: (data: S) => unknown
   readonly done: Choice<S, R>
   readonly fail: Choice<S, unknown>
 }
@@ -25,7 +26,6 @@ type Declare<R> = <S, const C extends Settings<S, R>>(
 
 /** An acquired receipt remains owned until its activation ends. Retry only the failed release. */
 export class ReleaseFailed extends Error {
-  readonly _tag = "ReleaseFailed"
   override readonly name = "ReleaseFailed"
   declare readonly receipt: unknown
   declare readonly resource: string
@@ -51,8 +51,8 @@ export function resource(): unknown {
       taskName: name,
       key: this.key,
       when: this.when,
-      run(state, { signal, send, parent }) {
-        const arg = input === undefined ? state : select(state, input)
+      run(data, { signal, send, parent }) {
+        const arg = input === undefined ? data : select(data, input)
         function acquired(receipt: unknown) {
           function releaseReceipt() {
             const independent = new AbortController().signal
@@ -88,10 +88,10 @@ export function resource(): unknown {
           }
           if (signal.aborted) return releaseReceipt()
           signal.addEventListener("abort", releaseReceipt, { once: true })
-          send({ _tag: done, value: receipt } as Tagged)
+          send(message(done, receipt))
         }
         function reject(error: unknown) {
-          if (!signal.aborted) send({ _tag: fail, error } as Tagged)
+          if (!signal.aborted) send(message(fail, error))
         }
         if (control)
           return control.task({ name, input: arg, signal, resolve: acquired, reject, detached: true })

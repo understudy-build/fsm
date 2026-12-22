@@ -60,7 +60,7 @@ export function mount(root: HTMLElement, notes: Record<string, Note>) {
     label("#input").textContent = note.input
     label("#observed").textContent = frames[i + 1]?.row === frame.row ? "" : note.observation
     label("#call").textContent =
-      frame.event._tag + "(" + ("payload" in frame.event ? format(frame.event.payload) : "") + ")"
+      frame.event.type + "(" + ("data" in frame.event ? format(frame.event.data) : "") + ")"
     const body = label("tbody")
     body.replaceChildren()
     for (const key of new Set([...Object.keys(prev), ...Object.keys(frame.data)])) {
@@ -97,7 +97,7 @@ export function mount(root: HTMLElement, notes: Record<string, Note>) {
       const step = document.createElement("button")
       const number = document.createElement("span")
       number.textContent = String(index + 1)
-      step.append(number, event._tag)
+      step.append(number, event.type)
       step.onclick = () => render(index)
       timeline.append(step)
     })

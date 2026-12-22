@@ -10,13 +10,13 @@ type Build = {
   passed: readonly string[]
   failed: readonly string[]
 }
-type Event = f.Cases<{
+type Event = {
   compile: void
   discover: { tests: string[]; expandFirst?: boolean }
   exclude: { test: string }
   pass: { test: string }
   fail: { test: string }
-}>
+}
 
 function scan(build: Build): Build {
   if (!build.compiled || !build.discovered) return build
@@ -27,9 +27,9 @@ function scan(build: Build): Build {
 }
 
 // Reproduce the original race and check the fix against the same schedules.
-export const pipeline = f.machine<{ state: f.Cases<{ building: Build }>; event: Event }>()({
-  initial: {
-    _tag: "building",
+export const pipeline = f.machine<{ state: { building: Build }; event: Event }>()({
+  initial: "building",
+  data: {
     compiled: false,
     discovered: false,
     tests: [],
@@ -40,20 +40,19 @@ export const pipeline = f.machine<{ state: f.Cases<{ building: Build }>; event: 
   },
   states: {
     building: {
-      compile: f.stay(({ _tag, ...build }) => scan({ ...build, compiled: true })),
-      discover: f.stay(({ _tag, ...build }, { tests, expandFirst }) => {
+      compile: f.stay((build) => scan({ ...build, compiled: true })),
+      discover: f.stay((build, { tests, expandFirst }) => {
         const discovered = { ...build, discovered: true }
         const current = expandFirst ? discovered : scan(discovered)
         return scan({ ...current, tests: [...tests] })
       }),
-      exclude: f.stay(({ _tag, ...build }, { test }) => ({
+      exclude: f.stay((build, { test }) => ({
         ...build,
         exclude: [...build.exclude, test],
       })),
-      pass: f.stay(({ _tag, ...build }, { test }) =>
-        scan({ ...build, passed: [...build.passed, test] }),
-      ),
-      fail: f.stay(({ _tag, ...build }, { test }) =>
+      pass: f.stay((build, { test }) => scan({ ...build, passed: [...build.passed, test] })),
+      // The corpus reads this output under the tag that its source document gives it.
+      fail: f.stay((build, { test }) =>
         emit({ ...build, failed: [...build.failed, test] }, { _tag: "failure", test }),
       ),
     },

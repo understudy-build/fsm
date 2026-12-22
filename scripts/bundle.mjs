@@ -5,8 +5,7 @@ import { build } from "esbuild"
 const peers = ["react", "vue", "solid-js", "svelte", "@solidjs/web"]
 export const target = "es2022"
 // Original ranking, reviewed rows, string projector and the first Standard Schema API.
-export const ranking = "14b14d6"
-export const baselines = [ranking, "c746100", "e298929", "ceb6286"]
+export const baselines = ["14b14d6", "c746100", "e298929", "ceb6286"]
 
 export async function bundle(
   contents,

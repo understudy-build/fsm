@@ -1,13 +1,6 @@
 export { request, type Start } from "./request.js"
 export { schema, ValidationError, type Issue } from "./schema.js"
-export {
-  state,
-  type ValueField,
-  type Inferred,
-  type StateRow,
-  type State,
-  type Outcomes,
-} from "./author.js"
+export { state, type Inferred, type StateRow, type State, type Outcomes } from "./author.js"
 export { after, task, type Request, type Timer, type Provider } from "./activity.js"
 export { watch, type Stream, type WatchChannel, type WatchRunner } from "./watch.js"
 export { machine, type Machine, type Next } from "./machine.js"
@@ -28,19 +21,18 @@ export { refuse, skip, stay, to, type Route, type Refusal } from "./edge.js"
 export type {
   Bare,
   Accepted,
-  Cases,
   Edge,
+  Event,
   EventOf,
   Input,
   Model,
   Readable,
   ReasonOf,
   Single,
+  Snapshot,
   StateOf,
   Step,
-  Tagged,
   Transition,
-  Untagged,
   Variant,
 } from "./model.js"
 export {

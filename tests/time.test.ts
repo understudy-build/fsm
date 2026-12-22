@@ -15,24 +15,24 @@ const offer = f.machine("idle", {
 test("absolute cutoff follows a changed timestamp and handles an overdue entry on the next dispatch", () => {
   const sim = simulate(offer)
   sim.advance(20)
-  sim.send({ _tag: "open", expires: 100 })
+  sim.send("open", { expires: 100 })
   expect(sim.next).toBe(100)
   sim.advance(30)
-  sim.send({ _tag: "amend", expires: 120 })
+  sim.send("amend", { expires: 120 })
   expect(sim.next).toBe(120)
-  sim.send({ _tag: "amend", expires: 120 })
+  sim.send("amend", { expires: 120 })
   sim.advance(69)
-  expect(sim.get()._tag).toBe("live")
+  expect(sim.get().state).toBe("live")
   sim.advance(1)
-  expect(sim.get()._tag).toBe("closed")
+  expect(sim.get().state).toBe("closed")
   expect(simulate(offer, sim.trace).get()).toEqual(sim.get())
   const clock = virtualClock()
-  const app = f.actor(offer, { clock }).start()
+  const app = f.actor(offer, { clock })
   clock.advance(10)
-  app.attempt({ _tag: "open", expires: 5 })
-  expect(app.get()._tag).toBe("live")
+  app.attempt("open", { expires: 5 })
+  expect(app.get().state).toBe("live")
   clock.advance(0)
-  expect(app.get()._tag).toBe("closed")
+  expect(app.get().state).toBe("closed")
   app.stop()
 })
 
@@ -54,22 +54,23 @@ test("repeated identical edits reset debounce and private updates retain the lat
     saved: f.state<{ text: string; progress: number }>()({}),
   })
   const sim = simulate(m)
-  const edit = { _tag: "edit", text: "A", progress: 0 } as const
-  sim.send(edit)
+  const edit = { text: "A", progress: 0 }
+  sim.send("edit", edit)
   sim.advance(90)
-  sim.send(edit)
+  sim.send("edit", edit)
   sim.advance(90)
   sim.job("report").resolve(75)
   expect(sim.next).toBe(190)
   sim.advance(10)
-  expect(sim.get()).toEqual({ _tag: "saved", text: "A", progress: 75 })
+  expect(sim.get()).toEqual({ state: "saved", data: { text: "A", progress: 75 } })
   expect(simulate(m, sim.trace).get()).toEqual(sim.get())
 })
 
 test("a spent deadline stays spent until its timestamp changes", () => {
   const selections: number[] = []
   const m = f.machine(
-    { _tag: "open", due: 5, n: 0 },
+    "open",
+    { due: 5, n: 0 },
     {
       open: f.state<{ due: number; n: number }>()({
         tick: f.deadline(
@@ -79,19 +80,19 @@ test("a spent deadline stays spent until its timestamp changes", () => {
           },
           f.stay(({ due, n }) => ({ due, n: n + 1 })),
         ),
-        move: f.stay(({ n }, event: { due: number }) => ({ due: event.due, n })),
+        move: f.stay(({ n }, payload: { due: number }) => ({ due: payload.due, n })),
       }),
     },
   )
   const sim = simulate(m)
   expect(selections).toEqual([5])
   sim.advance(5)
-  sim.send({ _tag: "move", due: 5 })
+  sim.send("move", { due: 5 })
   expect(sim.next).toBeUndefined()
-  sim.send({ _tag: "move", due: 8 })
+  sim.send("move", { due: 8 })
   expect(selections).toEqual([5, 5, 5, 8])
   sim.advance(3)
-  expect(sim.get().n).toBe(2)
+  expect(sim.get().data.n).toBe(2)
 })
 
 test("an invalid deadline rejects entry before publishing or replacing the current work", () => {
@@ -115,15 +116,15 @@ test("an invalid deadline rejects entry before publishing or replacing the curre
       },
     },
   })
-  app.subscribe((state) => seen.push(state._tag))
-  const idle = app.at("idle")!
-  expect(() => idle.open({ expires: NaN })).toThrow("Invalid deadline")
-  expect(app.get()).toEqual({ _tag: "idle" })
+  app.subscribe((state) => seen.push(state.state))
+  const idle = app.view.send
+  expect(() => idle.open!({ expires: NaN })).toThrow("Invalid deadline")
+  expect(app.get()).toEqual({ state: "idle" })
   expect(seen).toEqual([])
   expect(starts).toHaveLength(0)
-  idle.open({ expires: 2.5 })
+  idle.open!({ expires: 2.5 })
   expect(clock.next).toBe(2.5)
-  expect(() => app.attempt({ _tag: "amend", expires: -1 })).toThrow("Invalid deadline")
+  expect(() => app.attempt("amend", { expires: -1 })).toThrow("Invalid deadline")
   expect(starts[0]?.aborted).toBe(false)
   clock.advance(2.5)
   expect(seen).toEqual(["live", "closed"])
@@ -133,9 +134,9 @@ test("an invalid deadline rejects entry before publishing or replacing the curre
 
 test("resuming a live deadline keeps the original timestamp, including when overdue", () => {
   const clock = virtualClock()
-  const app = f.actor(offer, { clock })
+  const app = f.actor(offer, { clock, run: "observed" })
   const leave = app.subscribe(() => {})
-  app.attempt({ _tag: "open", expires: 10 })
+  app.attempt("open", { expires: 10 })
   leave()
   expect(clock.pending).toBe(0)
   clock.advance(6)
@@ -146,7 +147,7 @@ test("resuming a live deadline keeps the original timestamp, including when over
   app.subscribe(() => {})
   expect(clock.next).toBe(14)
   clock.advance(0)
-  expect(app.get()._tag).toBe("closed")
+  expect(app.get().state).toBe("closed")
   app.stop()
 })
 
@@ -166,24 +167,24 @@ test("a timer reports an invalid destination key and leaves the previous visit u
     }),
     closed: {},
   })
-  const app = f.actor(model, { clock, onError: (cause) => errors.push(cause) }).start()
-  const idle = app.at("idle")!
+  const app = f.actor(model, { clock, onError: (cause) => errors.push(cause) })
+  const idle = app.view.send
   clock.advance(10)
   expect(errors).toEqual([new RangeError("Invalid deadline")])
-  expect(app.get()._tag).toBe("idle")
-  idle.retry({ expires: 15 })
+  expect(app.get().state).toBe("idle")
+  idle.retry!({ expires: 15 })
   clock.advance(5)
-  expect(app.get()._tag).toBe("closed")
+  expect(app.get().state).toBe("closed")
   app.stop()
 })
 
 test("a live debounce starts a full delay when the last subscriber returns", () => {
   const draft = f.machine("editing", {
-    editing: { edit: f.stay(() => ({})), save: f.debounce(100, "saved") },
+    editing: { edit: f.stay(() => {}), save: f.debounce(100, "saved") },
     saved: {},
   })
   const clock = virtualClock()
-  const app = f.actor(draft, { clock })
+  const app = f.actor(draft, { clock, run: "observed" })
   const leave = app.subscribe(() => {})
   clock.advance(80)
   app.attempt("edit")
@@ -191,11 +192,11 @@ test("a live debounce starts a full delay when the last subscriber returns", () 
   leave()
   expect(clock.pending).toBe(0)
   clock.advance(100)
-  expect(app.get()._tag).toBe("editing")
+  expect(app.get().state).toBe("editing")
   app.subscribe(() => {})
   expect(clock.next).toBe(280)
   clock.advance(100)
-  expect(app.get()._tag).toBe("saved")
+  expect(app.get().state).toBe("saved")
   app.stop()
 })
 
@@ -206,16 +207,14 @@ test("repeated timer fires deliver distinct event objects", () => {
   })
   const clock = virtualClock()
   const fires: unknown[] = []
-  const app = f
-    .actor(
-      record(m, ({ event }) => {
-        if (event._tag === "tick.after") fires.push(event)
-      }),
-      {
-        clock,
-      },
-    )
-    .start()
+  const app = f.actor(
+    record(m, ({ event }) => {
+      if (event.type === "tick.after") fires.push(event)
+    }),
+    {
+      clock,
+    },
+  )
   clock.advance(10)
   app.attempt("back")
   clock.advance(10)

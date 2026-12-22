@@ -1,63 +1,61 @@
 import { reply, type Context, type Outcome, type Branch } from "./activity.js"
 import { expand, type Result } from "./graph.js"
 import { deliver, type Batch } from "./edge.js"
-import { trail, type Accepted, type Tagged, type Edge } from "./model.js"
+import { trail, type Accepted, type Edge, type Event, type Snapshot } from "./model.js"
 
 export type Rule<C, S = never> = {
   readonly kind: "when"
-  readonly test: (state: S) => boolean
+  readonly test: (data: S) => boolean
   readonly next: C
 }
-type Success = Accepted<Tagged, Tagged> & Batch<Tagged>
-type Test = { test: (state: Tagged) => boolean; run: (state: Tagged) => Result; event: string }
+type Success = Accepted<Snapshot, unknown> & Batch<unknown>
+type Test = {
+  test: (data: unknown) => boolean
+  run: (state: Snapshot, payload?: unknown) => Result
+  event: string
+}
 export type Flow = {
   mount?: typeof import("./mount.js").mount
-  tasks?: Map<string | null, string[]>
+  tasks?: Map<string, string[]>
   workflows?: typeof import("./request.js").workflows
-  open?: (route: import("./graph.js").Target) => import("./request.js").Call | undefined
+  open?: (
+    routes: readonly import("./graph.js").Target[],
+    from: string,
+  ) => import("./request.js").Call | undefined
   children?: Map<string, ReadonlySet<string>>
   rules?: Map<string, Test[]>
-  start?: (state: Tagged) => Success
-  finish?: (state: Tagged, step: Result) => Result
-  record?: ((from: Tagged, step: Result) => Result) | undefined
-}
-
-function bare(state: Tagged, flow: Flow) {
-  return (
-    Object.getOwnPropertyNames(state).every(
-      (key) => key === "_tag" || (flow.record && key === "_history"),
-    ) && Object.getOwnPropertySymbols(state).length === 0
-  )
+  start?: (state: Snapshot) => Success
+  finish?: (state: Snapshot, step: Result) => Result
+  record?: ((from: Snapshot, step: Result) => Result) | undefined
 }
 
 function settle(flow: Flow, step: Success): Success {
   let current: Success = step
-  const seen = new Map<string, Tagged>()
-  const path: Edge<Tagged, Tagged>[] = []
+  const seen = new Map<string, Snapshot>()
+  const path: Edge<Snapshot, Event>[] = []
   for (;;) {
-    const source = current.state
+    const source = current
     let next: Success | undefined
-    for (const rule of flow.rules!.get(source._tag) ?? []) {
-      if (!rule.test(source)) continue
+    for (const rule of flow.rules!.get(source.state) ?? []) {
+      if (!rule.test(source.data)) continue
       const result = rule.run(source)
-      if (result._tag !== "accepted") continue
-      // Only a repeated tag can cycle. Keep the first bare visit across later visits with data.
-      const previous = seen.get(source._tag)
-      if (!previous || bare(source, flow)) {
-        if (previous && bare(previous, flow)) throw new RangeError("Automatic transition cycle")
-        seen.set(source._tag, source)
+      if (result.status !== "accepted") continue
+      // Only a repeated state can cycle. Keep its first visit without data across later visits with data.
+      const previous = seen.get(source.state)
+      if (!previous || source.data === undefined) {
+        if (previous && previous.data === undefined) throw new RangeError("Automatic transition cycle")
+        seen.set(source.state, source)
       }
       if (path.length >= 1000) throw new RangeError("Automatic transition cycle or step limit")
       const recorded = flow.record?.(source, result) ?? result
-      if (recorded._tag !== "accepted") continue
-      path.push({ from: source._tag, event: rule.event, kind: recorded.kind, to: recorded.state._tag })
+      if (recorded.status !== "accepted") continue
+      path.push({ from: source.state, event: rule.event, kind: recorded.kind, to: recorded.state })
       next = recorded
       break
     }
     if (!next) break
     const combined: Success = {
-      _tag: "accepted",
-      state: next.state,
+      ...next,
       kind: current.kind === "enter" ? "enter" : next.kind,
       outputs: [...current.outputs, ...next.outputs],
     }
@@ -72,43 +70,39 @@ function settle(flow: Flow, step: Success): Success {
 
 /** Try automatic rules in declaration order before publishing the next state. */
 export function when<S, const C extends Branch<S, void>>(
-  test: (state: S) => boolean,
+  test: (data: S) => boolean,
   next: C,
 ): Rule<C, S>
-export function when(test: (state: Tagged) => boolean, next: Outcome): unknown {
+export function when(test: (data: unknown) => boolean, next: Outcome): unknown {
   return {
     kind: "when",
     test,
     next,
     [expand](context: Context) {
-      const { flow, state, name, source } = context
+      const { flow, state, name } = context
       if (!flow.rules) {
         flow.rules = new Map()
-        flow.start = (state) => settle(flow, { _tag: "accepted", kind: "enter", state, outputs: [] })
+        flow.start = (state) =>
+          settle(flow, { status: "accepted", kind: "enter", ...state, outputs: [] })
         flow.finish = (from, step) => {
           const recorded = flow.record?.(from, step) ?? step
-          return recorded._tag === "accepted" ? settle(flow, recorded) : recorded
+          return recorded.status === "accepted" ? settle(flow, recorded) : recorded
         }
       }
       const rules = flow.rules.get(state) ?? []
       flow.rules.set(state, rules)
-      const event = name + ".when"
       reply(
         {
           ...context,
-          add(tag, targets) {
+          add(event, targets) {
             const run = context.route(
-              tag,
+              event,
               targets.map((target) => ({ ...target, automatic: true })),
             )
-            rules.push({
-              event,
-              test: (state) => test(source?.(state) ?? state),
-              run: (state) => run(state, { _tag: event }),
-            })
+            rules.push({ event, test, run })
           },
         },
-        { event, choice: next, field: null, owner: flow },
+        { event: name + ".when", choice: next, owner: flow },
       )
     },
   }

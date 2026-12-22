@@ -1,46 +1,42 @@
-import type { Accepted, Tagged } from "./model.js"
+import type { Accepted, Snapshot } from "./model.js"
 
 /** Try the next edge of an ordered choice. Its final edge must decide. */
 export const skip = Symbol()
 export const decision = Symbol()
 export const shape = Symbol()
 
-export type Delivery<O extends Tagged> = (output: O) => void
+export type Delivery<O> = (output: O) => void
 
 export const deliver = Symbol()
-type Context<O extends Tagged> = {
+type Context<O> = {
   output: Delivery<O> | undefined
   current: () => boolean
   notify: (handle: Delivery<O>, value: O) => void
 }
 
-export type Batch<O extends Tagged> = {
+export type Batch<O> = {
   readonly [deliver]?: (context: Context<O>) => void
 }
 
 export type Refusal<R> = {
-  readonly [decision]: () => { _tag: "refused"; reason: R }
+  readonly [decision]: () => { status: "refused"; reason: R }
   readonly reason: R
 }
 export type Emission<D, O> = {
   readonly [decision]: (target: {
     kind: "stay" | "enter"
-    enter: (fields: object) => Tagged
-  }) => Accepted<Tagged, O>
+    enter: (data: unknown) => Snapshot
+  }) => Accepted<Snapshot, O>
   readonly data: D
   readonly outputs: readonly O[]
 }
 
-type Data = { readonly [key: string]: unknown; readonly [decision]?: never }
-type Restored = { readonly [decision]: () => Accepted<Tagged, never> }
-export type Body = Data | Refusal<unknown> | Emission<Data, Tagged> | Restored | typeof skip
-
 /** Refuse a handled event, retaining the domain reason for UI, logs and tests. */
 export function refuse<const R>(reason: R): Refusal<R> {
-  return { [decision]: () => ({ _tag: "refused", reason }), reason }
+  return { [decision]: () => ({ status: "refused", reason }), reason }
 }
 
-function send<O extends Tagged>(this: Accepted<Tagged, O>, { output, current, notify }: Context<O>) {
+function send<O>(this: Accepted<Snapshot, O>, { output, current, notify }: Context<O>) {
   for (const item of this.outputs) {
     if (!current()) break
     if (!output) throw new TypeError("Missing output handler")
@@ -48,19 +44,25 @@ function send<O extends Tagged>(this: Accepted<Tagged, O>, { output, current, no
   }
 }
 
-/** Attach one output or an ordered batch to an accepted transition. */
-export function emit<const D extends object, const O extends Tagged>(
+/** Enter with a value the author did not map. A worker may return anything, even a refusal. */
+export function forward(data: unknown): Pick<Emission<unknown, never>, typeof decision> {
+  return {
+    [decision]: ({ kind, enter }) => ({ status: "accepted", kind, ...enter(data), outputs: [] }),
+  }
+}
+
+/** Attach outputs, in order, to an accepted transition. */
+export function emit<const D, const O extends readonly [unknown, ...unknown[]]>(
   data: D,
-  output: O | readonly O[],
-): Emission<D, O> {
-  const outputs = Array.isArray(output) ? output : [output as O]
+  ...outputs: O
+): Emission<D, O[number]> {
   return {
     data,
     outputs,
     [decision]({ kind, enter }) {
       // Keep plain, serializable steps. Only emit imports the delivery loop.
       return Object.defineProperty(
-        { _tag: "accepted" as const, kind, state: enter(data), outputs },
+        { status: "accepted" as const, kind, ...enter(data), outputs },
         deliver,
         { value: send },
       )
@@ -70,60 +72,55 @@ export function emit<const D extends object, const O extends Tagged>(
 
 export type Route<S, E, K extends string | null, D> = {
   readonly to: K
-  readonly map: (state: S, event: E) => D
+  readonly map: (data: S, payload: E) => D
 }
 
-/** The mapper receives the exact source and event. Return only the destination fields. */
+/** Compute the destination's data from the current data and the event's payload. */
 export function to<const K extends string, S, E, const D>(
   target: K,
-  map: (state: S, event: E) => D,
+  map: (data: S, payload: E) => D,
 ): Route<S, E, K, D> {
   return { to: target, map }
 }
 
-/** Replace the current state's fields without leaving its visit. */
-export function stay<S, E, const D>(map: (state: S, event: E) => D): Route<S, E, null, D> {
+/** Replace the current state's data without leaving its visit. */
+export function stay<S, E, const D>(map: (data: S, payload: E) => D): Route<S, E, null, D> {
   return { to: null, map }
 }
 
 type Keys<T> = T extends unknown ? keyof T : never
-type RouteFields<D> = D extends void
-  ? { readonly _tag?: never; readonly [decision]?: never }
-  : D extends unknown
-    ? Readonly<D> & { readonly _tag?: never; readonly [decision]?: never }
-    : never
-type BareData<D> = [D] extends [never] ? false : [D] extends [void] ? true : {} extends D ? true : false
+type BareData<D> = [D] extends [never] ? false : [D] extends [void] ? true : false
 type PresentExtra<F, Extra extends keyof F> = {
   [K in Extra]-?: {} extends Pick<F, K> ? ([F[K]] extends [undefined] ? never : K) : K
 }[Extra]
-type NoExtraFields<D, F, Allowed = D extends void ? never : Exclude<keyof D, "_tag">> =
-  Exclude<keyof F, Allowed> extends infer Extra extends keyof F
-    ? [Extra] extends [never]
-      ? true
-      : [PresentExtra<F, Extra>] extends [never]
-        ? true
-        : false
-    : true
-type ArmFits<D, F> = D extends unknown
-  ? D extends void
-    ? [keyof F] extends [never]
-      ? true
-      : [F] extends [RouteFields<void>]
-        ? NoExtraFields<void, F>
-        : false
-    : [string extends keyof D ? true : Exclude<keyof F, Exclude<keyof D, "_tag">>] extends [never]
-      ? [F] extends [Readonly<D>]
-        ? true
-        : false
-      : [F] extends [RouteFields<D>]
-        ? NoExtraFields<D, F>
-        : false
-  : never
-type FieldsOk<D, Fields> = [
-  Fields extends unknown ? (true extends ArmFits<D, Fields> ? true : false) : never,
-] extends [true]
+// A literal list is a readonly tuple. A tuple destination keeps its length and positions.
+type Open<D> = D extends readonly unknown[] ? Readonly<D> : D
+// A Map or a subclass adds members to the type a state declares. Only a plain record can have a typo.
+// A type without fields, such as unknown or object, accepts any.
+type Behaves<D> = [keyof D] extends [never]
   ? true
-  : false
+  : [Extract<D[keyof D], (...args: never[]) => unknown>] extends [never]
+    ? false
+    : true
+type Exact<D, F> = F extends object
+  ? F extends readonly unknown[]
+    ? true
+    : Exclude<keyof F, keyof D> extends infer Extra extends keyof F
+      ? [Extra] extends [never]
+        ? true
+        : [PresentExtra<F, Extra>] extends [never]
+          ? true
+          : Behaves<D>
+      : true
+  : true
+type ArmFits<D, F> = D extends unknown ? ([F] extends [Open<D>] ? Exact<D, F> : false) : never
+type DataOk<D, F> = [D] extends [void]
+  ? [F] extends [void]
+    ? true
+    : false
+  : [F extends unknown ? (true extends ArmFits<D, F> ? true : false) : never] extends [true]
+    ? true
+    : false
 export type DecisionOk<D, O, R, Pass, Res> = Res extends typeof skip
   ? [Pass] extends [never]
     ? false
@@ -132,13 +129,13 @@ export type DecisionOk<D, O, R, Pass, Res> = Res extends typeof skip
     ? [Reason] extends [R]
       ? true
       : false
-    : Res extends Emission<infer Fields, infer Out>
+    : Res extends Emission<infer Data, infer Out>
       ? [Out] extends [O]
-        ? FieldsOk<D, Fields>
+        ? DataOk<D, Data>
         : false
-      : FieldsOk<D, Res>
+      : DataOk<D, Res>
 
-type BranchOk<Map, F extends string, From extends Tagged, Event, O, R, C, Pass> = C extends unknown
+type BranchOk<Map, F extends string, From, Event, O, R, C, Pass> = C extends unknown
   ? C extends string
     ? [Pass] extends [never]
       ? C extends keyof Map
@@ -160,7 +157,7 @@ type BranchOk<Map, F extends string, From extends Tagged, Event, O, R, C, Pass> 
       : false
   : never
 
-export type ChoiceOk<Map, F extends string, From extends Tagged, Event, O, R, C> = [
+export type ChoiceOk<Map, F extends string, From, Event, O, R, C> = [
   C extends unknown
     ? C extends string | { readonly to: string | null }
       ? BranchOk<Map, F, From, Event, O, R, C, never>
@@ -183,7 +180,8 @@ export type Target<C, F = null> = C extends string
     : never
 export type Destinations<C, F extends string> = Target<One<C>, F>
 export type Mapped<C> = C extends { map: (...args: never[]) => infer D } ? D : never
-export type Outputs<D> = D extends Emission<unknown, infer O extends Tagged> ? O : never
-export type Reasons<D> = D extends Refusal<infer R> ? R : never
+// Data typed any matches every shape, but declares no output and no reason.
+export type Outputs<D> = unknown extends D ? never : D extends Emission<unknown, infer O> ? O : never
+export type Reasons<D> = unknown extends D ? never : D extends Refusal<infer R> ? R : never
 export type Result<C> = Mapped<One<C>>
-export type { BareData, FieldsOk, Keys, One }
+export type { BareData, DataOk, Keys, One }

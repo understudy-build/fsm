@@ -1,10 +1,33 @@
 # Timers and auto-save
 
-Use `f.after` for a delay from state entry. For a fixed expiry time or a quiet period after the last edit, [choose a timer by its reset behavior](#absolute-deadlines-and-debounce).
+A timer belongs to its state: it starts on entry and is cancelled on exit.
+
+```ts
+import * as f from "@local/fsm"
+import { virtualClock } from "@local/fsm/verify"
+
+const toast = f.machine("hidden", {
+  hidden: { show: "visible" },
+  visible: f.state<string>()({ show: "visible", close: "hidden", hide: f.after(3_000, "hidden") }),
+})
+
+const clock = virtualClock() // omit in an app
+const app = f.actor(toast, { clock })
+app.view.send.show("Draft saved")
+clock.advance(2_000)
+app.view.send.show("Link copied") // a new visit gets the full 3 seconds
+clock.advance(2_000)
+console.log(app.get()) // { state: "visible", data: "Link copied" }
+clock.advance(1_000)
+console.log(app.get()) // { state: "hidden" }
+app.stop()
+```
+
+For a fixed expiry time or a quiet period after the last edit, [choose a timer by its reset behavior](#absolute-deadlines-and-debounce).
 
 ## Auto-save while the user keeps typing
 
-Re-entering `editing` resets the debounce timer. In `saving`, `f.stay` keeps the active write alive and retains only the latest queued text. The write reads `input: "current"`, which queued edits leave unchanged.
+Each edit [re-enters](api.md#re-enter-or-stay) `editing`, which restarts the quiet period. During a write, edits stay in `saving` and keep only the latest text in `queued`. The write restarts only when `current` changes, so a queued edit never interrupts it.
 
 ```mermaid
 sequenceDiagram
@@ -57,8 +80,7 @@ export const drafts = f.machine("idle", {
 })
 ```
 
-- Annotating the `f.stay` event parameter with `v.InferInput<typeof fields>` keeps `edit`'s input type aligned with `idle` and `editing`.
-- In ordered branch arrays, only `f.skip` advances to the next branch (refusals stop evaluation), and the final branch must decide. Test `queued === undefined` so an empty string `""` still saves.
+A list of branches runs in order. Only `f.skip` moves to the next one, a refusal stops there, and the last branch must decide. The test is `queued === undefined` so that clearing the text still saves.
 
 ```ts
 // auto-save-http.ts
@@ -79,15 +101,17 @@ export function draftWork(id: string): f.TasksOf<typeof drafts> {
 }
 ```
 
-`fetch` resolves on HTTP errors; throw on `!response.ok` so the task takes its `fail` branch. Run `pnpm run demo` and open `artifacts/autosave.html` to test retries, delays, and cancellation offline.
+`fetch` resolves on HTTP errors, so the service throws to take the `fail` route. In this repository, `pnpm run demo` writes `artifacts/autosave.html`, an offline page for trying retries, delays and cancellation.
 
 ## Absolute deadlines and debounce
 
-| Timer                  | Fires                                | Resets on `f.stay` when                                                   |
-| ---------------------- | ------------------------------------ | ------------------------------------------------------------------------- |
-| `f.after(ms, next)`    | After a delay from entry             | When `key` changes or `when` toggles (`f.after(ms, { when, key, next })`) |
-| `f.deadline(at, next)` | At timestamp returned by `at(state)` | Returned timestamp changes                                                |
-| `f.debounce(ms, next)` | After a quiet period                 | Any accepted public input, even with equal fields                         |
+| Timer                  | Fires                                    | Resets on `f.stay` when                                                                   |
+| ---------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `f.after(ms, next)`    | After a delay from entry                 | Never, unless you pass `f.after(ms, { key, when, next })` and `key` or `when` changes     |
+| `f.deadline(at, next)` | At the timestamp that `at(data)` returns | The timestamp changes                                                                     |
+| `f.debounce(ms, next)` | After a quiet period                     | Any accepted event arrives, even one that changes nothing. Replies from work do not count |
+
+Here the quote expires at a fixed time even though each edit postpones the submit.
 
 ```ts
 import * as f from "@local/fsm"
@@ -104,13 +128,14 @@ const quote = f.machine("idle", {
   sent: {},
 })
 const page = check.simulate(quote)
-page.send({ _tag: "open", expires: 400, text: "A" })
+page.send("open", { expires: 400, text: "A" })
 page.advance(250)
-page.send({ _tag: "edit", text: "A" })
+page.send("edit", { text: "A" })
 page.advance(150)
-console.log(page.get()._tag) // closed
+console.log(page.get().state) // closed
 ```
 
-- Delays and timestamps must be finite, nonnegative milliseconds. Actors read `Date.now()` (override via a custom `clock`); `simulate` starts at `0`.
-- Work keys validate before commit: an invalid deadline (`RangeError`) or duplicate batch ID (`TypeError`) leaves active work intact.
-- Overdue deadlines fire on the next clock turn (`advance(0)`). Private replies do not reset a debounce. Resuming from pause restarts relative timers with their full delay and recalculates remaining time for absolute deadlines.
+- Delays and timestamps are finite, nonnegative milliseconds. Actors read `Date.now()` unless you pass a `clock`. `simulate` starts at `0`.
+- An invalid deadline throws `RangeError` before the transition commits, so the current timers keep running.
+- An overdue deadline fires on the next clock turn. With `virtualClock`, call `advance(0)`.
+- When a `run: "observed"` actor resumes, `after` and `debounce` restart with their full delay and a deadline keeps its timestamp.

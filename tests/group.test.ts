@@ -1,3 +1,4 @@
+import { at } from "./record.js"
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
 import {
@@ -31,11 +32,11 @@ test("Escape unwinds the nearest handler. A refusal consumes the event", () => {
     selected: { edit: "editing" },
   })
   const highlighted = cell.next.highlight()
-  expectTypeOf(highlighted.next.escape().state._tag).toEqualTypeOf<"editing">()
-  expect(highlighted.next.escape().next.escape().state).toEqual({ _tag: "closed" })
-  expect(cell.next.pick().next.escape().state).toEqual({ _tag: "selected" })
-  expect(cell.step("help", "escape")).toEqual({ _tag: "refused", reason: "busy" })
-  expect(replay(cell, ["pick", "cancel"]).at(-1)?.step).toMatchObject({ state: { _tag: "closed" } })
+  expectTypeOf(highlighted.next.escape().state).toEqualTypeOf<"editing">()
+  expect(at(highlighted.next.escape().next.escape())).toEqual({ state: "closed" })
+  expect(at(cell.next.pick().next.escape())).toEqual({ state: "selected" })
+  expect(cell.step("help", "escape")).toEqual({ status: "refused", reason: "busy" })
+  expect(replay(cell, ["pick", "cancel"]).at(-1)?.step).toMatchObject({ state: "closed" })
   expect(analyze(cell).pathTo("closed")).toHaveLength(1)
   expect(cell.states).toEqual(["empty", "highlighted", "editing", "help", "closed", "selected"])
 })
@@ -45,10 +46,7 @@ test("shared mappers and matches narrow to the member states with their fields",
   const open = group(
     { writing: doc({}), preview: doc({}) },
     {
-      archive: to("archived", (source) => {
-        expectTypeOf(source._tag).toEqualTypeOf<"writing" | "preview">()
-        return { id: source.id }
-      }),
+      archive: to("archived", ({ id }) => ({ id })),
     },
   )
   const editor = machine("closed", {
@@ -56,11 +54,11 @@ test("shared mappers and matches narrow to the member states with their fields",
     ...open.states,
     archived: doc({}),
   })
-  const id = (s: StateOf<typeof editor>) => (open.matches(s) ? s.id : undefined)
+  const id = (s: StateOf<typeof editor>) => (open.matches(s) ? s.data.id : undefined)
   const view = editor.next.view({ id: 8 })
-  expect(id(view.state)).toBe(8)
-  const archived = view.next.archive().state
-  expect(archived).toEqual({ _tag: "archived", id: 8 })
+  expect(id(at(view))).toBe(8)
+  const archived = at(view.next.archive())
+  expect(archived).toEqual({ state: "archived", data: { id: 8 } })
   expect(id(archived)).toBeUndefined()
 })
 
@@ -71,16 +69,16 @@ test("a shared deadline survives navigation and starts fresh on return", () => {
   )
   const editor = machine("writing", { ...open.states, closed: { open: "writing" } })
   const clock = virtualClock()
-  const app = actor(editor, { clock }).start()
+  const app = actor(editor, { clock })
   clock.advance(75)
-  const close = app.at("writing")!.close
+  const close = app.view.send.close!
   app.attempt("preview")
-  expect(close()).toEqual({ _tag: "stale" })
+  expect(close()).toEqual({ status: "stale" })
   clock.advance(25)
-  expect(app.get()).toEqual({ _tag: "closed" })
+  expect(app.get()).toEqual({ state: "closed" })
   app.attempt("open")
   expect(clock.pending).toBe(1)
-  app.at("writing")!.close()
+  app.view.send.close!()
   expect(clock.pending).toBe(0)
   app.stop()
 })
@@ -102,8 +100,8 @@ test("grouped rows share a typed event", () => {
   const editor = machine("closed", { closed: { edit: "writing" }, ...open.states })
   const view = editor.next.edit({ draft: "A" }).next.preview({ draft: "A" })
   const edited = view.next.edit({ draft: "B" })
-  expect(edited.state).toEqual({ _tag: "preview", draft: "B" })
-  expect(edited.next.close().state).toEqual({ _tag: "closed" })
+  expect(at(edited)).toEqual({ state: "preview", data: { draft: "B" } })
+  expect(at(edited.next.close())).toEqual({ state: "closed" })
 })
 
 test("group, join and follow preserve __proto__ as an own property", () => {
@@ -122,13 +120,13 @@ test("group, join and follow preserve __proto__ as an own property", () => {
   const seen: Record<string, unknown>[] = []
   const app = actor(
     record(joined, ({ event }) => {
-      if (event._tag === "all.done") seen.push(event as Record<string, unknown>)
+      if (event.type === "all.done") seen.push(event.data as Record<string, unknown>)
     }),
     {},
-  ).start()
+  )
   const childRef = (app.children as Record<string, { attempt: (e: string) => unknown }>)["__proto__"]
   childRef!.attempt("finish")
-  expect(app.get()).toEqual({ _tag: "done" })
+  expect(app.get()).toEqual({ state: "done" })
   expect(seen).toHaveLength(1)
   expect(Object.hasOwn(seen[0]!, "__proto__")).toBe(true)
   expect(Object.getPrototypeOf(seen[0]!)).toBe(Object.prototype)

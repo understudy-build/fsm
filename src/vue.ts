@@ -13,24 +13,22 @@ import {
   own,
   type Source,
   type ActorArgs,
-  type ActorSource,
+  type Viewed,
   type CheckOptions,
   type RequiredBindings,
   type MachineView,
   type OwnOptions,
-  type PublicView,
 } from "./binding.js"
 import type { Machine } from "./machine.js"
-import type { Readable, Tagged } from "./model.js"
+import type { Event, Readable, Snapshot } from "./model.js"
 
 /** Follow an existing actor. The caller retains ownership. */
-export function useActor<S extends Tagged, E extends Tagged, T, O extends Tagged, R>(
-  app: ActorSource<S, E, T, O, R>,
-): ComputedRef<PublicView<S, E, T>>
-export function useActor<S extends Tagged, A>(app: Readable<S>, select: (state: S) => A): ComputedRef<A>
-export function useActor<S extends Tagged, E extends Tagged, T, O extends Tagged, R, A>(
-  ...args: ActorArgs<S, E, T, O, R, A>
-) {
+export function useActor<V>(app: Viewed<V>): ComputedRef<V>
+export function useActor<S extends Snapshot, A>(
+  app: Readable<S>,
+  select: (state: S) => A,
+): ComputedRef<A>
+export function useActor<V, S extends Snapshot, A>(...args: ActorArgs<V, S, A>) {
   if (args.length === 1) return mounted(observe(args[0]))
   const [app, select] = args
   const state = mounted(app)
@@ -54,33 +52,25 @@ function mounted<V>(source: Source<V>): ComputedRef<V> {
 
 /** Create one actor per component. Disposal stops all its work. */
 export function useMachine<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
+  S extends Snapshot,
+  E extends Event,
+  O,
   R,
   T,
   I,
-  P extends E["_tag"],
+  P extends E["type"],
   const C extends object = {},
 >(
   model: Machine<S, E, O, R, T, I, P>,
   options: OwnOptions<S, E, O, T> & C & NoInfer<CheckOptions<C, T, "persist">>,
-): ComputedRef<MachineView<S, Exclude<E, { _tag: P }>, T>>
-export function useMachine<S extends Tagged, E extends Tagged, R, T, I, P extends E["_tag"]>(
+): ComputedRef<MachineView<S, Exclude<E, { type: P }>, T>>
+export function useMachine<S extends Snapshot, E extends Event, R, T, I, P extends E["type"]>(
   model: Machine<S, E, never, R, T, I, P> &
     ([RequiredBindings<NoInfer<T>>] extends [never] ? unknown : never),
-): ComputedRef<MachineView<S, Exclude<E, { _tag: P }>, T>>
-export function useMachine<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
-  R,
-  T,
-  I,
-  P extends E["_tag"],
->(
+): ComputedRef<MachineView<S, Exclude<E, { type: P }>, T>>
+export function useMachine<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
   model: Machine<S, E, O, R, T, I, P>,
   options?: OwnOptions<S, E, O, T>,
-): ComputedRef<MachineView<S, Exclude<E, { _tag: P }>, T>> {
+): ComputedRef<MachineView<S, Exclude<E, { type: P }>, T>> {
   return mounted(own<S, E, O, R, T, I, P>(model, options))
 }

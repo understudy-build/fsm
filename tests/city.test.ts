@@ -1,3 +1,4 @@
+import { at } from "./record.js"
 import { waitFor } from "../src/wait.js"
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
@@ -11,40 +12,38 @@ test("the latest city owns the only live lookup and its plain outcome replays", 
     string,
     { signal: AbortSignal; job: PromiseWithResolvers<{ place: string }> }
   >()
-  const app = f
-    .actor(
-      record(search, ({ event }) => events.push(event)),
-      {
-        tasks: {
-          lookup(city, { signal }) {
-            expectTypeOf(city).toEqualTypeOf<string>()
-            const job = Promise.withResolvers<{ place: string }>()
-            requests.set(city, { signal, job })
-            return job.promise
-          },
+  const app = f.actor(
+    record(search, ({ event }) => events.push(event)),
+    {
+      tasks: {
+        lookup(city, { signal }) {
+          expectTypeOf(city).toEqualTypeOf<string>()
+          const job = Promise.withResolvers<{ place: string }>()
+          requests.set(city, { signal, job })
+          return job.promise
         },
       },
-    )
-    .start()
-  app.at("idle")!.search({ city: "Paris" })
-  const old = app.at("loading")!.search
+    },
+  )
+  app.view.send.search!({ city: "Paris" })
+  const old = app.view.send.search!
   old({ city: "Lyon" })
-  expect(await old({ city: "stale" })).toEqual({ lookup: { _tag: "stale" } })
+  expect(await old({ city: "stale" }).settled).toEqual({ lookup: { status: "stale" } })
   expect(Array.from(requests.keys())).toEqual(["Paris", "Lyon"])
   expect(requests.get("Paris")!.signal.aborted).toBe(true)
   requests.get("Paris")!.job.resolve({ place: "Eiffel Tower" })
   requests.get("Lyon")!.job.resolve({ place: "Fourvière" })
-  expect(await waitFor(app, "ready")).toEqual({ _tag: "ready", place: "Fourvière" })
+  expect(await waitFor(app, "ready")).toEqual({ state: "ready", data: { place: "Fourvière" } })
   expect(events).toEqual([
-    { _tag: "search", city: "Paris" },
-    { _tag: "search", city: "Lyon" },
-    { _tag: "lookup.done", value: { place: "Fourvière" } },
+    { type: "search", data: { city: "Paris" } },
+    { type: "search", data: { city: "Lyon" } },
+    { type: "lookup.done", data: { place: "Fourvière" } },
   ])
-  expect(replay(search, events).at(-1)?.step).toMatchObject({ state: app.get() })
+  expect(replay(search, events).at(-1)?.step).toMatchObject({ ...app.get() })
   const sim = simulate(search)
-  sim.send({ _tag: "search", city: "Paris" })
+  sim.send("search", { city: "Paris" })
   const first = sim.job("lookup")
-  sim.send({ _tag: "search", city: "Lyon" })
+  sim.send("search", { city: "Lyon" })
   expect(first.resolve({ place: "Eiffel Tower" })).toBe(false)
   expect(sim.job("lookup").input).toBe("Lyon")
   sim.job("lookup").resolve({ place: "Fourvière" })
@@ -52,18 +51,15 @@ test("the latest city owns the only live lookup and its plain outcome replays", 
   app.stop()
 })
 
-test("trusted rows keep extra fields, protect the tag and never fill plain rows", () => {
+test("trusted rows keep extra fields, keep their name apart and never fill plain rows", () => {
   const input = { city: "Paris", extra: true }
   const loading = search.next.search(input)
-  expect(loading.state).toEqual({ _tag: "loading", ...input })
+  expect(at(loading)).toEqual({ state: "loading", data: input })
   const value = { place: "Paris", extra: true }
-  expect(loading.next["lookup.done"]({ value }).state).toEqual({ _tag: "ready", ...value })
-  // @ts-expect-error an untyped producer cannot replace the destination tag
-  expect(loading.next["lookup.done"]({ value: { place: "Paris", _tag: "forged" } }).state).toEqual({
-    _tag: "ready",
-    place: "Paris",
-  })
-  expect(loading.next["lookup.fail"]({ error: input }).state).toEqual({ _tag: "failed" })
+  expect(at(loading.next["lookup.done"](value))).toEqual({ state: "ready", data: value })
+  const lookalike = { place: "Paris", state: "loading" }
+  expect(at(loading.next["lookup.done"](lookalike))).toEqual({ state: "ready", data: lookalike })
+  expect(at(loading.next["lookup.fail"]({ error: input }))).toEqual({ state: "failed" })
 })
 
 test("a bare task result supplies data even when it looks like a reducer decision", () => {
@@ -73,6 +69,6 @@ test("a bare task result supplies data even when it looks like a reducer decisio
     failed: {},
   })
   const value = f.refuse("unavailable")
-  const step = request.next["load.done"]({ value })
-  expect(step.state).toEqual({ _tag: "complete", reason: "unavailable" })
+  const step = request.next["load.done"](value)
+  expect(step).toMatchObject({ status: "accepted", state: "complete", data: value })
 })

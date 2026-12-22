@@ -34,7 +34,7 @@ export const account = f.machine("idle", {
     }),
     hint: f.after(
       500,
-      f.stay((state) => ({ ...state, slow: true })),
+      f.stay((data) => ({ ...data, slow: true })),
     ),
     deadline: f.after(
       2000,
@@ -46,5 +46,5 @@ export const account = f.machine("idle", {
 })
 
 export function loadAccount(tasks: f.TasksOf<typeof account>, options: { clock?: f.Clock } = {}) {
-  return f.actor(account, { ...options, tasks }).start()
+  return f.actor(account, { ...options, tasks })
 }

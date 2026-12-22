@@ -1,7 +1,6 @@
 import { useRef, useState } from "react"
-import * as f from "../src/index.js"
 import { useMachine } from "../src/react.js"
-import { controls, play, player } from "./video.js"
+import { play, player } from "./video.js"
 
 type Video = { src: string; title: string }
 
@@ -14,23 +13,22 @@ function Clip({ src, title }: Video) {
   const toolbar = useRef<HTMLDivElement>(null)
   const [duration, setDuration] = useState(0)
   const [position, setPosition] = useState(0)
-  const { state, actions, children } = useMachine(player, {
+  const view = useMachine(player, {
     watch: { playback: (_, channel) => play(video.current!, channel) },
     children: {
       controls: {
         // Resuming after a stall can leave focus inside the controls.
-        initial: () =>
-          toolbar.current?.contains(document.activeElement) ? { _tag: "pinned" } : controls.initial,
+        initial: () => (toolbar.current?.contains(document.activeElement) ? "pinned" : "visible"),
       },
     },
   })
 
-  const bar = children.controls
-  const wake = () => bar?.actions.wake?.()
-  const hidden = bar?.state._tag === "hidden"
-  const { play: start, pause, replay, retry } = actions
+  const bar = view.children.controls
+  const wake = () => bar?.send.wake?.()
+  const hidden = bar?.state === "hidden"
+  const { play: start, pause, replay, retry } = view.send
   const press = start ?? pause ?? replay ?? retry
-  const status = f.match(state, {
+  const status = view.match({
     paused: () => "Paused",
     starting: () => "Starting…",
     playing: () => "Playing",
@@ -56,9 +54,9 @@ function Clip({ src, title }: Video) {
         ref={toolbar}
         role="group"
         aria-label="Playback"
-        onFocus={() => bar?.actions.focus?.()}
+        onFocus={() => bar?.send.focus?.()}
         onBlur={({ currentTarget, relatedTarget }) => {
-          if (!currentTarget.contains(relatedTarget)) bar?.actions.blur?.()
+          if (!currentTarget.contains(relatedTarget)) bar?.send.blur?.()
         }}
         style={{ opacity: hidden ? 0 : 1, pointerEvents: hidden ? "none" : "auto" }}
       >

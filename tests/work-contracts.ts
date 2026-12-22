@@ -5,24 +5,22 @@ import { simulate } from "../src/verify.js"
 
 export const count = f.machine("idle", {
   idle: { search: "loading" },
-  loading: f.state<string>()({ lookup: f.task({ input: "value", done: "ready", fail: "idle" }) }),
+  loading: f.state<string>()({ lookup: f.task({ key: (city) => city, done: "ready", fail: "idle" }) }),
   ready: f.state<number>()({}),
 })
 const city: f.InputOf<typeof count, "loading"> = "Paris"
 const size: f.DataOf<typeof count, "ready"> = 5
 export const lookup: f.TaskOf<typeof count, "lookup"> = async (text) => text.length
 export function scalarChecks(view: f.ViewOf<typeof count, "idle">) {
-  view.actions.search(city)
+  view.send.search(city)
   // @ts-expect-error a primitive action accepts the string itself
-  view.actions.search({ value: city })
+  view.send.search({ value: city })
   // @ts-expect-error wrong primitive
   count.next.search(1)
   // @ts-expect-error the selected result is a number
   f.actor(count, { tasks: { lookup: async () => city } })
-  count.next.search(city).next["lookup.done"]({ value: size })
+  count.next.search(city).next["lookup.done"](size)
 }
-// @ts-expect-error undefined denotes an absent payload
-f.state<undefined>()
 
 export const build = f.machine("checking", {
   checking: {
@@ -49,7 +47,7 @@ export function batchChecks() {
   sim.job("suite", "cli")
   // @ts-expect-error a settlement supplies one count
   sim.job("suite", "ui").resolve("ok")
-  // @ts-expect-error automatic decisions are not actions
+  // @ts-expect-error automatic decisions are not send
   f.actor(build, { tasks: { suite } }).attempt("pass.when")
 }
 export const booking = f.machine("idle", {
@@ -95,8 +93,8 @@ export const empty: f.InputOf<typeof saved, "open"> = undefined
 export const bare: f.DataOf<typeof saved, "open.form"> = undefined
 
 export const pipeline = f.machine<{
-  state: f.Cases<{ idle: void; queued: void; running: void; done: void }>
-  event: { _tag: "start" }
+  state: { idle: void; queued: void; running: void; done: void }
+  event: { start: void }
 }>()({
   initial: "idle",
   states: {
@@ -109,7 +107,7 @@ export const pipeline = f.machine<{
       ),
       advance: f.when(
         () => true,
-        f.to("done", () => emit({}, { _tag: "finished" })),
+        f.to("done", () => emit(undefined, { type: "finished" })),
       ),
     },
     done: {},
@@ -117,7 +115,7 @@ export const pipeline = f.machine<{
 })
 // @ts-expect-error a refusal inside an automatic chain never reaches the caller
 export const impossible: f.ReasonOf<typeof pipeline> = "skip"
-export const completed: OutputOf<typeof pipeline> = { _tag: "finished" }
+export const completed: OutputOf<typeof pipeline> = { type: "finished" }
 
 type Suite = "lint" | "types"
 export const selected = f.machine("idle", {
@@ -210,7 +208,7 @@ export function taskProgress() {
   // @ts-expect-error the simulator offers the same capabilities as the task
   simulate(retry).job("load").push()
   const upload = f.machine("running", {
-    running: { send: f.task<void, number>()({ each: f.stay(() => ({})), done: "end", fail: "end" }) },
+    running: { send: f.task<void, number>()({ each: f.stay(() => {}), done: "end", fail: "end" }) },
     end: {},
   })
   f.actor(upload, { tasks: { send: async (_, { push }) => push(1) } })
@@ -220,13 +218,14 @@ export function taskProgress() {
   job.push("1")
 }
 
-type Notice = { _tag: "add" | "remove"; count: number }
+type Notice = { type: "add" | "remove"; count: number }
 f.watch<Notice>()({
+  by: "type",
   match: {
     // @ts-expect-error a notice has a count, even when both tags share one record
     add: f.stay((_, value: { text: string }) => ({ text: value.text.toUpperCase() })),
     remove: f.stay((_, notice) => {
-      const tag: "remove" = notice._tag
+      const tag: "remove" = notice.type
       return { tag, count: notice.count }
     }),
   },
@@ -358,8 +357,8 @@ f.machine("idle", {
   ready: answer,
 })
 f.machine<{
-  state: f.Cases<{ idle: void; loading: Query; ready: Query & { hit: string } }>
-  event: f.Cases<{ search: Query }>
+  state: { idle: void; loading: Query; ready: Query & { hit: string } }
+  event: { search: Query }
 }>()({
   initial: "idle",
   states: {

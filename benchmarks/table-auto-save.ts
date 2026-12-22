@@ -1,13 +1,13 @@
 import * as f from "../src/index.js"
 
-type State = f.Cases<{
+type State = {
   idle: void
   editing: { draft: string }
   saving: { current: string; queued?: string }
   failed: { draft: string }
-}>
+}
 
-type Event = f.Cases<{ edit: { draft: string }; retry: void }>
+type Event = { edit: { draft: string }; retry: void }
 
 const edit = f.to("editing", (_, { draft }: { draft: string }) => ({ draft }))
 const save = f.to("saving", ({ draft }: { draft: string }) => ({ current: draft }))

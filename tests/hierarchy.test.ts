@@ -1,3 +1,4 @@
+import { at } from "./record.js"
 import { emit } from "../src/output.js"
 import * as v from "valibot"
 import * as persist from "../src/persist.js"
@@ -8,12 +9,12 @@ import { player } from "../examples/player.js"
 
 test("group targets enter their initial leaf, with inherited edges visible to the graph", () => {
   const playing = player.next.play().next.ready()
-  expectTypeOf(playing.state._tag).toEqualTypeOf<"active.playing">()
-  expect(playing.next.seek().next.pause().state).toEqual({ _tag: "paused" })
-  expect(player.step("active.seeking", "wait").state._tag).toBe("active.buffering")
-  expect(player.attempt("paused", "ready")).toEqual({ _tag: "ignored" })
+  expectTypeOf(playing.state).toEqualTypeOf<"active.playing">()
+  expect(at(playing.next.seek().next.pause())).toEqual({ state: "paused" })
+  expect(player.step("active.seeking", "wait").state).toBe("active.buffering")
+  expect(player.attempt("paused", "ready")).toEqual({ status: "ignored" })
   expect(analyze(player).unreachable).toEqual([])
-  expect(verify(player)).toMatchObject({ _tag: "checked", uncovered: [] })
+  expect(verify(player)).toMatchObject({ status: "checked", uncovered: [] })
   const sim = simulate(player)
   sim.send("play")
   sim.advance(3500)
@@ -21,14 +22,14 @@ test("group targets enter their initial leaf, with inherited edges visible to th
   expect(sim.next).toBeUndefined()
   sim.send("wait")
   sim.advance(4000)
-  expect(sim.get()).toEqual({ _tag: "failed" })
+  expect(sim.get()).toEqual({ state: "failed" })
   expect(simulate(player, sim.trace).get()).toEqual(sim.get())
   expect(
     replay(
       player,
       sim.steps.map((s) => s.event),
     ).at(-1)?.step,
-  ).toMatchObject({ state: sim.get() })
+  ).toMatchObject({ ...sim.get() })
 })
 
 test("nested initial paths resolve at the declaring scope and local refusals consume the event", () => {
@@ -44,22 +45,22 @@ test("nested initial paths resolve at the declaring scope and local refusals con
     closed: {},
     empty: {},
   })
-  expectTypeOf(editor.initial._tag).toEqualTypeOf<"open.menu.empty">()
-  expect(editor.next.escape()).toEqual({ _tag: "refused", reason: "required" })
+  expectTypeOf(editor.initial.state).toEqualTypeOf<"open.menu.empty">()
+  expect(editor.next.escape()).toEqual({ status: "refused", reason: "required" })
   const selected = editor.next.choose()
-  expect(selected.next.escape().state).toEqual(editor.initial)
-  expect(selected.next.reset().state._tag).toBe("open.empty")
-  expect(selected.next.close().state._tag).toBe("outside")
-  expect(selected.next.reset().next.close().state._tag).toBe("closed")
+  expect(at(selected.next.escape())).toEqual(editor.initial)
+  expect(selected.next.reset().state).toBe("open.empty")
+  expect(selected.next.close().state).toBe("outside")
+  expect(selected.next.reset().next.close().state).toBe("closed")
   const read = (state: f.StateOf<typeof editor>) => {
     if (editor.groups["open.menu"].matches(state)) {
-      expectTypeOf(state._tag).toEqualTypeOf<"open.menu.empty" | "open.menu.selected">()
+      expectTypeOf(state.state).toEqualTypeOf<"open.menu.empty" | "open.menu.selected">()
       return true
     }
     return false
   }
-  expect(read(selected.state)).toBe(true)
-  expect(read(selected.next.reset().state)).toBe(false)
+  expect(read(at(selected))).toBe(true)
+  expect(read(at(selected.next.reset()))).toBe(false)
 })
 
 const dialog = f.machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
@@ -94,30 +95,28 @@ const session = f.machine("closed", {
 test("a parent owns one task, child and deadline through sibling visits and drops them on exit", () => {
   const clock = virtualClock()
   const signals: AbortSignal[] = []
-  const app = f
-    .actor(session, {
-      clock,
-      tasks: {
-        token: (_, { signal }) => {
-          signals.push(signal)
-          return new Promise<void>(() => {})
-        },
+  const app = f.actor(session, {
+    clock,
+    tasks: {
+      token: (_, { signal }) => {
+        signals.push(signal)
+        return new Promise<void>(() => {})
       },
-    })
-    .start()
+    },
+  })
   app.attempt("open")
   const lamp = app.children.lamp!
   lamp.attempt("toggle")
   clock.advance(20)
   app.attempt("next")
   expect(app.children.lamp).toBe(lamp)
-  expect(lamp.get()).toEqual({ _tag: "on" })
+  expect(lamp.get()).toEqual({ state: "on" })
   expect(signals).toHaveLength(1)
   expect(clock.pending).toBe(1)
   clock.advance(80)
-  expect(app.get()).toEqual({ _tag: "expired" })
+  expect(app.get()).toEqual({ state: "expired" })
   expect(signals[0]?.aborted).toBe(true)
-  expect(lamp.attempt("toggle")).toEqual({ _tag: "stale" })
+  expect(lamp.attempt("toggle")).toEqual({ status: "stale" })
   app.stop()
   const sim = simulate(session)
   sim.send("open")
@@ -129,7 +128,7 @@ test("a parent owns one task, child and deadline through sibling visits and drop
   const current = sim.job("token")
   sim.send("next")
   expect(current.resolve()).toBe(true)
-  expect(simulate(session, sim.trace).get()).toEqual({ _tag: "ended" })
+  expect(simulate(session, sim.trace).get()).toEqual({ state: "ended" })
 })
 
 const book = f.machine("closed", {
@@ -144,17 +143,17 @@ const book = f.machine("closed", {
 
 test("deep history belongs to the plain state and preserves the exact leaf and fields", () => {
   const first = book.next.resume()
-  expect(first.state._tag).toBe("open.cover")
+  expect(first.state).toBe("open.cover")
   const closed = book.next.reset().next.read({ page: 5 }).next.close()
-  expect(closed.state._history?.open).toEqual({ _tag: "open.reading.page", page: 5 })
+  expect(closed.history?.open).toEqual({ state: "open.reading.page", data: { page: 5 } })
   const restored = closed.next.resume()
-  expect(restored.state._tag).toBe("open.reading.page")
-  expect(closed.next.reset().state._tag).toBe("open.cover")
-  expect(book.step(closed.state, "resume").state).toEqual(restored.state)
-  expect(book.next.resume().state).toEqual({ _tag: "open.cover" })
+  expect(restored.state).toBe("open.reading.page")
+  expect(closed.next.reset().state).toBe("open.cover")
+  expect(at(book.step(at(closed), "resume"))).toEqual(at(restored))
+  expect(at(book.next.resume())).toEqual({ state: "open.cover" })
   expect(
-    replay(book, ["resume", { _tag: "read", page: 5 }, "close", "resume"]).at(-1)?.step,
-  ).toMatchObject({ state: restored.state })
+    replay(book, ["resume", { type: "read", data: { page: 5 } }, "close", "resume"]).at(-1)?.step,
+  ).toMatchObject({ ...at(restored) })
 })
 
 test("parent requests use the entry fields once and route their result from the latest sibling", () => {
@@ -170,13 +169,13 @@ test("parent requests use the entry fields once and route their result from the 
     ready: f.state<{ title: string }>()({}),
   })
   const sim = simulate(model)
-  sim.send({ _tag: "open", id: "42" })
+  sim.send("open", { id: "42" })
   const lookup = sim.job("lookup")
   expectTypeOf(lookup.input).toEqualTypeOf<string>()
   expect(lookup.input).toBe("42")
   sim.send("preview")
   expect(lookup.resolve({ title: "Note" })).toBe(true)
-  expect(sim.get()).toEqual({ _tag: "ready", title: "Note" })
+  expect(sim.get()).toEqual({ state: "ready", data: { title: "Note" } })
 })
 
 test("history and a partially completed join round-trip through the tree codec", async () => {
@@ -188,49 +187,28 @@ test("history and a partially completed join round-trip through the tree codec",
     })({ join: f.join({ left: [dialog, "on"], right: [dialog, "on"] }, "ready"), close: "closed" }),
     closed: { resume: f.history("active") },
   })
-  const position = v.union([
-    v.literal("active.first"),
-    v.literal("active.second"),
-    v.literal("active.ready"),
-  ])
-  const side = {
-    state: v.union([
-      v.strictObject({ _tag: v.literal("on") }),
-      v.strictObject({ _tag: v.literal("off") }),
-    ]),
-  }
-  const store = persist.tree(model, {
-    state: v.strictObject({
-      _tag: v.union([position, v.literal("closed")]),
-      _history: v.exactOptional(
-        v.strictObject({ active: v.exactOptional(v.strictObject({ _tag: position })) }),
-      ),
-    }),
-    children: { left: side, right: side },
-  })
-  const app = f.actor(model).start()
+  const store = persist.tree(model)
+  const app = f.actor(model)
   app.attempt("next")
   app.attempt("close")
   app.attempt("resume")
   app.children.left!.attempt("toggle")
   const saved = await store.save(app)
-  if (saved._tag !== "ok") throw Error(saved._tag)
+  if (saved.status !== "ok") throw Error(saved.status)
   app.stop()
   const restored = await store.restore(saved.value)
-  if (restored._tag !== "ok") throw Error(restored._tag)
-  const next = f.actor(model, { restore: restored.value }).start()
-  expect(restored.value.state).toEqual({ _tag: "active.second" })
-  expect(Object.keys(restored.value.state)).toEqual(["_tag"])
-  expect(next.get()).toEqual({ _tag: "active.second" })
-  expect(Object.keys(next.get())).toEqual(["_tag"])
-  expect(next.get()._history).toEqual({ active: { _tag: "active.second" } })
+  if (restored.status !== "ok") throw Error(restored.status)
+  const next = f.actor(model, { restore: restored.value })
+  const second = { state: "active.second", history: { active: { state: "active.second" } } }
+  expect(at(restored.value)).toEqual(second)
+  expect(next.get()).toEqual(second)
   expect(next.children.left).toBeUndefined()
   next.children.right!.attempt("toggle")
-  expect(next.get()._tag).toBe("active.ready")
-  expect((await store.save(next))._tag).toBe("ok")
+  expect(next.get().state).toBe("active.ready")
+  expect((await store.save(next)).status).toBe("ok")
   next.stop()
   const wrong = saved.value.replace("active.second", "active.typo")
-  expect((await store.restore(wrong))._tag).toBe("invalid")
+  expect((await store.restore(wrong)).status).toBe("invalid")
 })
 
 test("a one-leaf group owns work across re-entry while leaf actions expire", () => {
@@ -242,17 +220,17 @@ test("a one-leaf group owns work across re-entry while leaf actions expire", () 
     outside: {},
   })
   const clock = virtualClock()
-  const app = f.actor(model, { clock }).start()
+  const app = f.actor(model, { clock })
   const lamp = app.children.lamp!
   lamp.attempt("toggle")
-  const reset = app.at("inside.edit")!.reset
+  const reset = app.view.send.reset!
   clock.advance(60)
   reset()
-  expect(reset()).toEqual({ _tag: "stale" })
+  expect(reset()).toEqual({ status: "stale" })
   expect(app.children.lamp).toBe(lamp)
   clock.advance(40)
-  expect(app.get()).toEqual({ _tag: "outside" })
-  expect(lamp.attempt("toggle")).toEqual({ _tag: "stale" })
+  expect(app.get()).toEqual({ state: "outside" })
+  expect(lamp.attempt("toggle")).toEqual({ status: "stale" })
   app.stop()
 })
 
@@ -270,49 +248,29 @@ test("history restores schema outputs without reapplying the input transform", (
     closed: { resume: f.history("active") },
   })
   const closed = model.next.open({ raw: "12" }).next.close()
-  expect(closed.next.resume().state).toMatchObject({ _tag: "active.article", id: 12 })
+  expect(at(closed.next.resume())).toMatchObject({ state: "active.article", data: { id: 12 } })
 })
 
-test("a strict destination receives domain fields without a previous group's history", () => {
+test("history is stored beside the data, so a mapper and a schema only see their own data", () => {
+  const seen: unknown[] = []
   const model = f.machine("open", {
     open: f.nest("edit", { edit: { close: "closed" } })(),
-    closed: f.nest("waiting", { waiting: {} })({
-      deadline: f.after(10, "idle"),
-      save: f.to("idle", ({ _tag, ...fields }) => fields),
-      flush: f.after(
-        20,
-        f.to("idle", ({ _tag, ...fields }) => fields),
-      ),
+    closed: f.nest("waiting", { waiting: f.state<{ history: number }>()({}) })({
+      save: f.to("idle", (data) => {
+        seen.push(data)
+        return data
+      }),
     }),
-    idle: f.schema(v.strictObject({}))({ resume: f.history("open") }),
+    idle: f.schema(v.strictObject({ history: v.number() }))({ resume: f.history("open") }),
   })
-  const { next } = model.next.close()
-  const idle = next["deadline.after"]()
-  expect(idle.state).toEqual({ _tag: "idle" })
-  expect(Object.keys(idle.state)).toEqual(["_tag"])
-  expect(idle.state._history).toEqual({ open: { _tag: "open.edit" } })
-  expect(next.save().state).toEqual(idle.state)
-  expect(next.save().state._history).toEqual(idle.state._history)
-  expect(next["flush.after"]().state).toEqual(idle.state)
-  expect(next["flush.after"]().state._history).toEqual(idle.state._history)
-  expect(idle.next.resume().state).toEqual({ _tag: "open.edit" })
-  expect(Object.keys(idle.next.resume().state)).toEqual(["_tag"])
-})
-
-test("shadowed history handlers never reserve or replace domain fields", () => {
-  const pages = f.machine("other", {
-    outer: f.nest("a", { a: { resume: "closed", unknown: "closed" } })({
-      resume: f.history("other"),
-      unknown: f.history("missing"),
-    }),
-    other: f.nest("x", {
-      x: f.state<{ _history?: number }>()({ leave: "closed", tick: f.stay((s) => s) }),
-    })(),
-    closed: {},
+  const idle = model.next.close({ history: 1 }).next.save()
+  expect(seen).toEqual([{ history: 1 }])
+  expect(at(idle)).toEqual({
+    state: "idle",
+    data: { history: 1 },
+    history: { open: { state: "open.edit" } },
   })
-  const state = { _tag: "other.x", _history: 42 } as const
-  expect(pages.step(state, "tick").state).toEqual(state)
-  expect(pages.step(state, "leave").state).toEqual({ _tag: "closed" })
+  expect(idle.next.resume().state).toBe("open.edit")
 })
 
 test("malformed nested handlers identify the failing row", () => {
@@ -334,26 +292,24 @@ test("nested work leaves the inner scope independently and rekeys on sibling inp
   })
   const profiles: [string, AbortSignal][] = []
   const details: AbortSignal[] = []
-  const app = f
-    .actor(page, {
-      tasks: {
-        detail: (_, { signal }) => {
-          details.push(signal)
-          return new Promise<void>(() => {})
-        },
-        profile: (team, { signal }) => {
-          profiles.push([team, signal])
-          return new Promise<void>(() => {})
-        },
+  const app = f.actor(page, {
+    tasks: {
+      detail: (_, { signal }) => {
+        details.push(signal)
+        return new Promise<void>(() => {})
       },
-    })
-    .start()
-  app.attempt({ _tag: "open", team: "A" })
-  app.attempt({ _tag: "back", team: "A" })
+      profile: (team, { signal }) => {
+        profiles.push([team, signal])
+        return new Promise<void>(() => {})
+      },
+    },
+  })
+  app.attempt("open", { team: "A" })
+  app.attempt("back", { team: "A" })
   expect(details[0]?.aborted).toBe(true)
   expect(profiles).toHaveLength(1)
   expect(profiles[0]?.[1].aborted).toBe(false)
-  app.attempt({ _tag: "edit", team: "B" })
+  app.attempt("edit", { team: "B" })
   expect(profiles.map(([team, signal]) => [team, signal.aborted])).toEqual([
     ["A", true],
     ["B", false],
@@ -364,148 +320,79 @@ test("nested work leaves the inner scope independently and rekeys on sibling inp
   app.stop()
 })
 
-test("history never mutates states in place or leaks _history as an enumerable field", async () => {
+test("history is plain data that a snapshot and a tree save and restore", () => {
+  const page = v.strictObject({ page: v.number() })
+  const states = { "open.reading.page": page }
   const closed = book.next.reset().next.read({ page: 5 }).next.close()
-  expect(closed.state).toEqual({ _tag: "closed" })
-  expect(Object.keys(closed.state)).toEqual(["_tag"])
-  expect({ ...closed.state }).toEqual({ _tag: "closed" })
-  expect(JSON.stringify(closed.state)).toBe('{"_tag":"closed"}')
-  expect(Object.getOwnPropertyDescriptor(closed.state, "_history")?.enumerable).toBe(false)
+  const saved = {
+    state: "closed",
+    history: { open: { state: "open.reading.page", data: { page: 5 } } },
+  }
+  expect(at(closed)).toEqual(saved)
+  expect(JSON.parse(JSON.stringify(at(closed)))).toEqual(saved)
 
-  const frozen = Object.freeze({ _tag: "open.reading.page" as const, page: 7 })
-  const leftFrozen = book.step(frozen, "close")
-  expect(leftFrozen.state).toEqual({ _tag: "closed" })
-  expect(Object.keys(leftFrozen.state)).toEqual(["_tag"])
-  expect(leftFrozen.state._history?.open).toEqual({ _tag: "open.reading.page", page: 7 })
-  const resumed = book.step(leftFrozen.state, "resume")
-  expect(resumed.state).toEqual({ _tag: "open.reading.page", page: 7 })
-  expect(Object.keys(resumed.state)).toEqual(["_tag", "page"])
-  expect({ ...resumed.state }).toEqual({ _tag: "open.reading.page", page: 7 })
+  const snap = persist.snapshot(book, { states })
+  // A step carries the state it committed.
+  const text = snap.save(closed)
+  if (text.status !== "ok") throw Error(text.status)
+  const restored = snap.restore(text.value)
+  if (restored.status !== "ok") throw Error(restored.status)
+  expect(restored.value).toEqual(saved)
+  const app = f.actor(book, { initial: restored.value })
+  app.attempt("resume")
+  expect(app.get()).toMatchObject({ state: "open.reading.page", data: { page: 5 } })
+  app.stop()
 
-  // Emitted outputs survive history recording on group exit.
+  const tree = persist.tree(book, { states })
+  const reader = f.actor(book)
+  reader.attempt("reset")
+  reader.attempt("read", { page: 9 })
+  reader.attempt("close")
+  const kept = tree.save(reader)
+  if (kept.status !== "ok") throw Error(kept.status)
+  reader.stop()
+  const position = tree.restore(kept.value)
+  if (position.status !== "ok") throw Error(position.status)
+  const resumed = f.actor(book, { restore: position.value })
+  expect(resumed.get().state).toBe("closed")
+  resumed.attempt("resume")
+  expect(resumed.get()).toMatchObject({ state: "open.reading.page", data: { page: 9 } })
+  resumed.stop()
+})
+
+test("outputs survive history recording on group exit", () => {
   const emitted = f.machine("open", {
-    open: f.nest("page", { page: { close: f.to("closed", () => emit({}, { _tag: "left" })) } })(),
+    open: f.nest("page", {
+      page: { close: f.to("closed", () => emit(undefined, { type: "left" })) },
+    })(),
     closed: { resume: f.history("open") },
   })
   const outputs: string[] = []
-  const live = f.actor(emitted, { onOutput: ({ _tag }) => outputs.push(_tag) })
+  const live = f.actor(emitted, { onOutput: ({ type }) => outputs.push(type) })
   live.attempt("close")
   expect(outputs).toEqual(["left"])
-  expect(live.get()).toEqual({ _tag: "closed" })
-  expect(Object.keys(live.get())).toEqual(["_tag"])
+  expect(live.get()).toEqual({ state: "closed", history: { open: { state: "open.page" } } })
   live.stop()
+})
 
-  // Snapshot and tree codecs both round-trip history without leaking enumerable _history.
-  const openLeaf = v.variant("_tag", [
-    v.strictObject({ _tag: v.literal("open.cover") }),
-    v.strictObject({ _tag: v.literal("open.reading.page"), page: v.number() }),
-  ])
-  const bookHistory = v.exactOptional(v.strictObject({ open: v.exactOptional(openLeaf) }))
-  const bookSchema = v.variant("_tag", [
-    v.strictObject({ _tag: v.literal("closed"), _history: bookHistory }),
-    v.strictObject({ _tag: v.literal("open.cover"), _history: bookHistory }),
-    v.strictObject({ _tag: v.literal("open.reading.page"), page: v.number(), _history: bookHistory }),
-  ])
-  const snap = persist.snapshot(bookSchema)
-  const savedSnap = await snap.save(closed.state)
-  if (savedSnap._tag !== "ok") throw Error(savedSnap._tag)
-  const restoredSnap = await snap.restore(savedSnap.value)
-  if (restoredSnap._tag !== "ok") throw Error(restoredSnap._tag)
-  const fromSnap = f.actor(book, { initial: restoredSnap.value })
-  expect(fromSnap.get()).toEqual({ _tag: "closed" })
-  expect(Object.keys(fromSnap.get())).toEqual(["_tag"])
-  fromSnap.attempt("resume")
-  expect(fromSnap.get()).toEqual({ _tag: "open.reading.page", page: 5 })
-  expect(Object.keys(fromSnap.get())).toEqual(["_tag", "page"])
-  fromSnap.stop()
-
-  const treeCodec = persist.tree(book, { state: bookSchema })
-  const reader = f.actor(book)
-  reader.attempt("reset")
-  reader.attempt({ _tag: "read", page: 9 })
-  reader.attempt("close")
-  const savedTree = await treeCodec.save(reader)
-  if (savedTree._tag !== "ok") throw Error(savedTree._tag)
-  reader.stop()
-  const restoredTree = await treeCodec.restore(savedTree.value)
-  if (restoredTree._tag !== "ok") throw Error(restoredTree._tag)
-  expect(restoredTree.value.state).toEqual({ _tag: "closed" })
-  expect(Object.keys(restoredTree.value.state)).toEqual(["_tag"])
-  const resumedActor = f.actor(book, { restore: restoredTree.value })
-  expect(resumedActor.get()).toEqual({ _tag: "closed" })
-  expect(Object.keys(resumedActor.get())).toEqual(["_tag"])
-  resumedActor.attempt("resume")
-  expect(resumedActor.get()).toEqual({ _tag: "open.reading.page", page: 9 })
-  expect(Object.keys(resumedActor.get())).toEqual(["_tag", "page"])
-  resumedActor.stop()
-
-  // Verification distinguishes states that differ only in saved history.
-  const report = verify(book, {
-    events: ["resume", "reset", "close", { _tag: "read", page: 5 }, { _tag: "turn", page: 6 }],
-    invariants: {
-      underSix: (state) => state._tag !== "open.reading.page" || state.page < 6,
-    },
-  })
-  expect(report).toMatchObject({ _tag: "broken", kind: "state", invariant: "underSix" })
-  const full = verify(book, {
-    events: ["resume", "reset", "close", { _tag: "read", page: 5 }, { _tag: "turn", page: 5 }],
-  })
-  expect(full).toMatchObject({ _tag: "checked", uncovered: [] })
+test("verification distinguishes states that differ only in saved history", () => {
+  const events = (page: number) =>
+    [
+      "resume",
+      "reset",
+      "close",
+      { type: "read", data: { page: 5 } },
+      { type: "turn", data: { page } },
+    ] as const
+  expect(
+    verify(book, {
+      events: events(6),
+      invariants: {
+        underSix: (state) => state.state !== "open.reading.page" || state.data.page < 6,
+      },
+    }),
+  ).toMatchObject({ status: "broken", kind: "state", invariant: "underSix" })
+  const full = verify(book, { events: events(5) })
+  expect(full).toMatchObject({ status: "checked", uncovered: [] })
   expect(full.states).toBeGreaterThan(3)
-
-  // Forged non-enumerable _history is never legitimized by actor({ initial }) or stay(), and resume ignores it.
-  const forged = { _tag: "closed" as const }
-  Object.defineProperty(forged, "_history", { value: { open: { _tag: "open.reading.page", page: 9 } } })
-  const forgedActor = f.actor(book, { initial: forged })
-  expect((await snap.save(forgedActor.get()))._tag).toBe("encodeError")
-  // Resume must ignore forged non-enumerable _history and enter the group's initial leaf.
-  forgedActor.at("closed")!.resume()
-  expect(forgedActor.get()).toEqual({ _tag: "open.cover" })
-  forgedActor.stop()
-
-  const stayChart = f.machine("closed", {
-    closed: {
-      ping: f.stay(() => ({})),
-      resume: f.history("open"),
-    },
-    open: f.nest("a", { a: { next: "b" }, b: {} })({ close: "closed" }),
-  })
-  const staySnap = persist.snapshot(
-    v.variant("_tag", [
-      v.strictObject({
-        _tag: v.literal("closed"),
-        _history: v.optional(
-          v.strictObject({
-            open: v.optional(v.strictObject({ _tag: v.picklist(["open.a", "open.b"]) })),
-          }),
-        ),
-      }),
-      v.strictObject({ _tag: v.literal("open.a") }),
-      v.strictObject({ _tag: v.literal("open.b") }),
-    ]),
-  )
-  const forgedStay = { _tag: "closed" as const }
-  Object.defineProperty(forgedStay, "_history", { value: { open: { _tag: "open.b" } } })
-  const stayedActor = f.actor(stayChart, { initial: forgedStay })
-  stayedActor.at("closed")!.ping()
-  expect(stayedActor.get()).toEqual({ _tag: "closed" })
-  expect(Object.hasOwn(stayedActor.get(), "_history")).toBe(false)
-  stayedActor.at("closed")!.resume()
-  expect(stayedActor.get()).toEqual({ _tag: "open.a" })
-  // Confirm snap.save only succeeds when forged metadata was stripped (not preserved).
-  const stayedActor2 = f.actor(stayChart, { initial: forgedStay })
-  stayedActor2.at("closed")!.ping()
-  const savedAfterStay = await staySnap.save(stayedActor2.get())
-  expect(savedAfterStay._tag).toBe("ok")
-  if (savedAfterStay._tag === "ok") expect(savedAfterStay.value).not.toContain("_history")
-  stayedActor.stop()
-  stayedActor2.stop()
-
-  const withGetter = Object.defineProperty({ _tag: "closed" as const }, "extra", {
-    enumerable: true,
-    get() {
-      return 1
-    },
-  })
-  expect((await snap.save(withGetter as never))._tag).toBe("encodeError")
 })

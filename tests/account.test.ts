@@ -2,11 +2,11 @@ import { waitFor } from "../src/wait.js"
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
 import { account, loadAccount, type Permissions } from "../examples/account.js"
-import { actor, after, to, machine, state, stay, task, type EventOf } from "../src/index.js"
+import { type EventOf, actor, after, to, machine, state, stay, task } from "../src/index.js"
 import { explore, simulate, virtualClock } from "../src/verify.js"
 
-const load = { _tag: "load", user: "Ada", team: "A" } as const
-const change = { _tag: "switchTeam", team: "B" } as const
+const load = { type: "load", data: { user: "Ada", team: "A" } } as const
+const change = { type: "switchTeam", data: { team: "B" } } as const
 const profile = { name: "Ada" }
 const permissions = ["read"] as const
 
@@ -51,10 +51,10 @@ test("a completed profile stays spent across progress and team changes while per
   expect(old.input).toBe("A")
   clock.advance(500)
   sim.advance(500)
-  expect(app.get()).toEqual({ ...load, _tag: "loading", slow: true })
+  expect(app.get()).toEqual({ state: "loading", data: { ...load.data, slow: true } })
   const committed = Promise.withResolvers<void>()
   const leave = app.subscribe((s) => {
-    if (s._tag === "loading" && s.profile) committed.resolve()
+    if (s.state === "loading" && s.data.profile) committed.resolve()
   })
   sim.job("profile").resolve(profile)
   person.resolve(profile)
@@ -73,7 +73,7 @@ test("a completed profile stays spent across progress and team changes while per
   requests[1]!.result.resolve(permissions)
   sim.job("permissions").resolve(permissions)
   expect(await waitFor(app, "ready")).toEqual(sim.get())
-  expect(app.get()).toEqual({ _tag: "ready", profile, permissions })
+  expect(app.get()).toEqual({ state: "ready", data: { profile, permissions } })
   expect(clock.pending).toBe(0)
   expect(simulate(account, sim.trace).get()).toEqual(app.get())
   app.stop()
@@ -83,7 +83,7 @@ test("switching teams after permissions arrive discards only that result and res
   const { app, sim, send, clock, profiles, requests, person } = start()
   const first = Promise.withResolvers<void>()
   const leave = app.subscribe((s) => {
-    if (s._tag === "loading" && s.permissions) first.resolve()
+    if (s.state === "loading" && s.data.permissions) first.resolve()
   })
   requests[0]!.result.resolve(["write"])
   sim.job("permissions").resolve(["write"])
@@ -92,7 +92,7 @@ test("switching teams after permissions arrive discards only that result and res
   expect(app.get()).toEqual(sim.get())
   expect(sim.pending.map((job) => job.name)).toEqual(["profile"])
   send(change)
-  expect(app.get()).toEqual({ _tag: "loading", user: "Ada", team: "B", slow: false })
+  expect(app.get()).toEqual({ state: "loading", data: { user: "Ada", team: "B", slow: false } })
   expect(profiles).toHaveLength(1)
   expect(profiles[0]!.aborted).toBe(false)
   expect(requests.map((r) => r.team)).toEqual(["A", "B"])
@@ -119,8 +119,8 @@ test("re-entry cancels both old jobs and the old deadline, exit cancels both rep
   clock.advance(1000)
   sim.advance(1000)
   expect(app.get()).toEqual(sim.get())
-  expect(app.get()._tag).toBe("loading")
-  send({ _tag: "cancel" })
+  expect(app.get().state).toBe("loading")
+  send({ type: "cancel" })
   expect(profiles[1]!.aborted).toBe(true)
   expect(requests[1]!.signal.aborted).toBe(true)
   expect(clock.pending).toBe(0)
@@ -133,7 +133,7 @@ test("either service can fail or arrive first, and a shared timeout wins against
   for (const name of ["profile", "permissions"] as const) {
     sim.send(load)
     sim.job(name).reject("offline")
-    expect(sim.get()).toEqual({ _tag: "failed", reason: name })
+    expect(sim.get()).toEqual({ state: "failed", data: { reason: name } })
     expect(sim.pending).toHaveLength(0)
   }
   sim.send(load)
@@ -141,25 +141,28 @@ test("either service can fail or arrive first, and a shared timeout wins against
   const old = sim.job("profile")
   sim.advance(2000)
   expect(old.resolve(profile)).toBe(false)
-  expect(sim.get()).toEqual({ _tag: "failed", reason: "timeout" })
+  expect(sim.get()).toEqual({ state: "failed", data: { reason: "timeout" } })
   const report = explore(account, {
     events: [load],
     tasks: { profile: [{ value: profile }], permissions: [{ value: permissions }] },
     invariants: {
       order: ({ steps, get }) =>
-        !(get()._tag === "ready" && steps[1]?.event._tag === "permissions.done"),
+        !(get().state === "ready" && steps[1]?.event.type === "permissions.done"),
     },
     depth: 3,
   })
-  if (report._tag !== "broken") throw Error("missed the permissions-first schedule")
-  expect(simulate(account, report.trace).get()).toEqual({ _tag: "ready", profile, permissions })
+  if (report.status !== "broken") throw Error("missed the permissions-first schedule")
+  expect(simulate(account, report.trace).get()).toEqual({
+    state: "ready",
+    data: { profile, permissions },
+  })
 })
 
 test("a pause cancels one pending read, lets a write finish and keeps spent jobs spent", async () => {
   const m = machine("busy", {
     busy: {
-      read: task({ done: stay(() => ({})), fail: "failed" }),
-      write: task({ onUnsubscribe: "finish", done: stay(() => ({})), fail: "failed" }),
+      read: task({ done: stay(() => {}), fail: "failed" }),
+      write: task({ onUnsubscribe: "finish", done: stay(() => {}), fail: "failed" }),
     },
     failed: {},
   })
@@ -170,10 +173,11 @@ test("a pause cancels one pending read, lets a write finish and keeps spent jobs
   const loaded = Promise.withResolvers<void>()
   const app = actor(
     record(m, ({ event }) => {
-      if (event._tag === "write.done") saved.resolve()
-      if (event._tag === "read.done") loaded.resolve()
+      if (event.type === "write.done") saved.resolve()
+      if (event.type === "read.done") loaded.resolve()
     }),
     {
+      run: "observed",
       tasks: {
         read(_, { signal }) {
           reads.push(signal)
@@ -217,7 +221,8 @@ test("a pause cancels one pending read, lets a write finish and keeps spent jobs
 
 test("a queued timer from a replaced key or visit cannot land on the new activation", () => {
   const timer = machine(
-    { _tag: "open", id: 1 },
+    "open",
+    { id: 1 },
     {
       open: state<{ id: number }>()({
         increment: stay(({ id }) => ({ id: id + 1 })),
@@ -229,58 +234,63 @@ test("a queued timer from a replaced key or visit cannot land on the new activat
     },
   )
   const clock = virtualClock()
-  const app = actor(timer, { clock }).start()
+  const app = actor(timer, { clock })
   const leave = app.subscribe(() => {
     leave()
     app.attempt("increment")
     clock.advance(10)
   })
   app.attempt("refresh")
-  expect(app.get()).toEqual({ _tag: "open", id: 2 })
+  expect(app.get()).toEqual({ state: "open", data: { id: 2 } })
   const again = app.subscribe(() => {
     again()
     app.attempt("replace")
     clock.advance(10)
   })
   app.attempt("refresh")
-  expect(app.get()).toEqual({ _tag: "open", id: 2 })
+  expect(app.get()).toEqual({ state: "open", data: { id: 2 } })
   clock.advance(10)
-  expect(app.get()).toEqual({ _tag: "expired" })
+  expect(app.get()).toEqual({ state: "expired" })
   app.stop()
 })
 
 test("selected inputs restart independently, including a missing field, unless a key overrides them", () => {
-  const m = machine("open", {
-    open: state<{ team?: string }>()({
-      change: stay((_, fields: { team?: string }) => ({ ...(fields.team && { team: fields.team }) })),
-      read: task({ input: "team", done: "closed", fail: "closed" }),
-      write: task({ input: "team", key: () => 0, done: "closed", fail: "closed" }),
-      stream: task({ key: () => 0, done: "closed", fail: "closed" }),
-    }),
-    closed: {},
-  })
+  const m = machine(
+    "open",
+    {},
+    {
+      open: state<{ team?: string }>()({
+        change: stay((_, fields: { team?: string }) => ({ ...(fields.team && { team: fields.team }) })),
+        read: task({ input: "team", done: "closed", fail: "closed" }),
+        write: task({ input: "team", key: () => 0, done: "closed", fail: "closed" }),
+        stream: task({ key: () => 0, done: "closed", fail: "closed" }),
+      }),
+      closed: {},
+    },
+  )
   const sim = simulate(m)
   const write = sim.job("write")
   const stream = sim.job("stream")
   const missing = sim.job("read")
   expect(missing.input).toBeUndefined()
-  sim.send({ _tag: "change", team: "B" })
+  sim.send("change", { team: "B" })
   expect(missing.resolve()).toBe(false)
   const current = sim.job("read")
   expect(current.input).toBe("B")
-  sim.send({ _tag: "change", team: "B" })
+  sim.send("change", { team: "B" })
   expect(current.signal.aborted).toBe(false)
-  sim.send("change")
+  sim.send("change", {})
   expect(current.signal.aborted).toBe(true)
   expect(sim.job("read").input).toBeUndefined()
   expect(stream.signal.aborted).toBe(false)
   expect(write.resolve()).toBe(true)
-  expect(sim.get()).toEqual({ _tag: "closed" })
+  expect(sim.get()).toEqual({ state: "closed" })
 })
 
 test("a write with a fixed key finishes its entry draft while edits replace the selected read", async () => {
   const editor = machine(
-    { _tag: "saving", draft: "A" },
+    "saving",
+    { draft: "A" },
     {
       saving: state<{ draft: string }>()({
         edit: stay((_, { draft }: { draft: string }) => ({ draft })),
@@ -305,13 +315,13 @@ test("a write with a fixed key finishes its entry draft while edits replace the 
         return save.promise
       },
     },
-  }).start()
-  const edit = app.at("saving")!.edit
+  })
+  const edit = app.view.send.edit!
   edit({ draft: "B" })
   edit({ draft: "B" })
   expect(reads).toEqual(["A", "B"])
   expect(writes).toEqual(["A"])
   save.resolve()
-  expect(await waitFor(app, "idle")).toEqual({ _tag: "idle" })
+  expect(await waitFor(app, "idle")).toEqual({ state: "idle" })
   app.stop()
 })

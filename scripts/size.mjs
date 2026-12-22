@@ -6,18 +6,19 @@ import { version } from "esbuild"
 import { build as vite, rolldownVersion } from "vite"
 import { bundle, target } from "./bundle.mjs"
 
-// Gzip bytes before sharing child transitions. Keep the flat paths independent.
+// Gzip bytes, about 3% above the measured sizes with an actor. Every actor carries its view and
+// the outcome promises of a send. Keep the flat paths independent.
 const budgets = new Map(
   Object.entries({
     machine: 1522,
-    actor: 1552,
-    "machine,actor": 2695,
+    actor: 2050,
+    "machine,actor": 3140,
     "machine,after": 3336,
     "machine,task": 3425,
     "machine,task,after": 3925,
-    "machine,actor,after": 4434,
-    "machine,actor,task": 4537,
-    "machine,after,task,actor": 5021,
+    "machine,actor,after": 4710,
+    "machine,actor,task": 5010,
+    "machine,after,task,actor": 5520,
     "machine,actor,child": 7041,
     "machine,actor,group,child": 7246,
     // Matched child consumers now fit in 6 KiB individually, 7 KiB together.
@@ -90,7 +91,7 @@ async function exercise(code, names) {
     assert.deepEqual(model.plans.map((plan) => plan.kind).sort(), plans.toSorted())
     assert.deepEqual(model.internal.toSorted(), Object.keys(replies).sort())
     for (const [event, target] of Object.entries({ cancel: "idle", ...replies }))
-      assert.equal(model.step("busy", event).state._tag, target)
+      assert.equal(model.step("busy", event).state, target)
   }
 }
 
@@ -171,8 +172,9 @@ for (const source of [plain.code, await roll(trusted)]) {
     "data:text/javascript;base64," + Buffer.from(source).toString("base64")
   )
   const selected = model.next.select({ id: "1", extra: true })
-  assert.deepEqual(selected.state, { _tag: "selected", id: "1", extra: true })
-  assert.deepEqual(selected.next.accept().state, { _tag: "accepted", id: "1" })
+  assert.equal(selected.state, "selected")
+  assert.deepEqual(selected.data, { id: "1", extra: true })
+  assert.deepEqual(selected.next.accept().data, { id: "1" })
 }
 
 // These diagnostics belong to the implementations, so they also catch accidental
@@ -208,7 +210,7 @@ for (const names of [
   for (const file of Object.values(optional)) assert(!modules.includes(file), names + " / " + file)
   assert.equal(modules.includes("lifetime.js"), imports.has("task") || imports.has("after"), names)
   assert.equal(modules.includes("request.js"), imports.has("task") || imports.has("request"), names)
-  assert(!modules.includes("follow.js") && !modules.includes("view.js"), names)
+  assert(!modules.includes("follow.js"), names)
   assert.equal(modules.includes("schema.js"), imports.has("schema"), names)
   for (const source of [code, await roll(contents)]) {
     assert.doesNotMatch(source, /~run|~types|ZodError/)
@@ -223,11 +225,11 @@ for (const names of [
         busy: task ? { read: task({ done: "done", fail: "done" }) } : { finish: "done" },
         done: {},
       })
-      const app = actor(model, task ? { tasks: { read: async () => 42 } } : {}).start()
-      const run = app.at("idle").load()
-      if (task) assert.deepEqual(await run.read, { _tag: "done", value: 42 })
-      else app.at("busy").finish()
-      assert.deepEqual(await run, { _tag: "done" })
+      const app = actor(model, task ? { tasks: { read: async () => 42 } } : {})
+      const run = app.view.send.load()
+      if (task) assert.deepEqual(await run.tasks.read, { status: "done", value: 42 })
+      else app.view.send.finish()
+      assert.deepEqual(await run.finished, { status: "done", state: "done" })
       app.stop()
     }
     if (imports.has("task")) {
@@ -246,18 +248,20 @@ for (const names of [
       const first = Promise.withResolvers()
       const app = actor(model, {
         tasks: { queue: () => first.promise, owner: () => new Promise(() => {}) },
-      }).start()
-      const { load } = app.at("idle")
+      })
+      const { load } = app.view.send
       const run = load()
-      assert.deepEqual(await load().owner, { _tag: "stale" })
+      assert.deepEqual(await load().tasks.owner, { status: "stale" })
       const value = { jobs: 1, status: "done", entry: "ok", project: "x", a: 2 }
       first.resolve(value)
-      assert.deepEqual(await run.queue, { _tag: "done", value })
-      assert.deepEqual(await run, { queue: await run.queue, owner: { _tag: "cancelled" } })
-      const stopped = app.at("idle").load()
+      const settled = { queue: { status: "done", value }, owner: { status: "cancelled" } }
+      assert.deepEqual(await run.settled, settled)
+      const stopped = app.view.send.load()
       app.stop()
-      assert.deepEqual(await stopped.queue, { _tag: "stopped" })
-      assert.deepEqual(await stopped.owner, { _tag: "stopped" })
+      assert.deepEqual(await stopped.settled, {
+        queue: { status: "stopped" },
+        owner: { status: "stopped" },
+      })
     }
     if (imports.has("refuse")) {
       const { machine, actor, to, schema, emit, refuse, ValidationError } = await import(
@@ -267,25 +271,25 @@ for (const names of [
         idle: { edit: "editing" },
         editing: schema(v.object({ draft: v.string() }))({
           save: to("idle", ({ draft }) =>
-            draft ? emit({}, [{ _tag: "save", draft }, { _tag: "close" }]) : refuse("empty"),
+            draft ? emit(undefined, { type: "save", draft }, { type: "close" }) : refuse("empty"),
           ),
         }),
       })
       const seen = []
       const app = actor(model, { onOutput: (item) => seen.push(item) })
       assert.throws(
-        () => app.attempt({ _tag: "edit", draft: 1 }),
+        () => app.attempt("edit", { draft: 1 }),
         (error) => error instanceof ValidationError && error.issues[0].path[0].key === "draft",
       )
-      app.at("idle").edit({ draft: "" })
-      assert.deepEqual(app.at("editing").save(), { _tag: "refused", reason: "empty" })
+      app.view.send.edit({ draft: "" })
+      assert.deepEqual(app.view.send.save(), { status: "refused", reason: "empty" })
       assert.deepEqual(seen, [])
       app.stop()
       const edit = actor(model, { onOutput: (item) => seen.push(item) })
-      edit.attempt({ _tag: "edit", draft: "hello", extra: true })
-      assert.deepEqual(edit.get(), { _tag: "editing", draft: "hello" })
-      edit.at("editing").save()
-      assert.deepEqual(seen, [{ _tag: "save", draft: "hello" }, { _tag: "close" }])
+      edit.attempt("edit", { draft: "hello", extra: true })
+      assert.deepEqual(edit.get(), { state: "editing", data: { draft: "hello" } })
+      edit.view.send.save()
+      assert.deepEqual(seen, [{ type: "save", draft: "hello" }, { type: "close" }])
       edit.stop()
     }
     const schedules = imports.has("after")
@@ -312,8 +316,8 @@ const pure = `
   export const advance = p => p.advance("review", c => c.next.finish()).position
 `
 const live = `
-  export const a = f.actor(m).start(), read = () => a.get()._tag
-  export const finish = () => a.children.review.at("open").finish()
+  export const a = f.actor(m), read = () => a.get().state
+  export const finish = () => a.children.review.view.send.finish()
 `
 for (const [name, entry] of [
   ["pure child", pure],
@@ -331,8 +335,8 @@ for (const [name, entry] of [
     assert.doesNotMatch(source, /\bAbortController\b|Unknown (task|watch|child) binding/)
     const api = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"))
     if (entry.includes(pure)) {
-      assert.equal(api.advance(api.initial).state._tag, "accepted")
-      assert.equal(api.initial.children.review.state._tag, "open")
+      assert.equal(api.advance(api.initial).state, "accepted")
+      assert.equal(api.initial.children.review.state, "open")
     }
     if (entry.includes(live)) {
       assert.equal(api.read(), "checking")
@@ -370,8 +374,8 @@ for (const code of [nested.code, await roll('export { player } from "./examples/
   const { player } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"))
   assert.deepEqual(player.edges, reference.edges)
   const current = player.next.play().next.ready()
-  assert.equal(current.state._tag, "active.playing")
-  assert.equal(current.next.pause().state._tag, "paused")
+  assert.equal(current.state, "active.playing")
+  assert.equal(current.next.pause().state, "paused")
 }
 for (const name of ["root", "verify", "persist"]) {
   const path = name === "root" ? "" : "/" + name

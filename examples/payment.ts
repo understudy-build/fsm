@@ -1,12 +1,11 @@
 import { emit } from "../src/output.js"
-import { match as matchOutput } from "../src/index.js"
 import * as v from "valibot"
 import * as f from "../src/index.js"
 
 const charge = f.task<"paid" | "challenged">()
-const confirm = f.task<f.Cases<{ paid: void; redirect: { url: string } }>>()
+const confirm = f.task<{ type: "paid" } | { type: "redirect"; url: string }>()
 const invoice = f.schema(v.object({ invoice: v.string() }))
-const fail = f.to("idle", (_, error: unknown) => emit({}, { _tag: "payFailed", error }))
+const fail = f.to("idle", (_, error: unknown) => emit(undefined, { type: "payFailed", error }))
 
 export const paymentMachine = f.machine("idle", {
   idle: { pay: "paying" },
@@ -18,6 +17,7 @@ export const paymentMachine = f.machine("idle", {
     cancel: "idle",
     confirm: confirm({
       input: "invoice",
+      by: "type",
       match: {
         paid: "idle",
         redirect: f.to("redirecting", ({ invoice }, result) => emit({ invoice }, result)),
@@ -29,7 +29,7 @@ export const paymentMachine = f.machine("idle", {
 })
 
 export type Payment = f.StateOf<typeof paymentMachine>
-export const isPaymentBusy = (state: Payment) => state._tag === "paying" || state._tag === "confirming"
+export const isPaymentBusy = ({ state }: Payment) => state === "paying" || state === "confirming"
 
 export type PaymentDeps = f.TasksOf<typeof paymentMachine>
 type Options = {
@@ -42,9 +42,12 @@ export function createPayment(tasks: PaymentDeps, { redirect, payFailed, ...opti
   return f.actor(paymentMachine, {
     ...options,
     onOutput: (item) =>
-      matchOutput(item, {
-        redirect: ({ url }) => redirect(url),
-        payFailed: ({ error }) => payFailed(error),
+      f.match(item, {
+        by: "type",
+        match: {
+          redirect: ({ url }) => redirect(url),
+          payFailed: ({ error }) => payFailed(error),
+        },
       }),
     tasks,
   })

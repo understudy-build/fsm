@@ -1,38 +1,36 @@
-import type { Actor, session } from "./actor.js"
+import type { session } from "./actor.js"
+import type { MachineView } from "./binding.js"
+import type { ChildRef } from "./child.js"
 import type { Machine } from "./machine.js"
-import { invalid, tagged, type Input, type Tagged } from "./model.js"
+import { invalid, toEvent, type Event, type Snapshot } from "./model.js"
 
 export const observers = Symbol()
-export const stale = Object.freeze({ _tag: "stale" } as const)
+export const stale = Object.freeze({ status: "stale" } as const)
 
-/** Expose dynamic dispatch only for actor handles. Component sessions need only bound actions. */
-export function expose<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
-  R,
-  T,
-  I,
-  P extends E["_tag"],
->(model: Machine<S, E, O, R, T, I, P>, app: ReturnType<typeof session<S, E, O, R, T, I, P>>) {
-  type Public = Exclude<E, { _tag: P }>
-  const { internal, enqueue, start, detach, ...view } = app
-  const self: Actor<S, Public, T, O, R> = {
-    ...view,
-    start() {
-      start()
-      return self
+/** The handle of an actor or a child. Its session refuses every call once it closes. */
+export function expose<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
+  model: Machine<S, E, O, R, T, I, P>,
+  app: ReturnType<typeof session<S, E, O, R, T, I, P>>,
+) {
+  type Public = Exclude<E, { type: P }>
+  const { internal, enqueue, get, view, subscribe, children } = app
+  const self: ChildRef<S, Public, T, O, R> = {
+    get,
+    get view() {
+      return view() as unknown as MachineView<S, Public, T>
     },
-    stop() {
-      detach()?.()
+    subscribe,
+    children,
+    get [observers]() {
+      return app[observers]
     },
-    can(input: Input<Public>) {
-      const event = tagged<Public>(input)
-      return !internal.has(event._tag) && model.can(view.get(), event)
+    can(input: Public | string, data?: unknown) {
+      const event = toEvent(input, data)
+      return !!app[observers] && !internal.has(event.type) && model.can(get(), event)
     },
-    attempt(input: Input<Public>) {
-      const event = tagged<Public>(input)
-      if (internal.has(event._tag)) invalid(`Internal event "${event._tag}"`)
+    attempt(input: Public | string, data?: unknown) {
+      const event = toEvent(input, data)
+      if (internal.has(event.type)) invalid(`Internal event "${event.type}"`)
       return enqueue({ event })
     },
   }

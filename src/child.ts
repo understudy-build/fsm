@@ -6,6 +6,7 @@ import {
   select,
   reply,
   type CellValues,
+  type Field,
   type Choice,
   type Context,
   type Outcome,
@@ -15,17 +16,25 @@ import {
 import type { Item } from "./batch.js"
 import type { Delivery } from "./edge.js"
 import type { Machine } from "./machine.js"
-import { invalid, type StateOf, type Tagged, type Untagged, type Variant } from "./model.js"
+import {
+  invalid,
+  message,
+  type Event,
+  type Input,
+  type Snapshot,
+  type StateOf,
+  type Variant,
+} from "./model.js"
 import type { Tasks, Watches } from "./work.js"
 
 /** Borrowed handles expose declared children at every depth. */
-export interface ChildRef<out S extends Tagged, E extends Tagged, in out T, out O extends Tagged, out R>
+export interface ChildRef<out S extends Snapshot, E extends Event, in out T, out O, out R>
   extends ActorRef<S, E, T, O, R>, Observable<S> {
   readonly children: Children<T>
 }
 export type ChildOf<M> =
   M extends Machine<infer S, infer E, infer O, infer R, infer T, infer _I, infer P>
-    ? ChildRef<S, Exclude<E, { _tag: P }>, T, O, R>
+    ? ChildRef<S, Exclude<E, { type: P }>, T, O, R>
     : never
 
 export interface Child<
@@ -50,15 +59,19 @@ export interface Join<P extends Members = Members, D extends string = string> {
   readonly members: P
   readonly done: D
 }
+type ExitData<M, L extends string> = Variant<StateOf<M>, L>["data"]
+/** What a child leaves behind: the data of its exit state, with its key when it has one. */
+export type Exit<M, L extends string, KBox = never> = [KBox] extends [never]
+  ? ExitData<M, L>
+  : KBox extends readonly [infer K]
+    ? Item<K, ExitData<M, L>>
+    : never
 export type Results<P extends Members> = {
-  readonly [N in keyof P]: Extract<StateOf<P[N][0]>, { _tag: P[N][1] }>
+  readonly [N in keyof P]: ExitData<P[N][0], P[N][1]>
 }
 type Joined<Row> = {
-  [N in Keys<Row, "join">]: Row[N] extends Join<infer P, infer D>
-    ? {
-        event: { readonly _tag: `${N}.done` } & Results<P>
-        target: D
-      }
+  [N in Keys<Row, "join">]: Row[N] extends Join<Members, infer D>
+    ? { event: `${N}.done`; target: D }
     : never
 }[Keys<Row, "join">]
 export type Completions<Row> = [
@@ -67,27 +80,10 @@ export type Completions<Row> = [
   ? never
   : | Joined<Row>
     | {
-        [N in Keys<Row, "child">]: Row[N] extends Child<infer M, infer D, infer _S, infer KBox, boolean>
-          ? [KBox] extends [never]
-            ? {
-                [L in keyof D & string]: {
-                  event: { readonly _tag: `${N}.done.${L}` } & Untagged<
-                    Extract<StateOf<M>, { _tag: L }>
-                  >
-                  target: D[L]
-                }
-              }[keyof D & string]
-            : KBox extends readonly [infer K]
-              ? {
-                  [L in keyof D & string]: {
-                    event: {
-                      readonly _tag: `${N}.done.${L}`
-                      readonly value: Item<K, Extract<StateOf<M>, { _tag: L }>>
-                    }
-                    target: D[L]
-                  }
-                }[keyof D & string]
-              : never
+        [N in Keys<Row, "child">]: Row[N] extends { readonly done: infer D }
+          ? {
+              [L in keyof D & string]: { event: `${N}.done.${L}`; target: D[L] }
+            }[keyof D & string]
           : never
       }[Keys<Row, "child">]
 export type DeclarationOf<T, N, Kind = Child> = {
@@ -155,13 +151,13 @@ export type Children<T> = {
 export type RowsOf<M> =
   M extends Machine<infer _S, infer _E, infer _O, infer _R, infer T, infer _I, infer _P> ? T : never
 
-type ChildSource<T, N, S extends Tagged> =
+type ChildSource<T, N, S extends Snapshot> =
   ChildKeyed<T, N> extends true
     ? ChildKey<T, N>
     : Variant<
         S,
         { [F in keyof T & string]: N extends RowChildNames<T[F]> ? F : never }[keyof T & string]
-      >
+      >["data"]
 
 type ServiceKinds<T> = Extract<
   CellValues<T>,
@@ -180,8 +176,8 @@ type ChildSettings<M, Source> =
                 : Bindings<CT, CS, RawChildNames<CT>>)) &
           ([CO] extends [never]
             ? { readonly onOutput?: never }
-            : { readonly onOutput: Delivery<Extract<CO, Tagged>> }) & {
-            readonly initial?: CS | ((source: Source) => CS)
+            : { readonly onOutput: Delivery<CO> }) & {
+            readonly initial?: Input<CS> | ((source: Source) => Input<CS>)
             readonly onError?: (cause: unknown) => void
           }
       : never
@@ -205,9 +201,9 @@ export type RequiredBindings<T, K extends string = ServiceKinds<T>> = [K] extend
   : [Extract<K, "task" | "watch">] extends [never]
     ? RequiredChildNames<T, RawChildNames<T>>
     : true
-export type Bindings<T, S extends Tagged = Tagged, CN extends string = ChildNames<T>> = [CN] extends [
-  never,
-]
+export type Bindings<T, S extends Snapshot = Snapshot, CN extends string = ChildNames<T>> = [
+  CN,
+] extends [never]
   ? { readonly children?: never }
   : RequiredChildNames<T, CN> extends infer RC extends string
     ? [RC] extends [never]
@@ -225,15 +221,15 @@ export type Bindings<T, S extends Tagged = Tagged, CN extends string = ChildName
         }
     : never
 
-type RuntimeModel = Machine<Tagged, Tagged, Tagged, unknown, {}, unknown, never>
+type RuntimeModel = Machine<Snapshot, Event, unknown, unknown, {}, unknown, never>
 type ChildMember = { name: string; model: RuntimeModel; done: Record<string, Outcome> }
 
 type Shape = {
   members: ChildMember[]
   targets: Record<string, Outcome>
-  when?: ((state: Tagged) => boolean) | undefined
-  keys?: ((state: Tagged) => Iterable<Key>) | undefined
-  finish: (results: Record<string, Node>, key?: Key) => Tagged
+  when?: ((data: unknown) => boolean) | undefined
+  keys?: ((data: unknown) => Iterable<Key>) | undefined
+  finish: (results: Record<string, Node>, key?: Key) => Event
 }
 
 // A group expands once per row. Register each edge there, and bind one runner per owner.
@@ -256,8 +252,7 @@ function declare(build: (name: string) => Shape) {
       reply(context, {
         event,
         choice: target,
-        data: "child",
-        ...(keys && { field: "value" as const }),
+        gives: "child",
         owner: from,
       })
     }
@@ -282,7 +277,7 @@ function declare(build: (name: string) => Shape) {
           ),
         })),
         from,
-        keeps: (tag: string) => scope !== undefined && scope.has(tag),
+        keeps: (state: string) => scope !== undefined && scope.has(state),
         replies: Object.freeze(Object.keys(targets)),
         finish,
       }),
@@ -291,18 +286,21 @@ function declare(build: (name: string) => Shape) {
   return register
 }
 
-type ChildDone<S, MS extends Tagged, KBox = never> = {
-  readonly [Exit in MS["_tag"]]?: [KBox] extends [never]
-    ? Choice<S, { readonly _tag: `${string}.done.${Exit}` } & Untagged<Extract<MS, { _tag: Exit }>>>
-    : KBox extends readonly [infer K]
-      ? Choice<S, Item<K, Extract<MS, { _tag: Exit }>>>
-      : never
+type ChildDone<S, MS extends Snapshot, KBox = never> = {
+  readonly [L in MS["state"]]?: Choice<
+    S,
+    [KBox] extends [never]
+      ? Variant<MS, L>["data"]
+      : KBox extends readonly [infer K]
+        ? Item<K, Variant<MS, L>["data"]>
+        : never
+  >
 }
 type ChildKeyField<S> = {
-  [K in keyof S]-?: S[K] extends Iterable<Key> ? K & string : never
-}[keyof S]
-type ChildKeysArg<S> = ChildKeyField<S> | ((state: S) => Iterable<Key>)
-type ChildKeyOf<S, I> = I extends (state: never) => Iterable<infer K extends Key>
+  [K in Field<S>]: S[K] extends Iterable<Key> ? K : never
+}[Field<S>]
+type ChildKeysArg<S> = ChildKeyField<S> | ((data: S) => Iterable<Key>)
+type ChildKeyOf<S, I> = I extends (data: never) => Iterable<infer K extends Key>
   ? K
   : I extends keyof S
     ? S[I] extends Iterable<infer K extends Key>
@@ -310,26 +308,26 @@ type ChildKeyOf<S, I> = I extends (state: never) => Iterable<infer K extends Key
       : never
     : never
 
-type ChildOptions<Parent, S extends Tagged, KBox = never> = {
-  readonly when?: (state: Parent) => boolean
+type ChildOptions<Parent, S extends Snapshot, KBox = never> = {
+  readonly when?: (data: Parent) => boolean
   readonly done?: ChildDone<Parent, S, KBox>
 } & ([KBox] extends [never] ? { readonly keys?: never } : {})
 type DoneOf<R> = R extends { readonly done: infer D } ? D : {}
 type KeysOf<R> = R extends unknown ? keyof R : never
 // A private reply needs a definite route on every declaration. Conditions
 // belong in when, not in an optional map of completion handlers.
-type FixedExits<R, S extends Tagged> = Record<Exclude<KeysOf<R>, "when" | "done">, never> &
+type FixedExits<R, S extends Snapshot> = Record<Exclude<KeysOf<R>, "when" | "done">, never> &
   ("done" extends KeysOf<R>
-    ? { readonly done: { [K in KeysOf<DoneOf<R>>]: K extends S["_tag"] ? unknown : never } }
+    ? { readonly done: { [K in KeysOf<DoneOf<R>>]: K extends S["state"] ? unknown : never } }
     : unknown)
 type HasWhen<R> = "when" extends KeysOf<R> ? true : false
 
-export interface EachChild<M, S extends Tagged> {
+export interface EachChild<M, S extends Snapshot> {
   readonly each: {
-    <Parent, const KI extends string | ((state: Parent) => Iterable<Key>)>(
+    <Parent, const KI extends string | ((data: Parent) => Iterable<Key>)>(
       keys: KI & ChildKeysArg<Parent>,
     ): Child<M, {}, Parent, readonly [ChildKeyOf<Parent, KI>], false>
-    <Parent, const KI extends string | ((state: Parent) => Iterable<Key>), const R extends object>(
+    <Parent, const KI extends string | ((data: Parent) => Iterable<Key>), const R extends object>(
       keys: KI & ChildKeysArg<Parent>,
       options: R &
         ChildOptions<Parent, S, readonly [ChildKeyOf<Parent, KI>]> &
@@ -341,15 +339,15 @@ export interface EachChild<M, S extends Tagged> {
 function buildChild(
   model: RuntimeModel,
   options?: {
-    readonly when?: (state: Tagged) => boolean
-    readonly keys?: string | ((state: Tagged) => Iterable<Key>)
+    readonly when?: (data: unknown) => boolean
+    readonly keys?: string | ((data: unknown) => Iterable<Key>)
     readonly done?: Record<string, Outcome>
   },
 ) {
   const done = Object.freeze({ ...options?.done })
   const rawKeys = options?.keys
   const keys =
-    typeof rawKeys === "string" ? (state: Tagged) => select(state, rawKeys) as Iterable<Key> : rawKeys
+    typeof rawKeys === "string" ? (data: unknown) => select(data, rawKeys) as Iterable<Key> : rawKeys
   const when = options?.when
   const register = declare((name) => {
     const prefix = name + ".done."
@@ -361,10 +359,8 @@ function buildChild(
       when,
       keys,
       finish(results, id) {
-        const state = results[name]!.state
-        return keys
-          ? ({ _tag: prefix + state._tag, value: { id, value: state } } as Tagged)
-          : { ...state, _tag: prefix + state._tag }
+        const { state, data } = results[name]!
+        return message(prefix + state, keys ? { id, value: data } : data)
       },
     }
   })
@@ -372,24 +368,17 @@ function buildChild(
 }
 
 /** In a row, done maps child states to parent transitions. Use .each(keys, options) for keyed children. */
+export function child<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"], M>(
+  model: M & Machine<S, E, O, R, T, I, P>,
+): Child<M, {}, unknown, never, false> & EachChild<M, S>
 export function child<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
+  S extends Snapshot,
+  E extends Event,
+  O,
   R,
   T,
   I,
-  P extends E["_tag"],
-  M,
->(model: M & Machine<S, E, O, R, T, I, P>): Child<M, {}, unknown, never, false> & EachChild<M, S>
-export function child<
-  S extends Tagged,
-  E extends Tagged,
-  O extends Tagged,
-  R,
-  T,
-  I,
-  P extends E["_tag"],
+  P extends E["type"],
   M,
   Parent,
   const Opts extends object,
@@ -400,7 +389,7 @@ export function child<
 export function child(
   model: RuntimeModel,
   options?: {
-    readonly when?: (state: Tagged) => boolean
+    readonly when?: (data: unknown) => boolean
     readonly done?: Record<string, Outcome>
   },
 ): unknown {
@@ -416,9 +405,9 @@ export function child(
   if (options !== undefined) return decl
   return Object.assign(decl, {
     each(
-      keys: string | ((state: Tagged) => Iterable<Key>),
+      keys: string | ((data: unknown) => Iterable<Key>),
       eachOptions?: {
-        readonly when?: (state: Tagged) => boolean
+        readonly when?: (data: unknown) => boolean
         readonly done?: Record<string, Outcome>
       },
     ) {
@@ -437,15 +426,13 @@ type CheckMembers<P extends Members> = {
     infer _I,
     infer _P
   >
-    ? readonly [P[K][0], S["_tag"]]
+    ? readonly [P[K][0], S["state"]]
     : never
 }
 
 /** Wait for each named child to reach its selected state, in any order. */
 export function join<const P extends Members, const D extends string>(
-  members: P &
-    CheckMembers<NoInfer<P>> &
-    (keyof P extends never ? never : "_tag" extends keyof P ? never : unknown),
+  members: P & CheckMembers<NoInfer<P>> & (keyof P extends never ? never : unknown),
   done: D,
 ): Join<P, D>
 export function join(members: Record<string, readonly [RuntimeModel, string]>, done: string): unknown {
@@ -454,17 +441,14 @@ export function join(members: Record<string, readonly [RuntimeModel, string]>, d
     model,
     done: { [exit]: done },
   }))
-  if (!items.length || Object.hasOwn(members, "_tag")) invalid("Expected named join members")
+  if (!items.length) invalid("Expected named join members")
   const register = declare((name) => {
     const event = name + ".done"
     return {
       members: items,
       targets: { [event]: done },
       finish(results) {
-        return Object.fromEntries([
-          ["_tag", event],
-          ...items.map(({ name }) => [name, results[name]!.state]),
-        ]) as Tagged
+        return message(event, Object.fromEntries(items.map(({ name }) => [name, results[name]!.data])))
       },
     }
   })

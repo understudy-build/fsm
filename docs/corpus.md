@@ -1,20 +1,18 @@
 # Corpus replays and design lessons
 
-Model phase changes as separate rows, update independent facts inside a row with `stay`, and give every active resource its own lifetime.
+The corpus models 200 state machine cases, many with historical bugs, and replays 725 named runs against 977 recorded observations. Its main lessons: model phase changes as separate rows, update independent facts inside a row with `stay`, and give every active resource its own lifetime.
 
-The corpus covers 200 cases, 725 named runs, 977 observation rows, and 3,146 executable event deliveries modeled from supplied pseudocode and schedules (including historical bugs). Passing confirms each model matches the asserted observations; tests do not execute the original source applications.
+The cases come from pseudocode and schedules. A pass means the model matches the observations, not that the original application was run.
 
 ## Reproduce a case
 
-Run the full corpus check and generate the offline inspector (`artifacts/corpus.html`) with the sibling repository at `../implicit-state-machines-examples` (or set `FSM_CORPUS`):
+The full check needs the sibling repository at `../implicit-state-machines-examples`, or its path in `FSM_CORPUS`. It writes an offline inspector to `artifacts/corpus.html`, opens every run in it and clicks every event.
 
 ```sh
 pnpm run corpus
 ```
 
-`pnpm run corpus` opens every run in the inspector and clicks every event. `pnpm run consumer` compiles all corpus models against packed declarations and checks every observation across TypeScript 5.9, 6.0, and 7.0.
-
-Run focused checks without the sibling corpus directory:
+`pnpm run consumer` also checks every observation against the packed library. These focused checks need no sibling repository:
 
 ```sh
 pnpm exec vitest run tests/corpus.test.ts -t 'original/graphs/pipeline'
@@ -44,7 +42,7 @@ In [`corpus/supervision.ts`](../corpus/supervision.ts), closing an old B subscri
 
 [`corpus/autosave.ts`](../corpus/autosave.ts) reproduces overlapping creates, FIFO writes, and locks that reject a second visual change. While [`examples/auto-save.ts`](../examples/auto-save.ts) collapses queued edits to the latest draft, [`examples/documents.ts`](../examples/documents.ts) keeps every expired draft during normal editing by separating the pending-edit debounce from the queue-head write lifetime (capturing visibility at edit time and reading the record ID at dispatch).
 
-The live model serializes creation, pairs responses with their drafts, and blocks blind retries after ambiguous failures until `reconcile` supplies the authoritative result ([`tests/documents.test.ts`](../tests/documents.test.ts)). Keep the actor started for the session; stopping cannot undo a remote commit, so durable workflows still require idempotent writes and reconciliation.
+The live model serializes creation, pairs responses with their drafts, and blocks blind retries after ambiguous failures until `reconcile` supplies the authoritative result ([`tests/documents.test.ts`](../tests/documents.test.ts)). Keep the actor running for the session; stopping cannot undo a remote commit, so durable workflows still require idempotent writes and reconciliation.
 
 ### Callback order needs a witness
 

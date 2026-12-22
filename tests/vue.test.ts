@@ -1,3 +1,4 @@
+import { at } from "./record.js"
 // @vitest-environment happy-dom
 import { openEditor } from "../examples/editor.js"
 import { fireEvent, within } from "@testing-library/dom"
@@ -15,15 +16,15 @@ it("connects a store and an owned machine for the lifetime of a standalone effec
   const { options, writes } = documentWork()
   const scope = effectScope()
   const { label, editor } = scope.run(() => ({
-    label: useActor(lamp, (s) => s._tag),
+    label: useActor(lamp, (s) => s.state),
     editor: useMachine(drafts, options),
   }))!
   expect(active()).toBe(1)
   lamp.attempt("toggle")
   expect(label.value).toBe("on")
-  editor.value.actions.edit({ draft: "A" })
+  editor.value.send.edit({ draft: "A" })
   options.clock.advance(1500)
-  expect(editor.value.state._tag).toBe("saving")
+  expect(editor.value.state).toBe("saving")
   expect(writes[0]!.signal.aborted).toBe(false)
   scope.stop()
   expect(active()).toBe(0)
@@ -36,7 +37,7 @@ it("renders on the server, subscribes on mount and releases work on unmount", as
   const { lamp, active } = makeLamp()
   const Switch = {
     setup() {
-      const label = useActor(lamp, (state) => state._tag)
+      const label = useActor(lamp, (state) => state.state)
       return () => h("button", { onClick: () => lamp.attempt("toggle") }, label.value)
     },
   }
@@ -71,11 +72,11 @@ checkEditor((props) => {
           "button",
           {
             onClick: () => {
-              const { state, actions } = draft
-              actions.edit({ draft: state._tag === "idle" ? "A" : "B" })
+              const { state, send } = draft
+              send.edit({ draft: state === "idle" ? "A" : "B" })
             },
           },
-          draft.state._tag,
+          draft.state,
         )
       }
     },
@@ -90,9 +91,9 @@ it("keeps the initial deadline cold during server rendering", async () => {
     setup() {
       const editor = useMachine(drafts, {
         ...options,
-        initial: { _tag: "editing", draft: "A" },
+        initial: { state: "editing", data: { draft: "A" } },
       })
-      return () => h("output", editor.value.state._tag)
+      return () => h("output", editor.value.state)
     },
   })
   expect(await renderToString(app)).toContain("editing")
@@ -105,12 +106,12 @@ it("observes a shared child without taking ownership of its actor", () => {
   const scope = effectScope()
   const editor = scope.run(() => useActor(app))!
   const child = app.children.draft!
-  editor.value.children.draft!.actions.edit({ draft: "A" })
-  expect(editor.value.children.draft!.state).toEqual(child.get())
-  const previous = editor.value.children.draft!.state
+  editor.value.children.draft!.send.edit({ draft: "A" })
+  expect(at(editor.value.children.draft!)).toEqual(child.get())
+  const previous = at(editor.value.children.draft!)
   scope.stop()
-  child.attempt({ _tag: "edit", draft: "B" })
+  child.attempt("edit", { draft: "B" })
   expect(child.get()).not.toEqual(previous)
-  expect(editor.value.children.draft!.state).toEqual(previous)
+  expect(at(editor.value.children.draft!)).toEqual(previous)
   app.stop()
 })

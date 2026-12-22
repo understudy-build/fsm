@@ -10,16 +10,16 @@ const parent = toggle + 'const parent=f.machine("open",{open:{item:f.child(m)}})
 const fixtures = {
   machine:
     toggle +
-    'let s=m.initial;export function run(n){for(let i=0;i<n;i++)s=m.step(s,"flip").state;return s._tag}',
+    'let s=m.initial;export function run(n){for(let i=0;i<n;i++)s=m.step(s,"flip");return s.state}',
   actor:
     toggle +
-    "const a=f.actor(m).start();export function run(n){for(let i=0;i<n;i++)a.at(a.get()._tag).flip();return a.get()._tag}",
+    "const a=f.actor(m);export function run(n){for(let i=0;i<n;i++)a.view.send.flip();return a.get().state}",
   child:
     parent +
-    "const a=f.actor(parent).start();export function run(n){for(let i=0;i<n;i++){const c=a.children.item;c.at(c.get()._tag).flip()}return a.children.item.get()._tag}",
+    "const a=f.actor(parent);export function run(n){for(let i=0;i<n;i++)a.children.item.view.send.flip();return a.children.item.get().state}",
   position:
     parent +
-    'let p=f.position(parent);export function run(n){for(let i=0;i<n;i++)p=p.advance("item",c=>c.next.flip()).position;return p.children.item.state._tag}',
+    'let p=f.position(parent);export function run(n){for(let i=0;i<n;i++)p=p.advance("item",c=>c.next.flip()).position;return p.children.item.state}',
 }
 for (const [name, source] of Object.entries(fixtures)) {
   const versions = await Promise.all(

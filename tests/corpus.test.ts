@@ -20,7 +20,7 @@ for (const { path, runs } of corpus) {
       const frames = run.play()
       for (const { row, event, checks } of frames) {
         for (const { field, actual, expected } of checks) {
-          expect(actual, "row " + (row + 1) + " after " + event._tag + " • " + field).toStrictEqual(
+          expect(actual, "row " + (row + 1) + " after " + event.type + " • " + field).toStrictEqual(
             expected,
           )
         }

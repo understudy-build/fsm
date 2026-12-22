@@ -37,13 +37,13 @@ export function Directory({ tasks }: { tasks: f.TasksOf<typeof directory> }) {
   const [name, setName] = useState("Unknown")
   const [permissions, setPermissions] = useState("Pending")
   async function loadUser({ user, team }: Account) {
-    const { profile, permissions } = send.load({ user, team })
+    const { profile, permissions } = send.load({ user, team }).tasks
     await Promise.all([
       profile.then((result) => {
-        if (result._tag === "done") setName(result.value.name)
+        if (result.status === "done") setName(result.value.name)
       }),
       permissions.then((result) => {
-        if (result._tag === "done") setPermissions(result.value.join(", "))
+        if (result.status === "done") setPermissions(result.value.join(", "))
       }),
     ])
   }

@@ -10,7 +10,8 @@ import {
   trail,
   type Entry,
   type Path,
-  type Tagged,
+  type Event,
+  type Snapshot,
 } from "./model.js"
 import type { Handles, Node } from "./tree.js"
 
@@ -31,40 +32,37 @@ type Settings = Services & {
 }
 export type Reply = {
   outcome?: Visit["outcome"]
-  event: Tagged
+  event: Event
   accept: () => boolean
   commit?: (accepted: boolean) => void
 }
 export type Owner = {
-  terminal: (state: Tagged) => boolean
-  retain: (state: Tagged, live: ReadonlyMap<Runner, Visit>) => Selection | undefined
-  commit: (state: Tagged) => void
+  terminal: (state: Snapshot) => boolean
+  retain: (state: Snapshot, live: ReadonlyMap<Runner, Visit>) => Selection | undefined
+  commit: (state: Snapshot) => void
 }
 export type Host = {
   owner: Owner | undefined
-  entry: Entry<Tagged>
+  entry: Entry<Snapshot>
   opts: Settings | undefined
   handles: Handles
   session: typeof import("./actor.js").session
   control: Control | undefined
   report: (cause: unknown) => void
   notify: Notify
-  get: () => Tagged
+  get: () => Snapshot
   send: (reply: Reply) => void
   internal: ReadonlySet<string>
   queue: ReadonlySet<unknown>
   listeners: ReadonlySet<unknown>
 }
-type Exit =
-  | { kind: "pause"; state: Tagged }
-  | { kind: "stop"; state: Tagged }
-  | { kind: "enter" | "stay"; state: Tagged }
+type Exit = Snapshot & ({ kind: "pause" } | { kind: "stop" } | { kind: "enter" | "stay" })
 export type Work = {
-  start(state: Tagged, index?: number): void
+  start(state: Snapshot, index?: number): void
   interrupt(): void
   release(
     step: Exit & Path,
-    mail?: { event: Tagged; request?: import("./request.js").Call | undefined },
+    mail?: { event: Event; request?: import("./request.js").Call | undefined },
   ): () => void
 }
 
@@ -91,15 +89,15 @@ export function manage(plans: readonly Exclude<Plan, { kind: "child" }>[], host:
   // Evaluate guards and keys before revoking any visit. Both startup and
   // promise settlement consume this selection, even after automatic edges.
   let selection: Selection | undefined
-  function select(state: Tagged): Selection {
+  function select(state: Snapshot): Selection {
     const next: Selection = new Map()
     // No work enters a child exit. Shared visits that still own the row
     // close with the child after its final output, without reselecting keys.
     const retained = host.owner?.retain(state, live)
     if (retained) return retained
     for (const job of jobs) {
-      if (job.keep ? !job.keep(state._tag) : job.state !== state._tag) continue
-      next.set(job, job.when && !job.when(state) ? null : { key: job.key?.(state) })
+      if (job.keep ? !job.keep(state.state) : job.state !== state.state) continue
+      next.set(job, job.when && !job.when(state.data) ? null : { key: job.key?.(state.data) })
     }
     return next
   }
@@ -108,28 +106,28 @@ export function manage(plans: readonly Exclude<Plan, { kind: "child" }>[], host:
   function begin(job: Runner) {
     const candidate = selection?.get(job)
     if (!candidate || !ready()) return
-    const state = get()
+    const { data } = get()
     const name = job.taskName
     const visit = live.get(job) ?? candidate
     if (visit.controller) {
-      job.sync?.(state, candidate.key)
+      job.sync?.(data, candidate.key)
       return
     }
     visit.controller = new AbortController()
     visit.status = job.onUnsubscribe
-    if (job.keep && name != null) visit.outcome ??= deferred()
+    if (name != null) visit.outcome ??= deferred()
     live.set(job, visit)
     const current = () => live.get(job) === visit
     // Mail can wait behind a key change or cancellation. Only one delivery
     // consumes a task or timer, while streams and progress can send many times.
     try {
-      job.run(state, {
+      job.run(data, {
         key: visit.key,
         signal: visit.controller.signal,
         parent,
         current,
         ready,
-        send(event: Tagged & { value?: unknown; error?: unknown }, { stream, guard } = {}) {
+        send(event: Event, { stream, guard } = {}) {
           if (current())
             host.send({
               event,
@@ -140,11 +138,10 @@ export function manage(plans: readonly Exclude<Plan, { kind: "child" }>[], host:
                   if (visit.status) visit.status = "spent"
                   // Completing the service and accepting its transition are independent.
                   visit.outcome?.complete(
-                    event._tag === name + ".done"
-                      ? { _tag: "done", value: event.value }
-                      : { _tag: "failed", error: event.error },
+                    event.type === name + ".done"
+                      ? { status: "done", value: event.data }
+                      : { status: "failed", error: event.data },
                   )
-                  if (!job.keep) visit.outcome = undefined
                 }
                 return true
               },
@@ -157,7 +154,7 @@ export function manage(plans: readonly Exclude<Plan, { kind: "child" }>[], host:
   }
 
   return {
-    start(state: Tagged, index?: number) {
+    start(state: Snapshot, index?: number) {
       selection ??= select(state)
       for (const job of index == null ? jobs : [jobs[index]!]) begin(job)
     },
@@ -168,7 +165,8 @@ export function manage(plans: readonly Exclude<Plan, { kind: "child" }>[], host:
         visit.outcome?.complete(cancelled)
       }
     },
-    release({ kind, state: next, [trail]: chain }, mail) {
+    release(next, mail) {
+      const { kind, [trail]: chain } = next
       const { event, request } = mail ?? {}
       const selected = event && select(next)
       const aborts: (() => void)[] = []
@@ -181,7 +179,7 @@ export function manage(plans: readonly Exclude<Plan, { kind: "child" }>[], host:
             ? !visit.status || visit.status === "cancel"
             : !candidate ||
               (keep ? chain?.path.some(({ from }) => !keep(from)) : kind === "enter") ||
-              (job.debounce && event && !internal.has(event._tag)) ||
+              (job.debounce && event && !internal.has(event.type)) ||
               !(job.same ?? Object.is)(visit.key, candidate.key)
         const cleanup = job.reconcile?.(leaving ? undefined : candidate?.key)
         if (cleanup) aborts.push(cleanup)
@@ -193,14 +191,18 @@ export function manage(plans: readonly Exclude<Plan, { kind: "child" }>[], host:
           })
         }
       }
-      // Reserve the selected key before a subscriber can enqueue another edit.
-      if (request && listeners.size) {
+      // Reserve the selected key before a subscriber can enqueue another edit. Without a
+      // subscriber the promise waits here for one, since the work will start then.
+      if (request) {
+        const landed = chain?.path[0]?.from ?? next.state
         for (const job of jobs) {
           const task = job.taskName != null && request.jobs[job.taskName]
           if (!task) continue
           const candidate = selected?.get(job)
           const active = live.get(job)
-          if (!candidate) task.complete(candidate === null ? { _tag: "skipped" } : cancelled)
+          // An automatic rule can leave the owner of a task before the task starts.
+          const left = candidate === undefined && (job.keep?.(landed) ?? job.state === landed)
+          if (!candidate) task.complete(left ? cancelled : { status: "skipped" })
           else if (active) task.complete(active.outcome!.promise)
           else live.set(job, { key: candidate.key, outcome: task })
         }

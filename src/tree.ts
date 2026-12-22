@@ -1,16 +1,15 @@
 import type { Key } from "./actor.js"
 import type { views } from "./view.js"
-import type { Tagged } from "./model.js"
+import { snapshot, type Snapshot } from "./model.js"
 
-export type Node = {
+export type Node = Snapshot & {
   readonly completion?: "pending" | "refused"
-  readonly state: Tagged
   readonly children: Readonly<Record<string, Node | Readonly<Record<string, Node>>>>
 }
 
 // Only the tree codec can produce a checked position for a particular model.
 declare const rows: unique symbol
-export type Position<S extends Tagged, T> = Node & { readonly state: S; readonly [rows]: T }
+export type Position<S extends Snapshot, T> = Node & S & { readonly [rows]: T }
 
 // The session owns positions across worker restarts. Keep them out of public child lookups.
 export const tree = Symbol("tree")
@@ -30,10 +29,8 @@ export type Handles = { readonly [tree]?: Branch } & Record<
   string,
   Live | ReadonlyMap<Key, Live> | undefined
 >
-export type Live = { get: () => Tagged; children: Handles }
-export type SnapshotTarget =
-  | Live
-  | { readonly state: Tagged; readonly [tree]?: BranchMap<SnapshotTarget> }
+export type Live = { get: () => Snapshot; children: Handles }
+export type SnapshotTarget = Live | (Snapshot & { readonly [tree]?: BranchMap<SnapshotTarget> })
 
 export function encodeKey(id: Key): string {
   if (typeof id === "string") return "s:" + id
@@ -69,8 +66,8 @@ export function captureBranches<A>(
 export function capture(target: SnapshotTarget): Node {
   if ("get" in target)
     return {
-      state: target.get(),
+      ...target.get(),
       children: captureBranches(target.children[tree]?.branches(), (active) => capture(active.ref)),
     }
-  return { state: target.state, children: captureBranches(target[tree], capture) }
+  return { ...snapshot(target), children: captureBranches(target[tree], capture) }
 }

@@ -19,11 +19,12 @@ import {
   machine,
   stay,
   watch,
+  type ViewOf,
 } from "../src/index.js"
 import { editor, openEditor } from "../examples/editor.js"
 import { virtualClock } from "../src/verify.js"
-import { act, fireEvent, render } from "@testing-library/react"
-import { Activity, StrictMode, useState } from "react"
+import { act, fireEvent, render, waitFor } from "@testing-library/react"
+import { Activity, StrictMode, useEffect, useLayoutEffect, useState } from "react"
 import { renderToString } from "react-dom/server"
 import { expect, it, vi } from "vitest"
 import { useActor, useMachine } from "../src/react.js"
@@ -34,7 +35,7 @@ import { dashboard } from "../examples/scoreboards.js"
 it("updates an inline selection when only its props change, without restarting work", () => {
   const { lamp, signals } = makeLamp()
   function Label({ prefix }: { prefix: string }) {
-    const value = useActor(lamp, (state) => ({ text: prefix + state._tag }))
+    const value = useActor(lamp, (state) => ({ text: prefix + state.state }))
     return <button onClick={() => lamp.attempt("toggle")}>{value.text}</button>
   }
   const screen = render(<Label prefix="A " />)
@@ -52,8 +53,8 @@ it("caches an allocating selector for repeated reads of the same snapshot", () =
   const { lamp } = makeLamp()
   const projections: string[] = []
   function select(state: ReturnType<typeof lamp.get>) {
-    projections.push(state._tag)
-    return { text: state._tag }
+    projections.push(state.state)
+    return { text: state.state }
   }
   function Label() {
     const value = useActor(lamp, select)
@@ -75,13 +76,13 @@ it("matches a state named otherwise and uses the fallback for an omitted handler
     if (view.is("closed") && result !== undefined) throw new Error("fallback ran after a handler")
     return view.match(
       {
-        closed: ({ actions }) => <button onClick={() => actions.open()}>Open</button>,
+        closed: ({ send }) => <button onClick={() => send.open()}>Open</button>,
         otherwise: undefined,
       },
       {
         otherwise: (rest) =>
           rest.match({
-            otherwise: ({ actions }) => <button onClick={() => actions.close()}>Close</button>,
+            otherwise: ({ send }) => <button onClick={() => send.close()}>Close</button>,
           }),
       },
     )
@@ -100,7 +101,7 @@ it("keeps a single initial request through Strict Mode replay and revokes it on 
     failed: {},
   })
   const calls: AbortSignal[] = []
-  let cancel: (() => { _tag: string }) | undefined
+  let cancel: (() => { status: string }) | undefined
   function Pane() {
     const view = useMachine(model, {
       tasks: {
@@ -113,10 +114,10 @@ it("keeps a single initial request through Strict Mode replay and revokes it on 
     return (
       <button
         onClick={() => {
-          cancel = view.actions.cancel
+          cancel = view.send.cancel
         }}
       >
-        {view.state._tag}
+        {view.state}
       </button>
     )
   }
@@ -132,7 +133,7 @@ it("keeps a single initial request through Strict Mode replay and revokes it on 
   expect(calls.map((signal) => signal.aborted)).toEqual([false])
   screen.unmount()
   expect(calls[0]?.aborted).toBe(true)
-  expect(cancel?.()._tag).toBe("stale")
+  expect(cancel?.().status).toBe("stale")
 })
 
 it("stops work while Activity is hidden and starts a fresh timer when shown", async () => {
@@ -140,7 +141,7 @@ it("stops work while Activity is hidden and starts a fresh timer when shown", as
   const page = machine("waiting", { waiting: { delay: after(10, "done") }, done: {} })
   function Pane() {
     const view = useMachine(page, { clock })
-    return <output>{view.state._tag}</output>
+    return <output>{view.state}</output>
   }
   const display = (mode: "visible" | "hidden") => (
     <StrictMode>
@@ -205,15 +206,12 @@ it("lets cleanup update a parent on key changes and unmount without running in i
 it("shares work across readers in Strict Mode and releases it after the last unmount", () => {
   const { lamp, active } = makeLamp()
   function Switch() {
-    const {
-      state: { _tag },
-      actions,
-    } = useActor(lamp)
-    const { toggle } = actions
-    return <button onClick={() => toggle()}>{_tag}</button>
+    const { state, send } = useActor(lamp)
+    const { toggle } = send
+    return <button onClick={() => toggle()}>{state}</button>
   }
   function Label() {
-    const { text } = useActor(lamp, (state) => ({ text: state._tag.toUpperCase() }))
+    const { text } = useActor(lamp, (state) => ({ text: state.state.toUpperCase() }))
     return <output>{text}</output>
   }
 
@@ -238,7 +236,7 @@ it("delivers a payment result to the latest owner callback without repeating the
   const effects: string[] = []
   const bank = Promise.withResolvers<"paid" | "challenged">()
   function Checkout({ name }: { name: string }) {
-    const { state, actions } = useMachine(paymentMachine, {
+    const { state, send } = useMachine(paymentMachine, {
       tasks: {
         pay(invoice) {
           effects.push("pay " + invoice)
@@ -246,16 +244,19 @@ it("delivers a payment result to the latest owner callback without repeating the
         },
         async confirm(invoice) {
           effects.push(name + " confirm " + invoice)
-          return { _tag: "redirect", url: "/receipt" } as const
+          return { type: "redirect", url: "/receipt" } as const
         },
       },
       onOutput: (item) =>
         matchOutput(item, {
-          redirect: ({ url }) => effects.push(name + " " + url),
-          payFailed: ({ error }) => effects.push(String(error)),
+          by: "type",
+          match: {
+            redirect: ({ url }) => effects.push(name + " " + url),
+            payFailed: ({ error }) => effects.push(String(error)),
+          },
         }),
     })
-    return <button onClick={() => actions.pay?.({ invoice: "42" })}>{state._tag}</button>
+    return <button onClick={() => send.pay?.({ invoice: "42" })}>{state}</button>
   }
   const screen = render(<Checkout name="A" />)
   fireEvent.click(screen.getByRole("button", { name: "idle" }))
@@ -267,28 +268,28 @@ it("delivers a payment result to the latest owner callback without repeating the
   screen.unmount()
 })
 
-it("renders an initial task without running it on the server and revokes its actions on close", () => {
+it("renders an initial task without running it on the server and revokes its send on close", () => {
   const calls: AbortSignal[] = []
-  let cancel: (() => { readonly _tag: string }) | undefined
+  let cancel: (() => { readonly status: string }) | undefined
   function Checkout() {
-    const { state, actions } = useMachine(paymentMachine, {
-      initial: { _tag: "paying", invoice: "42" },
+    const { state, send } = useMachine(paymentMachine, {
+      initial: { state: "paying", data: { invoice: "42" } },
       tasks: {
         pay(_, { signal }) {
           calls.push(signal)
           return new Promise<never>(() => {})
         },
-        confirm: async () => ({ _tag: "paid" }) as const,
+        confirm: async () => ({ type: "paid" }) as const,
       },
       onOutput() {},
     })
     return (
       <button
         onClick={() => {
-          cancel = actions.cancel
+          cancel = send.cancel
         }}
       >
-        {state._tag}
+        {state}
       </button>
     )
   }
@@ -299,7 +300,7 @@ it("renders an initial task without running it on the server and revokes its act
   expect(calls).toHaveLength(1)
   screen.unmount()
   expect(calls[0]!.aborted).toBe(true)
-  expect(cancel?.()._tag).toBe("stale")
+  expect(cancel?.().status).toBe("stale")
 })
 
 it("reports a changed machine key requirement when a later render removes a task", async () => {
@@ -318,8 +319,8 @@ it("reports a changed machine key requirement when a later render removes a task
     // Simulate an untyped consumer changing the worker layout under the same key.
     if (!enabled) Reflect.deleteProperty(tasks, "fetch")
     const view = useMachine(load, { tasks })
-    if (view.is("failed")) return <output>{view.state.message}</output>
-    return <button onClick={() => view.actions.start?.()}>Start</button>
+    if (view.is("failed")) return <output>{view.data.message}</output>
+    return <button onClick={() => view.send.start?.()}>Start</button>
   }
   const screen = render(<Screen enabled />)
   screen.rerender(<Screen enabled={false} />)
@@ -337,8 +338,8 @@ it("releases game subscriptions on unmount even if the last render omitted their
       },
     }
     if (!live) Reflect.deleteProperty(watchHandlers, "scores")
-    const { state } = useMachine(dashboard, { watch: watchHandlers as never })
-    return <output>{state.games.join(", ")}</output>
+    const { data } = useMachine(dashboard, { watch: watchHandlers as never })
+    return <output>{data.games.join(", ")}</output>
   }
   const screen = render(<Scores live />)
   expect(feeds.map((feed) => feed.aborted)).toEqual([false, false])
@@ -356,8 +357,8 @@ it("a parent keeps its child's save running across unmounts and cancels it on cl
   }, clock)
   const app = screen.children.draft!
   function Editor() {
-    const { state, actions } = useActor(app)
-    return <button onClick={() => actions.edit({ draft: "A" })}>{state._tag}</button>
+    const { state, send } = useActor(app)
+    return <button onClick={() => send.edit({ draft: "A" })}>{state}</button>
   }
   const view = render(<Editor />)
   fireEvent.click(view.getByRole("button", { name: "idle" }))
@@ -376,7 +377,8 @@ it("a parent keeps its child's save running across unmounts and cancels it on cl
 it("exposes a keyed view per game and revokes the old buttons on removal", () => {
   const match = machine("off", { off: { play: "live" }, live: { pause: "off" } })
   const boardModel = machine(
-    { _tag: "live", games: ["A", "B"] as readonly string[] },
+    "live",
+    { games: ["A", "B"] as readonly string[] },
     {
       live: state<{ games: readonly string[] }>()({
         show: stay((_, { games }: { games: string[] }) => ({ games: [...games] })),
@@ -384,27 +386,27 @@ it("exposes a keyed view per game and revokes the old buttons on removal", () =>
       }),
     },
   )
-  let pause: (() => { _tag: string }) | undefined
+  let pause: (() => { status: string }) | undefined
   function Board() {
-    const { state, actions, children } = useMachine(boardModel)
+    const { data, send, children } = useMachine(boardModel)
     return (
       <>
         <button
           onClick={() => {
-            const remove = state.games.length === 2
-            if (remove) pause = children.games?.get("A")?.actions.pause
-            actions.show({ games: remove ? ["B"] : ["B", "A"] })
+            const remove = data.games.length === 2
+            if (remove) pause = children.games?.get("A")?.send.pause
+            send.show({ games: remove ? ["B"] : ["B", "A"] })
           }}
         >
           Toggle A
         </button>
-        {state.games.map((id) => {
+        {data.games.map((id) => {
           const game = children.games?.get(id)
           if (!game) return null
-          const toggle = game.actions.play ?? game.actions.pause
+          const toggle = game.send.play ?? game.send.pause
           return (
             <button key={id} onClick={() => toggle()}>
-              {id} {game.state._tag}
+              {id} {game.state}
             </button>
           )
         })}
@@ -423,7 +425,7 @@ it("exposes a keyed view per game and revokes the old buttons on removal", () =>
   expect(view.queryByRole("button", { name: "A live" })).toBeNull()
   click("Toggle A")
   expect(view.getByRole("button", { name: "B live" })).toBeDefined()
-  expect(pause?.()._tag).toBe("stale")
+  expect(pause?.().status).toBe("stale")
   expect(view.getByRole("button", { name: "A off" })).toBeDefined()
   view.unmount()
 })
@@ -431,11 +433,11 @@ it("exposes a keyed view per game and revokes the old buttons on removal", () =>
 it("removes a finished child even when its parent stays in the same visit", () => {
   const dialog = machine("asking", { asking: { approve: "approved" }, approved: {} })
   const form = machine("open", {
-    open: { dialog: child(dialog, { done: { approved: stay(() => ({})) } }) },
+    open: { dialog: child(dialog, { done: { approved: stay(() => {}) } }) },
   })
   function Review() {
     const { children } = useMachine(form)
-    const approve = children.dialog?.actions.approve
+    const approve = children.dialog?.send.approve
     return approve ? <button onClick={() => approve()}>Approve</button> : <output>Closed</output>
   }
   const view = render(<Review />)
@@ -462,7 +464,7 @@ it("keeps named children cold on the server and uses the latest save callback af
     })
     const draft = children.draft
     return draft ? (
-      <button onClick={() => draft.actions.edit({ draft: "A" })}>{draft.state._tag}</button>
+      <button onClick={() => draft.send.edit({ draft: "A" })}>{draft.state}</button>
     ) : (
       <output>Waiting</output>
     )
@@ -498,13 +500,13 @@ it("uses the latest committed task and output handlers of a declared child", asy
   const job = machine("ready", {
     ready: { start: "busy" },
     busy: {
-      load: task({ done: to("done", () => emit({}, { _tag: "notify" })), fail: "ready" }),
+      load: task({ done: to("done", () => emit(undefined, { type: "notify" })), fail: "ready" }),
     },
     done: {},
   })
   const panel = machine("closed", { closed: { open: "open" }, open: { job: child(job) } })
   function Panel({ id }: { id: string }) {
-    const { actions, children } = useMachine(panel, {
+    const { send, children } = useMachine(panel, {
       children: {
         job: {
           tasks: {
@@ -518,10 +520,10 @@ it("uses the latest committed task and output handlers of a declared child", asy
       },
     })
     const active = children.job
-    return actions.open ? (
-      <button onClick={() => actions.open?.()}>Open</button>
+    return send.open ? (
+      <button onClick={() => send.open?.()}>Open</button>
     ) : (
-      <button onClick={() => active?.actions.start?.()}>{active?.state._tag}</button>
+      <button onClick={() => active?.send.start?.()}>{active?.state}</button>
     )
   }
   const screen = (id: string) => (
@@ -542,18 +544,18 @@ it("uses the latest committed task and output handlers of a declared child", asy
 })
 
 it("retains a restored join through the Strict Mode subscription probe", async () => {
-  const app = actor(socket).start()
-  app.children.reader!.attempt({ _tag: "finish", bytes: 3 })
+  const app = actor(socket)
+  app.children.reader!.attempt("finish", { bytes: 3 })
   const saved = await store.save(app)
-  if (saved._tag !== "ok") throw Error(saved._tag)
+  if (saved.status !== "ok") throw Error(saved.status)
   app.stop()
   const restored = await store.restore(saved.value)
-  if (restored._tag !== "ok") throw Error(restored._tag)
+  if (restored.status !== "ok") throw Error(restored.status)
   const restore = restored.value
   function Channel() {
-    const { children, state } = useMachine(socket, { restore })
-    const finish = children.writer?.actions.finish
-    if (state._tag === "released") return <output>{state.reader.bytes + state.writer.bytes}</output>
+    const view = useMachine(socket, { restore })
+    const finish = view.children.writer?.send.finish
+    if (view.is("released")) return <output>{view.data.reader.bytes + view.data.writer.bytes}</output>
     return <button onClick={() => finish?.({ bytes: 5 })}>Finish</button>
   }
   const view = render(
@@ -570,10 +572,10 @@ it("delivers an immediately completed group child once in Strict Mode", () => {
   const probe = machine("ready", { ready: {} })
   const pages = group({ opening: {}, shown: {} }, { probe: child(probe, { done: { ready: "shown" } }) })
   const steps: string[] = []
-  const panel = record(machine("opening", pages.states), ({ event }) => steps.push(event._tag))
+  const panel = record(machine("opening", pages.states), ({ event }) => steps.push(event.type))
   function Panel() {
     const { state } = useMachine(panel)
-    return <output>{state._tag}</output>
+    return <output>{state}</output>
   }
   const view = render(
     <StrictMode>
@@ -585,21 +587,21 @@ it("delivers an immediately completed group child once in Strict Mode", () => {
   view.unmount()
 })
 
-it("matches the current visit and keeps captured actions stale after re-entry", () => {
+it("matches the current visit and keeps captured send stale after re-entry", () => {
   const { lamp } = makeLamp()
   let previous: (() => unknown) | undefined
   function Switch() {
     const view = useActor(lamp)
-    if (view.is("off") && view.can("toggle")) previous ??= view.actions.toggle
+    if (view.is("off") && view.can("toggle")) previous ??= view.send.toggle
     return view.match({
-      off: ({ actions }) => <button onClick={() => actions.toggle()}>Light</button>,
-      on: ({ actions }) => <button onClick={() => actions.toggle()}>Darken</button>,
+      off: ({ send }) => <button onClick={() => send.toggle()}>Light</button>,
+      on: ({ send }) => <button onClick={() => send.toggle()}>Darken</button>,
     })
   }
   const screen = render(<Switch />)
   fireEvent.click(screen.getByRole("button", { name: "Light" }))
   fireEvent.click(screen.getByRole("button", { name: "Darken" }))
-  expect(previous!()).toEqual({ _tag: "stale" })
+  expect(previous!()).toEqual({ status: "stale" })
   expect(screen.getByRole("button", { name: "Light" })).toBeDefined()
   screen.unmount()
 })
@@ -610,11 +612,11 @@ it("matches optional child views on the server and follows their own commits on 
   function Home() {
     const view = useMachine(home)
     return view.match({
-      inside: ({ children, actions }) => (
+      inside: ({ children, send }) => (
         <>
           {children.door?.match({
-            closed: ({ actions }) => <button onClick={() => actions.open()}>Open</button>,
-            opened: () => <button onClick={() => actions.leave()}>Leave</button>,
+            closed: ({ send }) => <button onClick={() => send.open()}>Open</button>,
+            opened: () => <button onClick={() => send.leave()}>Leave</button>,
           }) ?? "Mounting"}
         </>
       ),
@@ -633,15 +635,15 @@ it("observes a shared actor and the declared children of its children", () => {
   const lamp = machine("off", { off: { light: "on" }, on: {} })
   const room = machine("inside", { inside: { lamp: child(lamp) } })
   const house = machine("home", { home: { room: child(room), leave: "away" }, away: {} })
-  const app = actor(house)
+  const app = actor(house, { run: "observed" })
   function House() {
     const view = useActor(app)
     return view.match({
-      home: ({ children, actions }) => {
+      home: ({ children, send }) => {
         const light = children.room?.children.lamp
         if (!light) return <p>Loading</p>
-        if (light.can("light")) return <button onClick={() => light.actions.light()}>Dim</button>
-        return <button onClick={() => actions.leave()}>Lit</button>
+        if (light.can("light")) return <button onClick={() => light.send.light()}>Dim</button>
+        return <button onClick={() => send.leave()}>Lit</button>
       },
       away: () => <p>Away</p>,
     })
@@ -659,11 +661,11 @@ it("renders only the active group's arms and leaves through a shared action", ()
     const view = useMachine(player)
     if (view.is(player.groups.active))
       return view.match({
-        "active.buffering": ({ actions }) => <button onClick={() => actions.ready()}>Ready</button>,
-        "active.playing": ({ actions }) => <button onClick={() => actions.pause()}>Pause</button>,
-        "active.seeking": ({ actions }) => <button onClick={() => actions.wait()}>Wait</button>,
+        "active.buffering": ({ send }) => <button onClick={() => send.ready()}>Ready</button>,
+        "active.playing": ({ send }) => <button onClick={() => send.pause()}>Pause</button>,
+        "active.seeking": ({ send }) => <button onClick={() => send.wait()}>Wait</button>,
       })
-    return <button onClick={() => view.actions.play?.()}>Play</button>
+    return <button onClick={() => view.send.play?.()}>Play</button>
   }
   const screen = render(<Player />)
   for (const name of ["Play", "Ready", "Pause"]) fireEvent.click(screen.getByRole("button", { name }))
@@ -674,14 +676,14 @@ it("renders only the active group's arms and leaves through a shared action", ()
 it("a retained child view can render its last state but cannot affect its replacement", () => {
   const light = machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
   const panel = machine("open", { open: { lamp: child(light), reset: "open" } })
-  const app = actor(panel).start()
+  const app = actor(panel)
   const lamp = app.children.lamp!
   function Lamp() {
-    const { state, actions } = useActor(lamp)
+    const { state, send } = useActor(lamp)
     const [status, setStatus] = useState("")
     return (
       <>
-        <button onClick={() => setStatus(actions.toggle()._tag)}>{state._tag}</button>
+        <button onClick={() => setStatus(send.toggle().status)}>{state}</button>
         <output>{status}</output>
       </>
     )
@@ -690,14 +692,15 @@ it("a retained child view can render its last state but cannot affect its replac
   const screen = render(<Lamp />)
   fireEvent.click(screen.getByRole("button", { name: "off" }))
   expect(screen.getByRole("status").textContent).toBe("stale")
-  expect(app.children.lamp!.get()._tag).toBe("off")
+  expect(app.children.lamp!.get().state).toBe("off")
   screen.unmount()
   app.stop()
 })
 
 it("a keyed watch restarts when its key changes while a keyless watch stays active", () => {
   const panel = machine(
-    { _tag: "open", room: "A" },
+    "open",
+    { room: "A" },
     {
       open: state<{ room: string }>()({
         refresh: stay((_, { room }: { room: string }) => ({ room })),
@@ -708,7 +711,7 @@ it("a keyed watch restarts when its key changes while a keyless watch stays acti
   )
   const starts: string[] = []
   function Panel({ room }: { room: string }) {
-    const { actions } = useMachine(panel, {
+    const { send } = useMachine(panel, {
       watch: {
         panel: () => {
           starts.push("panel")
@@ -718,7 +721,7 @@ it("a keyed watch restarts when its key changes while a keyless watch stays acti
         },
       },
     })
-    return <button onClick={() => actions.refresh({ room })}>Refresh</button>
+    return <button onClick={() => send.refresh({ room })}>Refresh</button>
   }
   const screen = render(<Panel room="A" />)
   const refresh = screen.getByRole("button", { name: "Refresh" })
@@ -733,7 +736,8 @@ it("a keyed watch restarts when its key changes while a keyless watch stays acti
 it("hydrates, persists, switches keys, and forwards latest callbacks via persister.bind in Strict Mode", () => {
   const step = z.strictObject({ count: z.number().int().nonnegative() })
   const counter = machine(
-    { _tag: "open", count: 0 },
+    "open",
+    { count: 0 },
     {
       open: schema(step)({
         inc: stay(({ count }) => ({ count: count + 1 })),
@@ -759,7 +763,7 @@ it("hydrates, persists, switches keys, and forwards latest callbacks via persist
   }: {
     id: string
     label: string
-    initial?: { _tag: "open"; count: number }
+    initial?: { state: "open"; data: { count: number } }
   }) {
     const view = useMachine(counter, {
       ...(initial ? { initial } : {}),
@@ -767,11 +771,11 @@ it("hydrates, persists, switches keys, and forwards latest callbacks via persist
     })
     return (
       <>
-        <output>{view.state.count}</output>
+        <output>{view.data.count}</output>
         <button
           onClick={() => {
             const step = view.send.inc()
-            if (step._tag === "accepted") labels.push(`${label}:${step.state.count}`)
+            if (step.status === "accepted") labels.push(`${label}:${step.data.count}`)
           }}
         >
           Inc
@@ -825,7 +829,7 @@ it("hydrates, persists, switches keys, and forwards latest callbacks via persist
 
   const overridden = render(
     <StrictMode>
-      <Counter id="a" label="v4" initial={{ _tag: "open", count: 10 }} />
+      <Counter id="a" label="v4" initial={{ state: "open", data: { count: 10 } }} />
     </StrictMode>,
   )
   expect(overridden.getByRole("status").textContent).toBe("10")
@@ -842,15 +846,16 @@ it("persists and restores child trees and flushes asyncPersister.bind on unmount
     store,
   )
   function Channel({ id }: { id: string }) {
-    const { children, state } = useMachine(socket, { persist: treeKv.bind(`sock:${id}`) })
-    if (state._tag === "released") return <output>{state.reader.bytes + state.writer.bytes}</output>
+    const view = useMachine(socket, { persist: treeKv.bind(`sock:${id}`) })
+    const { children } = view
+    if (view.is("released")) return <output>{view.data.reader.bytes + view.data.writer.bytes}</output>
     return (
       <>
         {children.reader && (
-          <button onClick={() => children.reader!.actions.finish?.({ bytes: 3 })}>Reader</button>
+          <button onClick={() => children.reader!.send.finish?.({ bytes: 3 })}>Reader</button>
         )}
         {children.writer && (
-          <button onClick={() => children.writer!.actions.finish?.({ bytes: 5 })}>Writer</button>
+          <button onClick={() => children.writer!.send.finish?.({ bytes: 5 })}>Writer</button>
         )}
       </>
     )
@@ -877,7 +882,8 @@ it("persists and restores child trees and flushes asyncPersister.bind on unmount
 
   // asyncPersister.bind flushes throttled writes on unmount.
   const notes = machine(
-    { _tag: "edit", text: "" },
+    "edit",
+    { text: "" },
     {
       edit: schema(z.strictObject({ text: z.string() }))({
         type: stay((_, { text }: { text: string }) => ({ text })),
@@ -899,7 +905,7 @@ it("persists and restores child trees and flushes asyncPersister.bind on unmount
     persist.snapshot(notes),
     { throttleMs: 1_000 },
   )
-  function Editor({ initial }: { initial?: { _tag: "edit"; text: string } }) {
+  function Editor({ initial }: { initial?: { state: "edit"; data: { text: string } } }) {
     const view = useMachine(notes, { initial, persist: asyncKv.bind("note:1") })
     return (
       <>
@@ -908,11 +914,108 @@ it("persists and restores child trees and flushes asyncPersister.bind on unmount
       </>
     )
   }
-  const editorView = render(<Editor initial={{ _tag: "edit", text: "init" }} />)
+  const editorView = render(<Editor initial={{ state: "edit", data: { text: "init" } }} />)
   fireEvent.click(editorView.getByRole("button", { name: "A" }))
   fireEvent.click(editorView.getByRole("button", { name: "B" }))
   editorView.unmount()
   await new Promise((resolve) => setTimeout(resolve, 10))
-  expect(await asyncKv.load("note:1")).toEqual({ _tag: "ok", value: { _tag: "edit", text: "B" } })
+  expect(await asyncKv.load("note:1")).toEqual({
+    status: "ok",
+    value: { state: "edit", data: { text: "B" } },
+  })
   expect(writes).toHaveLength(2)
+})
+
+it("a persisted component stores what its work commits on mount", () => {
+  const map = new Map<string, string>()
+  const count = machine("n", 0, {
+    n: schema(z.number())({ read: watch<number>()({ each: stay((_, n) => n), key: () => 0 }) }),
+  })
+  const stored = persist.persister(
+    { getItem: (key) => map.get(key) ?? null, setItem: (key, value) => void map.set(key, value) },
+    persist.snapshot(count),
+  )
+  function Count() {
+    const view = useMachine(count, {
+      persist: stored.bind("n"),
+      watch: { read: (_, { push }) => push(5) },
+    })
+    return <output>{view.data}</output>
+  }
+  const screen = render(<Count />)
+  expect(screen.getByRole("status").textContent).toBe("5")
+  expect(stored.load("n")).toEqual({ status: "ok", value: { state: "n", data: 5 } })
+  screen.unmount()
+})
+
+const page = machine("idle", {
+  idle: { load: "loading" },
+  loading: { read: task<string>()({ done: "ready", fail: "idle" }) },
+  ready: {},
+})
+type PageProps = { read: () => Promise<string>; onRead: (text: string) => void }
+
+// React runs these effects before useMachine subscribes.
+it.each(["a child's effect", "a layout effect"])("reports a task started from %s", async (place) => {
+  const read = vi.fn(async () => "Hello")
+  async function load(view: ViewOf<typeof page>, onRead: PageProps["onRead"]) {
+    const outcome = await view.send.load?.().tasks.read
+    if (outcome?.status === "done") onRead(outcome.value)
+  }
+  function Loader({ view, onRead }: { view: ViewOf<typeof page>; onRead: PageProps["onRead"] }) {
+    useEffect(() => void load(view, onRead), [])
+    return null
+  }
+  function Page({ read, onRead }: PageProps) {
+    const view = useMachine(page, { tasks: { read } })
+    useLayoutEffect(() => {
+      if (place === "a layout effect") void load(view, onRead)
+    }, [])
+    return place === "a child's effect" && <Loader view={view} onRead={onRead} />
+  }
+  function Screen() {
+    const [text, setText] = useState("Loading")
+    return (
+      <>
+        <output>{text}</output>
+        <Page read={read} onRead={setText} />
+      </>
+    )
+  }
+  const screen = render(
+    <StrictMode>
+      <Screen />
+    </StrictMode>,
+  )
+  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Hello"))
+  expect(read).toHaveBeenCalledOnce()
+  screen.unmount()
+})
+
+it("reports a task sent from a hidden Activity once it is shown", async () => {
+  const read = vi.fn(async () => "Hello")
+  const texts: string[] = []
+  let load = () => {}
+  function Page() {
+    const { send } = useMachine(page, { tasks: { read } })
+    load = () =>
+      void send.load?.().tasks.read.then((outcome) => {
+        if (outcome.status === "done") texts.push(outcome.value)
+      })
+    return null
+  }
+  const display = (mode: "visible" | "hidden") => (
+    <Activity mode={mode}>
+      <Page />
+    </Activity>
+  )
+  const screen = render(display("visible"))
+  await act(async () => screen.rerender(display("hidden")))
+  // The hidden tree renders again and gets sends for its paused machine.
+  await act(async () => screen.rerender(display("hidden")))
+  await act(async () => load())
+  expect(read).not.toHaveBeenCalled()
+  await act(async () => screen.rerender(display("visible")))
+  expect(texts).toEqual(["Hello"])
+  screen.unmount()
 })

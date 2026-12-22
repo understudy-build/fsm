@@ -14,7 +14,6 @@ import {
   stay,
   watch,
   type ActorOf,
-  type Cases,
 } from "../src/index.js"
 import { search, searchBox, type Lookup } from "../examples/search.js"
 
@@ -33,28 +32,27 @@ function session() {
       return call.promise
     },
     (query) => recorded.push(query),
-  ).start()
+  )
   return { box, calls, recorded }
 }
-const query = (name: string) => ({ _tag: "search", query: name }) as const
 
 test("late replies, progress and errors cannot cross a visit, even with identical data", async () => {
   const { box, calls, recorded } = session()
-  box.attempt(query("A"))
+  box.attempt("search", { query: "A" })
   calls[0]!.progress(1)
-  expect(box.can(query(" A "))).toBe(false)
-  box.attempt(query(" A "))
-  expect(box.get()).toEqual({ _tag: "loading", query: "A", received: 1 })
-  box.attempt(query("B"))
+  expect(box.can("search", { query: " A " })).toBe(false)
+  box.attempt("search", { query: " A " })
+  expect(box.get()).toEqual({ state: "loading", data: { query: "A", received: 1 } })
+  box.attempt("search", { query: "B" })
   box.attempt("cancel")
-  box.attempt(query("A"))
+  box.attempt("search", { query: "A" })
   expect(calls.map((c) => c.signal.aborted)).toEqual([true, true, false])
   calls[0]!.progress(100)
   calls[0]!.resolve(["stale"])
   calls[1]!.reject(new Error("late"))
   const ready = waitFor(box, "ready")
   calls[2]!.resolve(["fresh"])
-  expect(await ready).toEqual({ _tag: "ready", query: "A", hits: ["fresh"] })
+  expect(await ready).toEqual({ state: "ready", data: { query: "A", hits: ["fresh"] } })
   expect(recorded).toEqual(["A"])
   expect(calls[2]!.signal.aborted).toBe(true)
   box.stop()
@@ -63,16 +61,16 @@ test("late replies, progress and errors cannot cross a visit, even with identica
 test("a timeout stays anchored during progress, releases the request and permits retry", async () => {
   vi.useFakeTimers()
   const { box, calls } = session()
-  expect(box.can(query("  "))).toBe(false)
-  box.attempt(query("ocean"))
+  expect(box.can("search", { query: "  " })).toBe(false)
+  box.attempt("search", { query: "ocean" })
   vi.advanceTimersByTime(4999)
   calls[0]!.progress(2)
   vi.advanceTimersByTime(1)
-  expect(box.get()).toEqual({ _tag: "failed", query: "ocean", error: "timeout" })
+  expect(box.get()).toEqual({ state: "failed", data: { query: "ocean", error: "timeout" } })
   expect(calls[0]!.signal.aborted).toBe(true)
   box.attempt("retry")
   calls[1]!.reject(new Error("network"))
-  expect((await waitFor(box, "failed")).error).toBe("offline")
+  expect((await waitFor(box, "failed")).data.error).toBe("offline")
   expect(vi.getTimerCount()).toBe(0)
   box.stop()
 })
@@ -82,12 +80,10 @@ test("an internal event is unavailable on the public runtime even to untyped cal
     onOutput: () => {},
     tasks: { fetch: () => new Promise<readonly string[]>(() => {}) },
   })
-  box.attempt(query("A"))
+  box.attempt("search", { query: "A" })
   // @ts-expect-error a network reply belongs to a live scope
-  expect(() => box.attempt({ _tag: "fetch.done", value: ["forged"] })).toThrow(
-    'Internal event "fetch.done"',
-  )
-  expect(box.get()._tag).toBe("loading")
+  expect(() => box.attempt("fetch.done", { value: ["forged"] })).toThrow('Internal event "fetch.done"')
+  expect(box.get().state).toBe("loading")
 })
 
 const reader = machine({
@@ -115,7 +111,7 @@ test("untyped watches can return null or plain objects without breaking cleanup"
     reading: { close: "off" },
   })
   const app = actor(
-    record(model, ({ event }) => events.push(event._tag)),
+    record(model, ({ event }) => events.push(event.type)),
     {
       onError: (cause) => errors.push(cause),
 
@@ -129,7 +125,7 @@ test("untyped watches can return null or plain objects without breaking cleanup"
         },
       },
     },
-  ).start()
+  )
   app.attempt("open")
   await waitFor(app, "reading")
   expect(events).toEqual(["open", "load.each"])
@@ -148,20 +144,19 @@ test("shared work lives across selected states, including synchronous replies", 
   )
   const sharedReader = machine("off", { off: { open: "loading" }, ...active.states })
   const app = actor(sharedReader, {
+    run: "observed",
     watch: {
       load: (_, { push }) => {
         push()
       },
-      socket(current, { signal, get }) {
-        expectTypeOf(current._tag).toEqualTypeOf<"loading" | "reading">()
-        expectTypeOf(get()._tag).toEqualTypeOf<"loading" | "reading">()
+      socket(_, { signal }) {
         sockets.push(signal)
       },
     },
   })
   const stop = app.subscribe(() => {})
   app.attempt("open")
-  expect(app.get()._tag).toBe("reading")
+  expect(app.get().state).toBe("reading")
   app.attempt("next")
   expect(sockets.map((s) => s.aborted)).toEqual([false])
   app.attempt("close")
@@ -182,7 +177,7 @@ test("a queued watch event is dropped if an earlier event cancels its visit", ()
     reading: {},
   })
   const app = actor(
-    record(model, ({ event }) => events.push(event._tag)),
+    record(model, ({ event }) => events.push(event.type)),
     {
       watch: {
         feed: (_, { push }) => {
@@ -191,106 +186,90 @@ test("a queued watch event is dropped if an earlier event cancels its visit", ()
         },
       },
     },
-  ).start()
+  )
   app.attempt("open")
-  expect(app.get()._tag).toBe("off")
+  expect(app.get().state).toBe("off")
   expect(events).toEqual(["open", "feed.each"])
   app.stop()
 })
 
-test("stopping clears old sends and preserves each send after a synchronous restart", () => {
-  const model = machine("ready", {
-    ready: {
-      refresh: stay(() => ({})),
-      old: "wrong",
-      tick: stay(() => ({})),
-    },
-    wrong: {},
-  })
+test("stopping is final: it drops queued sends, refuses later ones and keeps the last state", () => {
+  const model = machine("ready", { ready: { refresh: stay(() => {}), old: "wrong" }, wrong: {} })
   const seen: string[] = []
-  const tick = { _tag: "tick" } as const
   const app = actor(
     record(model, ({ event }) => {
-      seen.push(event._tag)
-      if (event._tag !== "refresh") return
+      seen.push(event.type)
+      if (event.type !== "refresh") return
       app.attempt("old")
       app.stop()
-      app.start()
-      app.attempt(tick)
-      app.attempt(tick)
+      expect(app.attempt("old")).toEqual({ status: "stale" })
     }),
     {},
-  ).start()
+  )
   app.attempt("refresh")
-  expect(seen).toEqual(["refresh", "tick", "tick"])
-  expect(app.get()).toEqual({ _tag: "ready" })
-  app.stop()
+  expect(app.attempt("old")).toEqual({ status: "stale" })
+  app.subscribe(() => seen.push("late"))()
+  expect(app.view.send.old!()).toEqual({ status: "stale" })
+  expect(seen).toEqual(["refresh"])
+  expect(app.get()).toEqual({ state: "ready" })
 })
 
 test("one transition delivers all outputs after subscribers and before reentrant events", () => {
-  const fsm = machine<{
-    state: Cases<{ idle: void; busy: void }>
-    event: Cases<{ start: void; end: void }>
-  }>()({
+  const fsm = machine<{ state: { idle: void; busy: void }; event: { start: void; end: void } }>()({
     initial: "idle",
     states: {
-      idle: { start: to("busy", () => emit({}, [{ _tag: "first" }, { _tag: "last" }])) },
+      idle: { start: to("busy", () => emit(undefined, { type: "first" }, { type: "last" })) },
       busy: { end: "idle" },
     },
   })
   const pure = fsm.step("idle", "start")
   expect(structuredClone(pure)).toStrictEqual({
-    _tag: "accepted",
+    status: "accepted",
     kind: "enter",
-    state: { _tag: "busy" },
-    outputs: [{ _tag: "first" }, { _tag: "last" }],
+    state: "busy",
+    outputs: [{ type: "first" }, { type: "last" }],
   })
   const order: string[] = []
   const app = actor(
-    record(fsm, ({ event }) => order.push(event._tag)),
+    record(fsm, ({ event }) => order.push(event.type)),
     {
       onOutput: (item) =>
         matchOutput(item, {
-          first: () => {
-            order.push("first")
-            app.attempt("end")
+          by: "type",
+          match: {
+            first: () => {
+              order.push("first")
+              app.attempt("end")
+            },
+            last: () => order.push("last"),
           },
-          last: () => order.push("last"),
         }),
     },
   )
-  app.subscribe((state) => order.push(state._tag))
+  app.subscribe((state) => order.push(state.state))
   app.attempt("start")
   expect(order).toEqual(["start", "busy", "first", "last", "end", "idle"])
 })
 
 test.each(["listener", "first"])(
-  "stopping during %s cancels only the pending outputs of this commit",
+  "stopping during %s drops the pending outputs of this commit",
   (stage) => {
     const model = machine("ready", {
-      ready: { save: stay(() => emit({}, [{ _tag: "first" }, { _tag: "second" }])) },
+      ready: { save: stay(() => emit(undefined, { type: "first" }, { type: "second" })) },
     })
     const outputs: string[] = []
-    let stopped = false
     function stop(at: string) {
-      if (at !== stage || stopped) return
-      stopped = true
-      app.stop()
-      app.start()
+      if (at === stage) app.stop()
     }
     const app = actor(model, {
       onOutput(item) {
-        outputs.push(item._tag)
-        stop(item._tag)
+        outputs.push(item.type)
+        stop(item.type)
       },
     })
     app.subscribe(() => stop("listener"))
     app.attempt("save")
-    const delivered = stage === "first" ? ["first"] : []
-    expect(outputs).toEqual(delivered)
-    app.attempt("save")
-    expect(outputs).toEqual([...delivered, "first", "second"])
-    app.stop()
+    expect(outputs).toEqual(stage === "first" ? ["first"] : [])
   },
 )
 
@@ -301,6 +280,7 @@ test("waiters see intermediate states, resolve immediately or reject without bec
     reading: { close: "off", next: "reading" },
   })
   const app = actor(model, {
+    run: "observed",
     watch: {
       load: (_, { push }) => {
         push()
@@ -309,22 +289,20 @@ test("waiters see intermediate states, resolve immediately or reject without bec
   })
   const future = waitFor(app, "reading")
   app.attempt("open")
-  expect(await waitFor(app, "loading")).toEqual({ _tag: "loading" })
-  app.start()
-  expect(await future).toEqual({ _tag: "reading" })
+  expect(await waitFor(app, "loading")).toEqual({ state: "loading" })
+  const leave = app.subscribe(() => {})
+  expect(await future).toEqual({ state: "reading" })
   const cancel = new AbortController()
-  const pending = waitFor(app, { tag: "off", signal: cancel.signal })
+  const pending = waitFor(app, { state: "off", signal: cancel.signal })
   cancel.abort("closed")
   await expect(pending).rejects.toBe("closed")
-  await expect(waitFor(app, { tag: "reading", signal: cancel.signal })).rejects.toBe("closed")
+  await expect(waitFor(app, { state: "reading", signal: cancel.signal })).rejects.toBe("closed")
   const stopped = waitFor(app, "off")
   app.stop()
   await expect(stopped).rejects.toBeInstanceOf(Stopped)
-  app.attempt("close")
-  app.start()
-  app.attempt("open")
-  expect(app.get()._tag).toBe("reading")
-  app.stop()
+  leave()
+  expect(await waitFor(app, "reading")).toEqual({ state: "reading" })
+  await expect(waitFor(app, "off")).rejects.toBeInstanceOf(Stopped)
 })
 
 test("long timers are chunked, Infinity is disabled and bad work reports a defect once", () => {
@@ -346,14 +324,14 @@ test("long timers are chunked, Infinity is disabled and bad work reports a defec
         after(-1, "close")
       },
     },
-  }).start()
+  })
   app.attempt("open")
   expect(errors).toHaveLength(1)
   expect(errors[0]).toBeInstanceOf(RangeError)
   vi.advanceTimersByTime(2 ** 31 + 1)
-  expect(app.get()._tag).toBe("loading")
+  expect(app.get().state).toBe("loading")
   vi.advanceTimersByTime(1)
-  expect(app.get()._tag).toBe("reading")
+  expect(app.get().state).toBe("reading")
   expect(vi.getTimerCount()).toBe(0)
   app.stop()
 })
@@ -367,7 +345,7 @@ const syncSearch = machine("idle", {
   },
   loading: state<{ query: string }>()({
     fetch: watch<readonly string[]>()({
-      each: to("ready", ({ query }, hits) => emit({ query, hits }, { _tag: "record", query })),
+      each: to("ready", ({ query }, hits) => emit({ query, hits }, { type: "record", query })),
     }),
   }),
   ready: state<{ query: string; hits: readonly string[] }>()({}),
@@ -388,8 +366,8 @@ test("an observer defect does not swallow the next listener, an output or a work
   app.subscribe(() => {
     throw new Error("observer")
   })
-  app.subscribe((s) => seen.push(s._tag))
-  app.attempt(query("water"))
+  app.subscribe((s) => seen.push(s.state))
+  app.attempt("search", { query: "water" })
   expect(errors).toHaveLength(2)
   expect(seen).toEqual(["loading", "ready", "water"])
   app.stop()
@@ -398,35 +376,35 @@ test("an observer defect does not swallow the next listener, an output or a work
 test("synchronous feedback has a hard boundary and leaves no mail for the next send", () => {
   const app = actor(reader, { maxSteps: 8 })
   const stop = app.subscribe((state) => {
-    if (state._tag === "reading") app.attempt("next")
+    if (state.state === "reading") app.attempt("next")
   })
   app.attempt("open")
   expect(() => app.attempt("loaded")).toThrow("exceeded 8 synchronous steps")
   stop()
   const seen: string[] = []
-  app.subscribe((s) => seen.push(s._tag))
+  app.subscribe((s) => seen.push(s.state))
   app.attempt("close")
   expect(seen).toEqual(["off"])
 })
 
-test("a stopped actor can restart inside an abort listener without inheriting older work", () => {
+test("a reader can return inside an abort listener without inheriting older work", () => {
   const visits: AbortSignal[] = []
   const model = machine("off", {
     off: { first: watch({}), second: watch({}) },
   })
   const app = actor(model, {
+    run: "observed",
     watch: {
       first: (_, { signal }) => {
         visits.push(signal)
-        if (visits.length === 1) signal.addEventListener("abort", () => app.start())
+        if (visits.length === 1) signal.addEventListener("abort", () => app.subscribe(() => {}))
       },
       second: (_, { signal }) => {
         visits.push(signal)
       },
     },
   })
-  app.start()
-  app.stop()
+  app.subscribe(() => {})()
   expect(visits.map((v) => v.aborted)).toEqual([true, true, false, false])
   app.stop()
   expect(visits.every((v) => v.aborted)).toBe(true)
@@ -451,7 +429,7 @@ test("late async setup still releases resources and a newer visit keeps its subs
         }
       },
     },
-  }).start()
+  })
   app.attempt("open")
   app.attempt("close")
   app.attempt("open")
@@ -473,10 +451,10 @@ test("async observer rejections reach the defect handler without undoing a commi
   })
   app.attempt("open")
   expect(await reported.promise).toBe(error)
-  expect(app.get()._tag).toBe("loading")
+  expect(app.get().state).toBe("loading")
 })
 
-test("failed startup unwinds earlier workers and allows another start", () => {
+test("failed startup unwinds earlier workers and allows another reader", () => {
   let mounted = 0
   let fail = true
   const model = machine("off", {
@@ -491,6 +469,7 @@ test("failed startup unwinds earlier workers and allows another start", () => {
     },
   })
   const app = actor(model, {
+    run: "observed",
     watch: {
       first: () => {
         mounted++
@@ -501,10 +480,11 @@ test("failed startup unwinds earlier workers and allows another start", () => {
       second: () => {},
     },
   })
-  expect(() => app.start()).toThrow("no key")
+  const start = () => app.subscribe(() => {})
+  expect(start).toThrow("no key")
   expect(mounted).toBe(0)
   fail = false
-  app.start().start()
+  start()
   expect(mounted).toBe(1)
   app.stop()
   expect(mounted).toBe(0)
@@ -512,21 +492,21 @@ test("failed startup unwinds earlier workers and allows another start", () => {
 
 test("a public method belongs to one visit and survives a progress update", async () => {
   const { box, calls } = session()
-  const start = box.at("idle")!.search
-  expect(box.at("loading")).toBeUndefined()
+  const start = box.view.send.search!
+  expect(box.view.is("loading")).toBe(false)
   const first = start({ query: "A" })
-  expect(box.get()).toMatchObject({ _tag: "loading", query: "A" })
-  const buttons = box.at("loading")!
+  expect(box.get()).toMatchObject({ state: "loading", data: { query: "A" } })
+  const buttons = box.view.send
   expect(Object.keys(buttons).sort()).toEqual(["cancel", "search"])
   calls[0]!.progress(1)
-  const second = buttons.search({ query: "B" })
-  expect(await first).toEqual({ fetch: { _tag: "cancelled" } })
-  expect(buttons.cancel()).toEqual({ _tag: "stale" })
-  expect(box.get()).toMatchObject({ _tag: "loading", query: "B" })
-  const cancel = box.at("loading")!.cancel
+  const second = buttons.search!({ query: "B" })
+  expect(await first.settled).toEqual({ fetch: { status: "cancelled" } })
+  expect(buttons.cancel!()).toEqual({ status: "stale" })
+  expect(box.get()).toMatchObject({ state: "loading", data: { query: "B" } })
+  const cancel = box.view.send.cancel!
   box.stop()
-  expect(await second).toEqual({ fetch: { _tag: "stopped" } })
-  expect(cancel()).toEqual({ _tag: "stale" })
+  expect(await second.settled).toEqual({ fetch: { status: "stopped" } })
+  expect(cancel()).toEqual({ status: "stale" })
 })
 
 test("re-entry discards queued clicks and old callbacks even at an identical tag", () => {
@@ -546,14 +526,14 @@ test("re-entry discards queued clicks and old callbacks even at an identical tag
   page.subscribe(() => {
     if (!first) return
     first = false
-    const { refresh, close } = page.at("ready")!
-    refresh()
-    close()
+    const { refresh, close } = page.view.send
+    refresh!()
+    close!()
   })
-  const { refresh, close } = page.at("ready")!
-  refresh()
-  expect(close()).toEqual({ _tag: "stale" })
-  expect(page.get()).toEqual({ _tag: "ready" })
+  const { refresh, close } = page.view.send
+  refresh!()
+  expect(close!()).toEqual({ status: "stale" })
+  expect(page.get()).toEqual({ state: "ready" })
   expect(signals.map((signal) => signal.aborted)).toEqual([true, false])
   page.stop()
 })
@@ -562,18 +542,18 @@ test("the public action returns its typed refusal or result, even if work replie
   const box = actor(search, {
     onOutput: () => {},
     tasks: { fetch: async () => ["Paris"] },
-  }).start()
+  })
   expectTypeOf(box).toEqualTypeOf<ActorOf<typeof search>>()
-  const submit = box.at("idle")!.search
-  const { fetch: refused } = await submit({ query: " " })
-  if (refused._tag !== "refused") throw Error(refused._tag)
+  const submit = box.view.send.search!
+  const { fetch: refused } = await submit({ query: " " }).settled
+  if (refused.status !== "refused") throw Error(refused.status)
   expectTypeOf(refused.reason).toEqualTypeOf<"empty" | "pending">()
   expect(refused.reason).toBe("empty")
   const task = submit({ query: "Paris" })
-  expect(box.get()).toMatchObject({ _tag: "loading", query: "Paris" })
-  expect(box.attempt("retry")).toEqual({ _tag: "ignored" })
-  const { fetch: step } = await task
-  if (step._tag !== "done") throw Error(step._tag)
+  expect(box.get()).toMatchObject({ state: "loading", data: { query: "Paris" } })
+  expect(box.attempt("retry")).toEqual({ status: "ignored" })
+  const { fetch: step } = await task.settled
+  if (step.status !== "done") throw Error(step.status)
   expectTypeOf(step.value).toEqualTypeOf<readonly string[]>()
   expect(step.value).toEqual(["Paris"])
   box.stop()
@@ -582,8 +562,8 @@ test("the public action returns its typed refusal or result, even if work replie
 test("direct reducer errors reach the sender, queued failures leave later messages intact", () => {
   const bug = new Error("bad message")
   const flow = machine<{
-    state: Cases<{ idle: void; busy: void }>
-    event: Cases<{ start: void; bad: void; finish: void }>
+    state: { idle: void; busy: void }
+    event: { start: void; bad: void; finish: void }
   }>()({
     initial: "idle",
     states: {
@@ -600,25 +580,26 @@ test("direct reducer errors reach the sender, queued failures leave later messag
   const runner = actor(flow, { onError: (cause) => errors.push(cause) })
   runner.attempt("start")
   expect(() => runner.attempt("bad")).toThrow(bug)
-  expect(runner.get()._tag).toBe("busy")
+  expect(runner.get().state).toBe("busy")
   runner.attempt("finish")
   const responses: string[] = []
   runner.subscribe((s) => {
-    if (s._tag === "busy") {
-      responses.push(runner.at("busy")!.bad()._tag)
-      responses.push(runner.attempt("finish")._tag)
+    if (s.state === "busy") {
+      responses.push(runner.view.send.bad!().status)
+      responses.push(runner.attempt("finish").status)
     }
   })
-  expect(runner.attempt("start")).toMatchObject({ _tag: "accepted", state: { _tag: "busy" } })
+  expect(runner.attempt("start")).toMatchObject({ status: "accepted", state: "busy" })
   expect(responses).toEqual(["queued", "queued"])
-  expect(runner.get()._tag).toBe("idle")
+  expect(runner.get().state).toBe("idle")
   expect(errors).toEqual([bug])
   runner.stop()
 })
 
 test("an update replaces only the keyed subscription and drops messages from its old source", () => {
   const rooms = machine(
-    { _tag: "online", room: "one", message: "" },
+    "online",
+    { room: "one", message: "" },
     {
       online: state<{ room: string; message: string }>()({
         switch: stay((_, { room }: { room: string }) => ({ room, message: "" })),
@@ -641,14 +622,14 @@ test("an update replaces only the keyed subscription and drops messages from its
         sockets.push({ signal, receive: push })
       },
     },
-  }).start()
+  })
   sockets[0]!.receive("first")
-  expect(chat.get().message).toBe("first")
-  const change = chat.at("online")!.switch
+  expect(chat.get().data.message).toBe("first")
+  const change = chat.view.send.switch!
   change({ room: "two" })
   sockets[1]!.receive("second")
   sockets[0]!.receive("late")
-  expect(chat.get()).toEqual({ _tag: "online", room: "two", message: "second" })
+  expect(chat.get()).toEqual({ state: "online", data: { room: "two", message: "second" } })
   expect(sockets.map((socket) => socket.signal.aborted)).toEqual([true, false])
   expect(sessions.map((s) => s.aborted)).toEqual([false])
   chat.stop()
@@ -660,7 +641,7 @@ test("a cleanup cannot read the next state through an outgoing sibling's narrowe
   const outcomes: unknown[] = []
   const model = machine("off", {
     off: { open: "loading" },
-    loading: { close: "off", cleaner: watch({}), reader: watch({}) },
+    loading: state<{ file: string }>()({ close: "off", cleaner: watch({}), reader: watch({}) }),
   })
   const app = actor(model, {
     watch: {
@@ -672,12 +653,12 @@ test("a cleanup cannot read the next state through an outgoing sibling's narrowe
         }
       },
       reader: (_, { get }) => {
-        read = () => get()._tag
+        read = () => get().file
       },
     },
-  }).start()
-  app.attempt("open")
-  expect(read()).toBe("loading")
+  })
+  app.attempt("open", { file: "a.txt" })
+  expect(read()).toBe("a.txt")
   app.attempt("close")
   expect(outcomes).toMatchObject([{ name: "AbortError" }])
   app.stop()
@@ -691,17 +672,18 @@ test("keyed membership validation throws before watches start", () => {
       items: watch()(() => [NaN], {}),
     },
   })
-  const app = actor(model, {
-    watch: {
-      plain: () => {
-        started.push("watch")
+  const start = () =>
+    actor(model, {
+      watch: {
+        plain: () => {
+          started.push("watch")
+        },
+        items: () => {
+          started.push("each")
+        },
       },
-      items: () => {
-        started.push("each")
-      },
-    },
-  })
-  expect(() => app.start()).toThrow(/Work keys/)
+    })
+  expect(start).toThrow(/Work keys/)
   expect(started).toEqual([])
 })
 
@@ -737,8 +719,8 @@ test("a throwing custom clock cancellation does not interrupt sibling cleanup, s
           events.push("b-start")
         },
       },
-    }).start()
-    app.subscribe((state) => events.push(`step:${state._tag}`))
+    })
+    app.subscribe((state) => events.push(`step:${state.state}`))
     app.attempt("go")
     expect(events).toEqual(["cancel", "worker-abort", "step:b", "b-start"])
     expect(await reported.promise).toMatchObject({ message: "clock cancel failed" })
@@ -762,10 +744,10 @@ test("watch channel.after preserves non-negative delay validation for NaN, negat
         scope.after(undefined as unknown as number)
       },
     },
-  }).start()
+  })
   vi.advanceTimersByTime(1)
   expect(errors).toEqual([])
-  expect(app.get()._tag).toBe("b")
+  expect(app.get().state).toBe("b")
   app.stop()
 })
 
@@ -785,10 +767,10 @@ test("a broken error reporter cannot interrupt a commit or suppress entry work",
     },
   })
   app.subscribe((s) => {
-    if (s._tag === "loading") throw Error("observer")
+    if (s.state === "loading") throw Error("observer")
   })
-  app.subscribe((s) => seen.push(s._tag))
-  app.attempt(query("water"))
+  app.subscribe((s) => seen.push(s.state))
+  app.attempt("search", { query: "water" })
   expect(seen).toEqual(["loading", "ready", "water"])
   expect(() => vi.runAllTicks()).toThrow(failure)
   app.stop()
@@ -802,9 +784,10 @@ test("keyed watches reject options that would silently change a single subscript
 test("a watch narrows a record with multiple possible tags before running its mapper", () => {
   const panel = machine("open", {
     open: {
-      feed: watch<{ _tag: "add" | "remove"; count: number }>()({
+      feed: watch<{ type: "add" | "remove"; count: number }>()({
+        by: "type",
         match: {
-          add: to("added", (_, notice) => ({ kind: notice._tag, count: notice.count })),
+          add: to("added", (_, notice) => ({ kind: notice.type, count: notice.count })),
           remove: "closed",
         },
       }),
@@ -813,9 +796,9 @@ test("a watch narrows a record with multiple possible tags before running its ma
     closed: {},
   })
   const app = actor(panel, {
-    watch: { feed: (_, { push }) => push({ _tag: "add", count: 2 }) },
-  }).start()
-  expect(app.get()).toEqual({ _tag: "added", kind: "add", count: 2 })
+    watch: { feed: (_, { push }) => push({ type: "add", count: 2 }) },
+  })
+  expect(app.get()).toEqual({ state: "added", data: { kind: "add", count: 2 } })
   app.stop()
 })
 
@@ -845,12 +828,12 @@ test("a throwing watch guard leaves the visit intact for queued and direct sends
         started.push("second")
       },
     },
-  }).start()
-  app.subscribe(() => app.at("waiting")!.load())
-  app.at("idle")!.open()
-  expect(app.get()).toEqual({ _tag: "waiting" })
-  expect(() => app.at("waiting")!.load()).toThrow(error)
-  expect(app.get()).toEqual({ _tag: "waiting" })
+  })
+  app.subscribe(() => app.view.send.load!())
+  app.view.send.open!()
+  expect(app.get()).toEqual({ state: "waiting" })
+  expect(() => app.view.send.load!()).toThrow(error)
+  expect(app.get()).toEqual({ state: "waiting" })
   expect(errors).toEqual([error])
   expect(started).toEqual([])
   app.stop()
@@ -859,7 +842,8 @@ test("a throwing watch guard leaves the visit intact for queued and direct sends
 test("startup and retention reuse each guard decision for the selected state", () => {
   const seen: number[] = []
   const model = machine(
-    { _tag: "open", revision: 0 },
+    "open",
+    { revision: 0 },
     {
       open: state<{ revision: number }>()({
         update: stay(({ revision }) => ({ revision: revision + 1 })),
@@ -881,9 +865,9 @@ test("startup and retention reuse each guard decision for the selected state", (
         return () => events.push("stop")
       },
     },
-  }).start()
-  app.at("open")!.update()
-  app.at("open")!.update()
+  })
+  app.view.send.update!()
+  app.view.send.update!()
   expect(seen).toEqual([0, 1, 2])
   expect(events).toEqual(["start", "stop"])
   app.stop()

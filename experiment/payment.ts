@@ -2,7 +2,7 @@ import * as v from "valibot"
 import * as f from "@local/fsm"
 
 const charge = f.task<"paid" | "challenged">()
-const confirm = f.task<f.Cases<{ paid: void; redirect: { url: string } }>>()
+const confirm = f.task<{ type: "paid" } | { type: "redirect"; url: string }>()
 const invoice = f.schema(v.object({ invoice: v.string() }))
 const fail = f.to("payFailed", (_, error: unknown) => ({ error }))
 const submit = { pay: f.request("paying", { until: ["paid", "payFailed", "redirecting", "idle"] }) }
@@ -18,6 +18,7 @@ export const paymentMachine = f.machine("idle", {
     cancel: "idle",
     confirm: confirm({
       input: "invoice",
+      by: "type",
       match: {
         paid: "paid",
         redirect: f.to("redirecting", ({ invoice }, result) => ({ invoice, url: result.url })),

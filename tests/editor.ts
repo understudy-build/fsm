@@ -55,8 +55,10 @@ export function checkEditor(mount: (props: EditorProps) => Editor) {
     "lets the document owner %s the queue without a view",
     async (policy) => {
       const { writes, options } = documentWork()
-      const session = actor(drafts, options)
-      if (policy === "continue") session.start()
+      const session = actor(drafts, {
+        ...options,
+        run: policy === "pause" ? "observed" : undefined,
+      })
       const first = mount({ session })
       await first.flush()
       fireEvent.click(within(first.root).getByRole("button", { name: "idle" }))
@@ -66,7 +68,7 @@ export function checkEditor(mount: (props: EditorProps) => Editor) {
       await first.close()
       expect(writes[0]!.signal.aborted).toBe(false)
       writes[0]!.done()
-      await expect.poll(session.get).toEqual({ _tag: "saving", current: "B" })
+      await expect.poll(session.get).toEqual({ state: "saving", data: { current: "B" } })
       expect(writes.map((w) => w.text)).toEqual(policy === "continue" ? ["A", "B"] : ["A"])
       const next = mount({ session })
       await next.flush()

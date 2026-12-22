@@ -1,3 +1,4 @@
+import { at } from "./record.js"
 import { emit } from "../src/output.js"
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
@@ -9,44 +10,46 @@ import { socket } from "../examples/socket.js"
 import { store } from "../examples/socket-store.js"
 
 test("a restored join waits only for unfinished members and never reuses a saved visit", async () => {
-  const app = f.actor(socket).start()
-  app.children.reader!.attempt({ _tag: "finish", bytes: 3 })
-  const old = app.children.writer!.at("open")!.finish
+  const app = f.actor(socket)
+  app.children.reader!.attempt("finish", { bytes: 3 })
+  const old = app.children.writer!.view.send.finish!
   const saved = await store.save(app)
-  if (saved._tag !== "ok") throw Error(saved._tag)
+  if (saved.status !== "ok") throw Error(saved.status)
   app.stop()
   const restore = await store.restore(saved.value)
-  if (restore._tag !== "ok") throw Error(restore._tag)
-  const next = f.actor(socket, { restore: restore.value }).start()
+  if (restore.status !== "ok") throw Error(restore.status)
+  const next = f.actor(socket, { restore: restore.value })
   expect(next.children.reader).toBeUndefined()
-  expect(old({ bytes: 5 })).toEqual({ _tag: "stale" })
-  next.children.writer!.attempt({ _tag: "finish", bytes: 4 })
+  expect(old({ bytes: 5 })).toEqual({ status: "stale" })
+  next.children.writer!.attempt("finish", { bytes: 4 })
   expect(next.get()).toEqual({
-    _tag: "released",
-    reader: { _tag: "closed", bytes: 3 },
-    writer: { _tag: "closed", bytes: 4 },
+    state: "released",
+    data: {
+      reader: { bytes: 3 },
+      writer: { bytes: 4 },
+    },
   })
   next.stop()
-  const retry = f.actor(socket, { restore: restore.value }).start()
+  const retry = f.actor(socket, { restore: restore.value })
   retry.attempt("cancel")
   retry.attempt("retry")
-  expect(retry.children.reader?.get()).toEqual({ _tag: "open" })
+  expect(retry.children.reader?.get()).toEqual({ state: "open" })
   retry.stop()
 })
 
-const open = { state: { _tag: "open" }, children: {} }
-const done = { state: { _tag: "closed", bytes: 1 }, children: {} }
+const open = { state: "open", children: {} }
+const done = { state: "closed", data: { bytes: 1 }, children: {} }
 test.each([
   { reader: open },
   { reader: open, writer: open, extra: open },
   { reader: done, writer: done },
   { reader: { ...done, children: { extra: open } }, writer: open },
-  { reader: { state: { _tag: "closed", bytes: -1 }, children: {} }, writer: open },
+  { reader: { ...done, data: { bytes: -1 } }, writer: open },
 ])("rejects inconsistent or invalid stored members %#", async (children) => {
-  const data = { version: 1, state: { state: { _tag: "connected" }, children } }
-  const result = await store.restore(JSON.stringify(data))
-  expect(result).toMatchObject({ _tag: "invalid" })
-  if (result._tag === "invalid") expect(result.issues[0]?.path?.[0]).toBe("children")
+  const saved = { version: 1, value: { state: "connected", children } }
+  const result = await store.restore(JSON.stringify(saved))
+  expect(result).toMatchObject({ status: "invalid" })
+  if (result.status === "invalid") expect(result.issues[0]?.path?.[0]).toBe("children")
 })
 
 const upload = f.machine("idle", {
@@ -61,22 +64,9 @@ const upload = f.machine("idle", {
 })
 const page = f.machine("open", { open: { upload: f.child(upload) } })
 const root = f.machine("view", { view: { page: f.child(page) } })
+const text = v.strictObject({ text: v.string() })
 const codec = persist.tree(root, {
-  state: v.strictObject({ _tag: v.literal("view") }),
-  children: {
-    page: {
-      state: v.strictObject({ _tag: v.literal("open") }),
-      children: {
-        upload: {
-          state: v.variant("_tag", [
-            v.strictObject({ _tag: v.literal("idle") }),
-            v.strictObject({ _tag: v.literal("typing"), text: v.string() }),
-            v.strictObject({ _tag: v.literal("saving"), text: v.string() }),
-          ]),
-        },
-      },
-    },
-  },
+  children: { page: { children: { upload: { states: { typing: text, saving: text } } } } },
 })
 test.each(["typing", "saving"])("a %s grandchild restarts work with restored fields", async (phase) => {
   const clock = virtualClock()
@@ -95,17 +85,17 @@ test.each(["typing", "saving"])("a %s grandchild restarts work with restored fie
       },
     },
   } satisfies { page: { children: { upload: { tasks: f.TasksOf<typeof upload> } } } }
-  const app = f.actor(root, { clock, children }).start()
-  app.children.page!.children.upload!.attempt({ _tag: "edit", text: "saved" })
+  const app = f.actor(root, { clock, children })
+  app.children.page!.children.upload!.attempt("edit", { text: "saved" })
   clock.advance(phase === "typing" ? 3 : 5)
   const result = codec.save(app)
   app.stop()
   const saved = await result
-  if (saved._tag !== "ok") throw Error(saved._tag)
+  if (saved.status !== "ok") throw Error(saved.status)
   const restored = await codec.restore(saved.value)
-  if (restored._tag !== "ok") throw Error(restored._tag)
-  const next = f.actor(root, { restore: restored.value, clock, children }).start()
-  expect(next.children.page?.children.upload?.get()).toEqual({ _tag: phase, text: "saved" })
+  if (restored.status !== "ok") throw Error(restored.status)
+  const next = f.actor(root, { restore: restored.value, clock, children })
+  expect(next.children.page?.children.upload?.get()).toEqual({ state: phase, data: { text: "saved" } })
   if (phase === "typing") {
     clock.advance(4)
     expect(writes).toHaveLength(0)
@@ -125,24 +115,21 @@ test("a completed child in a group remains absent across restore until the next 
     },
   )
   const model = f.machine("a", { ...group.states, closed: { open: "a" } })
-  const codec = persist.tree(model, {
-    state: v.strictObject({ _tag: v.picklist(["a", "b", "closed"]) }),
-    children: { dialog: { state: v.strictObject({ _tag: v.picklist(["asking", "done"]) }) } },
-  })
-  const app = f.actor(model).start()
+  const codec = persist.tree(model)
+  const app = f.actor(model)
   app.children.dialog!.attempt("finish")
-  expect(app.get()._tag).toBe("b")
+  expect(app.get().state).toBe("b")
   const saved = await codec.save(app)
-  if (saved._tag !== "ok") throw Error(saved._tag)
+  if (saved.status !== "ok") throw Error(saved.status)
   app.stop()
   const result = await codec.restore(saved.value)
-  if (result._tag !== "ok") throw Error(result._tag)
-  const next = f.actor(model, { restore: result.value }).start()
+  if (result.status !== "ok") throw Error(result.status)
+  const next = f.actor(model, { restore: result.value })
   next.attempt("back")
   expect(next.children.dialog).toBeUndefined()
   next.attempt("leave")
   next.attempt("open")
-  expect(next.children.dialog?.get()._tag).toBe("asking")
+  expect(next.children.dialog?.get().state).toBe("asking")
   next.stop()
 })
 
@@ -150,35 +137,28 @@ const side = f.machine("open", { open: { finish: "closed", delay: f.after(1, "cl
 const pair = f.join({ reader: [side, "closed"], writer: [side, "closed"] }, "released")
 const group = f.group({ connected: {}, released: { back: "connected" } }, { io: pair, leave: "away" })
 const grouped = f.machine("connected", { ...group.states, away: { retry: "connected" } })
-const sideSchema = { state: v.strictObject({ _tag: v.picklist(["open", "closed"]) }) }
-const schemas = {
-  state: v.strictObject({ _tag: v.picklist(["connected", "released", "away"]) }),
-  children: { reader: sideSchema, writer: sideSchema },
-}
-const groupedStore = persist.tree(grouped, schemas)
+const groupedStore = persist.tree(grouped)
 
 test.each(["reader", "writer"] as const)(
   "seeds a saved %s before synchronous sibling completion",
   async (name) => {
-    const app = f.actor(grouped, { clock: virtualClock() }).start()
+    const app = f.actor(grouped, { clock: virtualClock() })
     app.children[name]!.attempt("finish")
     const saved = await groupedStore.save(app)
     app.stop()
-    if (saved._tag !== "ok") throw Error(saved._tag)
+    if (saved.status !== "ok") throw Error(saved.status)
     const restored = await groupedStore.restore(saved.value)
-    if (restored._tag !== "ok") throw Error(restored._tag)
-    const next = f
-      .actor(grouped, {
-        restore: restored.value,
-        clock: {
-          schedule(_, fire) {
-            fire()
-            return () => {}
-          },
+    if (restored.status !== "ok") throw Error(restored.status)
+    const next = f.actor(grouped, {
+      restore: restored.value,
+      clock: {
+        schedule(_, fire) {
+          fire()
+          return () => {}
         },
-      })
-      .start()
-    expect(next.get()._tag).toBe("released")
+      },
+    })
+    expect(next.get().state).toBe("released")
     expect(next.children.reader).toBeUndefined()
     expect(next.children.writer).toBeUndefined()
     next.stop()
@@ -204,25 +184,21 @@ test.each(["inside", "outside"] as const)(
       ...group.states,
       away: { back: f.when(() => true, "preview") },
     })
-    const schema = { state: v.strictObject({ _tag: v.picklist(["fresh", "changed"]) }) }
-    const codec = persist.tree(model, {
-      state: v.strictObject({ _tag: v.picklist(["open", "preview", "away"]) }),
-      children: { old: schema, shared: schema, current: schema },
-    })
-    const app = f.actor(model).start()
+    const codec = persist.tree(model)
+    const app = f.actor(model)
     app.children.shared!.attempt("change")
     const saved = await codec.save(app)
-    if (saved._tag !== "ok") throw Error(saved._tag)
+    if (saved.status !== "ok") throw Error(saved.status)
     app.stop()
     move = true
     const restore = await codec.restore(saved.value)
-    if (restore._tag !== "ok") throw Error(restore._tag)
-    const next = f.actor(model, { restore: restore.value }).start()
-    expect(next.get()._tag).toBe("preview")
+    if (restore.status !== "ok") throw Error(restore.status)
+    const next = f.actor(model, { restore: restore.value })
+    expect(next.get().state).toBe("preview")
     expect(next.children.old).toBeUndefined()
-    expect(next.children.current?.get()._tag).toBe("fresh")
-    expect(next.children.shared?.get()._tag).toBe(path === "inside" ? "changed" : "fresh")
-    expect(await codec.save(next)).toMatchObject({ _tag: "ok" })
+    expect(next.children.current?.get().state).toBe("fresh")
+    expect(next.children.shared?.get().state).toBe(path === "inside" ? "changed" : "fresh")
+    expect(await codec.save(next)).toMatchObject({ status: "ok" })
     next.stop()
   },
 )
@@ -231,17 +207,17 @@ test("a group keeps partial and final results through a pause and restore, and d
   const clock = virtualClock()
   const steps: string[] = []
   const app = f.actor(
-    record(grouped, ({ event }) => steps.push(event._tag)),
-    { clock },
+    record(grouped, ({ event }) => steps.push(event.type)),
+    { clock, run: "observed" },
   )
   const subscribe = () => app.subscribe(() => {})
   const pause = subscribe()
-  const old = app.children.writer!.at("open")!.finish
+  const old = app.children.writer!.view.send.finish!
   app.children.reader!.attempt("finish")
   pause()
   expect(clock.pending).toBe(0)
   const again = subscribe()
-  expect(old()).toEqual({ _tag: "stale" })
+  expect(old()).toEqual({ status: "stale" })
   expect(app.children.reader).toBeUndefined()
   app.children.writer!.attempt("finish")
   again()
@@ -250,16 +226,16 @@ test("a group keeps partial and final results through a pause and restore, and d
   expect(app.children.writer).toBeUndefined()
   expect(steps).toEqual(["io.done"])
   const saved = await groupedStore.save(app)
-  if (saved._tag !== "ok") throw Error(saved._tag)
+  if (saved.status !== "ok") throw Error(saved.status)
   last()
   app.attempt("leave")
   app.attempt("retry")
-  app.start()
-  expect(app.children.reader?.get()._tag).toBe("open")
+  app.subscribe(() => {})
+  expect(app.children.reader?.get().state).toBe("open")
   app.stop()
   const restored = await groupedStore.restore(saved.value)
-  if (restored._tag !== "ok") throw Error(restored._tag)
-  const next = f.actor(grouped, { clock, restore: restored.value }).start()
+  if (restored.status !== "ok") throw Error(restored.status)
+  const next = f.actor(grouped, { clock, restore: restored.value })
   next.attempt("back")
   expect(next.children.reader).toBeUndefined()
   expect(next.children.writer).toBeUndefined()
@@ -270,7 +246,7 @@ test("a group keeps partial and final results through a pause and restore, and d
 test("a parent refusal preserves the child exit and output across advance, pause and restore", async () => {
   const form = f.machine("draft", {
     draft: {
-      send: f.to("sent", () => emit({}, { _tag: "delivered" })),
+      send: f.to("sent", () => emit(undefined, { type: "delivered" })),
       cancel: f.to("sent", () => f.refuse("busy")),
     },
     sent: {},
@@ -286,27 +262,24 @@ test("a parent refusal preserves the child exit and output across advance, pause
       if (!c.is("draft")) throw Error("expected draft")
       return c.next.cancel()
     }),
-  ).toEqual({ _tag: "refused", reason: "busy" })
+  ).toEqual({ status: "refused", reason: "busy" })
   const step = before.advance("form", (c) => {
     if (!c.is("draft")) throw Error("expected draft")
     return c.next.send()
   })
-  expectTypeOf(step._tag).toEqualTypeOf<"accepted">()
+  expectTypeOf(step.status).toEqualTypeOf<"accepted">()
   expectTypeOf(step.refusals).toEqualTypeOf<readonly "denied"[]>()
   expect(step).toMatchObject({
-    _tag: "accepted",
+    status: "accepted",
     kind: "stay",
-    state: { _tag: "open" },
-    outputs: [{ _tag: "delivered" }],
+    state: "open",
+    outputs: [{ type: "delivered" }],
     refusals: ["denied"],
   })
   expect(step.position.hasChild("form")).toBe(false)
   expect(before.hasChild("form")).toBe(true)
 
-  const codec = persist.tree(panel, {
-    state: v.strictObject({ _tag: v.picklist(["open", "closed"]) }),
-    children: { form: { state: v.strictObject({ _tag: v.picklist(["draft", "sent"]) }) } },
-  })
+  const codec = persist.tree(panel)
   const outputs: unknown[] = []
   const replies: unknown[] = []
   const options = {
@@ -314,28 +287,25 @@ test("a parent refusal preserves the child exit and output across advance, pause
   }
   const app = f.actor(
     record(panel, ({ step }) => replies.push(step)),
-    { ...options },
+    { ...options, run: "observed" },
   )
   const pause = app.subscribe(() => {})
-  app.children.form!.at("draft")!.send()
-  expect(app.get()).toEqual(step.state)
+  app.children.form!.view.send.send!()
+  expect(app.get()).toEqual(at(step))
   expect(outputs).toEqual(step.outputs)
-  expect(replies).toEqual([{ _tag: "refused", reason: "denied" }])
+  expect(replies).toEqual([{ status: "refused", reason: "denied" }])
   pause()
-  app.start()
+  app.subscribe(() => {})
   expect(app.children.form).toBeUndefined()
   const saved = await codec.save(app)
-  if (saved._tag !== "ok") throw Error(JSON.stringify(saved))
+  if (saved.status !== "ok") throw Error(JSON.stringify(saved))
   app.stop()
   const restored = await codec.restore(saved.value)
-  if (restored._tag !== "ok") throw Error(restored._tag)
-  const resumed = f.actor(panel, { ...options, restore: restored.value }).start()
+  if (restored.status !== "ok") throw Error(restored.status)
+  const resumed = f.actor(panel, { ...options, restore: restored.value })
   expect(resumed.children.form).toBeUndefined()
   expect(await codec.save(resumed)).toEqual(saved)
   expect(outputs).toEqual(step.outputs)
-  resumed.stop()
-  resumed.start()
-  expect(resumed.children.form?.get()).toEqual({ _tag: "draft" })
   resumed.stop()
 })
 
@@ -352,24 +322,19 @@ test("refused keyed startup completions close each member once", async () => {
   })
   const step = f.position(model).next.start()
   expect(step.refusals).toEqual(["a", "b"])
-  const codec = persist.tree(model, {
-    state: v.strictObject({ _tag: v.picklist(["initial", "busy", "closed"]) }),
-    children: { items: { state: v.strictObject({ _tag: v.literal("done") }) } },
-  })
-  const app = f.actor(model).start()
+  const codec = persist.tree(model)
+  const app = f.actor(model)
   app.attempt("start")
   const saved = await codec.save(app)
-  if (saved._tag !== "ok") throw Error(JSON.stringify(saved))
+  if (saved.status !== "ok") throw Error(JSON.stringify(saved))
   app.stop()
   const restored = await codec.restore(saved.value)
-  if (restored._tag !== "ok") throw Error(restored._tag)
+  if (restored.status !== "ok") throw Error(restored.status)
   const replies: unknown[] = []
-  const resumed = f
-    .actor(
-      record(model, (event) => replies.push(event)),
-      { restore: restored.value },
-    )
-    .start()
+  const resumed = f.actor(
+    record(model, (event) => replies.push(event)),
+    { restore: restored.value },
+  )
   expect(replies).toEqual([])
   expect(await codec.save(resumed)).toEqual(saved)
   resumed.stop()
@@ -394,19 +359,19 @@ test("a thrown completion cannot be saved as a finished member, even inside a gr
     },
   )
   const flow = f.machine("connected", { ...states.states, away: { retry: "connected" } })
-  const codec = persist.tree(flow, { state: schemas.state, children: { reader: sideSchema } })
+  const codec = persist.tree(flow)
   const errors: unknown[] = []
-  const app = f.actor(flow, { clock: virtualClock(), onError: (cause) => errors.push(cause) }).start()
+  const app = f.actor(flow, { clock: virtualClock(), onError: (cause) => errors.push(cause) })
   app.children.reader!.attempt("finish")
   expect(errors).toEqual([failure])
-  expect(app.get()._tag).toBe("connected")
+  expect(app.get().state).toBe("connected")
   expect(await codec.save(app)).toMatchObject({
-    _tag: "invalid",
+    status: "invalid",
     issues: [{ message: "Parent did not accept child completion", path: ["children", "reader"] }],
   })
   app.attempt("leave")
   app.attempt("retry")
-  expect((await codec.save(app))._tag).toBe("ok")
+  expect((await codec.save(app)).status).toBe("ok")
   app.stop()
 })
 
@@ -415,29 +380,21 @@ test("tree checks missing, extra and malformed descendant schemas at constructio
     hidden: { show: "shown" },
     shown: { socket: f.child(socket) },
   })
-  const state = v.strictObject({ _tag: v.picklist(["shown", "hidden"]) })
-  const closed = v.strictObject({ _tag: v.literal("closed"), bytes: v.number() })
-  const sideValid = { state: v.variant("_tag", [v.strictObject({ _tag: v.literal("open") }), closed]) }
-  const socketState = v.variant("_tag", [
-    v.strictObject({ _tag: v.literal("connected") }),
-    v.strictObject({ _tag: v.literal("released"), reader: closed, writer: closed }),
-    v.strictObject({ _tag: v.literal("cancelled") }),
-  ])
-  const extra = {
-    state: socketState,
-    children: { reader: sideValid, writer: sideValid, typo: sideValid },
-  }
-  expect(() => persist.tree(panel, { state, children: { socket: extra } })).toThrow(
+  const bytes = v.strictObject({ bytes: v.number() })
+  const side = { states: { closed: bytes } }
+  const states = { released: v.strictObject({ reader: bytes, writer: bytes }) }
+  const extra = { states, children: { reader: side, writer: side, typo: side } }
+  expect(() => persist.tree(panel, { children: { socket: extra } })).toThrow(
     'Unknown child schema "typo"',
   )
-  const missing = { state: socketState, children: { reader: sideValid } }
+  const missing = { states, children: { reader: side } }
   // @ts-expect-error writer has a trusted f.state row so omitting it is a compile error
-  expect(() => persist.tree(panel, { state, children: { socket: missing } })).toThrow(
+  expect(() => persist.tree(panel, { children: { socket: missing } })).toThrow(
     'Missing state schema "closed"',
   )
-  const malformed = { state: socketState, children: { reader: sideValid, writer: { state: {} } } }
-  // @ts-expect-error the child state schema must implement Standard Schema v1
-  expect(() => persist.tree(panel, { state, children: { socket: malformed } })).toThrow(
+  const malformed = { states, children: { reader: side, writer: { snapshot: {} } } }
+  // @ts-expect-error the child schema must implement Standard Schema v1
+  expect(() => persist.tree(panel, { children: { socket: malformed } })).toThrow(
     "Expected Standard Schema v1",
   )
 })
@@ -445,11 +402,9 @@ test("tree checks missing, extra and malformed descendant schemas at constructio
 test("tree distinguishes a throwing child validator from missing children after stop", async () => {
   const cause = new Error("schema failed")
   const broken = persist.tree(grouped, {
-    ...schemas,
     children: {
-      ...schemas.children,
       writer: {
-        state: {
+        snapshot: {
           "~standard": {
             version: 1,
             validate() {
@@ -460,61 +415,60 @@ test("tree distinguishes a throwing child validator from missing children after 
       },
     },
   })
-  const app = f.actor(grouped, { clock: virtualClock() }).start()
-  expect(await broken.save(app)).toEqual({ _tag: "schemaError", cause })
+  const app = f.actor(grouped, { clock: virtualClock() })
+  expect(await broken.save(app)).toEqual({ status: "schemaError", cause })
   app.stop()
   expect(await groupedStore.save(app)).toMatchObject({
-    _tag: "invalid",
+    status: "invalid",
     issues: [{ message: "Missing child", path: ["children", "reader"] }],
   })
 })
 
 test("tree checks migrated children against the current schemas and join membership", async () => {
   const codec = persist.tree(grouped, {
-    ...schemas,
     version: 2,
     migrate: {
       1: v.pipe(
         v.string(),
         v.transform((phase) => ({
-          state: { _tag: "connected" },
-          children: { reader: { state: { _tag: phase }, children: {} }, writer: open },
+          state: "connected",
+          children: { reader: { state: phase, children: {} }, writer: open },
         })),
       ),
     },
   })
-  const migrate = (state: string) => codec.restore(JSON.stringify({ version: 1, state }))
+  const migrate = (phase: string) => codec.restore(JSON.stringify({ version: 1, value: phase }))
   expect(await migrate("bad")).toMatchObject({
-    _tag: "invalid",
-    issues: [{ path: ["children", "reader", "state", { key: "_tag" }] }],
+    status: "invalid",
+    issues: [{ path: ["children", "reader", "state"] }],
   })
   const restored = await migrate("closed")
-  if (restored._tag !== "ok") throw Error(restored._tag)
-  const app = f.actor(grouped, { clock: virtualClock(), restore: restored.value }).start()
+  if (restored.status !== "ok") throw Error(restored.status)
+  const app = f.actor(grouped, { clock: virtualClock(), restore: restored.value })
   expect(app.children.reader).toBeUndefined()
   app.children.writer!.attempt("finish")
-  expect(app.get()._tag).toBe("released")
+  expect(app.get().state).toBe("released")
   app.stop()
 })
 
 test("pausing a restored parent keeps the latest child state, including edits since restore", async () => {
   const clock = virtualClock()
   const children = { page: { children: { upload: { tasks: { write: async () => {} } } } } }
-  const app = f.actor(root, { clock, children }).start()
+  const app = f.actor(root, { clock, children })
   const saved = await codec.save(app)
   app.stop()
-  if (saved._tag !== "ok") throw Error(saved._tag)
+  if (saved.status !== "ok") throw Error(saved.status)
   const restored = await codec.restore(saved.value)
-  if (restored._tag !== "ok") throw Error(restored._tag)
-  const next = f.actor(root, { clock, children, restore: restored.value })
+  if (restored.status !== "ok") throw Error(restored.status)
+  const next = f.actor(root, { clock, children, run: "observed", restore: restored.value })
   const pause = next.subscribe(() => {})
   const first = next.children.page!.children.upload!
-  first.attempt({ _tag: "edit", text: "new" })
+  first.attempt("edit", { text: "new" })
   pause()
   expect(clock.pending).toBe(0)
-  next.start()
-  expect(first.attempt({ _tag: "edit", text: "late" })).toEqual({ _tag: "stale" })
-  expect(next.children.page?.children.upload?.get()).toEqual({ _tag: "typing", text: "new" })
+  next.subscribe(() => {})
+  expect(first.attempt("edit", { text: "late" })).toEqual({ status: "stale" })
+  expect(next.children.page?.children.upload?.get()).toEqual({ state: "typing", data: { text: "new" } })
   expect(clock.pending).toBe(1)
   next.stop()
 })
@@ -522,7 +476,8 @@ test("pausing a restored parent keeps the latest child state, including edits si
 test("tree persistence honors conditional when children and keyed children", async () => {
   const toggle = f.machine("off", { off: { flip: "on" }, on: { flip: "off" } })
   const panel = f.machine(
-    { _tag: "open", show: false, tabs: ["a", "b"] as readonly string[] },
+    "open",
+    { show: false, tabs: ["a", "b"] as readonly string[] },
     {
       open: f.state<{ show: boolean; tabs: readonly string[] }>()({
         toggle: f.stay(({ show, tabs }) => ({ show: !show, tabs })),
@@ -531,50 +486,44 @@ test("tree persistence honors conditional when children and keyed children", asy
       }),
     },
   )
-  const toggleSchema = { state: v.strictObject({ _tag: v.picklist(["off", "on"]) }) }
   const panelCodec = persist.tree(panel, {
-    state: v.strictObject({
-      _tag: v.literal("open"),
-      show: v.boolean(),
-      tabs: v.array(v.string()),
-    }),
-    children: { detail: toggleSchema, tabs: toggleSchema },
+    states: { open: v.strictObject({ show: v.boolean(), tabs: v.array(v.string()) }) },
   })
-  const app = f.actor(panel).start()
+  const app = f.actor(panel)
   app.children.tabs!.get("a")!.attempt("flip")
   const hiddenSaved = await panelCodec.save(app)
-  if (hiddenSaved._tag !== "ok") throw Error(hiddenSaved._tag)
-  expect(JSON.parse(hiddenSaved.value).state.children).toEqual({
+  if (hiddenSaved.status !== "ok") throw Error(hiddenSaved.status)
+  expect(JSON.parse(hiddenSaved.value).value.children).toEqual({
     tabs: {
-      "s:a": { state: { _tag: "on" }, children: {} },
-      "s:b": { state: { _tag: "off" }, children: {} },
+      "s:a": { state: "on", children: {} },
+      "s:b": { state: "off", children: {} },
     },
   })
   app.attempt("toggle")
   app.children.detail!.attempt("flip")
   const shownSaved = await panelCodec.save(app)
-  if (shownSaved._tag !== "ok") throw Error(shownSaved._tag)
+  if (shownSaved.status !== "ok") throw Error(shownSaved.status)
   app.stop()
 
   const restored = await panelCodec.restore(shownSaved.value)
-  if (restored._tag !== "ok") throw Error(restored._tag)
-  const next = f.actor(panel, { restore: restored.value }).start()
-  expect(next.children.detail?.get()).toEqual({ _tag: "on" })
-  expect(next.children.tabs?.get("a")?.get()).toEqual({ _tag: "on" })
-  expect(next.children.tabs?.get("b")?.get()).toEqual({ _tag: "off" })
+  if (restored.status !== "ok") throw Error(restored.status)
+  const next = f.actor(panel, { restore: restored.value })
+  expect(next.children.detail?.get()).toEqual({ state: "on" })
+  expect(next.children.tabs?.get("a")?.get()).toEqual({ state: "on" })
+  expect(next.children.tabs?.get("b")?.get()).toEqual({ state: "off" })
   next.stop()
 
   // Reject inactive conditional child and missing keyed child
   const bogus = JSON.parse(hiddenSaved.value)
-  bogus.state.children.detail = { state: { _tag: "off" }, children: {} }
+  bogus.value.children.detail = { state: "off", children: {} }
   expect(await panelCodec.restore(JSON.stringify(bogus))).toMatchObject({
-    _tag: "invalid",
+    status: "invalid",
     issues: [{ message: "Inactive child", path: ["children", "detail"] }],
   })
   const missingKey = JSON.parse(hiddenSaved.value)
-  delete missingKey.state.children.tabs["s:b"]
+  delete missingKey.value.children.tabs["s:b"]
   expect(await panelCodec.restore(JSON.stringify(missingKey))).toMatchObject({
-    _tag: "invalid",
+    status: "invalid",
     issues: [{ message: "Missing child", path: ["children", "tabs", "s:b"] }],
   })
 })
@@ -582,7 +531,8 @@ test("tree persistence honors conditional when children and keyed children", asy
 test("keyed tree persistence separates 1, '1', and 1n, allows empty families, and rejects impossible completions", async () => {
   const toggle = f.machine("off", { off: { flip: "on" }, on: { flip: "off" } })
   const mixed = f.machine(
-    { _tag: "open", ids: [1, "1", 1n] as readonly (string | number | bigint)[] },
+    "open",
+    { ids: [1, "1", 1n] as readonly (string | number | bigint)[] },
     {
       open: f.state<{ ids: readonly (string | number | bigint)[] }>()({
         set: f.stay((_, { ids }: { ids: readonly (string | number | bigint)[] }) => ({ ids })),
@@ -599,7 +549,8 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
 
   const counter = f.machine("a", { a: { step: "b" }, b: { step: "a" } })
   const multi = f.machine(
-    { _tag: "open", ids: [1, "1", 1n] as readonly (string | number | bigint)[] },
+    "open",
+    { ids: [1, "1", 1n] as readonly (string | number | bigint)[] },
     {
       open: f.state<{ ids: readonly (string | number | bigint)[] }>()({
         set: f.stay((_, { ids }: { ids: readonly (string | number | bigint)[] }) => ({ ids })),
@@ -609,19 +560,20 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
   )
   const live = f.actor(multi)
   const unsub = live.subscribe(() => {})
-  live.children.items!.get(1)!.at("a")!.step()
+  live.children.items!.get(1)!.view.send.step!()
   // Pause and resume must keep numeric 1 in "b" while "1" and 1n remain in "a".
   unsub()
   const unsub2 = live.subscribe(() => {})
-  expect(live.children.items!.get(1)!.get()._tag).toBe("b")
-  expect(live.children.items!.get("1")!.get()._tag).toBe("a")
-  expect(live.children.items!.get(1n)!.get()._tag).toBe("a")
+  expect(live.children.items!.get(1)!.get().state).toBe("b")
+  expect(live.children.items!.get("1")!.get().state).toBe("a")
+  expect(live.children.items!.get(1n)!.get().state).toBe("a")
   unsub2()
   live.stop()
 
   // Save/restore with string + numeric keys (JSON-representable) preserves both distinctly, and empty family saves cleanly.
   const jsonKeys = f.machine(
-    { _tag: "open", ids: [1, "1"] as readonly (string | number)[] },
+    "open",
+    { ids: [1, "1"] as readonly (string | number)[] },
     {
       open: f.state<{ ids: readonly (string | number)[] }>()({
         set: f.stay((_, { ids }: { ids: readonly (string | number)[] }) => ({ ids })),
@@ -630,34 +582,31 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
     },
   )
   const jsonCodec = persist.tree(jsonKeys, {
-    state: v.strictObject({
-      _tag: v.literal("open"),
-      ids: v.array(v.union([v.string(), v.number()])),
-    }),
-    children: { items: { state: v.strictObject({ _tag: v.picklist(["a", "b"]) }) } },
+    states: { open: v.strictObject({ ids: v.array(v.union([v.string(), v.number()])) }) },
   })
-  const running = f.actor(jsonKeys).start()
-  running.children.items!.get(1)!.at("a")!.step()
+  const running = f.actor(jsonKeys)
+  running.children.items!.get(1)!.view.send.step!()
   const savedMixed = await jsonCodec.save(running)
-  if (savedMixed._tag !== "ok") throw Error(savedMixed._tag)
+  if (savedMixed.status !== "ok") throw Error(savedMixed.status)
   const restoredMixed = await jsonCodec.restore(savedMixed.value)
-  if (restoredMixed._tag !== "ok") throw Error(restoredMixed._tag)
-  const resumed = f.actor(jsonKeys, { restore: restoredMixed.value }).start()
-  expect(resumed.children.items!.get(1)!.get()._tag).toBe("b")
-  expect(resumed.children.items!.get("1")!.get()._tag).toBe("a")
+  if (restoredMixed.status !== "ok") throw Error(restoredMixed.status)
+  const resumed = f.actor(jsonKeys, { restore: restoredMixed.value })
+  expect(resumed.children.items!.get(1)!.get().state).toBe("b")
+  expect(resumed.children.items!.get("1")!.get().state).toBe("a")
   resumed.stop()
 
   // Empty keyed family saves and restores cleanly.
-  running.at("open")!.set({ ids: [] })
+  running.view.send.set!({ ids: [] })
   const savedEmpty = await jsonCodec.save(running)
   running.stop()
-  if (savedEmpty._tag !== "ok") throw Error(savedEmpty._tag)
+  if (savedEmpty.status !== "ok") throw Error(savedEmpty.status)
   const restoredEmpty = await jsonCodec.restore(savedEmpty.value)
-  expect(restoredEmpty._tag).toBe("ok")
+  expect(restoredEmpty.status).toBe("ok")
 
   // Forged completed keyed child whose completion exits the parent is rejected.
   const exitMachine = f.machine(
-    { _tag: "open", ids: ["a"] as readonly string[] },
+    "open",
+    { ids: ["a"] as readonly string[] },
     {
       open: f.state<{ ids: readonly string[] }>()({
         items: f.child(toggle).each("ids", { done: { on: "done" } }),
@@ -665,40 +614,37 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
       done: {},
     },
   )
-  const exitCodec = persist.tree(exitMachine, {
-    state: v.variant("_tag", [
-      v.strictObject({ _tag: v.literal("open"), ids: v.array(v.string()) }),
-      v.strictObject({ _tag: v.literal("done") }),
-    ]),
-    children: { items: { state: v.strictObject({ _tag: v.picklist(["off", "on"]) }) } },
-  })
+  const ids = v.strictObject({ ids: v.array(v.string()) })
+  const exitCodec = persist.tree(exitMachine, { states: { open: ids } })
   const forged = JSON.stringify({
     version: 1,
-    state: {
-      state: { _tag: "open", ids: ["a"] },
-      children: { items: { "s:a": { state: { _tag: "on" }, children: {} } } },
+    value: {
+      state: "open",
+      data: { ids: ["a"] },
+      children: { items: { "s:a": { state: "on", children: {} } } },
     },
   })
   expect(await exitCodec.restore(forged)).toMatchObject({
-    _tag: "invalid",
+    status: "invalid",
     issues: [{ message: "Completion already left this visit", path: ["children", "items", "s:a"] }],
   })
 
   const fakeRefusal = JSON.parse(forged)
-  fakeRefusal.state.children.items["s:a"].completion = "refused"
+  fakeRefusal.value.children.items["s:a"].completion = "refused"
   expect(await exitCodec.restore(JSON.stringify(fakeRefusal))).toMatchObject({
-    _tag: "invalid",
+    status: "invalid",
     issues: [{ path: ["children", "items", "s:a", "completion"] }],
   })
 
   // Multi-target done choice whose every branch leaves the owner also rejects forged completed snapshots.
   const multiExit = f.machine(
-    { _tag: "open", ids: ["a"] as readonly string[] },
+    "open",
+    { ids: ["a"] as readonly string[] },
     {
       open: f.state<{ ids: readonly string[] }>()({
         items: f.child(toggle).each("ids", {
           done: {
-            on: [f.to("doneA", (_, { id }) => (id === "a" ? {} : f.skip)), "doneB"],
+            on: [f.to("doneA", (_, { id }) => (id === "a" ? undefined : f.skip)), "doneB"],
           },
         }),
       }),
@@ -706,38 +652,30 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
       doneB: {},
     },
   )
-  const multiCodec = persist.tree(multiExit, {
-    state: v.variant("_tag", [
-      v.strictObject({ _tag: v.literal("open"), ids: v.array(v.string()) }),
-      v.strictObject({ _tag: v.literal("doneA") }),
-      v.strictObject({ _tag: v.literal("doneB") }),
-    ]),
-    children: { items: { state: v.strictObject({ _tag: v.picklist(["off", "on"]) }) } },
-  })
+  const multiCodec = persist.tree(multiExit, { states: { open: ids } })
   expect(await multiCodec.restore(forged)).toMatchObject({
-    _tag: "invalid",
+    status: "invalid",
     issues: [{ message: "Completion already left this visit", path: ["children", "items", "s:a"] }],
   })
 
   // Invalid keys produced by a schema transform return invalid instead of throwing on restore.
   const badKeyCodec = persist.tree(jsonKeys, {
-    state: v.variant("_tag", [
-      v.strictObject({
-        _tag: v.literal("open"),
+    snapshot: v.strictObject({
+      state: v.literal("open"),
+      data: v.strictObject({
         ids: v.pipe(
           v.array(v.union([v.string(), v.number()])),
           v.transform(() => [Number.NaN] as readonly (string | number)[]),
         ),
       }),
-    ]),
-    children: { items: { state: v.strictObject({ _tag: v.picklist(["a", "b"]) }) } },
+    }),
   })
   const badKeyText = JSON.stringify({
     version: 1,
-    state: { state: { _tag: "open", ids: ["x"] }, children: {} },
+    value: { state: "open", data: { ids: ["x"] }, children: {} },
   })
   expect(badKeyCodec.restore(badKeyText)).toMatchObject({
-    _tag: "invalid",
+    status: "invalid",
     issues: [{ path: ["children", "items"] }],
   })
 })
@@ -752,9 +690,9 @@ test("model-driven persist.tree works with zero boilerplate and round-trips pure
     return reader.next.finish()
   })
   const saved = autoCodec.save(half.position)
-  if (saved._tag !== "ok") throw Error(saved._tag)
+  if (saved.status !== "ok") throw Error(saved.status)
   const restored = autoCodec.restore(saved.value)
-  if (restored._tag !== "ok") throw Error(restored._tag)
+  if (restored.status !== "ok") throw Error(restored.status)
 
   const resumed = f.position(grouped, { restore: restored.value })
   if (!resumed.is("connected")) throw Error("expected connected")
@@ -764,15 +702,15 @@ test("model-driven persist.tree works with zero boilerplate and round-trips pure
     if (!writer.is("open")) throw Error("expected open")
     return writer.next.finish()
   })
-  expect(finished.position.state).toEqual({ _tag: "released" })
+  expect(at(finished.position)).toEqual({ state: "released" })
 
   // Undefined restore starts from initial position under exactOptionalPropertyTypes.
-  expect(f.position(grouped, { restore: undefined }).state).toEqual({ _tag: "connected" })
+  expect(at(f.position(grouped, { restore: undefined }))).toEqual({ state: "connected" })
 
   // Per-state schema overrides work on trees with f.state rows too.
   const closed = v.strictObject({ bytes: v.pipe(v.number(), v.minValue(0)) })
   const closedTagged = v.strictObject({
-    _tag: v.literal("closed"),
+    type: v.literal("closed"),
     bytes: v.pipe(v.number(), v.minValue(0)),
   })
   const socketCodec = persist.tree(socket, {
@@ -789,19 +727,21 @@ test("model-driven persist.tree works with zero boilerplate and round-trips pure
     return reader.next.finish({ bytes: 7 })
   })
   const sSaved = socketCodec.save(sHalf.position)
-  if (sSaved._tag !== "ok") throw Error(sSaved._tag)
+  if (sSaved.status !== "ok") throw Error(sSaved.status)
   const sRestored = socketCodec.restore(sSaved.value)
-  if (sRestored._tag !== "ok") throw Error(sRestored._tag)
+  if (sRestored.status !== "ok") throw Error(sRestored.status)
   const sResumed = f.position(socket, { restore: sRestored.value })
   if (!sResumed.is("connected") || !sResumed.hasChild("writer")) throw Error("expected writer")
   const sDone = sResumed.advance("writer", (writer) => {
     if (!writer.is("open")) throw Error("expected open")
     return writer.next.finish({ bytes: 11 })
   })
-  expect(sDone.position.state).toEqual({
-    _tag: "released",
-    reader: { _tag: "closed", bytes: 7 },
-    writer: { _tag: "closed", bytes: 11 },
+  expect(at(sDone.position)).toEqual({
+    state: "released",
+    data: {
+      reader: { bytes: 7 },
+      writer: { bytes: 11 },
+    },
   })
 })
 
@@ -819,31 +759,31 @@ test("persister and asyncPersister attach to tree actors on child commits, joins
     { onError: (error) => errors.push(error) },
   )
 
-  const app = f.actor(grouped, { clock: virtualClock() }).start()
+  const app = f.actor(grouped, { clock: virtualClock() })
   const detach = kv.attach(app, "sock")
 
   app.children.reader!.attempt("finish")
   expect(errors).toEqual([])
   const mid = kv.load("sock")
-  if (mid._tag !== "ok") throw Error(mid._tag)
-  const midActor = f.actor(grouped, { clock: virtualClock(), restore: mid.value }).start()
+  if (mid.status !== "ok") throw Error(mid.status)
+  const midActor = f.actor(grouped, { clock: virtualClock(), restore: mid.value })
   expect(midActor.children.reader).toBeUndefined()
-  expect(midActor.children.writer?.get()).toEqual({ _tag: "open" })
+  expect(midActor.children.writer?.get()).toEqual({ state: "open" })
   midActor.stop()
 
   app.children.writer!.attempt("finish")
   expect(errors).toEqual([])
   const done = kv.load("sock")
-  if (done._tag !== "ok") throw Error(done._tag)
-  expect(done.value.state).toEqual({ _tag: "released" })
+  if (done.status !== "ok") throw Error(done.status)
+  expect(at(done.value)).toEqual({ state: "released" })
 
   // Moving away and retrying re-mounts children and saves once both siblings settle.
   app.attempt("leave")
   app.attempt("retry")
   expect(errors).toEqual([])
   const retried = kv.load("sock")
-  if (retried._tag !== "ok") throw Error(retried._tag)
-  expect(retried.value.state).toEqual({ _tag: "connected" })
+  if (retried.status !== "ok") throw Error(retried.status)
+  expect(at(retried.value)).toEqual({ state: "connected" })
 
   // Stopping does not overwrite storage with an invalid stopped snapshot.
   app.stop()
@@ -870,17 +810,17 @@ test("persister and asyncPersister attach to tree actors on child commits, joins
     panelCodec,
     { onError: (error) => asyncErrors.push(error) },
   )
-  const livePanel = f.actor(panel).start()
+  const livePanel = f.actor(panel)
   const binding = asyncKv.attach(livePanel, "panel")
-  livePanel.children.form!.at("draft")!.send()
+  livePanel.children.form!.view.send.send!()
   await binding.flush()
   livePanel.stop()
   binding.stop()
   expect(asyncErrors).toEqual([])
 
   const loadedPanel = await asyncKv.load("panel")
-  if (loadedPanel._tag !== "ok") throw Error(loadedPanel._tag)
-  const resumedPanel = f.actor(panel, { restore: loadedPanel.value }).start()
+  if (loadedPanel.status !== "ok") throw Error(loadedPanel.status)
+  const resumedPanel = f.actor(panel, { restore: loadedPanel.value })
   expect(resumedPanel.children.form).toBeUndefined()
   resumedPanel.stop()
 })

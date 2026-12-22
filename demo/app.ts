@@ -23,15 +23,16 @@ export function mount(root: HTMLElement) {
       history.push(draft)
       return result.promise
     },
-    { clock },
+    { clock, run: "observed" },
   )
 
   function draw() {
     if (disposed) return
     const state = app.get()
     const active = inflight?.draft
-    const waiting = state._tag === "saving" ? (active ? state.queued : state.current) : undefined
-    const retry = state._tag === "failed" && leave
+    const waiting =
+      state.state === "saving" ? (active ? state.data.queued : state.data.current) : undefined
+    const retry = state.state === "failed" && leave
     root.querySelector("#editor")!.textContent = leave ? "Mounted" : "Unmounted"
     for (const draft of ["A", "B"]) {
       const row = root.querySelector("#" + draft.toLowerCase())!
@@ -48,13 +49,13 @@ export function mount(root: HTMLElement) {
     }
     toggle.textContent = leave ? "Unmount editor" : "Remount editor"
     finish.disabled = !active && !retry
-    finish.textContent = active ? "Finish " + active : retry ? "Retry " + state.draft : "Finish"
+    finish.textContent = active ? "Finish " + active : retry ? "Retry " + state.data.draft : "Finish"
     fail.disabled = !active
     fail.textContent = active ? "Fail " + active : "Fail"
     const output = root.querySelector("output")!
-    if (state._tag === "failed") {
+    if (state.state === "failed") {
       output.textContent = leave
-        ? `The latest draft is still available. Retry ${state.draft} to save it.`
+        ? `The latest draft is still available. Retry ${state.data.draft} to save it.`
         : "The latest draft is still available. Remount the editor to retry."
     } else if (active && !leave) {
       output.textContent = "The editor is gone. The current write can still finish."
@@ -68,7 +69,7 @@ export function mount(root: HTMLElement) {
         : "The latest draft is saved. No work remains."
     }
     root.querySelector("#trace")!.textContent =
-      "State  " + state._tag + "   ·   Requests  " + history.join(" → ")
+      "State  " + state.state + "   ·   Requests  " + history.join(" → ")
   }
   function toggleEditor() {
     if (leave) {
@@ -85,7 +86,7 @@ export function mount(root: HTMLElement) {
   toggle.onclick = toggleEditor
   finish.onclick = () => {
     if (!inflight) {
-      if (leave) app.at("failed")?.retry()
+      if (leave) app.view.send.retry?.()
       return
     }
     saved.add(inflight.draft)
@@ -105,8 +106,8 @@ export function mount(root: HTMLElement) {
     mount(root)
   }
   leave = app.subscribe(() => queueMicrotask(draw))
-  app.at("idle")?.edit({ draft: "A" })
+  app.view.send.edit?.({ draft: "A" })
   clock.advance(1500)
-  app.at("saving")?.edit({ draft: "B" })
+  app.view.send.edit?.({ draft: "B" })
   draw()
 }

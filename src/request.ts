@@ -1,7 +1,16 @@
-import type { Keys as UnionKeys, Target } from "./edge.js"
+import type { Destinations, Keys as UnionKeys, Target } from "./edge.js"
 import { choices, expand } from "./graph.js"
 import type { Context, Outcome, Keys, Request, Failure as TaskFailure } from "./activity.js"
-import { cancelled, deferred, type Tagged, type Variant } from "./model.js"
+import {
+  cancelled,
+  deferred,
+  snapshot,
+  trail,
+  type Path,
+  type Snapshot,
+  type Status,
+  type Variant,
+} from "./model.js"
 
 declare const asking: unique symbol
 type Options = { readonly until: readonly [string, ...string[]] }
@@ -24,68 +33,60 @@ export function request(route: Transition, options: Options): unknown {
     until: options?.until,
     [expand](context: Context) {
       const { state, name, add, events, states, resolve } = context
-      const tags = options?.until
-      if (!Array.isArray(tags) || !tags.length)
+      const names = options?.until
+      if (!Array.isArray(names) || !names.length)
         throw new TypeError("Request needs valid completion states")
-      const until = resolve ? tags.map(resolve) : [...tags]
-      if (until.some((tag) => !states.has(tag)))
+      const until = resolve ? names.map(resolve) : [...names]
+      if (until.some((state) => !states.has(state)))
         throw new TypeError("Request needs valid completion states")
       const [branch] = choices(route as Outcome, state + "." + name)
-      const { to, map } = branch!
-      const { source } = context
+      const { to } = branch!
       events.add(name)
-      add(name, [
-        {
-          ...branch,
-          ...(map && source && { map: (state: Tagged, event: unknown) => map(source(state), event) }),
-          to: resolve && to !== null ? resolve(to) : to,
-          until,
-        },
-      ])
+      add(name, [{ ...branch, to: resolve && to !== null ? resolve(to) : to, until }])
       context.flow.workflows = workflows
       install(context)
     },
   }
 }
 
-type Row<T, C> = [Target<C>] extends [keyof T] ? T[Target<C>] : {}
-type Failure = { _tag: "cancelled" } | { _tag: "stopped" } | { _tag: "stale" }
-type TaskResult<R, N> = [N] extends [never]
-  ? never
-  : R[N & keyof R] extends Request<infer _S, infer V, infer Spec, infer _P>
-    ? { _tag: "done"; value: V } | { _tag: "failed"; error: TaskFailure<Spec> }
-    : never
-type Skipped<J> = J extends { spec: infer Spec }
-  ? "when" extends UnionKeys<Spec>
-    ? { _tag: "skipped" }
-    : never
-  : never
-type Tasks<R, Sync> = {
-  readonly [N in Keys<R, "task">]:
-    | TaskResult<R, N>
+type Failure = { status: "cancelled" } | { status: "stopped" } | { status: "stale" }
+type Skipped = { status: "skipped" }
+type Results<J> =
+  J extends Request<infer _S, infer V, infer Spec, infer _P>
+    ? | { status: "done"; value: V }
+      | { status: "failed"; error: TaskFailure<Spec> }
+      | ("when" extends UnionKeys<Spec> ? Skipped : never)
+    : Skipped
+type Names<T, K> = K extends keyof T ? Keys<T[K], "task"> : never
+// A route can enter one of several states. The task of a state it did not enter is skipped.
+type Tasks<T, K, Sync, N extends string = Names<T, K>> = {
+  readonly [J in N]:
+    | (K extends keyof T ? (J extends keyof T[K] ? Results<T[K][J]> : Skipped) : never)
     | Failure
-    | Extract<Sync, { _tag: "refused" }>
-    | Skipped<R[N & keyof R]>
+    | Extract<Sync, { status: "refused" }>
 }
-type Handle<Results, Value> = Promise<Value> & {
-  readonly [N in keyof Results]: Promise<Results[N]>
+type Pending<R> = {
+  /** One promise per task that the event can start. None of them reject. */
+  readonly tasks: { readonly [N in keyof R]: Promise<R[N]> }
+  /** Every task outcome, keyed by task name. */
+  readonly settled: Promise<R>
 }
-type Automatic<R, Sync, Results = Tasks<R, Sync>> = [keyof Results] extends [never]
-  ? Sync
-  : Handle<Results, Results>
-// A single mapper can target both synchronous and task-bearing rows.
-type ByTarget<T, K, Sync> = [K] extends [never]
-  ? Sync
-  : K extends keyof T
-    ? Automatic<T[K], Sync>
-    : Sync
-export type Dispatch<S extends Tagged, T, C, Sync> =
+// A list declares every destination. A union typed into one route names just one of them.
+type Lands<T, K, Sync> = K extends unknown ? Sync & Pending<Tasks<T, K, Sync>> : never
+/** What a send returns: its step, plus the outcomes of the tasks it can start. */
+export type Sent<S extends Snapshot, T, F extends string, C, Sync> =
   C extends Start<infer B, infer P extends Options>
-    ? Handle<
-        Tasks<Row<T, B>, Sync>,
-        Variant<S, P["until"][number]> | Failure | Extract<Sync, { _tag: "refused" }>
-      >
-    : ByTarget<T, Target<C>, Sync>
+    ? Lands<T, Target<B, F>, Sync> & {
+        /** Resolves when the actor reaches one of the `until` states. */
+        readonly finished: Promise<
+          | ({ status: "done" } & Variant<S, P["until"][number]>)
+          | Failure
+          | Extract<Sync, { status: "refused" }>
+        >
+      }
+    : C extends readonly unknown[]
+      ? Sync & Pending<Tasks<T, Destinations<C, F>, Sync>>
+      : Lands<T, Target<C, F>, Sync>
 export type ValidStart<T, P> = P extends Options
   ? P["until"][number] extends keyof T
     ? true
@@ -94,17 +95,20 @@ export type ValidStart<T, P> = P extends Options
 
 type Jobs = Record<string, ReturnType<typeof deferred>>
 export type Call = {
-  promise: Promise<object>
+  tasks: Record<string, Promise<Status>>
+  finished: Promise<Status> | undefined
   jobs: Jobs
   workflow: Workflow | undefined
-  end: (reason?: Tagged) => void
+  /** Whether a state owns one of these tasks. The other branches of a choice only offer theirs. */
+  owns: (state: string) => boolean
+  end: (reason?: Status) => void
 }
 
-// The compiler records task names per destination. The scheduler decides which
-// activation owns each promised outcome, including work shared across leaves.
+// The compiler records task names per state. The scheduler decides which activation
+// owns each promised outcome, including work shared across leaves.
 export function install({ flow, state }: Context, name?: string) {
-  const tasks = (flow.tasks ??= new Map<string | null, string[]>())
-  flow.open ??= (route) => open(tasks, route)
+  const tasks = (flow.tasks ??= new Map<string, string[]>())
+  flow.open ??= (routes, from) => open(tasks, { routes, from })
   if (name != null) {
     const names = tasks.get(state)
     if (names) names.push(name)
@@ -118,62 +122,45 @@ type Workflow = ReturnType<typeof deferred> & { until: readonly string[] }
 export function workflows() {
   const active = new Set<Workflow>()
   return {
-    close(reason: Tagged = cancelled) {
+    close(reason: Status = cancelled) {
       for (const workflow of active) workflow.complete(reason)
       active.clear()
     },
-    prepare({ state, kind }: import("./graph.js").Result & { _tag: "accepted" }, call?: Call) {
+    commit(step: import("./graph.js").Result & { status: "accepted" } & Path, call?: Call) {
       const incoming = call?.workflow
-      if (!active.size && !incoming) return
-      const replace = call && kind === "enter"
-      const finishing: Workflow[] = []
-      function select(workflow: Workflow) {
-        if (workflow.until.includes(state._tag)) finishing.push(workflow)
-      }
-      if (!replace) active.forEach(select)
-      if (incoming) select(incoming)
-      function finish(result: Tagged) {
-        for (const workflow of finishing) {
-          workflow.complete(result)
+      const landed = step[trail]?.path[0]?.from ?? step.state
+      if (step.kind === "enter" && (incoming || call?.owns(landed))) this.close()
+      if (incoming) active.add(incoming)
+      for (const workflow of active)
+        if (workflow.until.includes(step.state)) {
+          workflow.complete({ status: "done", ...snapshot<Snapshot>(step) })
           active.delete(workflow)
         }
-      }
-      // A callable then would let an extra payload field settle the promise.
-      if (finishing.length && "then" in state && typeof state.then === "function") {
-        finish(cancelled)
-        throw new TypeError("Workflow results cannot have a callable then")
-      }
-      // A key selector can still throw. Leave valid workflows alone until commit.
-      return () => {
-        if (replace) this.close()
-        if (incoming) active.add(incoming)
-        finish(state)
-      }
     },
   }
 }
 
-function open(tasks: ReadonlyMap<string | null, string[]>, { to, until }: import("./graph.js").Target) {
-  const names = tasks.get(to) ?? []
-  if (!until && !names.length) return
+function open(
+  names: ReadonlyMap<string, string[]>,
+  { routes, from }: { routes: readonly import("./graph.js").Target[]; from: string },
+): Call | undefined {
   const jobs: Jobs = Object.create(null)
-  const promises = names.map((name) => (jobs[name] = deferred()).promise)
-  const workflow = until && { ...deferred(), until }
-  const promise =
-    workflow?.promise ??
-    Promise.all(promises).then((values) =>
-      Object.fromEntries(names.map((name, i) => [name, values[i]])),
-    )
-  names.forEach((name, i) =>
-    Object.defineProperty(promise, name, { value: promises[i], enumerable: true }),
-  )
+  const tasks: Call["tasks"] = Object.create(null)
+  let workflow: Workflow | undefined
+  for (const { to, until } of routes) {
+    if (until) workflow = { ...deferred(), until }
+    for (const name of names.get(to ?? from) ?? []) tasks[name] = (jobs[name] ??= deferred()).promise
+  }
+  const pending = [...Object.values(jobs), ...(workflow ? [workflow] : [])]
+  if (!pending.length) return
   return {
-    promise,
+    tasks: Object.freeze(tasks),
+    finished: workflow?.promise,
     jobs,
     workflow,
-    end(reason: Tagged = cancelled) {
-      for (const name of names) jobs[name]!.complete(reason)
-      workflow?.complete(reason)
+    owns: (state) => names.has(state),
+    end(reason: Status = cancelled) {
+      for (const { complete } of pending) complete(reason)
     },
   }
 }

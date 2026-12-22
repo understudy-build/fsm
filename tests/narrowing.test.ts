@@ -1,3 +1,4 @@
+import { at } from "./record.js"
 import { emit } from "../src/output.js"
 import { expect, expectTypeOf, test } from "vitest"
 import {
@@ -28,26 +29,26 @@ test("GroupCheck.matches narrows single groups soundly and refuses unsound narro
   const s = model.initial as StateOf<typeof model>
 
   if (g1.matches(s)) {
-    expectTypeOf(s._tag).toEqualTypeOf<"a" | "b">()
+    expectTypeOf(s.state).toEqualTypeOf<"a" | "b">()
   } else {
-    expectTypeOf(s._tag).toEqualTypeOf<"c" | "d" | "e">()
+    expectTypeOf(s.state).toEqualTypeOf<"c" | "d" | "e">()
   }
 
   const pick = (flag: boolean) => (flag ? g1 : g2)
   const dynamicGroup = pick(Math.random() > 0.5)
   if (dynamicGroup.matches(s)) {
-    expectTypeOf(s._tag).toEqualTypeOf<"a" | "b" | "c" | "d" | "e">()
+    expectTypeOf(s.state).toEqualTypeOf<"a" | "b" | "c" | "d" | "e">()
     // @ts-expect-error union group must not narrow to g1 tags
-    const narrow: "a" | "b" = s._tag
+    const narrow: "a" | "b" = s.state
     void narrow
   } else {
-    expectTypeOf(s._tag).toEqualTypeOf<"a" | "b" | "c" | "d" | "e">()
+    expectTypeOf(s.state).toEqualTypeOf<"a" | "b" | "c" | "d" | "e">()
     // @ts-expect-error union group else-branch must not exclude g1 or g2 tags
-    const onlyE: "e" = s._tag
+    const onlyE: "e" = s.state
     void onlyE
   }
-  expect(g1.matches({ _tag: "a" })).toBe(true)
-  expect(g1.matches({ _tag: "c" })).toBe(false)
+  expect(g1.matches({ state: "a" })).toBe(true)
+  expect(g1.matches({ state: "c" })).toBe(false)
 })
 
 test("view.is narrows dot-delimited nested group paths and refuses union narrowing", () => {
@@ -57,29 +58,27 @@ test("view.is narrows dot-delimited nested group paths and refuses union narrowi
   expect(initial.is("active")).toBe(false)
   expect(initial.is("paused")).toBe(true)
 
-  app.at("paused")!.play()
+  app.view.send.play!()
   const active = view.get()
   expect(active.is("active")).toBe(true)
   expect(active.is("active.buffering")).toBe(true)
 
   if (active.is("active")) {
-    expectTypeOf(active.state._tag).toEqualTypeOf<
-      "active.buffering" | "active.playing" | "active.seeking"
-    >()
-    active.actions.pause()
+    expectTypeOf(active.state).toEqualTypeOf<"active.buffering" | "active.playing" | "active.seeking">()
+    active.send.pause()
   } else {
-    expectTypeOf(active.state._tag).toEqualTypeOf<"paused" | "ended" | "failed">()
+    expectTypeOf(active.state).toEqualTypeOf<"paused" | "ended" | "failed">()
   }
 
   const dynamicPath = (Math.random() > 0.5 ? "active" : "paused") as "active" | "paused"
   const check = view.get()
   if (check.is(dynamicPath)) {
     // @ts-expect-error dynamic union path must not narrow
-    const narrowed: "paused" = check.state._tag
+    const narrowed: "paused" = check.state
     void narrowed
   } else {
     // @ts-expect-error dynamic union else-branch must not exclude either arm
-    const excluded: "ended" | "failed" = check.state._tag
+    const excluded: "ended" | "failed" = check.state
     void excluded
   }
 
@@ -95,26 +94,15 @@ test("view.is narrows dot-delimited nested group paths and refuses union narrowi
   })
   const deepApp = actor(deep)
   const deepView = observe(deepApp)
-  deepApp.at("closed")!.open()
+  deepApp.view.send.open!()
   const v = deepView.get()
   expect(v.is("open")).toBe(true)
   expect(v.is("open.menu")).toBe(true)
   if (v.is("open.menu")) {
-    expectTypeOf(v.state._tag).toEqualTypeOf<"open.menu.empty" | "open.menu.filled">()
+    expectTypeOf(v.state).toEqualTypeOf<"open.menu.empty" | "open.menu.filled">()
   }
   app.stop()
   deepApp.stop()
-})
-
-test("actor.at requires a single literal state tag", () => {
-  const light = machine("off", { off: { on: "on" }, on: { off: "off" } })
-  const app = actor(light)
-  const tag = (Math.random() > 0.5 ? "off" : "on") as "off" | "on"
-  // @ts-expect-error union tag cannot bind visit-scoped actions
-  app.at(tag)
-  expect(app.at("off")).toBeDefined()
-  expect(app.at("on")).toBeUndefined()
-  app.stop()
 })
 
 test("view.hasChild narrows conditional and keyed children soundly without breaking else branch", () => {
@@ -128,36 +116,36 @@ test("view.hasChild narrows conditional and keyed children soundly without break
       tabs: child(toggle).each("tabs"),
     }),
   })
-  const app = actor(panel).start()
+  const app = actor(panel)
   const source = observe(app)
 
   const v0 = source.get()
   expect(v0.hasChild("detail")).toBe(false)
   expect(v0.hasChild("tabs")).toBe(false)
 
-  app.at("idle")!.enter()
+  app.view.send.enter!()
   const v1 = source.get()
   expect(v1.hasChild("detail")).toBe(false)
   expect(v1.hasChild("tabs")).toBe(true)
 
-  app.at("open")!.toggle()
+  app.view.send.toggle!()
   const v2 = source.get()
   expect(v2.hasChild("detail")).toBe(true)
 
   if (v2.hasChild("detail")) {
-    expectTypeOf(v2.state._tag).toEqualTypeOf<"open">()
+    expectTypeOf(v2.state).toEqualTypeOf<"open">()
     const detail: ViewOf<typeof toggle> = v2.children.detail
-    expectTypeOf(detail.state._tag).toEqualTypeOf<"off" | "on">()
-    v2.children.detail.actions.flip()
+    expectTypeOf(detail.state).toEqualTypeOf<"off" | "on">()
+    v2.children.detail.send.flip()
   } else {
     // Else branch must NOT exclude "open" because detail is conditional / may be inactive
-    const stillCanBeOpen: "idle" | "open" = v2.state._tag
+    const stillCanBeOpen: "idle" | "open" = v2.state
     expectTypeOf(stillCanBeOpen).toEqualTypeOf<"idle" | "open">()
   }
 
   if (v2.hasChild("tabs")) {
     expectTypeOf(v2.children.tabs).toEqualTypeOf<ReadonlyMap<string, ViewOf<typeof toggle>>>()
-    expect(v2.children.tabs.get("a")?.state._tag).toBe("off")
+    expect(v2.children.tabs.get("a")?.state).toBe("off")
   }
 
   const dynChild = (Math.random() > 0.5 ? "detail" : "tabs") as "detail" | "tabs"
@@ -174,38 +162,39 @@ test("view.hasChild narrows conditional and keyed children soundly without break
 
 test("position provides non-optional unconditional children and settles parent types on advance", () => {
   const start = position(checkout)
-  expectTypeOf(start.state._tag).toEqualTypeOf<"review">()
+  expectTypeOf(start.state).toEqualTypeOf<"review">()
   // Unconditional child is non-optional on pure tree position
-  expectTypeOf(start.children.approval.state._tag).toEqualTypeOf<"asking" | "approved" | "denied">()
+  expectTypeOf(start.children.approval.state).toEqualTypeOf<"asking" | "approved" | "denied">()
 
   const settled = start.advance("approval", (c) => {
     if (!c.is("asking")) throw Error("expected asking")
     return c.next.approve({ amount: 42 })
   })
-  expect(settled._tag).toBe("accepted")
-  if (settled._tag !== "accepted") throw Error("expected accepted")
-  expectTypeOf(settled.state._tag).toEqualTypeOf<"paid">()
-  expectTypeOf(settled.state.amount).toEqualTypeOf<number>()
-  expect(settled.state).toEqual({ _tag: "paid", amount: 42 })
+  expect(settled.status).toBe("accepted")
+  if (settled.status !== "accepted") throw Error("expected accepted")
+  expectTypeOf(settled.state).toEqualTypeOf<"paid">()
+  expectTypeOf(settled.data.amount).toEqualTypeOf<number>()
+  expect(at(settled)).toEqual({ state: "paid", data: { amount: 42 } })
   expect(Object.keys(settled.position.children)).toEqual([])
   // Original position is untouched (immutable)
-  expect(start.state).toEqual({ _tag: "review" })
-  expect(start.children.approval.state).toEqual({ _tag: "asking" })
+  expect(at(start)).toEqual({ state: "review" })
+  expect(at(start.children.approval)).toEqual({ state: "asking" })
 
   const denied = start.advance("approval", (c) => {
     if (!c.is("asking")) throw Error("expected asking")
     return c.next.reject()
   })
-  expect(denied._tag).toBe("accepted")
-  if (denied._tag !== "accepted") throw Error("expected accepted")
-  expectTypeOf(denied.state._tag).toEqualTypeOf<"closed">()
-  expect(denied.state).toEqual({ _tag: "closed" })
+  expect(denied.status).toBe("accepted")
+  if (denied.status !== "accepted") throw Error("expected accepted")
+  expectTypeOf(denied.state).toEqualTypeOf<"closed">()
+  expect(at(denied)).toEqual({ state: "closed" })
 })
 
 test("position enforces hasChild narrowing for conditional children before advance", () => {
   const toggle = machine("off", { off: { flip: "on" }, on: { flip: "off" } })
   const panel = machine(
-    { _tag: "open", show: false },
+    "open",
+    { show: false },
     {
       open: state<{ show: boolean }>()({
         toggle: stay(({ show }) => ({ show: !show })),
@@ -226,9 +215,9 @@ test("position enforces hasChild narrowing for conditional children before advan
     if (!c.is("off")) throw Error("expected off")
     return c.next.flip()
   })
-  expect(p2.position.children.detail?.state).toEqual({ _tag: "on" })
+  expect(p2.position.children.detail).toMatchObject({ state: "on" })
   // Original p1 child remains unchanged
-  expect(p1.children.detail.state).toEqual({ _tag: "off" })
+  expect(at(p1.children.detail)).toEqual({ state: "off" })
 })
 
 test("position settles join completions, keyed children, and automatic when chains", () => {
@@ -239,7 +228,7 @@ test("position settles join completions, keyed children, and automatic when chai
     if (!r.is("open")) throw Error("expected open")
     return r.next.finish({ bytes: 10 })
   })
-  expect(s1.state).toEqual({ _tag: "connected" })
+  expect(at(s1)).toEqual({ state: "connected" })
   expect(s1.position.hasChild("reader")).toBe(false)
   expect(s1.position.hasChild("writer")).toBe(true)
   if (!s1.position.hasChild("writer")) throw Error("expected writer")
@@ -247,10 +236,12 @@ test("position settles join completions, keyed children, and automatic when chai
     if (!w.is("open")) throw Error("expected open")
     return w.next.finish({ bytes: 20 })
   })
-  expect(s2.state).toEqual({
-    _tag: "released",
-    reader: { _tag: "closed", bytes: 10 },
-    writer: { _tag: "closed", bytes: 20 },
+  expect(at(s2)).toEqual({
+    state: "released",
+    data: {
+      reader: { bytes: 10 },
+      writer: { bytes: 20 },
+    },
   })
 
   // Keyed child completion
@@ -261,7 +252,8 @@ test("position settles join completions, keyed children, and automatic when chai
   })
   type Board = { games: readonly string[]; scores: ReadonlyMap<string, number> }
   const boardModel = machine(
-    { _tag: "live", games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+    "live",
+    { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
     {
       live: state<Board>()({
         games: child(game).each("games", {
@@ -284,16 +276,16 @@ test("position settles join completions, keyed children, and automatic when chai
       return g.next.report({ points: 9 })
     },
   })
-  if (b1._tag !== "accepted") throw Error("expected accepted")
-  expect(b1.state.scores).toEqual(new Map([["B", 9]]))
+  if (b1.status !== "accepted") throw Error("expected accepted")
+  expect(b1.data.scores).toEqual(new Map([["B", 9]]))
   expect(b1.position.children.games.has("B")).toBe(false)
   expect(b1.position.children.games.has("A")).toBe(true)
   const missing = b1.position.advance("games", { key: "B", step: (g) => g })
-  expect(missing).toEqual({ _tag: "missing" })
+  expect(missing).toEqual({ status: "missing" })
 
   // Child completion triggering an automatic when chain + outputs
   const inner = machine("wait", {
-    wait: { ok: to("done", () => emit({}, { _tag: "innerDone" })) },
+    wait: { ok: to("done", () => emit(undefined, { type: "innerDone" })) },
     done: {},
   })
   const outer = machine("running", {
@@ -301,7 +293,7 @@ test("position settles join completions, keyed children, and automatic when chai
     checking: {
       auto: when(
         () => true,
-        to("finished", () => emit({}, { _tag: "outerDone" })),
+        to("finished", () => emit(undefined, { type: "outerDone" })),
       ),
     },
     finished: {},
@@ -311,12 +303,12 @@ test("position settles join completions, keyed children, and automatic when chai
     if (!j.is("wait")) throw Error("expected wait")
     return j.next.ok()
   })
-  expectTypeOf(o1.state._tag).toEqualTypeOf<"checking" | "finished">()
-  expect(o1.state).toEqual({ _tag: "finished" })
-  expect(o1.outputs).toEqual([{ _tag: "innerDone" }, { _tag: "outerDone" }])
+  expectTypeOf(o1.state).toEqualTypeOf<"checking" | "finished">()
+  expect(at(o1)).toEqual({ state: "finished" })
+  expect(o1.outputs).toEqual([{ type: "innerDone" }, { type: "outerDone" }])
 })
 
-test("live boundary enforces state-scoped view.send and visit-bound actor.at", () => {
+test("live boundary enforces state-scoped sends that end with their visit", () => {
   const door = machine("closed", {
     closed: { open: "opened" },
     opened: { close: "closed", lock: "locked" },
@@ -329,37 +321,28 @@ test("live boundary enforces state-scoped view.send and visit-bound actor.at", (
   const source = observe(app)
   const v0 = source.get()
   if (Math.random() < 0) {
-    // @ts-expect-error close is unavailable before narrowing to opened
+    // @ts-expect-error close needs narrowing or an optional call
     v0.send.close()
-    // @ts-expect-error actions requires narrowing or optional call for unavailable events
-    v0.actions.close()
   }
 
   if (v0.is("closed")) {
-    // @ts-expect-error close is not on closed.send
-    void v0.send.close
     if (Math.random() < 0) {
-      // @ts-expect-error lock is optional never on closed.actions
-      v0.actions.lock()
+      // @ts-expect-error close is unavailable while closed
+      v0.send.close()
     }
     const step = v0.send.open()
-    expect(step).toEqual({ _tag: "accepted", kind: "enter", state: { _tag: "opened" }, outputs: [] })
+    expect(step).toEqual({ status: "accepted", kind: "enter", state: "opened", outputs: [] })
   }
 
   const v1 = source.get()
   if (v1.is("opened")) {
-    expect(v1.send.lock()).toEqual({
-      _tag: "accepted",
-      kind: "enter",
-      state: { _tag: "locked" },
-      outputs: [],
-    })
+    expect(v1.send.lock()).toEqual({ status: "accepted", kind: "enter", state: "locked", outputs: [] })
     // Visit-bound: stale send from the old opened visit cannot fire again
-    expect(v1.send.close()).toEqual({ _tag: "stale" })
+    expect(v1.send.close()).toEqual({ status: "stale" })
   }
-  expect(app.get()).toEqual({ _tag: "locked" })
+  expect(app.get()).toEqual({ state: "locked" })
   // Explicit dynamic attempt returns ignored when out of state
-  expect(app.attempt("open")).toEqual({ _tag: "ignored" })
+  expect(app.attempt("open")).toEqual({ status: "ignored" })
   app.stop()
 })
 
@@ -367,7 +350,8 @@ test("position settles stay/group completions once, keeps sibling completions, t
   // 1. Single child completing via stay() settles once and marks child optional in type.
   const upload = machine("idle", { idle: { send: "done" }, done: {} })
   const stayParent = machine(
-    { _tag: "active", count: 0 },
+    "active",
+    { count: 0 },
     {
       active: state<{ count: number }>()({
         transfer: child(upload, { done: { done: stay(({ count }) => ({ count: count + 1 })) } }),
@@ -383,7 +367,7 @@ test("position settles stay/group completions once, keeps sibling completions, t
     if (!c.is("idle")) throw Error("expected idle")
     return c.next.send()
   })
-  expect(p1.state).toEqual({ _tag: "active", count: 1 })
+  expect(at(p1)).toEqual({ state: "active", data: { count: 1 } })
   expect(p1.position.hasChild("transfer")).toBe(false)
 
   // 2. Group-kept child completing to a sibling state settles once.
@@ -395,13 +379,14 @@ test("position settles stay/group completions once, keeps sibling completions, t
     if (!c.is("idle")) throw Error("expected idle")
     return c.next.send()
   })
-  expect(gp1.state).toEqual({ _tag: "b" })
+  expect(at(gp1)).toEqual({ state: "b" })
   expect(gp1.position.hasChild("inner")).toBe(false)
 
   // 3. Two initially-complete keyed children both increment parent counter (matching actor) and separate 1 vs "1".
   const alreadyDone = machine("done", { done: {} })
   const keyedParent = machine(
-    { _tag: "open", ids: [1, "1"] as readonly (string | number)[], count: 0 },
+    "open",
+    { ids: [1, "1"] as readonly (string | number)[], count: 0 },
     {
       open: state<{ ids: readonly (string | number)[]; count: number }>()({
         items: child(alreadyDone).each("ids", {
@@ -411,9 +396,9 @@ test("position settles stay/group completions once, keeps sibling completions, t
     },
   )
   const kp = position(keyedParent)
-  expect(kp.state.count).toBe(2)
-  const ka = actor(keyedParent).start()
-  expect(ka.get().count).toBe(2)
+  expect(kp.data.count).toBe(2)
+  const ka = actor(keyedParent)
+  expect(ka.get().data.count).toBe(2)
   ka.stop()
 
   // 4. Automatic bounce out of a group and back in resets the shared child and preserves child startup outputs.
@@ -428,18 +413,18 @@ test("position settles stay/group completions once, keeps sibling completions, t
     if (!c.is("off")) throw Error("expected off")
     return c.next.on()
   })
-  expect(bp1.position.children.sub.state._tag).toBe("on")
+  expect(bp1.position.children.sub.state).toBe("on")
   const bp2 = bp1.position.next.bounce()
-  expect(bp2.position.state._tag).toBe("b")
+  expect(bp2.position.state).toBe("b")
   if (!bp2.position.is("b")) throw Error("expected b")
-  expect(bp2.position.children.sub.state._tag).toBe("off")
+  expect(bp2.position.children.sub.state).toBe("off")
 
   // Child startup outputs from automatic startup transitions are preserved when entering a subtree.
   const emitterChild = machine("boot", {
     boot: {
       auto: when(
         () => true,
-        to("ready", () => emit({}, { _tag: "childBooted" })),
+        to("ready", () => emit(undefined, { type: "childBooted" })),
       ),
     },
     ready: {},
@@ -449,20 +434,21 @@ test("position settles stay/group completions once, keeps sibling completions, t
     open: { sub: child(emitterChild) },
   })
   const ep = position(parentOfEmitter).next.open()
-  expect(ep.outputs).toEqual([{ _tag: "childBooted" }])
+  expect(ep.outputs).toEqual([{ type: "childBooted" }])
 })
 
 test("position startup and flat dotted-tag narrowing stay type-sound", () => {
   // Object initial state keeps narrow tag.
   const counter = machine(
-    { _tag: "open", count: 0 },
+    "open",
+    { count: 0 },
     {
       open: state<{ count: number }>()({ close: "closed" }),
       closed: {},
     },
   )
   const c0 = position(counter)
-  expectTypeOf(c0.state._tag).toEqualTypeOf<"open">()
+  expectTypeOf(c0.state).toEqualTypeOf<"open">()
 
   // Automatic startup widens initial tag.
   const autoStart = machine("start", {
@@ -470,8 +456,8 @@ test("position startup and flat dotted-tag narrowing stay type-sound", () => {
     done: {},
   })
   const a0 = position(autoStart)
-  expect(a0.state._tag).toBe("done")
-  expectTypeOf(a0.state._tag).toEqualTypeOf<"start" | "done">()
+  expect(a0.state).toBe("done")
+  expectTypeOf(a0.state).toEqualTypeOf<"start" | "done">()
   // @ts-expect-error onlyStart is not available because startup may already settle to done
   void a0.next.onlyStart
 
@@ -485,8 +471,8 @@ test("position startup and flat dotted-tag narrowing stay type-sound", () => {
     ready: {},
   })
   const i0 = position(immediate)
-  expect(i0.state._tag).toBe("ready")
-  expectTypeOf(i0.state._tag).toEqualTypeOf<"waiting" | "ready">()
+  expect(i0.state).toBe("ready")
+  expectTypeOf(i0.state).toEqualTypeOf<"waiting" | "ready">()
   // @ts-expect-error onlyWaiting is unavailable because sub completes immediately
   void i0.next.onlyWaiting
 
@@ -498,16 +484,14 @@ test("position startup and flat dotted-tag narrowing stay type-sound", () => {
   })
   const dp = position(dotted) as TreeOf<typeof dotted>
   if (dp.is("a")) {
-    expectTypeOf(dp.state._tag).toEqualTypeOf<"a" | "a.b">()
-    // @ts-expect-error onlyA does not exist on "a.b"
-    void dp.state.onlyA
+    expectTypeOf(dp.state).toEqualTypeOf<"a" | "a.b">()
+    expectTypeOf(dp.data).toEqualTypeOf<{ onlyA: number } | undefined>()
   }
   const dApp = actor(dotted)
   const dView = observe(dApp).get()
   if (dView.is("a")) {
-    expectTypeOf(dView.state._tag).toEqualTypeOf<"a" | "a.b">()
-    // @ts-expect-error onlyA does not exist on "a.b"
-    void dView.state.onlyA
+    expectTypeOf(dView.state).toEqualTypeOf<"a" | "a.b">()
+    expectTypeOf(dView.data).toEqualTypeOf<{ onlyA: number } | undefined>()
   }
   dApp.stop()
 })
@@ -516,7 +500,8 @@ test("position() matches actor() on cancelled keyed completions, terminal child 
   // Cancelled keyed completion when an earlier completion removes another key via stay().
   const instantDone = machine("done", { done: {} })
   const pruneKeyed = machine(
-    { _tag: "open", ids: ["a", "b"] as readonly string[], seen: "" },
+    "open",
+    { ids: ["a", "b"] as readonly string[], seen: "" },
     {
       open: state<{ ids: readonly string[]; seen: string }>()({
         items: child(instantDone).each("ids", {
@@ -530,10 +515,10 @@ test("position() matches actor() on cancelled keyed completions, terminal child 
       }),
     },
   )
-  const pkActor = actor(pruneKeyed).start()
+  const pkActor = actor(pruneKeyed)
   const pkPos = position(pruneKeyed)
-  expect(pkPos.state).toEqual(pkActor.get())
-  expect(pkPos.state.seen).toBe("a")
+  expect(at(pkPos)).toEqual(pkActor.get())
+  expect(pkPos.data.seen).toBe("a")
   pkActor.stop()
 
   // Terminal child with immediately completing grandchild closes before starting grandchild.
@@ -546,10 +531,10 @@ test("position() matches actor() on cancelled keyed completions, terminal child 
     waiting: { sub: child(midChild, { done: { ready: "finished" } }) },
     finished: {},
   })
-  const oActor = actor(outer).start()
+  const oActor = actor(outer)
   const oPos = position(outer)
-  expect(oActor.get()._tag).toBe("finished")
-  expect(oPos.state._tag).toBe("finished")
+  expect(oActor.get().state).toBe("finished")
+  expect(oPos.state).toBe("finished")
   oActor.stop()
 
   // Startup outputs from newly activated children appear in ToTreeStep outputs type.
@@ -557,7 +542,7 @@ test("position() matches actor() on cancelled keyed completions, terminal child 
     boot: {
       auto: when(
         () => true,
-        to("live", () => emit({}, { _tag: "childBooted" })),
+        to("live", () => emit(undefined, { type: "childBooted" })),
       ),
     },
     live: {},
@@ -567,7 +552,7 @@ test("position() matches actor() on cancelled keyed completions, terminal child 
     running: { sub: child(noisyChild) },
   })
   const npStep = position(noisyParent).next.start()
-  expect(npStep.outputs).toEqual([{ _tag: "childBooted" }])
+  expect(npStep.outputs).toEqual([{ type: "childBooted" }])
   // @ts-expect-error child startup outputs must not narrow to readonly never[]
   const _neverOutputs: readonly never[] = npStep.outputs
   void _neverOutputs
@@ -580,7 +565,7 @@ test("position() matches actor() on cancelled keyed completions, terminal child 
     done: {},
   })
   const rp = position(refusingParent)
-  expect(rp.state._tag).toBe("waiting")
+  expect(rp.state).toBe("waiting")
   if (rp.is("waiting")) {
     expect(rp.children.sub).toBeUndefined()
     expectTypeOf(rp.children.sub).toEqualTypeOf<TreeOf<typeof instantDone> | undefined>()
@@ -596,7 +581,7 @@ test("position() matches actor() on cancelled keyed completions, terminal child 
   expectTypeOf(op.children.sub).toEqualTypeOf<TreeOf<typeof optLeaf> | undefined>()
   void (() => {
     // @ts-expect-error optional when makes sub possibly undefined
-    return op.children.sub.state
+    return at(op.children.sub)
   })
 
   // advance() derives next parent state from position.state, not a mismatched state field.
@@ -611,14 +596,15 @@ test("position() matches actor() on cancelled keyed completions, terminal child 
       if (!c.is("a")) throw Error("expected a")
       return { ...c.next.finish(), position: c }
     })
-    expect(onlyStay.state._tag).toBe("waiting")
-    expectTypeOf(onlyStay.state._tag).toEqualTypeOf<"waiting">()
+    expect(onlyStay.state).toBe("waiting")
+    expectTypeOf(onlyStay.state).toEqualTypeOf<"waiting">()
   }
 
   // 101 independently completing keyed children settle cleanly in position() just like actor().
   const manyIds = Array.from({ length: 101 }, (_, i) => `k${i}`)
   const manyKeyed = machine(
-    { _tag: "open", ids: manyIds as readonly string[], count: 0 },
+    "open",
+    { ids: manyIds as readonly string[], count: 0 },
     {
       open: state<{ ids: readonly string[]; count: number }>()({
         items: child(instantDone).each("ids", {
@@ -627,9 +613,9 @@ test("position() matches actor() on cancelled keyed completions, terminal child 
       }),
     },
   )
-  const mkActor = actor(manyKeyed).start()
+  const mkActor = actor(manyKeyed)
   const mkPos = position(manyKeyed)
-  expect(mkActor.get().count).toBe(101)
-  expect(mkPos.state.count).toBe(101)
+  expect(mkActor.get().data.count).toBe(101)
+  expect(mkPos.data.count).toBe(101)
   mkActor.stop()
 })

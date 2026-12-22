@@ -1,6 +1,6 @@
 import { selectKeys, type ChildPlan, type Plan } from "./activity.js"
 import type { Key } from "./actor.js"
-import { trail, type Path, type Tagged } from "./model.js"
+import { trail, type Path, type Snapshot } from "./model.js"
 import { encodeKey, type Node } from "./tree.js"
 
 export type Member = ChildPlan["members"][number]
@@ -16,28 +16,28 @@ type Family<T> = Map<Member | Key, Slot<T>>
 export type Branches<T> = Map<ChildPlan, Family<T>>
 type Entry<T> =
   | {
-      step: Path & { state: Tagged; kind: "enter" | "stay" }
+      step: Path & Snapshot & { kind: "enter" | "stay" }
       previous?: Branches<T> | undefined
       restore?: never
     }
-  | { step: Path & { state: Tagged }; restore: Node["children"]; previous?: never }
+  | { step: Path & Snapshot; restore: Node["children"]; previous?: never }
 
 // Compute the entire selection before retiring any live child. Only a group
 // visited throughout the automatic path can retain children across an entry.
 export function select<T>(plans: readonly ChildPlan[], entry: Entry<T>): Branches<T> {
   const { step, previous, restore } = entry
-  const { state } = step
+  const { state, data } = step
   // A restore starts at the saved visit. Only automatic entries can have
   // replaced it before the first child starts.
   const path = step[trail]?.path
   const stay = restore ? !path?.some((edge) => edge.kind === "enter") : step.kind === "stay"
   const next: Branches<T> = new Map()
   for (const plan of plans) {
-    if (!plan.from.has(state._tag) || (plan.when && !plan.when(state))) continue
-    const keep = stay || (plan.keeps(state._tag) && !path?.some(({ from }) => !plan.keeps(from)))
+    if (!plan.from.has(state) || (plan.when && !plan.when(data))) continue
+    const keep = stay || (plan.keeps(state) && !path?.some(({ from }) => !plan.keeps(from)))
     const prior = keep ? previous?.get(plan) : undefined
     const family: Family<T> = new Map()
-    const keys = plan.keys ? selectKeys(plan.keys, state) : plan.members
+    const keys = plan.keys ? selectKeys(plan.keys, data) : plan.members
     for (const key of keys) {
       let slot = prior?.get(key)
       if (!slot) {
@@ -63,8 +63,8 @@ export function select<T>(plans: readonly ChildPlan[], entry: Entry<T>): Branche
   return next
 }
 
-export function terminal(member: Member, state: Tagged) {
-  return Object.hasOwn(member.done, state._tag)
+export function terminal(member: Member, { state }: Snapshot) {
+  return Object.hasOwn(member.done, state)
 }
 
 // Start one child at a time. If it delivers mail, the parent gets the next
@@ -94,7 +94,7 @@ export function start<T>(
     if (!family) continue
     for (const slot of family.values()) {
       const { active, saved } = slot.child
-      if (active || (saved && terminal(slot.member, saved.state))) continue
+      if (active || (saved && terminal(slot.member, saved))) continue
       launch(slot, plan)
       if (!ready()) return
     }
@@ -112,10 +112,10 @@ export function complete<T>(
   }: {
     family: Family<T>
     plan: ChildPlan
-    state: Tagged
+    state: Snapshot
   },
 ) {
-  const result = { state, children: {} }
+  const result = { ...state, children: {} }
   slot.child = { saved: result }
   const results: Record<string, Node> = Object.create(null)
   if (slot.id !== undefined) results[slot.member.name] = result
@@ -124,7 +124,7 @@ export function complete<T>(
       member,
       child: { saved },
     } of family.values()) {
-      if (!saved || !terminal(member, saved.state)) return
+      if (!saved || !terminal(member, saved)) return
       results[member.name] = saved
     }
   return plan.finish(results, slot.id)

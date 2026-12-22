@@ -1,37 +1,39 @@
 import { emit } from "../src/output.js"
 import * as f from "../src/index.js"
 
-export type State = f.Cases<{
+type State = {
   idle: void
   loading: { query: string; received: number }
   ready: { query: string; hits: readonly string[] }
   failed: { query: string; error: "timeout" | "offline" }
-}>
-type Event = f.Cases<{
-  search: { query: string }
+}
+type Query = { query: string }
+type Event = {
+  search: Query
   cancel: void
   retry: void
-}>
-
-function begin(state: State, { query }: Extract<Event, { _tag: "search" }>) {
-  const text = query.trim()
-  if (state._tag === "loading" && state.query === text) return f.refuse("pending")
-  return text ? { query: text, received: 0 } : f.refuse("empty")
 }
 
-const submit = { search: f.to("loading", begin) }
+function begin(query: string) {
+  return query ? { query, received: 0 } : f.refuse("empty")
+}
+
+const submit = { search: f.to("loading", (_, { query }: Query) => begin(query.trim())) }
 
 export const search = f.machine<{ state: State; event: Event }>()({
   initial: "idle",
   states: {
     idle: submit,
     loading: {
-      ...submit,
+      search: f.to("loading", (current, { query }) => {
+        const text = query.trim()
+        return text === current.query ? f.refuse("pending") : begin(text)
+      }),
       cancel: "idle",
       fetch: f.task<readonly string[], number>()({
         input: "query",
         each: f.stay(({ query }, received) => ({ query, received })),
-        done: f.to("ready", ({ query }, hits) => emit({ query, hits }, { _tag: "record", query })),
+        done: f.to("ready", ({ query }, hits) => emit({ query, hits }, { type: "record", query })),
         fail: f.to("failed", ({ query }) => ({ query, error: "offline" as const })),
       }),
       deadline: f.after(

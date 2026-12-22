@@ -1,17 +1,16 @@
 import type { PathOf, LeavesOf } from "./derive.js"
-import { session, type Actor, type ActorRef, type Key, type Observable, type Options } from "./actor.js"
+import { session, type Key, type Observable, type Options } from "./actor.js"
 import type { Position } from "./tree.js"
 import type { ChildKey, ChildKeyed, ChildNames, Member, RowChildNames } from "./child.js"
 import type { Machine } from "./machine.js"
-import type { Readable, Tagged } from "./model.js"
+import type { Event, Readable, Snapshot } from "./model.js"
 
-import { lastActions, snapshot, descendants, type View } from "./view.js"
+import { descendants, type View } from "./view.js"
 
-export type PublicView<S extends Tagged, E extends Tagged, T> = MachineView<S, E, T>
 /** Component props for the state and public methods of a machine. */
 export type ViewOf<M, K extends PathOf<M> = PathOf<M>> =
   M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer P>
-    ? Extract<PublicView<S, Exclude<E, { _tag: P }>, T>, { state: { _tag: LeavesOf<M, K> } }>
+    ? Extract<MachineView<S, Exclude<E, { type: P }>, T>, { state: LeavesOf<M, K> }>
     : never
 
 export type { CheckOptions } from "./work.js"
@@ -29,15 +28,13 @@ type Children<T, CN extends string = ChildNames<T>> = [CN] extends [never]
         view: ChildView<T, N>
       }
     }[CN]
-export type MachineView<S extends Tagged, E extends Tagged, T> = View<S, E, T, Children<T>>
+export type MachineView<S extends Snapshot, E extends Event, T> = View<S, E, T, Children<T>>
 
-// Keep both generic interfaces visible so TypeScript can infer the public rows of either.
-export type ActorSource<S extends Tagged, E extends Tagged, T, O extends Tagged, R> =
-  | Actor<S, E, T, O, R>
-  | ActorRef<S, E, T, O, R>
+/** An actor, or a child borrowed from its owner. Reading the view it already has is cheap to infer. */
+export type Viewed<V> = Readable<Snapshot> & { readonly view: V }
 
-export type ActorArgs<S extends Tagged, E extends Tagged, T, O extends Tagged, R, A> =
-  | [app: ActorSource<S, E, T, O, R>]
+export type ActorArgs<V, S extends Snapshot, A> =
+  | [app: Viewed<V>]
   | [app: Readable<S>, select: (state: S) => A]
 
 export type Source<V> = {
@@ -46,7 +43,7 @@ export type Source<V> = {
 }
 
 /** Repeated reads of one immutable state must return the same selection, even if it allocates. */
-export function projection<S extends Tagged, A>(select: (state: S) => A) {
+export function projection<S extends Snapshot, A>(select: (state: S) => A) {
   let previous: S | undefined
   let value: A
   return (state: S) => {
@@ -58,14 +55,11 @@ export function projection<S extends Tagged, A>(select: (state: S) => A) {
   }
 }
 
-/** Read the state and methods for the same visit, including a restart with unchanged state. */
-export function observe<S extends Tagged, E extends Tagged, T, O extends Tagged, R>(
-  app: ActorSource<S, E, T, O, R>,
-): Source<PublicView<S, E, T>> {
+/** Follow an actor and its children: `get` returns actor.view. */
+export function observe<V>(app: Viewed<V>): Source<V> {
   const children = descendants(app)
-  const read = reader(app)
   return {
-    get: () => read(children?.get()),
+    get: () => app.view,
     subscribe(notify: () => void) {
       const leave = app.subscribe(notify)
       const unlisten = children?.listen(notify)
@@ -74,26 +68,10 @@ export function observe<S extends Tagged, E extends Tagged, T, O extends Tagged,
         leave()
       }
     },
-  } as unknown as Source<PublicView<S, E, T>>
-}
-
-function reader<S extends Tagged, E extends Tagged, T>(
-  app: Pick<ActorRef<S, E, T, never, never>, "get" | "at"> & {
-    [lastActions]?: ActorRef<S, E, T, never, never>["at"]
-  },
-) {
-  let previous: ReturnType<typeof snapshot> | undefined
-  return (children?: object) => {
-    const state = app.get()
-    // A closed child still has a renderable snapshot with revoked actions.
-    const actions = (app.at(state._tag as never) ?? app[lastActions]?.(state._tag as never))!
-    if (previous?.state !== state || previous.actions !== actions || previous.children !== children)
-      previous = snapshot(state, { actions, children })
-    return previous
   }
 }
 
-export interface PersistBinding<S extends Tagged = Tagged, T = any> {
+export interface PersistBinding<S extends Snapshot = Snapshot, T = any> {
   readonly key: Key
   readonly load?:
     | (() => { readonly initial?: S; readonly restore?: Position<S, T> } | undefined)
@@ -101,20 +79,15 @@ export interface PersistBinding<S extends Tagged = Tagged, T = any> {
   readonly attach: (app: Observable<S> & { readonly children?: unknown }) => () => void
 }
 
-export type OwnOptions<S extends Tagged, E extends Tagged, O extends Tagged, T> = Options<
-  S,
-  E,
-  O,
-  T
-> & {
+export type OwnOptions<S extends Snapshot, E extends Event, O, T> = Options<S, E, O, T> & {
   readonly persist?: PersistBinding<NoInfer<S>, NoInfer<T>> | undefined
 }
 
 /** A component owns a single subscription. Disposing it revokes even a finishing task. */
-export function own<S extends Tagged, E extends Tagged, O extends Tagged, R, T, I, P extends E["_tag"]>(
+export function own<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
   model: Machine<S, E, O, R, T, I, P>,
   options: OwnOptions<S, E, O, T> | undefined,
-): Source<MachineView<S, Exclude<E, { _tag: P }>, T>> {
+): Source<MachineView<S, Exclude<E, { type: P }>, T>> {
   const binding = options?.persist
   const loaded =
     options?.initial === undefined && options?.restore === undefined ? binding?.load?.() : undefined
@@ -129,20 +102,20 @@ export function own<S extends Tagged, E extends Tagged, O extends Tagged, R, T, 
     : options
   const app = session(model, { opts })
   const children = descendants(app)
-  const read = reader(app)
   return {
-    get: () => read(children?.get()),
+    get: app.view,
     subscribe(notify: () => void) {
+      // Work starts with the subscription and can commit at once.
+      const unpersist = binding?.attach(app)
       app.subscribe(notify)
       const unlisten = children?.listen(notify)
-      const unpersist = binding?.attach(app)
       return () => {
         unpersist?.()
         unlisten?.()
         app.detach()?.()
       }
     },
-  } as unknown as Source<MachineView<S, Exclude<E, { _tag: P }>, T>>
+  } as unknown as Source<MachineView<S, Exclude<E, { type: P }>, T>>
 }
 
 /** Catch both changes between setup and mount and synchronous replies from the first worker. */

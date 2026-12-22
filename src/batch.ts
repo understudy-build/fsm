@@ -6,18 +6,19 @@ import {
   takeTask,
   type Bindings,
   type Choice,
+  type Field,
   type Provider,
   type Request,
   type TaskPlan,
 } from "./activity.js"
 import { stay, to } from "./edge.js"
 import type { Runner } from "./work.js"
-import { invalid, type Tagged } from "./model.js"
+import { invalid, message } from "./model.js"
 
 type Id = string | number
-type Field<S> = { [K in keyof S]-?: S[K] extends readonly Id[] ? K & string : never }[keyof S]
-type Items<S> = Field<S> | readonly Id[] | ((state: S) => readonly Id[])
-type IdOf<S, I> = I extends (state: never) => readonly (infer K)[]
+type IdField<S> = { [K in Field<S>]: S[K] extends readonly Id[] ? K : never }[Field<S>]
+type Items<S> = IdField<S> | readonly Id[] | ((data: S) => readonly Id[])
+type IdOf<S, I> = I extends (data: never) => readonly (infer K)[]
   ? K
   : (I extends keyof S ? S[I] : I) extends readonly (infer K)[]
     ? K
@@ -49,7 +50,10 @@ export function batch<
   const I extends Items<S>,
   const C extends Spec<S, IdOf<S, I>, unknown> & Exact<C>,
 >(ids: I, options: Options<C>): Batch<S, IdOf<S, I>, unknown, C>
-export function batch(ids?: string | Items<Tagged>, options?: object): unknown {
+export function batch(
+  ids?: string | readonly Id[] | ((data: unknown) => readonly Id[]),
+  options?: object,
+): unknown {
   if (ids === undefined) return batch
   function distinct(input: unknown): Id[] {
     if (!Array.isArray(input)) invalid("Expected an array of batch IDs")
@@ -61,9 +65,9 @@ export function batch(ids?: string | Items<Tagged>, options?: object): unknown {
       invalid("Expected distinct string or integer batch IDs")
     return values
   }
-  const read = typeof ids === "string" ? (state: Tagged) => select(state, ids) : ids
+  const read = typeof ids === "string" ? (data: unknown) => select(data, ids) : ids
   const fixed = typeof read === "function" ? undefined : distinct(read)
-  const key = typeof read === "function" ? (state: Tagged) => distinct(read(state)) : undefined
+  const key = typeof read === "function" ? (data: unknown) => distinct(read(data)) : undefined
   function bind(this: TaskPlan, { services, control }: Bindings): Runner {
     const { name, done, fail } = this
     const service = control ? undefined : takeTask(services, name)
@@ -93,7 +97,7 @@ export function batch(ids?: string | Items<Tagged>, options?: object): unknown {
           once: true,
           signal: current,
         })
-        const finish = () => send({ _tag: done, value: results } as Tagged)
+        const finish = () => send(message(done, results))
         if (!remaining) return finish()
         for (const [index, id] of items.entries()) {
           if (current.aborted) break
@@ -105,7 +109,7 @@ export function batch(ids?: string | Items<Tagged>, options?: object): unknown {
           function reject(cause: unknown) {
             if (current.aborted) return
             group.abort()
-            send({ _tag: fail, error: { id, cause } } as Tagged)
+            send(message(fail, { id, cause }))
           }
           if (control) control.task({ name, item: id, input: id, signal: current, resolve, reject })
           else

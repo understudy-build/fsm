@@ -286,27 +286,27 @@ cases("original/graphs/parts", {
 
 example("original/graphs/pipeline", pipeline).runs(() => {
   const tests = ["A", "B"]
-  const compile = { _tag: "compile" } as const
-  const both = { _tag: "discover" as const, tests }
-  const failure = { _tag: "fail" as const, test: "B" }
+  const compile = { type: "compile" } as const
+  const both = { type: "discover" as const, data: { tests } }
+  const failure = { type: "fail" as const, data: { test: "B" } }
   const report = [{ _tag: "failure" as const, test: "B" }]
   return {
     "Discovery first": [
       [both, compile, { started: tests }],
-      [{ _tag: "pass", test: "A" }, failure, { started: tests, $outputs: report }],
+      [{ type: "pass", data: { test: "A" } }, failure, { started: tests, $outputs: report }],
     ],
     "Compile first": [
       [compile, both, { started: ["package", "A", "B"] }],
       [failure, { started: ["package", "A", "B"], $outputs: report }],
     ],
-    Reversed: [[compile, { ...both, expandFirst: true }, { started: tests }]],
-    Empty: [[{ _tag: "discover", tests: [] }, compile, { started: ["package"] }]],
+    Reversed: [[compile, { type: "discover", data: { tests, expandFirst: true } }, { started: tests }]],
+    Empty: [[{ type: "discover", data: { tests: [] } }, compile, { started: ["package"] }]],
     Excluded: [
       [
         both,
-        { _tag: "exclude", test: "B" },
+        { type: "exclude", data: { test: "B" } },
         compile,
-        { _tag: "pass", test: "A" },
+        { type: "pass", data: { test: "A" } },
         { started: ["A", "package"] },
       ],
     ],

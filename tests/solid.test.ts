@@ -13,7 +13,7 @@ it("updates a mounted signal and releases work when disposed", () => {
   const { lamp, active } = makeLamp()
   const root = document.createElement("div")
   const dispose = render(() => {
-    const label = useActor(lamp, (state) => state._tag)
+    const label = useActor(lamp, (state) => state.state)
     const button = document.createElement("button")
     button.onclick = () => lamp.attempt("toggle")
     insert(button, label)
@@ -43,10 +43,10 @@ checkEditor((props) => {
     }
     const button = document.createElement("button")
     button.onclick = () => {
-      const { state, actions } = draft()!
-      actions.edit({ draft: state._tag === "idle" ? "A" : "B" })
+      const { state, send } = draft()!
+      send.edit({ draft: state === "idle" ? "A" : "B" })
     }
-    insert(button, () => draft()?.state._tag)
+    insert(button, () => draft()?.state)
     return button
   }, root)
   return { root, flush, close }

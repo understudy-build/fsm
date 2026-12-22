@@ -1,4 +1,4 @@
-import type { Definition, Fallbacks, InvalidRows, StateRow } from "./author.js"
+import type { Data, Definition, Fallbacks, InvalidRows } from "./author.js"
 import type { Context, Local } from "./activity.js"
 import type { Group, Compound } from "./hierarchy.js"
 import { membership, invalid } from "./model.js"
@@ -6,13 +6,8 @@ import type { Flow } from "./automatic.js"
 import { checkRow, compound, expand } from "./graph.js"
 import { hierarchy } from "./scope.js"
 
-type Fields<R> =
-  R extends Compound<string, infer T, unknown>
-    ? Fields<T[keyof T]>
-    : R extends StateRow<infer S, unknown>
-      ? S
-      : {}
-type Parent<T> = Local<Fields<T[keyof T]> & { readonly _tag: string }>
+type Stored<R> = R extends Compound<string, infer T, unknown> ? Stored<T[keyof T]> : Data<R>
+type Parent<T> = Local<Stored<T[keyof T]>>
 
 /** Share fallback events and a lifetime across leaves. A local handler always wins. */
 export function group<const T extends Definition, const C extends Fallbacks<T> = {}>(
@@ -21,8 +16,8 @@ export function group<const T extends Definition, const C extends Fallbacks<T> =
   common?: C,
 ): Group<T, C>
 export function group(rows: Definition, common: Record<string, unknown> = {}): unknown {
-  const tags = Object.keys(rows)
-  if (!tags.length) invalid("A group needs at least one state")
+  const names = Object.keys(rows)
+  if (!names.length) invalid("A group needs at least one state")
   const shared = Object.fromEntries(
     Object.entries(common).map(([name, value]) => {
       if (!value || typeof value !== "object" || !(expand in value) || !("kind" in value))
@@ -52,7 +47,7 @@ export function group(rows: Definition, common: Record<string, unknown> = {}): u
       return [name, { ...shared, ...row }]
     }),
   )
-  return { states, ...membership(tags) }
+  return { states, ...membership(names) }
 }
 
 /** Attach a group as a named row. Its initial child can itself be a group. */

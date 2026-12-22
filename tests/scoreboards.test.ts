@@ -7,7 +7,8 @@ import { dashboard, liveScores } from "../examples/scoreboards.js"
 function manualScores(follow: Parameters<typeof liveScores>[0]) {
   type Board = { games: readonly string[]; scores: ReadonlyMap<string, number> }
   const manual = machine(
-    { _tag: "live", games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+    "live",
+    { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
     {
       live: state<Board>()({
         show: stay(({ scores }, { games }: { games: string[] }) => {
@@ -79,21 +80,21 @@ for (const build of [manualScores, liveScores]) {
     build.name + " / keep A, replace B, ignore old B and close exactly the live subscriptions",
     () => {
       const { streams, follow } = feed()
-      const view = build(follow).start()
+      const view = build(follow)
       const [a, b] = streams
       a!.score(2)
-      view.attempt({ _tag: "show", games: ["C", "A", "A"] })
+      view.attempt("show", { games: ["C", "A", "A"] })
       expect(streams.map((s) => [s.game, s.closed])).toEqual([
         ["A", 0],
         ["B", 1],
         ["C", 0],
       ])
       b!.score(4)
-      expect(view.get().scores).toEqual(new Map([["A", 2]]))
-      view.attempt({ _tag: "show", games: ["A", "B"] })
+      expect(view.get().data.scores).toEqual(new Map([["A", 2]]))
+      view.attempt("show", { games: ["A", "B"] })
       streams[3]!.score(8)
       b!.score(1)
-      expect(view.get().scores).toEqual(
+      expect(view.get().data.scores).toEqual(
         new Map([
           ["A", 2],
           ["B", 8],
@@ -111,26 +112,27 @@ test("a reply queued before a removal cannot reach the replacement, even in one 
     watch: {
       scores: (game, { push }) => follow(game, push),
     },
-  }).start()
+  })
   view.subscribe((state) => {
-    if (state.games[0] === "B") {
-      view.attempt({ _tag: "show", games: [] })
-      view.attempt({ _tag: "show", games: ["A"] })
+    if (state.data.games[0] === "B") {
+      view.attempt("show", { games: [] })
+      view.attempt("show", { games: ["A"] })
       streams[0]!.score(4)
     }
   })
-  view.attempt({ _tag: "show", games: ["B", "A"] })
-  expect(view.get().scores.size).toBe(0)
+  view.attempt("show", { games: ["B", "A"] })
+  expect(view.get().data.scores.size).toBe(0)
   expect(streams.map((s) => s.game)).toEqual(["A", "B", "A"])
   streams[2]!.score(6)
-  expect(view.get().scores.get("A")).toBe(6)
+  expect(view.get().data.scores.get("A")).toBe(6)
   view.stop()
 })
 
-test("pausing closes every member, cancels delays and permits fresh work on restart", () => {
+test("pausing closes every member, cancels delays and permits fresh work on return", () => {
   const clock = virtualClock()
   const view = actor(dashboard, {
     clock,
+    run: "observed",
     watch: {
       scores(_, { after }) {
         after(50, 3)
@@ -140,14 +142,14 @@ test("pausing closes every member, cancels delays and permits fresh work on rest
   const leave = view.subscribe(() => {})
   expect(clock.pending).toBe(2)
   clock.advance(40)
-  view.attempt({ _tag: "show", games: ["B", "C"] })
+  view.attempt("show", { games: ["B", "C"] })
   clock.advance(10)
-  expect(view.get().scores).toEqual(new Map([["B", 3]]))
+  expect(view.get().data.scores).toEqual(new Map([["B", 3]]))
   leave()
   expect(clock.pending).toBe(0)
-  view.start()
+  view.subscribe(() => {})
   clock.advance(50)
-  expect(view.get().scores).toEqual(
+  expect(view.get().data.scores).toEqual(
     new Map([
       ["B", 3],
       ["C", 3],
@@ -161,7 +163,8 @@ test("a synchronous member may remove a sibling before startup, and a late clean
   const started: string[] = []
   let closed = 0
   const clearable = machine(
-    { _tag: "live", games: ["A", "B"] as readonly string[] },
+    "live",
+    { games: ["A", "B"] as readonly string[] },
     {
       live: state<{ games: readonly string[] }>()({
         scores: watch()("games", {
@@ -178,7 +181,7 @@ test("a synchronous member may remove a sibling before startup, and a late clean
         return close.promise
       },
     },
-  }).start()
+  })
   expect(started).toEqual(["A"])
   close.resolve(() => {
     closed++
@@ -191,7 +194,8 @@ test("a synchronous member may remove a sibling before startup, and a late clean
 
 test("selector faults are atomic and settled keys stay spent", () => {
   const table = machine(
-    { _tag: "live", ids: [1] as readonly number[], received: [] as readonly number[] },
+    "live",
+    { ids: [1] as readonly number[], received: [] as readonly number[] },
     {
       live: state<{ ids: readonly number[]; received: readonly number[] }>()({
         set: stay(({ received }, { ids }: { ids: number[] }) => ({ ids, received })),
@@ -207,11 +211,11 @@ test("selector faults are atomic and settled keys stay spent", () => {
         push()
       },
     },
-  }).start()
-  expect(() => a.attempt({ _tag: "set", ids: [2, NaN] })).toThrow(/Work keys/)
-  expect(a.get()).toEqual({ _tag: "live", ids: [1], received: [1] })
-  a.attempt({ _tag: "set", ids: [1, 1, 2] })
-  expect(a.get().received).toEqual([1, 2])
+  })
+  expect(() => a.attempt("set", { ids: [2, NaN] })).toThrow(/Work keys/)
+  expect(a.get()).toEqual({ state: "live", data: { ids: [1], received: [1] } })
+  a.attempt("set", { ids: [1, 1, 2] })
+  expect(a.get().data.received).toEqual([1, 2])
   a.stop()
 })
 
@@ -219,7 +223,8 @@ test("a failing sibling selector cannot orphan a live subscription during rollba
   const { streams, follow } = feed()
   type Board = { games: readonly string[]; scores: ReadonlyMap<string, number> }
   const guarded = machine(
-    { _tag: "live", games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+    "live",
+    { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
     {
       live: state<Board>()({
         show: stay(({ scores }, { games }: { games: string[] }) => {
@@ -246,10 +251,10 @@ test("a failing sibling selector cannot orphan a live subscription during rollba
       guard: () => {},
       scores: (game, { push }) => follow(game, push),
     },
-  }).start()
-  expect(() => board.attempt({ _tag: "show", games: ["bad"] })).toThrow("malformed game")
+  })
+  expect(() => board.attempt("show", { games: ["bad"] })).toThrow("malformed game")
   streams[0]!.score(4)
   expect(streams.map((s) => s.game)).toEqual(["A", "B"])
-  expect(board.get().scores.get("A")).toBe(4)
+  expect(board.get().data.scores.get("A")).toBe(4)
   board.stop()
 })

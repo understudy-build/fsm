@@ -1,3 +1,4 @@
+import { at } from "./record.js"
 import { emit } from "../src/output.js"
 import { runInNewContext } from "node:vm"
 import { expect, expectTypeOf, test } from "vitest"
@@ -41,56 +42,52 @@ test("the default input key keeps a request through schema clones and replaces i
     ready: {},
   })
   const sim = simulate(search)
-  sim.send({ _tag: "search", query: { city: "Paris" }, progress: 0 })
+  sim.send("search", { query: { city: "Paris" }, progress: 0 })
   const first = sim.job("lookup")
   sim.send("tick")
   sim.send("tick")
-  expect(sim.get()).toEqual({ _tag: "busy", query: { city: "Paris" }, progress: 2 })
+  expect(sim.get()).toEqual({ state: "busy", data: { query: { city: "Paris" }, progress: 2 } })
   expect(first.signal.aborted).toBe(false)
-  sim.send({ _tag: "change", city: "Paris" })
+  sim.send("change", { city: "Paris" })
   expect(first.resolve()).toBe(false)
   const repeated = sim.job("lookup")
-  sim.send({ _tag: "change", city: "Lyon" })
+  sim.send("change", { city: "Lyon" })
   expect(repeated.resolve()).toBe(false)
   expect(sim.job("lookup").input).toEqual({ city: "Lyon" })
   expect(sim.job("lookup").resolve()).toBe(true)
-  expect(sim.get()).toEqual({ _tag: "ready" })
+  expect(sim.get()).toEqual({ state: "ready" })
 })
 
 test("typed inputs become parsed fields for pure steps, actors, timers and pending tasks", () => {
   const submitted = checkout.next.submit(purchase)
-  expectTypeOf(submitted.state._tag).toEqualTypeOf<"review">()
-  expectTypeOf(submitted.state.amount).toEqualTypeOf<number>()
-  expectTypeOf(submitted.state.recurring).toEqualTypeOf<boolean>()
-  expect(submitted.state).toEqual({
-    _tag: "review",
-    amount: 42,
-    recurring: false,
-    lines: purchase.lines,
+  expectTypeOf(submitted.state).toEqualTypeOf<"review">()
+  expectTypeOf(submitted.data.amount).toEqualTypeOf<number>()
+  expectTypeOf(submitted.data.recurring).toEqualTypeOf<boolean>()
+  expect(at(submitted)).toEqual({
+    state: "review",
+    data: { amount: 42, recurring: false, lines: purchase.lines },
   })
-  expect(submitted.next["reserve.done"]().state).toEqual({ _tag: "paid", amount: 42 })
+  expect(at(submitted.next["reserve.done"]())).toEqual({ state: "paid", data: { amount: 42 } })
   const clock = virtualClock()
   const amounts: number[] = []
-  const app = f
-    .actor(checkout, {
-      clock,
-      tasks: {
-        reserve: async (amount) => {
-          expectTypeOf(amount).toEqualTypeOf<number>()
-          amounts.push(amount)
-        },
+  const app = f.actor(checkout, {
+    clock,
+    tasks: {
+      reserve: async (amount) => {
+        expectTypeOf(amount).toEqualTypeOf<number>()
+        amounts.push(amount)
       },
-    })
-    .start()
-  app.at("idle")!.submit(purchase)
-  expect(app.get()).toEqual(submitted.state)
+    },
+  })
+  app.view.send.submit!(purchase)
+  expect(app.get()).toEqual(at(submitted))
   expect(amounts).toEqual([42])
   const run = simulate(checkout)
-  run.send({ _tag: "submit", ...purchase })
+  run.send("submit", purchase)
   expect(run.job("reserve").input).toBe(42)
   clock.advance(10)
   run.advance(10)
-  expect(app.get()).toEqual({ _tag: "expired", amount: 42 })
+  expect(app.get()).toEqual({ state: "expired", data: { amount: 42 } })
   expect(run.get()).toEqual(app.get())
   app.stop()
 })
@@ -101,17 +98,17 @@ test("schema failures preserve issues and leave the visit, subscribers and work 
   if (result.success) throw new Error("expected invalid order")
   const errors = { name: "ValidationError", issues: result.error.issues }
   expect(() => checkout.next.submit(bad)).toThrow(f.ValidationError)
-  expect(() => checkout.can("idle", { _tag: "submit", ...bad })).toThrow(
+  expect(() => checkout.can("idle", { type: "submit", data: bad })).toThrow(
     expect.objectContaining(errors),
   )
   const app = f.actor(checkout, { tasks: { reserve: async () => {} } })
   const seen: string[] = []
-  app.subscribe((state) => seen.push(state._tag))
-  const buttons = app.at("idle")!
-  expect(() => buttons.submit(bad)).toThrow(expect.objectContaining(errors))
-  expect(app.at("idle")).toBe(buttons)
+  app.subscribe((state) => seen.push(state.state))
+  const buttons = app.view.send
+  expect(() => buttons.submit!(bad)).toThrow(expect.objectContaining(errors))
+  expect(app.view.send).toBe(buttons)
   expect(seen).toEqual([])
-  buttons.submit(purchase)
+  buttons.submit!(purchase)
   expect(seen).toEqual(["review"])
   app.stop()
 })
@@ -123,7 +120,7 @@ test("a schema controls extra fields and never receives the FSM tag", () => {
     selected: f.schema(shape)({}),
   })
   const input = { id: 0, active: false, secret: "discard" }
-  expect(model.next.choose(input).state).toEqual({ _tag: "selected", id: 0, active: false })
+  expect(at(model.next.choose(input))).toEqual({ state: "selected", data: { id: 0, active: false } })
   const extra = { ...purchase, secret: true }
   expect(() => checkout.next.submit(extra)).toThrow(f.ValidationError)
 
@@ -133,32 +130,32 @@ test("a schema controls extra fields and never receives the FSM tag", () => {
     cleared: f.schema(z.object({}).transform(() => ({ count: 0 })))({}),
   })
   const selected = open.next.choose(input)
-  expectTypeOf(selected.state.id).toEqualTypeOf<number>()
-  expect(selected.state).toEqual({ _tag: "selected", ...input })
-  expect(selected.next.clear().state).toEqual({ _tag: "cleared", count: 0 })
+  expectTypeOf(selected.data.id).toEqualTypeOf<number>()
+  expect(at(selected)).toEqual({ state: "selected", data: input })
+  expect(at(selected.next.clear({}))).toEqual({ state: "cleared", data: { count: 0 } })
 })
 
-test("a schema can supply all required fields when an action omits its payload", () => {
+test("a schema can supply all required fields when a payload omits them", () => {
   const cart = f.machine("empty", {
     empty: { add: "filled" },
     filled: f.schema(z.object({ gift: z.boolean().default(false) }))({}),
   })
-  const added = cart.next.add()
-  expectTypeOf(added.state.gift).toEqualTypeOf<boolean>()
-  expect(added.state).toEqual({ _tag: "filled", gift: false })
+  const added = cart.next.add({})
+  expectTypeOf(added.data.gift).toEqualTypeOf<boolean>()
+  expect(at(added)).toEqual({ state: "filled", data: { gift: false } })
   const basket = f.actor(cart)
-  basket.at("empty")!.add({ gift: true })
-  expect(basket.get()).toEqual({ _tag: "filled", gift: true })
+  basket.view.send.add!({ gift: true })
+  expect(basket.get()).toEqual({ state: "filled", data: { gift: true } })
 })
 
 test("exploration preserves the invalid input and the original issues for replay", () => {
-  const event = { _tag: "submit" as const, ...purchase, lines: [{ sku: "" }] }
+  const event = { type: "submit" as const, data: { ...purchase, lines: [{ sku: "" }] } }
   const report = explore(checkout, {
     events: [event],
     tasks: { reserve: [{ value: undefined }] },
     invariants: {},
   })
-  if (report._tag !== "crashed") throw new Error("expected invalid order")
+  if (report.status !== "crashed") throw new Error("expected invalid order")
   expect(report.cause).toBeInstanceOf(f.ValidationError)
   expect(report.trace).toEqual([{ kind: "send", event }])
   expect(() => simulate(checkout, report.trace)).toThrow(
@@ -178,7 +175,7 @@ test("async validators belong at the decode boundary, including rejected promise
   for (const name of ["", " Ada "]) {
     expect(() => model.next.load({ name })).toThrow(/synchronously/)
   }
-  expect(await decode(schema, { name: " Ada " })).toEqual({ _tag: "ok", value: { name: "Ada" } })
+  expect(await decode(schema, { name: " Ada " })).toEqual({ status: "ok", value: { name: "Ada" } })
 })
 
 test("mapped entries and updates validate once before committing or delivering outputs", () => {
@@ -193,7 +190,7 @@ test("mapped entries and updates validate once before committing or delivering o
     active: f.schema(meter)({
       copy: f.stay(({ total }) => ({ reading: String(total) })),
       set: f.stay((_, { value }: { value: string }) =>
-        value === "locked" ? f.refuse("locked") : emit({ reading: value }, { _tag: "updated" }),
+        value === "locked" ? f.refuse("locked") : emit({ reading: value }, { type: "updated" }),
       ),
       poll: f.task<string>()({
         key: () => 0,
@@ -204,36 +201,34 @@ test("mapped entries and updates validate once before committing or delivering o
   })
   const updates: number[] = []
   const signals: AbortSignal[] = []
-  const app = f
-    .actor(model, {
-      onOutput: () => updates.push(1),
-      tasks: {
-        poll: (_, { signal }) => {
-          signals.push(signal)
-          return new Promise<string>(() => {})
-        },
+  const app = f.actor(model, {
+    onOutput: () => updates.push(1),
+    tasks: {
+      poll: (_, { signal }) => {
+        signals.push(signal)
+        return new Promise<string>(() => {})
       },
-    })
-    .start()
+    },
+  })
   app.attempt("open")
-  expect(app.get()).toEqual({ _tag: "active", total: 2 })
-  const controls = app.at("active")!
-  controls.copy()
-  expect(app.get()).toEqual({ _tag: "active", total: 3 })
-  expect(controls.set({ value: "locked" })).toEqual({ _tag: "refused", reason: "locked" })
-  expect(() => controls.set({ value: "bad" })).toThrow(f.ValidationError)
-  expect(app.get()).toEqual({ _tag: "active", total: 3 })
+  expect(app.get()).toEqual({ state: "active", data: { total: 2 } })
+  const controls = app.view.send
+  controls.copy!()
+  expect(app.get()).toEqual({ state: "active", data: { total: 3 } })
+  expect(controls.set!({ value: "locked" })).toEqual({ status: "refused", reason: "locked" })
+  expect(() => controls.set!({ value: "bad" })).toThrow(f.ValidationError)
+  expect(app.get()).toEqual({ state: "active", data: { total: 3 } })
   expect(signals).toHaveLength(1)
   expect(signals[0]!.aborted).toBe(false)
   expect(updates).toEqual([])
-  controls.set({ value: "8" })
-  expect(app.get()).toEqual({ _tag: "active", total: 9 })
+  controls.set!({ value: "8" })
+  expect(app.get()).toEqual({ state: "active", data: { total: 9 } })
   expect(updates).toEqual([1])
   app.stop()
 
   const loaded = model.next.restore({ reading: "0" })
-  expect(loaded.next["poll.done"]({ value: "7" }).state).toEqual({ _tag: "active", total: 8 })
-  expect(() => loaded.next["poll.done"]({ value: "failed" })).toThrow(f.ValidationError)
+  expect(at(loaded.next["poll.done"]("7"))).toEqual({ state: "active", data: { total: 8 } })
+  expect(() => loaded.next["poll.done"]("failed")).toThrow(f.ValidationError)
 })
 
 test("queued validation issues reach onError without swallowing the next send", () => {
@@ -246,13 +241,13 @@ test("queued validation issues reach onError without swallowing the next send", 
   const errors: unknown[] = []
   const app = f.actor(model, { onError: (cause) => errors.push(cause) })
   app.subscribe((state) => {
-    if (state._tag !== "waiting") return
-    app.attempt({ _tag: "save", name: "" })
-    app.attempt({ _tag: "save", name: "Ada" })
+    if (state.state !== "waiting") return
+    app.attempt("save", { name: "" })
+    app.attempt("save", { name: "Ada" })
   })
   app.attempt("begin")
-  expect(errors).toMatchObject([{ _tag: "ValidationError", issues: [{ path: ["name"] }] }])
-  expect(app.get()).toEqual({ _tag: "ready", name: "Ada" })
+  expect(errors).toMatchObject([{ name: "ValidationError", issues: [{ path: ["name"] }] }])
+  expect(app.get()).toEqual({ state: "ready", data: { name: "Ada" } })
   app.stop()
 })
 
@@ -260,75 +255,49 @@ test("initial snapshots already contain parsed fields and repeated entries start
   const entry = f.schema(
     z.strictObject({ text: z.string() }).transform(({ text }) => ({ length: text.length })),
   )
-  const model = f.machine({ _tag: "ready", length: 1 }, { ready: entry({ edit: "ready" }) })
-  const app = f.actor(model, { initial: { _tag: "ready", length: 2 } })
-  expect(model.initial).toEqual({ _tag: "ready", length: 1 })
-  expect(app.get()).toEqual({ _tag: "ready", length: 2 })
-  app.at("ready")!.edit({ text: "Ada" })
-  expect(app.get()).toEqual({ _tag: "ready", length: 3 })
+  const model = f.machine("ready", { length: 1 }, { ready: entry({ edit: "ready" }) })
+  const app = f.actor(model, { initial: { state: "ready", data: { length: 2 } } })
+  expect(model.initial).toEqual({ state: "ready", data: { length: 1 } })
+  expect(app.get()).toEqual({ state: "ready", data: { length: 2 } })
+  app.view.send.edit!({ text: "Ada" })
+  expect(app.get()).toEqual({ state: "ready", data: { length: 3 } })
 })
 
-test("a transformed field that would be lost on entry prevents the commit and its outputs", () => {
-  const document = z
-    .object({ id: z.string() })
-    .transform(({ id }) => Object.defineProperty({ id }, "id", { enumerable: id !== "hidden" }))
+test("rejected data prevents the commit and its outputs", () => {
   const model = f.machine("idle", {
     idle: {
-      load: "ready",
-      publish: f.to("ready", (_, { id }: { id: string }) => emit({ id }, { _tag: "published", id })),
+      publish: f.to("ready", (_, id: string) => emit({ id }, { type: "published", id })),
     },
-    ready: f.schema(document)({}),
+    ready: f.schema(z.object({ id: z.string().min(1) }))({}),
   })
-  const invalid = { id: "hidden" }
-  const issue = expect.objectContaining({
-    _tag: "ValidationError",
-    issues: [{ message: expect.stringMatching(/enumerable/), path: ["id"] }],
-  })
-  expect(() => model.next.load(invalid)).toThrow(issue)
-
   const seen: unknown[] = []
   const outputs: unknown[] = []
   const app = f.actor(model, { onOutput: (output) => outputs.push(output) })
   app.subscribe((state) => seen.push(state))
   const initial = app.get()
-  const controls = app.at("idle")!
-  expect(() => controls.publish(invalid)).toThrow(issue)
+  const controls = app.view.send
+  expect(() => controls.publish!("")).toThrow(f.ValidationError)
   expect(app.get()).toBe(initial)
-  expect(app.at("idle")).toBe(controls)
+  expect(app.view.send).toBe(controls)
   expect(seen).toEqual([])
   expect(outputs).toEqual([])
 
-  controls.publish({ id: "abc" })
-  expect(seen).toEqual([{ _tag: "ready", id: "abc" }])
-  expect(outputs).toEqual([{ _tag: "published", id: "abc" }])
+  controls.publish!("abc")
+  expect(seen).toEqual([{ state: "ready", data: { id: "abc" } }])
+  expect(outputs).toEqual([{ type: "published", id: "abc" }])
   app.stop()
 })
 
-test("validation paths retain non-enumerable symbol keys", () => {
-  const token = Symbol("token")
-  const fields = z
-    .object({ id: z.string() })
-    .transform(({ id }) => Object.defineProperty({ [token]: id }, token, { enumerable: false }))
-  const model = f.machine("idle", { idle: { load: "ready" }, ready: f.schema(fields)({}) })
-  expect(() => model.next.load({ id: "abc" })).toThrow(
-    expect.objectContaining({ issues: [expect.objectContaining({ path: [token] })] }),
-  )
-})
-
-test("only plain field records can enter state, even for an untyped caller", () => {
+test("a state stores a schema's output as it is, whatever its type or realm", () => {
   const fields = z.object({ id: z.string() })
-  const external = fields.transform(({ id }): { id: string } => runInNewContext("({ id })", { id }))
+  const foreign = fields.transform(({ id }): { id: string } => runInNewContext("({ id })", { id }))
   const model = f.machine("idle", {
-    idle: { create: "created", import: "imported", load: "loaded" },
-    loaded: f.schema(external)({}),
-    // @ts-expect-error a JavaScript caller returned a Date instance instead of plain fields
-    created: f.schema(fields.transform(() => new Date(0)))({}),
-    // @ts-expect-error a JavaScript caller supplied a reserved tag
-    imported: f.schema(z.object({}).transform(() => ({ _tag: "idle" })))({}),
+    idle: { create: "created", load: "loaded" },
+    loaded: f.schema(foreign)({}),
+    created: f.schema(z.number().transform((time) => new Date(time)))({}),
   })
-  expect(model.next.load({ id: "1" }).state).toEqual({ _tag: "loaded", id: "1" })
-  expect(() => model.next.create({ id: "1" })).toThrow(/plain state fields/)
-  expect(() => model.next.import()).toThrow(/without _tag/)
+  expect(at(model.next.load({ id: "1" }))).toEqual({ state: "loaded", data: { id: "1" } })
+  expect(model.next.create(1234).data.getTime()).toBe(1234)
 })
 
 test("a schema transform can change a retained input and replace its request", () => {
@@ -347,31 +316,9 @@ test("a schema transform can change a retained input and replace its request", (
     }),
   })
   const sim = simulate(search)
-  sim.send({ _tag: "search", query: { city: "Paris" }, progress: 0 })
+  sim.send("search", { query: { city: "Paris" }, progress: 0 })
   const first = sim.job("lookup")
   sim.send("tick")
   expect(first.resolve()).toBe(false)
   expect(sim.job("lookup").input).toEqual({ city: "Lyon" })
-})
-
-test("a proxy reporting an absent ownKey fails with ValidationError instead of TypeError", () => {
-  const proxySchema = {
-    "~standard": {
-      version: 1 as const,
-      vendor: "test",
-      validate: () => ({
-        value: new Proxy({}, { ownKeys: () => ["ghost"] }),
-      }),
-    },
-  }
-  const model = f.machine("idle", {
-    idle: { load: "ready" },
-    ready: f.schema(proxySchema)({}),
-  })
-  expect(() => model.next.load()).toThrow(
-    expect.objectContaining({
-      _tag: "ValidationError",
-      issues: [expect.objectContaining({ path: ["ghost"] })],
-    }),
-  )
 })

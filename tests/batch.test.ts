@@ -25,12 +25,14 @@ test("batch settlements are independent and ordered by ID selection", () => {
   sim.job("check", "unit").resolve(1)
   sim.job("check", "api").resolve(2)
   expect(sim.get()).toEqual({
-    _tag: "ready",
-    results: [
-      { id: "unit", value: 1 },
-      { id: "api", value: 2 },
-      { id: "ui", value: 3 },
-    ],
+    state: "ready",
+    data: {
+      results: [
+        { id: "unit", value: 1 },
+        { id: "api", value: 2 },
+        { id: "ui", value: 3 },
+      ],
+    },
   })
   expect(simulate(build, sim.trace).get()).toEqual(sim.get())
 })
@@ -44,22 +46,20 @@ test("batch failure cancels siblings, and late settlement cannot finish another 
   sim.job("check", "unit").reject("bad")
   expect(sibling.signal.aborted).toBe(true)
   expect(sibling.resolve(3)).toBe(false)
-  expect(sim.get()).toEqual({ _tag: "failed", id: "unit" })
+  expect(sim.get()).toEqual({ state: "failed", data: { id: "unit" } })
 })
 test("a real batch cancels siblings on the first rejected item", async () => {
   const signals: AbortSignal[] = []
-  const app = f
-    .actor(build, {
-      tasks: {
-        check: async (id, scope) => {
-          signals.push(scope.signal)
-          if (id === "api") throw Error("offline")
-          return new Promise<number>(() => {})
-        },
+  const app = f.actor(build, {
+    tasks: {
+      check: async (id, scope) => {
+        signals.push(scope.signal)
+        if (id === "api") throw Error("offline")
+        return new Promise<number>(() => {})
       },
-    })
-    .start()
-  expect(await waitFor(app, "failed")).toEqual({ _tag: "failed", id: "api" })
+    },
+  })
+  expect(await waitFor(app, "failed")).toEqual({ state: "failed", data: { id: "api" } })
   expect(signals.every((s) => s.aborted)).toBe(true)
   app.stop()
 })
@@ -69,14 +69,15 @@ test("empty batches settle without a service call", () => {
     done: {},
     error: {},
   })
-  expect(simulate(empty).get()).toEqual({ _tag: "done" })
+  expect(simulate(empty).get()).toEqual({ state: "done" })
   expect(() => batch(["a", "a"], { done: "done", fail: "error" })).toThrow("distinct")
 })
 
 test("changing ordered IDs replaces the batch, an equal selection keeps each pending item", () => {
   const selections: string[][] = []
   const checks = f.machine(
-    { _tag: "testing", ids: ["one", "two"] },
+    "testing",
+    { ids: ["one", "two"] },
     {
       testing: f.state<{ ids: string[] }>()({
         edit: f.stay((_, { ids }: { ids: string[] }) => ({ ids })),
@@ -99,9 +100,9 @@ test("changing ordered IDs replaces the batch, an equal selection keeps each pen
   )
   const sim = simulate(checks)
   const first = sim.job("check", "one")
-  sim.send({ _tag: "edit", ids: ["one", "two"] })
+  sim.send("edit", { ids: ["one", "two"] })
   expect(sim.job("check", "one").id).toBe(first.id)
-  sim.send({ _tag: "edit", ids: ["two", "one"] })
+  sim.send("edit", { ids: ["two", "one"] })
   expect(first.resolve(1)).toBe(false)
   expect(sim.job("check", "one").id).not.toBe(first.id)
   expect(selections).toEqual([
@@ -111,10 +112,10 @@ test("changing ordered IDs replaces the batch, an equal selection keeps each pen
   ])
   sim.job("check", "two").resolve(2)
   sim.job("check", "one").resolve(1)
-  expect(sim.get()).toEqual({ _tag: "done", total: 3 })
+  expect(sim.get()).toEqual({ state: "done", data: { total: 3 } })
   const failed = simulate(checks)
   failed.job("check", "two").reject("offline")
-  expect(failed.get()).toEqual({ _tag: "failed", id: "two" })
+  expect(failed.get()).toEqual({ state: "failed", data: { id: "two" } })
 })
 
 test("duplicate IDs cannot replace a live batch, even on re-entry", () => {
@@ -131,14 +132,14 @@ test("duplicate IDs cannot replace a live batch, even on re-entry", () => {
     failed: f.state<{ id: string }>()({}),
   })
   const sim = simulate(checks)
-  const bad = { _tag: "run" as const, ids: ["api", "api"] }
-  expect(() => sim.send(bad)).toThrow("distinct")
-  expect(sim.get()).toEqual({ _tag: "idle" })
-  sim.send({ _tag: "run", ids: ["api"] })
+  const bad = { ids: ["api", "api"] }
+  expect(() => sim.send("run", bad)).toThrow("distinct")
+  expect(sim.get()).toEqual({ state: "idle" })
+  sim.send("run", { ids: ["api"] })
   const job = sim.job("check", "api")
-  expect(() => sim.send(bad)).toThrow("distinct")
+  expect(() => sim.send("run", bad)).toThrow("distinct")
   expect(job.resolve(0)).toBe(true)
-  expect(sim.get()._tag).toBe("done")
+  expect(sim.get().state).toBe("done")
   expect(simulate(checks, sim.trace).get()).toEqual(sim.get())
 })
 
@@ -148,17 +149,15 @@ test("leaving a batch cancels every item on hosts without AbortSignal.any", () =
   const errors: unknown[] = []
   try {
     Reflect.deleteProperty(AbortSignal, "any")
-    const app = f
-      .actor(build, {
-        onError: (cause) => errors.push(cause),
-        tasks: {
-          check: (_, { signal }) => {
-            signals.push(signal)
-            return new Promise<number>(() => {})
-          },
+    const app = f.actor(build, {
+      onError: (cause) => errors.push(cause),
+      tasks: {
+        check: (_, { signal }) => {
+          signals.push(signal)
+          return new Promise<number>(() => {})
         },
-      })
-      .start()
+      },
+    })
     app.attempt("cancel")
     app.stop()
   } finally {

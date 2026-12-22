@@ -1,5 +1,4 @@
 import { emit } from "../src/output.js"
-import { waitFor } from "../src/wait.js"
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
 import {
@@ -28,32 +27,32 @@ test("the draft survives preview, uses the editor clock and is revoked when the 
   }, clock)
   const draft = () => screen.children.draft
   const first = draft()!
-  const edit = first.at("idle")!.edit
+  const edit = first.view.send.edit!
   edit({ draft: "A" })
   clock.advance(1499)
   screen.attempt("preview")
   expect(draft()).toBe(first)
   expect(writes).toHaveLength(0)
   clock.advance(1)
-  const late = first.at("saving")!.edit
+  const late = first.view.send.edit!
   expect(writes.map((w) => w.text)).toEqual(["A"])
-  screen.at("preview")!.close()
+  screen.view.send.close!()
   expect(writes[0]!.signal.aborted).toBe(true)
   expect(draft()).toBeUndefined()
   screen.attempt("reopen")
   expect(draft()).not.toBe(first)
-  expect(first.attempt({ _tag: "edit", draft: "late" })).toEqual({ _tag: "stale" })
-  expect(first.at("saving")).toBeUndefined()
-  expect(first.can({ _tag: "edit", draft: "late" })).toBe(false)
-  expect(late({ draft: "old" })).toEqual({ _tag: "stale" })
-  draft()!.at("idle")!.edit({ draft: "B" })
+  expect(first.attempt("edit", { draft: "late" })).toEqual({ status: "stale" })
+  expect(first.view.send.edit!({ draft: "late" })).toEqual({ status: "stale" })
+  expect(first.can("edit", { draft: "late" })).toBe(false)
+  expect(late({ draft: "old" })).toEqual({ status: "stale" })
+  draft()!.view.send.edit!({ draft: "B" })
   clock.advance(1500)
   pending.resolve()
   await pending.promise
-  expect(draft()!.get()).toEqual({ _tag: "saving", current: "B" })
+  expect(draft()!.get()).toEqual({ state: "saving", data: { current: "B" } })
   expect(writes[1]!.signal.aborted).toBe(false)
   fresh.resolve()
-  await expect.poll(() => draft()!.get()).toEqual({ _tag: "idle" })
+  await expect.poll(() => draft()!.get()).toEqual({ state: "idle" })
   screen.stop()
   expect(draft()).toBeUndefined()
 })
@@ -67,16 +66,16 @@ test("a write can fail in preview and retry on the same draft after returning", 
     return job.promise
   }, clock)
   const draft = screen.children.draft!
-  draft.at("idle")!.edit({ draft: "B" })
+  draft.view.send.edit!({ draft: "B" })
   clock.advance(1500)
   screen.attempt("preview")
   jobs[0]!.reject(new Error("offline"))
-  await expect.poll(() => draft.get()._tag).toBe("failed")
+  await expect.poll(() => draft.get().state).toBe("failed")
   screen.attempt("resume")
   expect(screen.children.draft).toBe(draft)
-  draft.at("failed")!.retry()
+  draft.view.send.retry!()
   jobs[1]!.resolve()
-  await expect.poll(() => draft.get()._tag).toBe("idle")
+  await expect.poll(() => draft.get().state).toBe("idle")
   screen.stop()
 })
 
@@ -92,7 +91,7 @@ test("a typed child result only reaches the owning parent, including after re-en
     review: {
       cancel: "closed",
       replace: "review",
-      update: stay(() => ({})),
+      update: stay(() => {}),
       discount: child(approval, {
         done: {
           approved: to("paid", (_, { amount }) => {
@@ -106,21 +105,21 @@ test("a typed child result only reaches the owning parent, including after re-en
     paid: price({}),
     closed: {},
   })
-  const create = () => actor(checkout).start()
+  const create = () => actor(checkout)
   const a = create()
   const b = create()
   const first = a.children.discount!
-  const approve = first.at("asking")!.approve
+  const approve = first.view.send.approve!
   a.attempt("update")
   expect(a.children.discount).toBe(first)
   a.attempt("replace")
-  expect(approve({ amount: 1 })).toEqual({ _tag: "stale" })
-  expect(a.get()._tag).toBe("review")
-  a.children.discount!.at("asking")!.approve({ amount: 42 })
-  expect(a.get()).toEqual({ _tag: "paid", amount: 42 })
+  expect(approve({ amount: 1 })).toEqual({ status: "stale" })
+  expect(a.get().state).toBe("review")
+  a.children.discount!.view.send.approve!({ amount: 42 })
+  expect(a.get()).toEqual({ state: "paid", data: { amount: 42 } })
   expect(a.children.discount).toBeUndefined()
   b.children.discount!.attempt("reject")
-  expect(b.get()).toEqual({ _tag: "closed" })
+  expect(b.get()).toEqual({ state: "closed" })
   a.stop()
   b.stop()
 })
@@ -128,22 +127,22 @@ test("a typed child result only reaches the owning parent, including after re-en
 test("a child delivers its final outputs before its result, and cannot start work after completion", () => {
   const trace: string[] = []
   const upload = machine("ready", {
-    ready: { send: to("done", () => emit({}, { _tag: "receipt" })) },
+    ready: { send: to("done", () => emit(undefined, { type: "receipt" })) },
     done: { reset: after(1, "ready") },
   })
   const checkout = machine("review", {
     review: {
-      transfer: child(upload, { done: { done: stay(() => ({})) } }),
+      transfer: child(upload, { done: { done: stay(() => {}) } }),
     },
   })
   const clock = virtualClock()
   const app = actor(
-    record(checkout, ({ event }) => trace.push(event._tag)),
+    record(checkout, ({ event }) => trace.push(event.type)),
     {
       clock,
       children: { transfer: { onOutput: () => trace.push("receipt") } },
     },
-  ).start()
+  )
   app.children.transfer!.attempt("send")
   expect(trace).toEqual(["receipt", "transfer.done.done"])
   expect(clock.pending).toBe(0)
@@ -190,23 +189,17 @@ test("stopping an ancestor aborts a pending grandchild and suppresses late repli
         },
       },
     },
-  }).start()
+  })
   const inner = app.children.middle!
-  expect(inner.children.worker?.get()._tag).toBe("running")
+  expect(inner.children.worker?.get().state).toBe("running")
   app.stop()
   expect(signals[0]!.aborted).toBe(true)
   expect(inner.children.worker).toBeUndefined()
-  app.start()
   old.resolve()
   await old.promise
   await Promise.resolve()
-  expect(app.get()._tag).toBe("review")
-  expect(signals[1]!.aborted).toBe(false)
-  fresh.resolve()
-  const closed = await waitFor(app, { tag: "closed", signal: AbortSignal.timeout(1000) })
-  expectTypeOf(closed._tag).toEqualTypeOf<"closed">()
-  expect(signals).toHaveLength(2)
-  app.stop()
+  expect(app.get().state).toBe("review")
+  expect(signals).toHaveLength(1)
 })
 
 test("each key seeds one child and only removed games lose their visit", () => {
@@ -220,7 +213,8 @@ test("each key seeds one child and only removed games lose their visit", () => {
   })
   type Board = { games: readonly string[]; scores: ReadonlyMap<string, number> }
   const keyedBoard = machine(
-    { _tag: "live", games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
+    "live",
+    { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
     {
       live: state<Board>()({
         show: stay(({ scores }, { games }: { games: string[] }) => {
@@ -241,21 +235,21 @@ test("each key seeds one child and only removed games lose their visit", () => {
   const board = actor(keyedBoard, {
     children: {
       games: {
-        initial: (id) => ({ _tag: "live", game: id, points: 0 }),
+        initial: (id) => ({ state: "live", data: { game: id, points: 0 } }),
       },
     },
-  }).start()
+  })
   const a = board.children.games!.get("A")!
   const b = board.children.games!.get("B")!
-  expect(b.get()).toEqual({ _tag: "live", game: "B", points: 0 })
-  board.attempt({ _tag: "show", games: ["A", "A"] })
+  expect(b.get()).toEqual({ state: "live", data: { game: "B", points: 0 } })
+  board.attempt("show", { games: ["A", "A"] })
   expect(board.children.games?.get("A")).toBe(a)
   expect(board.children.games?.get("B")).toBeUndefined()
-  board.attempt({ _tag: "show", games: ["B", "A"] })
-  expect(b.attempt({ _tag: "report", points: 10 })).toEqual({ _tag: "stale" })
-  expect(board.get().scores.size).toBe(0)
-  board.children.games!.get("B")!.at("live")!.report({ points: 2 })
-  expect(board.get().scores).toEqual(new Map([["B", 2]]))
+  board.attempt("show", { games: ["B", "A"] })
+  expect(b.attempt("report", { points: 10 })).toEqual({ status: "stale" })
+  expect(board.get().data.scores.size).toBe(0)
+  board.children.games!.get("B")!.view.send.report!({ points: 2 })
+  expect(board.get().data.scores).toEqual(new Map([["B", 2]]))
   expect(board.children.games?.get("B")).toBeUndefined()
   expect(board.children.games?.get("A")).toBe(a)
   board.stop()
@@ -278,7 +272,7 @@ test("the parent state seeds a child and an initial result is queued without sta
   const app = actor(order, {
     children: {
       review: {
-        initial: ({ amount }) => ({ _tag: "approved", amount }),
+        initial: ({ amount }) => ({ state: "approved", data: { amount } }),
         watch: {
           track: ({ amount }) => {
             starts.push(amount)
@@ -286,9 +280,9 @@ test("the parent state seeds a child and an initial result is queued without sta
         },
       },
     },
-  }).start()
-  app.at("open")!.buy({ amount: 42 })
-  expect(app.get()).toEqual({ _tag: "paid", amount: 42 })
+  })
+  app.view.send.buy!({ amount: 42 })
+  expect(app.get()).toEqual({ state: "paid", data: { amount: 42 } })
   expect(app.children.review).toBeUndefined()
   expect(starts).toEqual([])
   app.stop()
@@ -298,12 +292,12 @@ test("a result queued after an exit cannot target a replacement visit", () => {
   const checkout = machine("review", {
     review: {
       replace: "review",
-      update: stay(() => ({})),
+      update: stay(() => {}),
       review: child(approval, { done: { denied: "closed" } }),
     },
     closed: {},
   })
-  const app = actor(checkout).start()
+  const app = actor(checkout)
   const off = app.subscribe(() => {
     off()
     app.attempt("replace")
@@ -311,9 +305,9 @@ test("a result queued after an exit cannot target a replacement visit", () => {
   })
   const first = app.children.review!
   app.attempt("update")
-  expect(app.get()._tag).toBe("review")
+  expect(app.get().state).toBe("review")
   expect(app.children.review).not.toBe(first)
-  expect(app.children.review!.get()._tag).toBe("asking")
+  expect(app.children.review!.get().state).toBe("asking")
   app.stop()
 })
 
@@ -328,6 +322,7 @@ test("the last parent reader releases descendants even if the child has readers"
     review: { dialog: child(dialogModel) },
   })
   const order = actor(checkout, {
+    run: "observed",
     children: {
       dialog: {
         watch: {
@@ -344,10 +339,10 @@ test("the last parent reader releases descendants even if the child has readers"
   const detach = first.subscribe(() => {})
   leave()
   expect(cleanups).toEqual(["dismiss"])
-  expect(first.attempt("reject")).toEqual({ _tag: "stale" })
+  expect(first.attempt("reject")).toEqual({ status: "stale" })
   expect(order.children.dialog).toBeUndefined()
   const reopen = order.subscribe(() => {})
-  expect(order.children.dialog?.get()._tag).toBe("asking")
+  expect(order.children.dialog?.get().state).toBe("asking")
   detach()
   expect(cleanups).toEqual(["dismiss"])
   reopen()
@@ -371,20 +366,20 @@ test("a failing result mapper closes its child and reports to the parent", () =>
   })
   const order = actor(checkout, {
     onError: (error) => errors.push(error),
-  }).start()
+  })
   order.children.dialog!.attempt("reject")
   expect(errors).toEqual([cause])
   expect(order.children.dialog).toBeUndefined()
-  expect(order.get()._tag).toBe("review")
+  expect(order.get().state).toBe("review")
   order.stop()
 })
 
 test("the entire outgoing tree is stale before the first sibling cleanup", () => {
-  const sub = machine("live", { live: { poke: stay(() => emit({}, { _tag: "nested" })) } })
+  const sub = machine("live", { live: { poke: stay(() => emit(undefined, { type: "nested" })) } })
   const leaf = machine("live", {
     live: {
-      poke: stay(() => emit({}, { _tag: "poked" })),
-      hold: watch<void>()({ each: stay(() => emit({}, { _tag: "pushed" })) }),
+      poke: stay(() => emit(undefined, { type: "poked" })),
+      hold: watch<void>()({ each: stay(() => emit(undefined, { type: "pushed" })) }),
       sub: child(sub),
     },
   })
@@ -399,8 +394,8 @@ test("the entire outgoing tree is stale before the first sibling cleanup", () =>
   const app = actor(host, {
     children: {
       items: {
-        onOutput: ({ _tag }) => outputs.push(_tag),
-        children: { sub: { onOutput: ({ _tag }) => outputs.push(_tag) } },
+        onOutput: ({ type }) => outputs.push(type),
+        children: { sub: { onOutput: ({ type }) => outputs.push(type) } },
         watch: {
           hold(_, { push }) {
             return pushes.push(push) === 1 ? () => cleanup() : undefined
@@ -408,16 +403,16 @@ test("the entire outgoing tree is stale before the first sibling cleanup", () =>
         },
       },
     },
-  }).start()
+  })
   const b = app.children.items!.get("B")!
-  const direct = b.at("live")!.poke
-  const nested = b.children.sub!.at("live")!.poke
+  const direct = b.view.send.poke!
+  const nested = b.children.sub!.view.send.poke!
   cleanup = () => {
-    results.push(app.get()._tag, direct(), nested())
+    results.push(app.get().state, direct(), nested())
     pushes[1]!()
   }
-  app.at("open")!.close()
-  expect(results).toEqual(["closed", { _tag: "stale" }, { _tag: "stale" }])
+  app.view.send.close!()
+  expect(results).toEqual(["closed", { status: "stale" }, { status: "stale" }])
   expect(outputs).toEqual([])
   app.stop()
 })
@@ -428,22 +423,20 @@ test("keyed child done passes { id, value } to trusted destinations and restrict
     finished: state<{ score: number }>()({}),
   })
   const parent = machine(
-    { _tag: "open", ids: ["A"] as readonly string[] },
+    "open",
+    { ids: ["A"] as readonly string[] },
     {
       open: state<{ ids: readonly string[] }>()({
         workers: child(worker).each("ids", { done: { finished: "recorded" } }),
       }),
-      recorded: state<{ id: string; value: { readonly _tag: "finished"; readonly score: number } }>()(
-        {},
-      ),
+      recorded: state<{ id: string; value: { readonly score: number } }>()({}),
     },
   )
-  const app = actor(parent).start()
-  app.children.workers!.get("A")!.at("running")!.finish({ score: 9 })
+  const app = actor(parent)
+  app.children.workers!.get("A")!.view.send.finish!({ score: 9 })
   expect(app.get()).toEqual({
-    _tag: "recorded",
-    id: "A",
-    value: { _tag: "finished", score: 9 },
+    state: "recorded",
+    data: { id: "A", value: { score: 9 } },
   })
   app.stop()
 
@@ -465,8 +458,8 @@ test("keyed child done passes { id, value } to trusted destinations and restrict
       empty: child(worker).each(() => [] as readonly never[]),
     },
   })
-  const srApp = actor(singleAtRuntime).start()
-  expect(srApp.children.solo?.get()._tag).toBe("running")
+  const srApp = actor(singleAtRuntime)
+  expect(srApp.children.solo?.get().state).toBe("running")
   expect(srApp.children.empty).toBeUndefined()
   expectTypeOf(srApp.children.empty).toEqualTypeOf<
     ReadonlyMap<never, ChildOf<typeof worker>> | undefined

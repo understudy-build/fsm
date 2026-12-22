@@ -19,5 +19,5 @@ export const checkout = f.machine("review", {
 })
 
 export function openCheckout() {
-  return f.actor(checkout).start()
+  return f.actor(checkout)
 }

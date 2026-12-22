@@ -4,17 +4,21 @@ Use Node 24 and pnpm 12 from the repository root. The packed tarball ships `dist
 
 ## Commands
 
-| Command              | What it checks                                                                                                                                                                                                    |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm run consumer`  | Packs the library, typechecks every TS/TSX snippet across `README.md` and `docs/*.md`, executes every TS snippet, and enforces the [type instantiation budget](design.md#type-checking-cost) on TS 5.9, 6.0, 7.0. |
-| `pnpm run check`     | Runs format, lint, typecheck, unit tests, build, consumer check, bundle checks, benchmarks, authoring count, and offline demo.                                                                                    |
-| `pnpm run size`      | Measures [bundle sizes](design.md#bundle-costs) and verifies tree-shaking boundaries across esbuild and Vite (Rolldown).                                                                                          |
-| `pnpm run benchmark` | Builds and executes toggle, actor, request, payment, and auto-save consumers (`--baseline` adds [historical commits](design.md#historical-measurements)).                                                         |
-| `pnpm run demo`      | Generates `artifacts/autosave.html` for offline testing of debounce, retries, delays, and cancellation.                                                                                                           |
-| `pnpm run corpus`    | Verifies source digests and replays [725 corpus runs](corpus.md#reproduce-a-case) into `artifacts/corpus.html` (needs sibling corpus).                                                                            |
-| `pnpm run compare`   | Compares behavior against sibling checkouts (`mini-fsm`, `blog`, `turn-v1`, `turn-v2`, `waystate`; override parent via `FSM_PROJECTS`).                                                                           |
+| Command              | What it does                                                                                                                                                                                                               |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm run check`     | Everything below except `corpus` and `compare`, after format, lint, typecheck and tests. Run it before a commit.                                                                                                           |
+| `pnpm run consumer`  | Packs the library, then typechecks every TS and TSX snippet in `README.md` and `docs/`, runs every TS snippet, and enforces the [type instantiation budget](design.md#type-checking-cost), on TypeScript 5.9, 6.0 and 7.0. |
+| `pnpm run size`      | Measures [bundle sizes](design.md#bundle-costs) against their budgets and checks tree-shaking in esbuild and Vite.                                                                                                         |
+| `pnpm run benchmark` | Bundles and runs five consumers: toggle, actor, request, payment and auto-save. The first three have size budgets.                                                                                                         |
+| `pnpm run demo`      | Writes `artifacts/autosave.html`, an offline page for debounce, retries, delays and cancellation.                                                                                                                          |
+| `pnpm run corpus`    | Checks source digests and replays [725 corpus runs](corpus.md#reproduce-a-case) into `artifacts/corpus.html`. Needs the sibling corpus.                                                                                    |
+| `pnpm run compare`   | [Compares behavior](#behavioral-comparisons) with sibling checkouts. Set `FSM_PROJECTS` if they are not in the parent directory.                                                                                           |
 
-To compare dispatch throughput, build both revisions with the same compiler, then run `node scripts/dispatch.mjs /path/to/reference/dist` from the current checkout on an idle host. The script alternates the two minified builds for each workload. It discards four warmups, reports the median of 15 samples, and exits with an error if throughput falls by more than 5%. Run it separately from `pnpm run check` to avoid timing test workers.
+The snippet check runs the code but does not compare it with the `// output` comments. Check those by hand when you edit one.
+
+### Compare dispatch throughput
+
+Build both revisions with the same compiler, then run `node scripts/dispatch.mjs /path/to/reference/dist` from the current checkout on an idle machine, and not alongside `pnpm run check`. The reference must have the current API, because both builds run the same consumer. The script reports the median of 15 samples after four warmups and fails if throughput falls by more than 5%.
 
 ## Install in another app
 
@@ -30,11 +34,11 @@ From an app next to the `fsm-prototype` checkout, install the archive.
 pnpm add ../fsm-prototype/artifacts/local-fsm-0.1.0.tgz
 ```
 
-Use strict TypeScript with ES2022 and DOM or Node types for `AbortSignal`. Install the framework or validator used by your app separately.
+Your app needs strict TypeScript, an ES2022 target, and DOM or Node types for `AbortSignal`. Install your framework and validator yourself.
 
 ## Run guide examples in a sibling app
 
-The [README examples](../README.md#run-a-search) import the installed package directly. Some guides also import local files. For an import such as `./quote.js`, copy [`examples/quote.ts`](../examples/quote.ts) beside the snippet and keep the `.js` suffix for the compiled output. Copy any other local modules it imports. Replace repository paths in the copied files using the table below.
+Some guides import a local file such as `./quote.js`. Copy [`examples/quote.ts`](../examples/quote.ts) beside the snippet, with any local module it imports, and keep the `.js` suffix in the import. Then replace the repository paths in the copies:
 
 | Repository import   | Package import       |
 | ------------------- | -------------------- |
@@ -66,24 +70,20 @@ The [README examples](../README.md#run-a-search) import the installed package di
 
 ## Behavioral comparisons
 
-`pnpm run compare` exercises three behavioral baselines against sibling checkouts:
+`pnpm run compare` runs the same scenario against `mini-fsm`, `blog`, `turn-v1`, `turn-v2` and `waystate`:
 
-1. Unmount during auto-save (begin A, queue B, drop last subscriber, resolve A, resubscribe): Turn v1 aborts A and sends A, A, B; `mini-fsm` and `@local/fsm` send A, B without revision counters.
-2. Cancel and repeat with identical input, delivering the old reply first: Waystate, Turn v2, and `@local/fsm` keep only the fresh reply; `@local/fsm` also revokes the old cancel action and keeps reply events private.
-3. Packed verification of auto-save across two drafts (one empty) visits 11 data states across 4 tags, makes 66 attempts, and replays all 9 edges.
+1. Unmount during auto-save (begin A, queue B, drop last subscriber of a `run: "observed"` actor, resolve A, resubscribe): Turn v1 aborts A and sends A, A, B; `mini-fsm` and `@local/fsm` send A, B without revision counters.
+2. Cancel and repeat with identical input, delivering the old reply first: Waystate, Turn v2, and `@local/fsm` keep only the fresh reply; in `@local/fsm` the old cancel send also turns stale and reply events stay private.
 
 ## Production bundles
 
-The build shortens private compiler and scheduler property names across the emitted ES modules. Keep public properties out of the list in [the build script](../scripts/compact.mjs). Compiled plans expose metadata such as task names and reply tags. Private symbols keep service binding and scheduler startup out of the public interface. The bundle checks execute both esbuild and Vite output with user-defined names that overlap those private names.
+Set `process.env.NODE_ENV` to `"production"` when bundling. A browser import without a `process` global also runs in production mode. Production skips the checks for declaration mistakes that TypeScript already reports, such as a malformed table, a duplicate activity or an extra service. It keeps schema parsing, service lookup and the feedback limit. Four errors carry a code instead of a message:
 
-Set `process.env.NODE_ENV` to `"production"` when bundling. Direct browser imports without a `process` global also use production mode. Development checks declaration mistakes such as malformed event tables, conflicting internal events, duplicate activities and extra service bindings. TypeScript checks these declarations during authoring. Production skips those development diagnostics and retains runtime payload checks, schema parsing, service lookup and the feedback limit.
+| Production error | Meaning                            |
+| ---------------- | ---------------------------------- |
+| FSM2             | The target state does not exist.   |
+| FSM3             | No branch matched the event.       |
+| FSM4             | The source state does not exist.   |
+| FSM5             | The state cannot handle the event. |
 
-| Production error | Meaning                                              |
-| ---------------- | ---------------------------------------------------- |
-| FSM1             | A transition returned invalid fields.                |
-| FSM2             | The target state does not exist.                     |
-| FSM3             | No branch matched the event.                         |
-| FSM4             | The source state does not exist.                     |
-| FSM5             | The state cannot handle the event.                   |
-| FSM6             | The payload needs plain fields with enumerable keys. |
-| FSM7             | The task name conflicts with a Promise method.       |
+The build shortens the private property names listed in [`scripts/compact.mjs`](../scripts/compact.mjs). Never add a public property to that list. The bundle checks run esbuild and Vite output with user-defined names that collide with the shortened ones.

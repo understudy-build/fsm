@@ -1,54 +1,94 @@
 # Core API
 
-A machine defines which events each state accepts. Use `f.actor` to own the current state and [run tasks](work.md). Use the machine directly for [pure transitions](#test-transitions-without-an-actor).
+A machine defines which events each state accepts. An [actor](../README.md#run-a-search) owns the current state and [runs its tasks](work.md). Its `view` is that state: the name in `state`, the `data`, and one method in `send` for each event the state accepts.
 
-## Reject stale clicks
+## Edit data and refuse events
 
-Capture an action when you render a screen. `at(tag)` returns `undefined` if that state is inactive. A captured action belongs to the visit that created it, even when the next screen has the same tag.
-
-```ts
-import * as f from "@local/fsm"
-
-const gallery = f.machine("grid", {
-  grid: { open: "preview" },
-  preview: f.state<{ file: string }>()({ open: "preview", close: "grid" }),
-})
-
-const viewer = f.actor(gallery)
-viewer.at("grid")!.open({ file: "pier.jpg" })
-const pier = viewer.at("preview")!
-pier.open({ file: "beach.jpg" })
-
-console.log(pier.close()) // { _tag: "stale" }
-console.log(viewer.get()) // { file: "beach.jpg", _tag: "preview" }
-viewer.at("preview")!.close()
-console.log(viewer.get()) // { _tag: "grid" }
-```
-
-Use `actor.attempt(event)` for a message that should go to whichever state is active at delivery. Use [`f.stay`](#edit-fields-and-refuse-actions) when you want to update fields without ending the current visit or revoking its callbacks.
-
-## Test transitions without an actor
-
-Use `next` for a known path and `step` when you already have the state. Both check event availability at compile time. Use `attempt` when an event might be unavailable. None of these starts tasks or timers.
+Name a destination when the event carries the data that the next state stores. TypeScript takes the event's type from that state. Use a mapper to compute the data or to refuse.
 
 ```ts
 import * as f from "@local/fsm"
 
-const door = f.machine("locked", {
-  locked: { unlock: "closed" },
-  closed: { open: "open", lock: "locked" },
-  open: { close: "closed" },
-})
+const article = f.state<{ title: string }>()
+const review = f.machine(
+  "draft",
+  { title: "" },
+  {
+    draft: article({
+      edit: "draft",
+      submit: f.to("pending", (draft) => {
+        const title = draft.title.trim()
+        if (!title) return f.refuse("missing title")
+        return { title }
+      }),
+    }),
+    pending: article({}),
+  },
+)
 
-const opened = door.next.unlock().next.open()
-const closed = door.step(opened.state, "close")
-console.log(closed.state) // { _tag: "closed" }
-console.log(door.attempt(opened.state, "unlock")) // { _tag: "ignored" }
+const post = f.actor(review)
+const { view } = post
+if (view.is("draft")) {
+  console.log(view.can("submit")) // true, a draft accepts submit
+  console.log(post.can("submit")) // false, the title is empty
+
+  console.log(view.send.submit()) // { status: "refused", reason: "missing title" }
+}
+post.view.send.edit?.({ title: "Field notes" })
+console.log(post.view.send.submit?.().status) // accepted
 ```
+
+- A refusal changes nothing: sends captured before it still work, and subscribers are not notified.
+- Use `view.can` to decide whether to show a control and `post.can` to decide whether to enable it. `post.can` runs the mapper and any destination schema, so keep both pure.
+- A mapper replaces the data. Return unchanged fields too, and a new object: selectors and restart keys compare by identity. A mapper into a state without data returns nothing.
+
+### Re-enter or stay
+
+An event that keeps the same state name can do it in two ways. `f.to("editing", ...)` and the bare name leave the state and enter it again, which starts a new visit. `f.stay` updates the data within the current visit.
+
+```ts
+import * as f from "@local/fsm"
+
+const note = f.machine(
+  "editing",
+  { text: "" },
+  {
+    editing: f.state<{ text: string }>()({
+      replace: "editing",
+      append: f.stay(({ text }, more: string) => ({ text: text + more })),
+      lock: f.after(60_000, "locked"),
+    }),
+    locked: {},
+  },
+)
+
+const app = f.actor(note)
+const { view } = app
+if (view.is("editing")) {
+  view.send.append("Pier")
+  console.log(view.send.append(" at dusk").status) // accepted
+  view.send.replace({ text: "Beach" })
+  console.log(view.send.append(" at noon")) // { status: "stale" }
+}
+console.log(app.get()) // { state: "editing", data: { text: "Beach" } }
+app.stop()
+```
+
+Here `replace` also gives `lock` a new 60 seconds. `append` leaves it running.
+
+| What happens to                     | Re-enter (`"editing"` or `f.to`)                            | `f.stay`                                                                                                             |
+| ----------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| The type of the event's data        | A bare name takes it from the state                         | You declare it on the mapper                                                                                         |
+| Sends captured before               | Return `stale`                                              | Still work                                                                                                           |
+| Tasks, timers, watches and children | Restart, and a pending task promise resolves as `cancelled` | Continue, unless [their key changes](work.md#choose-when-work-restarts). Any accepted event restarts an `f.debounce` |
+| Work declared on a shared group     | Continues, unless its key changes                           | Continues, unless its key changes                                                                                    |
+| `kind` on the step                  | `"enter"`                                                   | `"stay"`                                                                                                             |
+
+Name the state when the event replaces all of its data and no work has to survive, or when work should start over, as in [a debounced edit](timing.md#auto-save-while-the-user-keeps-typing). Use `f.stay` to change part of the data or to keep work running.
 
 ## Choose what enters state
 
-Use `f.state<T>()` for trusted data. TypeScript checks the fields that callers must supply, but the runtime cannot infer a list of keys from `T`. A direct transition copies every enumerable own field from the payload, including extra keys on a variable.
+`f.state<T>()` exists only in the type system, so a direct transition stores whatever it receives, including extra keys. Select the fields in a mapper to drop them.
 
 ```ts
 import * as f from "@local/fsm"
@@ -63,22 +103,15 @@ const editor = f.machine("idle", {
 })
 
 const article = { title: "Field notes", revision: 3 }
-console.log(editor.next.open(article).state) // { title: "Field notes", revision: 3, _tag: "draft" }
-console.log(editor.next.copy(article).state) // { title: "Field notes", _tag: "draft" }
+console.log(editor.next.open(article).data) // { title: "Field notes", revision: 3 }
+console.log(editor.next.copy(article).data) // { title: "Field notes" }
 ```
 
-| What you need                                | What to use                                                                                           |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Store only the state name                    | A plain row such as `closed: {}`                                                                      |
-| Carry a trusted record or primitive          | `f.state<T>()`                                                                                        |
-| Select or transform fields on one transition | `f.to(destination, mapper)`                                                                           |
-| Validate every transition into a state       | [`f.schema(validator)`](persistence.md#validate-state-fields) with the validator's unknown-key policy |
+For untrusted input, declare the row with [`f.schema(validator)`](persistence.md#validate-state-fields). It parses every transition into the state, and the validator decides what happens to unknown keys.
 
-Use a schema that rejects or removes unknown keys before storing untrusted input. Reserve `_tag` for the state name. Trusted records must be plain objects with enumerable own fields. Wrap built-ins in a record such as `f.state<{ at: Date }>()`. If every field is optional, you can call the action without an argument.
+## Store any type of data
 
-## Carry a single primitive
-
-Use `f.state<T>()` with `string`, `number`, `bigint`, `boolean`, or `null`. Bound actions and direct task results take the primitive itself. Stored states and replay events keep the tagged record `{ _tag, value }`.
+`data` can be a record, a string, a list, a `Date`, a `Map` or an instance of your own class. The library stores the value itself, by reference. A state without data is a plain row such as `closed: {}`, and its `data` is `undefined`.
 
 ```ts
 import * as f from "@local/fsm"
@@ -86,102 +119,181 @@ import * as f from "@local/fsm"
 const count = f.machine("idle", {
   idle: { search: "loading" },
   loading: f.state<string>()({
-    lookup: f.task({ input: "value", done: "ready", fail: "idle" }),
+    lookup: f.task({ done: "ready", fail: "idle" }),
   }),
-  ready: f.state<number>()({}),
+  ready: f.state<readonly string[]>()({
+    add: f.stay((words, word: string) => [...words, word]),
+  }),
 })
-const lookup: f.TaskOf<typeof count, "lookup"> = async (text) => text.length
-const app = f.actor(count, { tasks: { lookup } }).start()
-const result = await app.at("idle")!.search("Paris").lookup
-if (result._tag === "done") console.log(result.value) // 5
+const app = f.actor(count, { tasks: { lookup: async (text) => text.split(" ") } })
+await app.view.send.search?.("Pont Neuf").tasks.lookup
+app.view.send.add?.("Paris")
+console.log(app.get()) // { state: "ready", data: ["Pont", "Neuf", "Paris"] }
 app.stop()
 ```
 
-A record declared with `f.state<{ value: string }>()` still takes an object argument such as `{ value: "Paris" }`.
+When the first state needs data, pass it after the name: `f.machine("draft", { title: "" }, rows)`.
 
-## Edit fields and refuse actions
+## Narrow a live view
 
 ```ts
 import * as f from "@local/fsm"
 
-const article = f.state<{ title: string }>()
-const review = f.machine(
-  { _tag: "draft", title: "" },
-  {
-    draft: article({
-      edit: f.stay((_, { title }: { title: string }) => ({ title })),
-      submit: f.to("pending", (draft) => {
-        const title = draft.title.trim()
-        if (!title) return f.refuse("missing title")
-        return { title }
-      }),
-    }),
-    pending: article({}),
-  },
+const upload = f.machine("idle", {
+  idle: { start: "uploading" },
+  uploading: f.state<{ file: string }>()({ cancel: "idle", fail: "failed" }),
+  failed: { start: "uploading" },
+})
+
+const app = f.actor(upload)
+app.view.send.start?.({ file: "pier.jpg" })
+
+const { view } = app
+if (view.is("uploading")) console.log(view.data.file) // pier.jpg
+const label = view.match(
+  { uploading: ({ data }) => `Uploading ${data.file}` },
+  { otherwise: ({ state }) => state },
 )
-
-const post = f.actor(review)
-const view = f.observe(post).get()
-console.log(view.can("submit")) // true, the draft has a submit action
-console.log(post.can("submit")) // false, the title is empty
-
-const draft = post.at("draft")!
-console.log(draft.submit()) // { _tag: "refused", reason: "missing title" }
-draft.edit({ title: "Field notes" })
-console.log(draft.submit()._tag) // accepted
+console.log(label) // Uploading pier.jpg
 ```
 
-The captured `draft` actions survive `edit` because `f.stay` keeps the visit alive. A refusal also keeps the visit alive and skips subscriber notifications. An accepted `submit` ends the visit.
+`send` offers exactly what a narrowed state accepts. On a view that could be in several states, an event that only some accept is optional, so a toolbar can write `view.send.cancel?.()` or `disabled={!view.send.cancel}`.
 
-Use `view.can("submit")` to decide whether to show the action. Use `post.can("submit")` to test whether the current data would allow it. The latter runs the mapper and any destination schema, so keep both pure.
+- A view is one moment. Read `actor.view` again after each change, or let a [framework hook](frameworks.md) do it. Outside a framework, `f.observe(actor)` returns `get()` and a `subscribe(listener)` that also reports commits in child machines.
+- Without `otherwise`, [`view.match`](../README.md#in-react) must cover every state.
+- `view.is` and `view.can` narrow for a literal name. A union of names gives a plain boolean.
+- `view.is` also accepts a [nested group](composition.md#nest-states-and-restore-history). Check `view.hasChild("approval")` before reading a [conditional child](composition.md#conditional-and-keyed-children).
 
-Return every required destination field from a mapper, including unchanged fields on `f.stay`. TypeScript checks extra properties in mapper results and initial states, even for values held in variables.
+## Reject stale clicks
 
-## Narrow a live view
+A send belongs to the visit that created it. Once that visit ends, calling it returns `stale`, even when the next screen has the same name.
 
-Outside a UI framework, `f.observe(actor)` returns a source. Call `source.get()` for the current view and `source.subscribe(listener)` to hear about changes. Read the view again after each notification. [Framework hooks](frameworks.md) manage that subscription for you.
+```ts
+import * as f from "@local/fsm"
 
-- Use `view.send` inside a known state, where TypeScript exposes only that state's events. Use `view.actions` for shared controls such as a toolbar. An unavailable action is `undefined`.
-- Use `view.is("uploading")` to narrow state, fields and actions together. A nested group also accepts its prefix or group object, such as `view.is("active")` or `view.is(player.groups.active)`.
-- Use `view.hasChild("approval")` before reading a conditional child. The parent can still be in the same state when the child is absent.
-- Use [`view.match`](../README.md#connect-a-ui) to cover the remaining states. Pass `{ otherwise: (rest) => ... }` as the second argument for a fallback. A missing handler or one set to `undefined` triggers the fallback. A function that returns `undefined` still counts as a match.
+const gallery = f.machine("grid", {
+  grid: { open: "preview" },
+  preview: f.state<{ file: string }>()({ open: "preview", close: "grid" }),
+})
 
-For a plain tagged state, event or output, use `f.match(value, arms)`. Pass a literal to `view.is` or `view.can` for type narrowing. A union of possible names gives a boolean check.
+const viewer = f.actor(gallery)
+viewer.view.send.open({ file: "pier.jpg" })
+const pier = viewer.view
+pier.send.open({ file: "beach.jpg" })
+
+console.log(pier.send.close?.()) // { status: "stale" }
+console.log(viewer.get()) // { state: "preview", data: { file: "beach.jpg" } }
+viewer.view.send.close?.()
+console.log(viewer.get()) // { state: "grid" }
+```
+
+A message from a socket or a queue belongs to no visit. Deliver it to whichever state is active with `actor.attempt("open", { file })`, or `actor.attempt(message)` when its type is known only at run time.
+
+## Match your own unions
+
+`f.match` covers every member of a tagged union you own, such as an output or a service result. `by` names the field that tells the members apart: `by: "state"` works for a machine's own states.
+
+```ts
+import * as f from "@local/fsm"
+
+type Payment = { type: "paid"; receipt: string } | { type: "redirect"; url: string }
+
+function next(payment: Payment) {
+  return f.match(payment, {
+    by: "type",
+    match: {
+      paid: ({ receipt }) => `Receipt ${receipt}`,
+      redirect: ({ url }) => `Continue at ${url}`,
+    },
+  })
+}
+console.log(next({ type: "paid", receipt: "R-7" })) // Receipt R-7
+```
+
+[A task's `match`](work.md#choose-where-the-result-goes) takes the same `by`.
+
+## Test transitions without an actor
+
+Use `next` for a known path, `step` when you already have the state, and `attempt` when the state might not accept the event. The first two reject an unavailable event at compile time. None of them starts tasks or timers.
+
+```ts
+import * as f from "@local/fsm"
+
+const door = f.machine("locked", {
+  locked: { unlock: "closed" },
+  closed: { open: "open", lock: "locked" },
+  open: { close: "closed" },
+})
+
+const opened = door.next.unlock().next.open()
+const closed = door.step(opened, "close")
+console.log(closed.state) // closed
+console.log(door.attempt(opened, "unlock")) // { status: "ignored" }
+```
+
+An accepted step is the new state with `status`, `kind` (`"enter"` or `"stay"`) and `outputs` added, so you can pass it straight to the next call. An event that carries data is one object here: `machine.step(state, { type: "open", data: { file } })`. Replay, `verify` and recorded traces use the same `{ type, data }` shape.
 
 ## Use existing state and event types
 
-Use `f.machine<Contract>()({ initial, states, internal })` when your application owns its tagged unions (or builds them with `f.Cases`, as in [`examples/search.ts`](../examples/search.ts)). `Contract` defines `state`, `event`, and optional `output` and `reason`. On schema-backed rows, `event` supplies input and `state` describes parsed output.
+Inference covers most machines. Pass a contract when your application already declares its states and events, as in [`examples/search.ts`](../examples/search.ts). Each map goes from a name to its data, with `void` for none. A contract can also declare `output`.
 
-For an inferred machine, use `f.machine({ initial, states, internal })` to reserve events for pure steps and replay. Actors hide these events from `at` and reject them in `attempt`. Tasks, timers, watches, children and joins reserve their own reply tags automatically.
+```ts
+import * as f from "@local/fsm"
+
+type Contract = {
+  state: { open: { price: number | null }; sold: { price: number } }
+  event: { quote: number; buy: void }
+  reason: "no price"
+}
+const desk = f.machine<Contract>()({
+  initial: "open",
+  data: { price: null },
+  internal: ["quote"],
+  states: {
+    open: {
+      quote: f.stay((_, price) => ({ price })),
+      buy: f.to("sold", ({ price }) => (price === null ? f.refuse("no price") : { price })),
+    },
+    sold: {},
+  },
+})
+console.log(f.actor(desk).view.send.buy?.()) // { status: "refused", reason: "no price" }
+```
+
+- `internal` reserves events for pure steps and replay: actors leave them out of `send` and reject them in `attempt`. An inferred machine takes it as `f.machine({ initial, states, internal })`. Tasks, timers, watches, children and joins reserve their own replies.
+- On rows with a schema, `event` describes the input and `state` the parsed output.
 
 ## Derive types from a machine
 
-Pass the machine type for `M` (for example, `f.TaskOf<typeof drafts, "save">`).
+`M` is the type of a machine, for example `f.TaskOf<typeof drafts, "save">`. `K` is the name of a state or a nested group.
 
-| Type                                                                                | Resolves to                                                                                                             |
-| ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `f.StateOf<M>`                                                                      | Union of all tagged states.                                                                                             |
-| `f.EventOf<M>`                                                                      | Union of events (`f.EventOf<typeof actor>` excludes `internal` events).                                                 |
-| `f.ReasonOf<M>`, [`OutputOf<M>`](workflows.md#report-a-transition-without-a-caller) | Union of refusal reasons or emitted outputs. Import `OutputOf` from `@local/fsm/output`.                                |
-| `f.DataOf<M, K>`                                                                    | Parsed fields, primitive for scalar states, or `void` for a bare row (group names yield the union of leaves).           |
-| `f.InputOf<M, K>`                                                                   | Entry fields before schema transforms (group names select the initial leaf).                                            |
-| `f.ViewOf<M, K>`                                                                    | Live view of a leaf or group with `send`, `actions`, and declared children (omit `K` for all leaves).                   |
-| `f.ActorOf<M>`, `f.ChildOf<M>`                                                      | Root actor or borrowed child handle with visit-bound `at`, `attempt`, and child handles.                                |
-| `f.TasksOf<M>`, `f.TaskOf<M, N>`                                                    | All task bindings or one named service, including batch items and resource releases (`"<name>.release"`).               |
-| `f.WatchesOf<M>`, `f.WatchOf<M, N>`                                                 | All watch bindings or one named stream runner declared with `f.watch`.                                                  |
-| `f.TreeOf<M>`                                                                       | Pure immutable tree position type returned by [`f.position(model)`](composition.md#step-a-child-tree-without-an-actor). |
+| Type                                                               | Resolves to                                                                                              |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `f.StateOf<M>`                                                     | Every state as `{ state, data }`.                                                                        |
+| `f.EventOf<M>`                                                     | Every event as `{ type, data }`. `f.EventOf<typeof actor>` leaves out `internal` events.                 |
+| `f.DataOf<M, K>`                                                   | Stored data. A group gives the union of its leaves.                                                      |
+| `f.InputOf<M, K>`                                                  | Entry data, before any schema transform. A group uses its initial leaf.                                  |
+| `f.ReasonOf<M>`                                                    | Refusal reasons.                                                                                         |
+| [`OutputOf<M>`](workflows.md#report-a-transition-without-a-caller) | Emitted outputs. Import it from `@local/fsm/output`.                                                     |
+| `f.ViewOf<M, K>`                                                   | The live view. Omit `K` for all states.                                                                  |
+| `f.ActorOf<M>`, `f.ChildOf<M>`                                     | An actor, or a child handle, which has no `stop`.                                                        |
+| `f.TasksOf<M>`, `f.TaskOf<M, N>`                                   | All task services, or one by name. A resource adds `"<name>.release"`.                                   |
+| `f.WatchesOf<M>`, `f.WatchOf<M, N>`                                | All watch runners, or one by name.                                                                       |
+| `f.TreeOf<M>`                                                      | The immutable tree returned by [`f.position(model)`](composition.md#step-a-child-tree-without-an-actor). |
 
 ## Diagnose a missing update
 
-These are synchronous results. A bound action that enters a task state [returns a promise](work.md#read-a-task-outcome), even when the actor queues delivery.
+Read the `status` of the step.
 
-| Result    | Cause                                                                    |
-| --------- | ------------------------------------------------------------------------ |
-| `ignored` | The state active at delivery has no handler for the event.               |
-| `refused` | A mapper returned `f.refuse(reason)`.                                    |
-| `stale`   | The visit ended or the child closed. Read a fresh handle from the owner. |
-| `queued`  | Another transition is running. Inspect delivery order with `simulate`.   |
+| Status     | Cause                                                                    |
+| ---------- | ------------------------------------------------------------------------ |
+| `accepted` | The transition committed. The step carries the new `state` and `data`.   |
+| `ignored`  | The state active at delivery has no handler for the event.               |
+| `refused`  | A mapper returned `f.refuse(reason)`.                                    |
+| `stale`    | The visit ended or the child closed. Read a fresh handle from the owner. |
+| `queued`   | Another transition is running. Inspect delivery order with `simulate`.   |
 
-- Nested `actor.attempt` targets the state active when its turn arrives; queued visit-bound actions (`at`, `view.send`, `view.actions`) and activity replies re-check their original owner and drop if that owner ended.
-- Synchronous chains exceeding `maxSteps` (default `10_000`) throw `f.FeedbackLoop`.
-- Direct mapper errors and `f.ValidationError` throw to the caller before commit. Task rejections route to `fail`. Queued errors, worker errors, and observer errors route to `onError` (or rethrow in a microtask if no reporter is provided or if the reporter itself throws, without blocking remaining subscribers, outputs, or entry work).
+- A message queued behind another transition goes to the state active when its turn comes. A queued send or activity reply is dropped if the visit that owns it has ended. If a queued send is refused, only [its task promises](work.md#handle-interruptions) say so.
+- An error in a direct mapper, or an `f.ValidationError`, throws to the caller and leaves the state unchanged. A rejected task takes its `fail` route.
+- Errors in queued events, workers and observers go to `onError`. Without one, or if it throws too, the actor rethrows them in a microtask and carries on.
+- An endless chain of sends, for example from a subscriber, throws `f.FeedbackLoop` after `maxSteps` synchronous steps (default `10_000`).

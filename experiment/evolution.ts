@@ -2,7 +2,7 @@ import * as f from "@local/fsm"
 
 const loading = {
   lookup: f.task({ done: "ready", fail: "failed" }),
-  audit: f.task({ done: f.stay(() => ({})), fail: "failed" }),
+  audit: f.task({ done: f.stay(() => {}), fail: "failed" }),
 }
 export const parallel = f.machine("idle", {
   idle: { search: "loading" },

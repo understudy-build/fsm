@@ -1,10 +1,15 @@
 # Composition
 
-Use `f.group` or `f.nest` when several states share work. Choose `f.group` for flat state names and `f.nest` for dotted paths and history. Use `f.child` when a workflow needs its own current state and actions.
+| When                                                       | Use                                                               |
+| ---------------------------------------------------------- | ----------------------------------------------------------------- |
+| Several states share events or work                        | [`f.group`](#share-a-child-across-states), which keeps names flat |
+| They also need dotted names, or a way back to the last one | [`f.nest` and `f.history`](#nest-states-and-restore-history)      |
+| A workflow needs its own current state and events          | [`f.child`](#return-a-child-result-to-its-parent)                 |
+| Several workflows run at once and all must finish          | [`f.join`](#join-several-children)                                |
 
 ## Nest states and restore history
 
-Use `f.nest(initial, states)(common)` to share events, tasks, timers, watches, children, or joins across nested states, and `f.history(group)` to return to the last exited leaf ([`examples/player.ts`](../examples/player.ts)).
+The second call to `f.nest` declares what every state in the group shares: events here, or tasks, timers, watches, children and joins.
 
 ```ts
 import * as f from "@local/fsm"
@@ -21,8 +26,8 @@ const player = f.machine("paused", {
 })
 
 const paused = player.next.play().next.ready().next.pause()
-console.log(paused.next.resume().state._tag) // active.playing
-console.log(paused.next.play().state._tag) // active.buffering
+console.log(paused.next.resume().state) // active.playing
+console.log(paused.next.play().state) // active.buffering
 
 export function describe(view: f.ViewOf<typeof player>) {
   if (view.is(player.groups.active)) {
@@ -35,17 +40,20 @@ export function describe(view: f.ViewOf<typeof player>) {
   return view.match(
     { paused: () => "Paused" },
     {
-      otherwise: ({ state }) => state._tag, // "ended" | "failed"
+      otherwise: ({ state }) => state, // "ended" | "failed"
     },
   )
 }
 ```
 
-- Nested groups require inferred tables (`f.machine(initial, rows)`). Targets resolve from the declaring scope outward; use full dotted paths to target a leaf in another group.
-- Leaves handle events before parents, and refusals stop propagation. Activity names must be unique along any ancestor-to-leaf path (conflicts throw at construction).
-- Sibling transitions keep parent work and children alive (restarting parent tasks only when their restart key changes) and stop them on group exit.
-- Runtime tags, replay traces, `view.match` arms, graph edges, and snapshots all use full dotted leaf paths. Use `player.groups.active.matches(state)` for plain states or `view.is("active")` / `view.is(player.groups.active)` for live views. A union argument produces a boolean without narrowing.
-- `f.history("active")` restores the last exited leaf and its stored fields (falling back to the initial leaf before the first exit) with fresh work. Recorded history lives in a non-enumerable read-only `_history` property so it never leaks into user fields; `persist.snapshot(model)` validates and restores `_history` automatically, while standalone union schemas must validate the optional `_history` record ([`tests/hierarchy.test.ts`](../tests/hierarchy.test.ts)).
+- A state handles an event before its group does, and a refusal stops there.
+- A move between two states of a group keeps the group's work and children running. Leaving the group stops them.
+- Names are full dotted paths everywhere: in `view.match`, traces, graph edges and snapshots. A target resolves from the state that declares it outward, so write the full path to reach a state in another group.
+- `f.history("active")` restores the last state and its data, and starts its work again. Before the first exit it enters the initial state.
+- A machine with history keeps the record as `history` beside `data`. `persist.snapshot(model)` saves and restores it. If you write your own union schema instead, it must validate the optional `history` field ([`tests/hierarchy.test.ts`](../tests/hierarchy.test.ts)).
+- Activity names must be unique from a group down to each of its states. A conflict throws when you create the machine.
+- Outside a view, `player.groups.active.matches(state)` tests a plain state.
+- `f.nest` works with inferred tables only, not with `f.machine<Contract>()`.
 
 ## Share a child across states
 
@@ -64,34 +72,34 @@ export const editor = f.machine("writing", {
   closed: { reopen: "writing" },
 })
 
-const screen = f
-  .actor(editor, {
-    children: { draft: { tasks: { save: async (current) => console.log(current) } } },
-  })
-  .start()
+const screen = f.actor(editor, {
+  children: { draft: { tasks: { save: async (current) => console.log(current) } } },
+})
 
 const draft = screen.children.draft!
-draft.at("idle")!.edit({ draft: "Field notes" })
-screen.at("writing")!.preview()
+draft.view.send.edit?.({ draft: "Field notes" })
+screen.view.send.preview?.()
 console.log(screen.children.draft === draft) // true
-screen.at("preview")!.close()
+screen.view.send.close?.()
 console.log(screen.children.draft) // undefined
-screen.at("closed")!.reopen()
-console.log(draft.attempt({ _tag: "edit", draft: "late" })) // { _tag: "stale" }
+screen.view.send.reopen?.()
+console.log(draft.attempt("edit", { draft: "late" })) // { status: "stale" }
 screen.stop()
 ```
 
-Children inherit the parent's clock, and only the parent controls startup and shutdown. Closing a child leaves `get()` readable at its final state, makes `at(tag)` return `undefined` and `can(event)` return `false`, and turns `attempt` and captured actions into `{ _tag: "stale" }`.
+Only the parent starts and stops a child. A handle to a closed child still reads its final state, but every send returns `stale` and `can` returns `false`.
+
+`f.group` takes the rows and what they share. Declare a shared child, join or task there once: repeating the same declaration on separate rows is an error.
 
 ## Return a child result to its parent
 
-Map terminal child states to parent destinations with `done` ([`examples/checkout.ts`](../examples/checkout.ts)). Register [`waitFor`](workflows.md#observe-a-state-reached-elsewhere) before triggering completion because the child closes in the same turn.
+`done` maps the states that finish the child to destinations in the parent.
 
 ```ts
 import { waitFor } from "@local/fsm/wait"
 import * as f from "@local/fsm"
 
-const price = f.state<{ amount: number }>()
+const price = f.state<number>()
 const approval = f.machine("asking", {
   asking: { approve: "approved", reject: "denied" },
   approved: price({}),
@@ -107,77 +115,105 @@ const checkout = f.machine("review", {
   closed: { retry: "review" },
 })
 
-const order = f.actor(checkout).start()
+const order = f.actor(checkout)
 const review = order.children.approval!
 const approved = waitFor(review, "approved")
-review.at("asking")!.approve({ amount: 42 })
-console.log((await approved).amount) // 42
-console.log(order.get()) // { amount: 42, _tag: "paid" }
+review.view.send.approve?.(42)
+console.log((await approved).data) // 42
+console.log(order.get()) // { state: "paid", data: 42 }
 order.stop()
 ```
 
-On completion, the child delivers its final outputs, closes before starting work for that terminal state, and queues `approval.done.approved` for the parent. Unmatched or subsequent waits on the closed handle reject with `Stopped`. Each `done` arm accepts a bare target tag or a full choice (`f.to`, `f.stay`, or branch array). A direct exit into `f.state<T>()` copies the child’s final fields. A schema parses those fields and a plain row discards them. Use `f.to` to select a subset.
+The child closes in the same turn it finishes, so register [`waitFor`](workflows.md#observe-a-state-reached-elsewhere) before the send that finishes it. A later wait rejects with `Stopped`.
 
-If a `done` mapper returns `f.refuse(reason)`, the parent stays in its current state. The child stays closed, and its final outputs have already been delivered.
+- Each `done` arm takes a state name, `f.to`, `f.stay` or a list of branches. A name stores the child's final data when the destination is `f.state<T>()`, parses it when the destination has a schema, and drops it when the destination is a plain row.
+- The child delivers its final outputs before the parent moves, and never starts the work of its final state.
+- If the parent refuses the result, the parent stays where it is and the child stays closed.
+- To start a child only sometimes, use [`when`](#conditional-and-keyed-children). An optional `done` does not compile, because the parent could not tell which results to expect.
 
-Declare the same exit names in every variant of the child options, or omit `done` entirely. Use `when` to decide whether to start the child. An optional `done` map would leave the parent unable to tell which replies exist.
+Children start in declaration order. If one starts in a finishing state, the parent handles its result before the next child starts, and a child whose state the parent has left by then never starts.
 
-Each child name belongs to one row or group. To keep a child or join across rows, declare it once in the common table of `f.group` or `f.nest`. Reusing the same declaration under the same name on separate rows is an error.
+| What the parent does                            | What happens to the child                                                                                                                                                          |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Re-enter a single owning row                    | Starts a fresh child, even when the row re-enters itself.                                                                                                                          |
+| Switch rows inside a shared group               | Keeps the same child. A completed child stays absent until the next group visit.                                                                                                   |
+| Lose the last subscriber with `run: "observed"` | Saves child states and partial joins and revokes the handles. Resubscribing creates new handles at the saved states.                                                               |
+| Call `stop()`                                   | Closes every child for good. `initial: app.get()` restores the parent only. To restore the tree, use [`persist.tree`](persistence.md#save-a-child-tree-and-resume-a-partial-join). |
 
-Children start in declaration order. Keyed children start in the order of the first occurrence of each key. If a child starts in an exit state, the parent processes its reply before starting the next sibling. A sibling that loses its place at that point never starts or emits outputs. On exit, the actor revokes all departing handles and work channels, including descendants, before it runs any cleanup.
-
-| Parent action                                | Child effect                                                                                                   |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Re-enter a single owning row                 | Starts a fresh child, including on self-entry.                                                                 |
-| Switch rows inside a shared group            | Keeps the same child. A completed child stays absent until the next group visit.                               |
-| Remove the last subscriber without `start()` | Revokes handles and saves child states and partial joins; resubscribing creates fresh handles at those points. |
-| Call `stop()`                                | Discards saved child positions; restarting creates fresh children at the parent's last state.                  |
-
-Nest service bindings and optional `initial` overrides to match the child tree (`children: { document: { initial, children: { draft: { tasks } } } }`). Actor creation checks child names and required services even for inactive rows.
+Bind services in the shape of the tree: `children: { document: { initial, children: { draft: { tasks } } } }`. `f.actor` requires the services of every child, including those not yet active.
 
 ## Join several children
 
-Use `f.join` to run a fixed set of children concurrently and transition once every member reaches its target state ([`examples/socket.ts`](../examples/socket.ts)).
+`f.join` runs a fixed set of children at once and moves on when each has reached the state you name for it.
 
 ```ts
 import * as f from "@local/fsm"
 
 const side = f.machine("open", {
   open: { finish: "closed" },
-  closed: f.state<{ bytes: number }>()({}),
+  closed: f.state<number>()({}),
 })
 const socket = f.machine("connected", {
   connected: {
     io: f.join({ reader: [side, "closed"], writer: [side, "closed"] }, "released"),
     cancel: "cancelled",
   },
-  released: {},
+  released: f.state<{ reader: number; writer: number }>()({}),
   cancelled: {},
 })
 
-const app = f.actor(socket).start()
-app.children.reader!.at("open")!.finish({ bytes: 3 })
+const app = f.actor(socket)
+app.children.reader!.view.send.finish?.(3)
 console.log(app.children.reader) // undefined
-app.children.writer!.at("open")!.finish({ bytes: 5 })
-console.log(app.get()) // { _tag: "released" }
+app.children.writer!.view.send.finish?.(5)
+console.log(app.get()) // { state: "released", data: { reader: 3, writer: 5 } }
 app.stop()
 ```
 
-The final member queues one private `io.done` reply carrying the final tagged states keyed by member name (`{ reader, writer }`). Join names cannot collide with task names (both reserve `<name>.done`). Bind services under each member name (`reader`, `writer`). Leaving the owning row or group cancels unfinished members and drops partial results.
+The destination receives each member's final data under its name. Bind services under the member names too: `children: { reader: { tasks } }`. Leaving the row or group cancels unfinished members and drops partial results. A join and a task in the same row need different names, because both reply as `<name>.done`.
 
 ## Conditional and keyed children
 
-Pass `when: (state) => boolean` to `f.child(model, { when, done })` to mount a child only while a condition holds, or call `.each(keys, { when?, done? })` on an unconfigured `f.child(model)` to run one child per distinct `string`, finite `number`, or `bigint` key. Both live inside the machine table so `persist.tree`, `simulate`, `explore`, and `f.position` cover them directly.
+Pass `when` to run a child only while a condition holds, or call `.each` to run one child per key.
 
-- Conditional children narrow soundly with `view.hasChild(name)` without excluding declaring states in the `else` branch.
-- Keyed children appear as `ReadonlyMap<Key, ChildRef>` on `actor.children.<name>` and `ReadonlyMap<Key, View>` on live views; `done` mappers and data-bearing destinations receive `{ id, value }` (where `value` is the child's exit state).
-- Static child bindings (`tasks`, `watch`, `onOutput`, `onError`, `children`) are configured under `children.<name>`, while `initial` also accepts a function `(parentState) => initial` (or `(id) => initial` for keyed children; see [`tests/child.test.ts`](../tests/child.test.ts)).
+```ts
+import * as f from "@local/fsm"
+
+const upload = f.machine("sending", {
+  sending: { finish: "sent" },
+  sent: f.state<string>()({}),
+})
+const album = f.machine(
+  "open",
+  { files: ["pier.jpg", "beach.jpg"], urls: [] },
+  {
+    open: f.state<{ files: readonly string[]; urls: readonly string[] }>()({
+      uploads: f.child(upload).each("files", {
+        done: {
+          sent: f.stay(({ files, urls }, { id, value }) => ({
+            files: files.filter((file) => file !== id),
+            urls: [...urls, value],
+          })),
+        },
+      }),
+    }),
+  },
+)
+
+const app = f.actor(album)
+app.children.uploads?.get("beach.jpg")?.view.send.finish?.("/img/2")
+console.log(app.get().data) // { files: ["pier.jpg"], urls: ["/img/2"] }
+console.log(app.children.uploads?.size) // 1
+app.stop()
+```
+
+- Keys are distinct strings, finite numbers or bigints. Pass a field name or a function of the data. Handles and views are each a `ReadonlyMap` by key.
+- A conditional child is written `f.child(model, { when: (data) => boolean, done })`. Check `view.hasChild(name)` before you read it.
+- One set of `tasks`, `watch`, `onOutput` and `onError` under `children.<name>` serves every key. `initial` can also be a function: of the parent's data, or of the key for keyed children.
 
 ## Step a child tree without an actor
 
-Use `f.position(model)` to step a parent and its declared children without starting an actor. Pass `f.position(model, { restore })` to resume a snapshot produced by [`persist.tree`](persistence.md#save-a-child-tree-and-resume-a-partial-join). Each accepted step returns a new position and the outputs in delivery order. You can reuse the original position to explore another branch.
-
-If a child refuses its own action, `advance` returns the refusal. If the child finishes and its parent refuses the completion, `advance` returns an accepted step with the child closed. The step's `refusals` array lists the typed reasons for refused completions in order, including any from children that finish during startup.
+`f.position(model)` holds a parent and its children as one immutable value, for tests and for [stateless handlers](persistence.md#persist-to-a-database-on-the-backend).
 
 ```ts
 import * as f from "@local/fsm"
@@ -193,14 +229,19 @@ const panel = f.machine("open", {
 })
 
 const start = f.position(panel)
-console.log(start.children.switch.state._tag) // off
+console.log(start.children.switch.state) // off
 const step = start.advance("switch", (child) => {
   if (!child.is("off")) throw Error("expected off")
   return child.next.on()
 })
-console.log(step.position.state._tag) // enabled
+console.log(step.position.state) // enabled
 ```
 
-The direct exit above infers `"enabled"`. If entering a row can immediately complete a child and trigger more transitions, the position type includes all parent states. Check `step.position.is("enabled")` before using that row's actions. A startup loop stops after 10,000 child replies per position.
+Each accepted step has a new `position` and its `outputs` in delivery order. The earlier position is still usable, so you can explore another branch from it.
 
-Unconditional children whose exits leave the owning row or group are required on `position.children`. Use `position.hasChild(name)` to narrow conditional children, join members, and children that can finish in place. Advance a keyed child with `position.advance(name, { key, step: (child) => ... })`. A position exposes an empty map when no members remain. An actor exposes handles only while members are live.
+- If the child refuses the event, `advance` returns that refusal. If the child finishes and the parent refuses the result, the step is accepted, the child is closed, and the reason is in `step.refusals`.
+- Resume a snapshot from [`persist.tree`](persistence.md#save-a-child-tree-and-resume-a-partial-join) with `f.position(model, { restore })`.
+- Advance a keyed child with `position.advance(name, { key, step: (child) => ... })`.
+- A child is always present on `position.children` when it runs unconditionally and finishing it leaves the row. Check `position.hasChild(name)` for any other.
+- TypeScript infers the exact destination here. When entering a state can finish another child at once, the type covers every parent state: check `step.position.is("enabled")` first.
+- Children that keep finishing at startup throw after 10,000 replies.

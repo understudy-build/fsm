@@ -1,18 +1,5 @@
-import type {
-  Built,
-  Names as TreeNames,
-  InitialState,
-  CheckTree,
-  Table as FlatTable,
-} from "./hierarchy.js"
-import type {
-  Outcomes,
-  Definition as Layout,
-  EventNames,
-  Exact,
-  StateRow,
-  WithShapes,
-} from "./author.js"
+import type { Built, Names as TreeNames, Initial, InitialData, CheckTree } from "./hierarchy.js"
+import type { Outcomes, Definition as Layout, EventNames, Exact, WithShapes } from "./author.js"
 import type {
   bind,
   Bind,
@@ -21,10 +8,14 @@ import type {
   Entry,
   Accepted,
   Args,
+  Event,
+  EventAt,
   Input,
   Model,
-  Tagged,
-  Untagged,
+  Named,
+  Single,
+  Snapshot,
+  StateAt,
   Variant,
 } from "./model.js"
 import { build, type Definition } from "./graph.js"
@@ -33,7 +24,7 @@ import type {
   CellValues,
   Keys,
   Plan,
-  ReplyTags,
+  ReplyNames,
   RowAt,
   Select,
   Table,
@@ -42,7 +33,16 @@ import type {
   Refusals,
 } from "./activity.js"
 import type { Destinations, Outputs, Reasons, Result } from "./edge.js"
-export type Tag<T> = T extends string ? T : T extends Tagged ? T["_tag"] : never
+export type StateName<T> = T extends string
+  ? T
+  : T extends { readonly state: infer K extends string }
+    ? K
+    : never
+type EventName<T> = T extends string
+  ? T
+  : T extends { readonly type: infer K extends string }
+    ? K
+    : never
 export type RequiredEvents<Row> = [
   string extends keyof Row ? true : Extract<Row[keyof Row & string], Declaration | undefined>,
 ] extends [never]
@@ -55,7 +55,7 @@ type Denied<C> =
   Reasons<Result<C>> extends infer R
     ? [R] extends [never]
       ? never
-      : { readonly _tag: "refused"; readonly reason: R }
+      : { readonly status: "refused"; readonly reason: R }
     : never
 type Kind<C> = C extends string
   ? "enter"
@@ -89,11 +89,11 @@ export type Reach<T, F extends string, Seen = never> = [keyof T] extends [never]
     : F extends keyof T
       ? F | Reach<T, Destinations<Automatic<T, F>, F>, Seen | F>
       : F
-type TakenSimple<S extends Tagged, F extends string, C> = [C] extends [string]
+type TakenSimple<S extends Snapshot, F extends string, C> = [C] extends [string]
   ? Accepted<Variant<S, C & string>, never> & { readonly kind: "enter" }
   : Accepted<Variant<S, Destinations<C, F>>, Outputs<Result<C>>> & { readonly kind: Kind<C> }
 type Taken<
-  S extends Tagged,
+  S extends Snapshot,
   F extends string,
   C,
   T,
@@ -103,21 +103,21 @@ type Taken<
   : Automatic<T, D> extends infer W
     ? Accepted<Variant<S, D>, Outputs<Result<C | W>>> & { readonly kind: Kind<C | W> }
     : never
-export type Strict<S extends Tagged, F extends string, C, T = {}> = [keyof T] extends [never]
+export type Strict<S extends Snapshot, F extends string, C, T = {}> = [keyof T] extends [never]
   ? [C] extends [string]
     ? Accepted<Variant<S, C & string>, never> & { readonly kind: "enter" }
     : TakenSimple<S, F, C> | Denied<C>
   : Taken<S, F, C, T> | Denied<C>
 
-type Follow<S extends Tagged, E extends Tagged, T, F extends string, C, A> =
+type Follow<S extends Snapshot, E extends Event, T, F extends string, C, A> =
   Reach<A, Destinations<C, F>> extends infer D extends string
     ? Denied<C> | (Taken<S, F, C, A, D> & { readonly next: Next<S, E, T, D> })
     : never
 
 type TaskKeysAt<T, F extends string> = F extends keyof T ? Keys<T[F], "task"> : never
 type Method<
-  S extends Tagged,
-  E extends Tagged,
+  S extends Snapshot,
+  E extends Event,
   T,
   F extends string,
   J extends string,
@@ -125,18 +125,17 @@ type Method<
   A,
 > = J extends `${infer N}.done`
   ? N extends TaskKeysAt<T, F>
-    ? Variant<E, J> extends { readonly value: infer V }
-      ? <const Value extends V>(fields: {
-          readonly value: Value
-          readonly _tag?: never
-        }) => Follow<S, E, T, F, Selected<T[F & keyof T], N, "task", Value, C>, A>
-      : (...args: Args<Variant<E, J>>) => Follow<S, E, T, F, C, A>
-    : (...args: Args<Variant<E, J>>) => Follow<S, E, T, F, C, A>
-  : (...args: Args<Variant<E, J>>) => Follow<S, E, T, F, C, A>
+    ? Named<E, J> extends { readonly data: infer V }
+      ? <const Value extends V>(
+          value: Value,
+        ) => Follow<S, E, T, F, Selected<T[F & keyof T], N, "task", Value, C>, A>
+      : (...args: Args<Named<E, J>>) => Follow<S, E, T, F, C, A>
+    : (...args: Args<Named<E, J>>) => Follow<S, E, T, F, C, A>
+  : (...args: Args<Named<E, J>>) => Follow<S, E, T, F, C, A>
 
 /** A pure cursor. Each method computes one step, retaining its exact possible destinations. */
-export type Next<out S extends Tagged, E extends Tagged, in out T, in out F extends string> = {
-  readonly [J in RequiredEvents<RowAt<T, F>> & E["_tag"]]: Method<
+export type Next<out S extends Snapshot, E extends Event, in out T, in out F extends string> = {
+  readonly [J in RequiredEvents<RowAt<T, F>> & E["type"]]: Method<
     S,
     E,
     T,
@@ -152,145 +151,123 @@ declare const measured: unique symbol
 // Only the output is measured here. Its optional keys keep that comparison inconclusive, so
 // machines with different arguments are still compared member by member.
 export interface Machine<
-  in out S extends Tagged,
-  in out E extends Tagged,
-  O extends Tagged,
+  in out S extends Snapshot,
+  in out E extends Event,
+  O,
   out R,
   in out T,
   in out I,
   out P extends string,
 > extends Model<S, E, O, R> {
-  readonly [measured]?: { readonly [K in O["_tag"]]?: never }
-  readonly initial: Variant<S, Reach<AutoTable<T>, Tag<I>>>
+  readonly [measured]?: Partial<Record<O extends string ? O : "", O>>
+  readonly initial: Variant<S, Reach<AutoTable<T>, StateName<I>>>
   readonly [runtime]: import("./automatic.js").Flow
-  readonly [startup]: (state?: S) => Entry<S>
-  readonly next: Next<S, E, T, Reach<AutoTable<T>, Tag<I>>>
-  readonly internal: readonly (P & E["_tag"])[]
+  readonly [startup]: (state?: Input<S>) => Entry<S>
+  readonly next: Next<S, E, T, Reach<AutoTable<T>, StateName<I>>>
+  readonly internal: readonly (P & E["type"])[]
   readonly [bind]: Bind
   readonly plans: readonly Plan[]
   /** Only events handled by every possible source are accepted. Use attempt for dynamic dispatch. */
   readonly step: <
     const F extends Input<S>,
-    const J extends Input<Variant<E, NoInfer<RequiredEvents<RowAt<T, Tag<F>>>>>>,
+    const J extends Input<Named<E, NoInfer<RequiredEvents<RowAt<T, StateName<F>>>>>>,
   >(
     state: F,
     event: J,
   ) => Strict<
     S,
-    Tag<F>,
+    StateName<F>,
     Select<
-      T[Tag<F> & keyof T],
+      T[StateName<F> & keyof T],
       J,
-      RowAt<T, Tag<F>> extends infer Row ? (Tag<J> extends keyof Row ? Row[Tag<J>] : never) : never
+      RowAt<T, StateName<F>> extends infer Row
+        ? EventName<J> extends keyof Row
+          ? Row[EventName<J>]
+          : never
+        : never
     >,
     AutoTable<T>
   >
   readonly can: (state: Input<S>, event: Input<E>) => boolean
 }
 
-type IsUnion<T, All = T> = T extends unknown ? ([All] extends [T] ? false : true) : never
-type ReadonlyShape<T> = T extends readonly (infer U)[]
-  ? readonly ReadonlyShape<U>[]
-  : T extends (...args: never[]) => unknown
-    ? T
-    : T extends object
-      ? { readonly [K in keyof T]: ReadonlyShape<T[K]> }
-      : T
-type ExplicitExtra<T, Extra extends keyof T> = {
-  [K in Extra]-?: {} extends Pick<T, K> ? ([T[K]] extends [undefined] ? never : K) : K
-}[Extra]
-type ExtraKeysOf<I extends Tagged, V extends Tagged> =
-  Exclude<keyof Untagged<I>, keyof Untagged<V>> extends infer Extra extends keyof I
-    ? [Extra] extends [never]
-      ? never
-      : ExplicitExtra<I, Extra>
-    : never
-type InitialArmFits<V extends Tagged, I extends Tagged> = V extends unknown
-  ? [I] extends [ReadonlyShape<V>]
-    ? [ExtraKeysOf<I, V>] extends [never]
-      ? true
-      : false
-    : false
-  : never
-type ExtraInitial<I, S extends Tagged> = I extends Tagged
-  ? Variant<S, I["_tag"]> extends infer V extends Tagged
-    ? true extends IsUnion<V>
-      ? true extends InitialArmFits<V, I>
-        ? never
-        : ExtraKeysOf<I, V> extends infer E
-          ? [E] extends [never]
-            ? I
-            : E
-          : never
-      : ExtraKeysOf<I, V>
-    : never
-  : never
-type ExactInitial<I, S extends Tagged> = [I] extends [string]
-  ? unknown
-  : [ExtraInitial<I, S>] extends [never]
-    ? unknown
-    : { readonly unexpectedFields: ExtraInitial<I, S> }
-type RowStateAt<F, K extends string> = K extends keyof F
-  ? { readonly _tag: K } & (F[K] extends StateRow<infer S, unknown> ? Readonly<S> : unknown)
-  : never
-type ExtraRowInitial<F, I> = I extends Tagged
-  ? RowStateAt<F, I["_tag"]> extends infer S extends Tagged
-    ? [S] extends [never]
-      ? never
-      : ExtraInitial<I, S>
-    : never
-  : never
-type ExactRowInitial<T, I> = [I] extends [string]
-  ? unknown
-  : ExtraRowInitial<FlatTable<T>, I> extends infer Extra
-    ? [Extra] extends [never]
-      ? unknown
-      : { readonly unexpectedFields: Extra }
-    : unknown
-type Spec = { state: Tagged; event: Tagged; output?: Tagged; reason?: unknown }
-type Out<A extends Spec> = A extends { output: infer O extends Tagged } ? O : Tagged
+type Spec = {
+  state: Record<string, unknown>
+  event: Record<string, unknown>
+  output?: unknown
+  reason?: unknown
+}
+type Snapshots<T> = { [K in keyof T & string]: StateAt<K, T[K]> }[keyof T & string]
+type Events<T> = { [K in keyof T & string]: EventAt<K, T[K]> }[keyof T & string]
+type Out<A extends Spec> = A extends { output: infer O } ? O : unknown
 type Reason<A extends Spec> = A extends { reason: infer R } ? R : unknown
-type Define<A extends Spec, S extends Tagged = A["state"], E extends Tagged = A["event"]> = <
+type Problem<M extends string> = { readonly [K in M]: never }
+type NeedsData<D, I> = [D] extends [void]
+  ? unknown
+  : Problem<`State "${I & string}" needs its starting data`>
+type Define<
+  A extends Spec,
+  S extends Snapshot = Snapshots<A["state"]>,
+  E extends Event = Events<A["event"]>,
+> = <
   const T extends Table<S, E>,
-  const I extends Input<S>,
-  const P extends EventNames<T> & E["_tag"] = never,
->(definition: {
-  readonly initial: I & NoInfer<ExactInitial<I, S>>
-  readonly states: T &
-    NoInfer<
-      (T extends Exact<T, S, E, Out<A>, Reason<A>> ? unknown : Exact<T, S, E, Out<A>, Reason<A>>) &
-        ([Extract<E["_tag"], `${string}.${string}`>] extends [never]
-          ? unknown
-          : Record<Extract<E["_tag"], ReplyTags<T>>, never>)
-    >
-  readonly internal?: readonly P[]
-}) => Machine<
+  const I extends S["state"],
+  const P extends EventNames<T> & E["type"] = never,
+>(
+  definition: {
+    readonly initial: I
+    readonly states: T &
+      NoInfer<
+        (T extends Exact<T, S, E, Out<A>, Reason<A>> ? unknown : Exact<T, S, E, Out<A>, Reason<A>>) &
+          ([Extract<E["type"], `${string}.${string}`>] extends [never]
+            ? unknown
+            : Record<Extract<E["type"], ReplyNames<T>>, never>)
+      >
+    readonly internal?: readonly P[]
+  } & NoInfer<Starting<A["state"][I], I>>,
+) => Machine<
   S,
   E | Outcomes<T>,
-  A extends { output: infer O extends Tagged } ? O : Outputs<AllDecisions<WithShapes<T>, true>>,
+  A extends { output: infer O } ? O : Outputs<AllDecisions<WithShapes<T>, true>>,
   A extends { reason: infer R } ? R : Refusals<WithShapes<T>>,
   WithShapes<T>,
   I,
-  P | ReplyTags<T>
+  P | ReplyNames<T>
 >
+// Data belongs to one state. With several possible names it could reach the wrong one.
+type Starting<D, I> = [D] extends [void]
+  ? { readonly data?: undefined }
+  : { readonly initial: Single<I>; readonly data: D }
 
 /** Infer public events and service bindings from the direct rows. */
-export function machine<const T extends Layout, const I extends InitialState<T>>(
-  initial: I & NoInfer<ExactRowInitial<T, I>>,
+export function machine<const T extends Layout, const I extends Initial<T>>(
+  initial: I & NoInfer<NeedsData<InitialData<T, I>, I>>,
+  states: T & NoInfer<CheckTree<T>>,
+): Built<T, I>
+/** Start in a state that stores data. */
+export function machine<const T extends Layout, const I extends Initial<T>>(
+  initial: I & NoInfer<Single<I>>,
+  data: NoInfer<InitialData<T, I>>,
   states: T & NoInfer<CheckTree<T>>,
 ): Built<T, I>
 export function machine<
   const T extends Layout,
-  const I extends InitialState<T>,
+  const I extends Initial<T>,
   const P extends TreeNames<T> = never,
->(definition: {
-  readonly initial: I & NoInfer<ExactRowInitial<T, I>>
-  readonly states: T & NoInfer<CheckTree<T>>
-  readonly internal?: readonly P[]
-}): Built<T, I, P>
-/** Bring existing tagged unions. The table still determines each edge and its result. */
+>(
+  definition: {
+    readonly initial: I
+    readonly states: T & NoInfer<CheckTree<T>>
+    readonly internal?: readonly P[]
+  } & NoInfer<Starting<InitialData<T, I>, I>>,
+): Built<T, I, P>
+/** Declare the states and events up front. The table still determines each edge and its result. */
 export function machine<A extends Spec>(): Define<A>
-export function machine(definition?: unknown, states?: Layout): unknown {
-  if (definition === undefined) return build
-  return build((states ? { initial: definition, states } : definition) as Definition)
+export function machine(
+  ...args: [] | [Definition] | [string, unknown, Definition["states"]?]
+): unknown {
+  if (!args.length) return build
+  if (args.length === 1) return build(args[0])
+  const [initial, data, states] = args
+  return build(states ? { initial, data, states } : { initial, states: data as Definition["states"] })
 }

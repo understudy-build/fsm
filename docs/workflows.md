@@ -1,6 +1,6 @@
 # Workflows and observers
 
-Use [`await send.search(...)`](work.md) for a task result. Choose a different completion condition when the work spans several states or starts outside the caller.
+To wait for one task, await [its promise on the send](work.md). Use these patterns when the work spans several states or starts outside the caller.
 
 | What should trigger the caller?                                   | Pattern                                                                               |
 | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
@@ -10,12 +10,12 @@ Use [`await send.search(...)`](work.md) for a task result. Choose a different co
 
 ## Follow a payment through confirmation
 
-A charge can succeed immediately or require a second task. Declare the states that finish the payment, including failure, cancellation and timeout. Otherwise a caller can wait indefinitely after the machine leaves the payment flow.
+A charge can succeed at once or need a second task. `until` lists the states that finish the payment. Include failure, cancellation and timeout, or a caller can wait forever after the machine leaves the flow.
 
 ```ts
 import * as f from "@local/fsm"
 
-const invoice = f.state<{ invoice: string }>()
+const invoice = f.state<string>()
 const paymentMachine = f.machine("idle", {
   idle: {
     pay: f.request("paying", { until: ["paid", "declined", "expired", "idle"] }),
@@ -24,58 +24,50 @@ const paymentMachine = f.machine("idle", {
     cancel: "idle",
     deadline: f.after(10_000, "expired"),
     charge: f.task<"paid" | "challenged">()({
-      input: "invoice",
       match: {
         paid: "paid",
-        challenged: f.to("confirming", ({ invoice }) => ({ invoice })),
+        challenged: f.to("confirming", (invoice) => invoice),
       },
       fail: "declined",
     }),
   }),
   confirming: invoice({
     cancel: "idle",
-    confirm: f.task({ input: "invoice", done: "paid", fail: "declined" }),
+    confirm: f.task({ done: "paid", fail: "declined" }),
   }),
   paid: {},
   declined: {},
   expired: {},
 })
 
-const checkout = f
-  .actor(paymentMachine, {
-    tasks: {
-      charge: async (id) => (id === "inv-42" ? "challenged" : "paid"),
-      confirm: async (id) => {
-        console.log("Confirming", id)
-      },
+const checkout = f.actor(paymentMachine, {
+  tasks: {
+    charge: async (id) => (id === "inv-42" ? "challenged" : "paid"),
+    confirm: async (id) => {
+      console.log("Confirming", id)
     },
-  })
-  .start()
+  },
+})
 
 try {
-  const send = checkout.at("idle")!
-  const payment = send.pay({ invoice: "inv-42" })
-  console.log(await payment.charge) // { _tag: "done", value: "challenged" }
-  console.log(await payment) // { _tag: "paid" }
+  const payment = checkout.view.send.pay!("inv-42")
+  console.log(await payment.tasks.charge) // { status: "done", value: "challenged" }
+  console.log(await payment.finished) // { status: "done", state: "paid" }
 } finally {
   checkout.stop()
 }
 ```
 
-- If you only need the final state, use `const state = await send.pay({ invoice })`. Named promises cover the direct destination, so `payment.charge` exists and `payment.confirm` does not.
-- If `until` includes the first destination, the workflow resolves on entry. You can still await the named task for its service result.
-- `match` covers every string or tagged result. Use `f.to` to carry required fields into a new state. The deadline belongs to `paying` and ends when confirmation starts.
-- Here `cancel()` reaches `idle`, so the payment resolves with `{ _tag: "idle" }`. A replacement awaitable send that enters a new visit cancels the previous request. A stale action, refusal or actor stop can also [interrupt the request](work.md#handle-interruptions).
+`finished` carries the state reached and its `data`. Its `status` is `done` for every state in `until`, so check `state` to tell a payment from a cancellation: here `cancel()` resolves it with `{ status: "done", state: "idle" }`.
 
-A workflow returns the final state through a promise. JavaScript calls a function named `then` on any object passed to a promise resolver. If a completion state contains such a function, the actor rejects the transition before commit. A direct send throws `TypeError`. A later service reply reports the error through `onError` and resolves the affected workflow as `cancelled`. A non-callable field named `then` is safe.
-
-If synchronous feedback exceeds `maxSteps`, the actor throws `FeedbackLoop` and cancels open workflows. Promises for tasks that could not start or whose replies were discarded resolve as `cancelled`.
-
-When the last subscriber leaves an actor without a `start()` pin, the workflow resolves as `cancelled`. A task with `onUnsubscribe: "finish"` still delivers its result through the named promise. See [actor ownership](frameworks.md#choose-who-owns-the-work).
+- `tasks` covers the first destination only: `payment.tasks.confirm` does not exist.
+- The deadline belongs to `paying`, so it ends when confirmation starts.
+- `finished` never rejects. It resolves as `refused`, `stale` or `stopped` [like a task promise](work.md#handle-interruptions). It resolves as `cancelled` when a later send enters a new visit, if that send uses `f.request` or the state it enters has a task.
+- With `run: "observed"`, a request sent before anyone subscribes stays open until a subscriber lets its work run, and resolves as `cancelled` when the last one leaves.
 
 ## Observe a state reached elsewhere
 
-Use `waitFor` from `@local/fsm/wait` when you have an actor and no initiating send. The wait resolves immediately if the actor is already in the target state. Otherwise it can match **any** later visit, including a replacement request.
+Use `waitFor` when you have an actor and no initiating send. It resolves at once if the actor is already in the target state. Otherwise it matches any later visit, including one started by someone else's request.
 
 ```ts
 import * as f from "@local/fsm"
@@ -87,22 +79,24 @@ const connection = f.machine("opening", {
   offline: {},
 })
 
-const app = f.actor(connection, { tasks: { connect: async () => {} } }).start()
+const app = f.actor(connection, { tasks: { connect: async () => {} } })
 try {
-  const online = await waitFor(app, { tag: "online", signal: AbortSignal.timeout(1_000) })
-  console.log(online._tag) // online
+  const online = await waitFor(app, { state: "online", signal: AbortSignal.timeout(1_000) })
+  console.log(online.state) // online
 } finally {
   app.stop()
 }
 ```
 
-A wait neither starts work nor keeps the actor running. Register it before a [child closes](composition.md#return-a-child-result-to-its-parent) to catch a transient commit. Pass just the tag, such as `waitFor(app, "online")`, when no timeout is needed.
+Without a timeout, pass just the name: `waitFor(app, "online")`.
 
-An aborted wait rejects with `signal.reason` and leaves the actor running. Stopping the actor or closing the child rejects pending waits with `Stopped` from `@local/fsm/wait`.
+- Unlike a task promise, a wait can reject: with `signal.reason` when aborted, or with `Stopped` from `@local/fsm/wait` when the actor stops or the child closes.
+- A wait does not count as a subscriber, so it never starts work on a `run: "observed"` actor.
+- To catch the last state of a [child](composition.md#return-a-child-result-to-its-parent), register the wait before the child closes.
 
 ## Report a transition without a caller
 
-Keep a one-off reaction such as opening an uploaded file [beside the send](../README.md#connect-a-ui). Use `emit` from `@local/fsm/output` when the actor itself must report an event, such as a reservation expiring on a timer.
+Keep a one-off reaction such as closing a form after saving [beside the send](../README.md#in-react). Use `emit` from `@local/fsm/output` when the actor itself must report an event, such as a reservation expiring on a timer.
 
 ```ts
 import * as f from "@local/fsm"
@@ -113,21 +107,19 @@ const reservation = f.machine("held", {
   held: {
     expire: f.after(
       60_000,
-      f.to("released", () => emit({}, { _tag: "holdExpired" })),
+      f.to("released", () => emit(undefined, "holdExpired")),
     ),
   },
   released: {},
 })
 
 const clock = virtualClock()
-const app = f
-  .actor(reservation, {
-    clock,
-    onOutput: (event) => console.log(event._tag),
-  })
-  .start()
+const app = f.actor(reservation, {
+  clock,
+  onOutput: (output) => console.log(output),
+})
 clock.advance(60_000) // holdExpired
 app.stop()
 ```
 
-The first argument to `emit` supplies the destination fields. The second is the notification. Actors with outputs require `onOutput` and deliver it after subscribers see the new state. Pure steps collect outputs in `step.outputs` for replay.
+The first argument to `emit` is the destination's data, `undefined` here because `released` has none. The rest are the outputs, which can be any value. TypeScript requires `onOutput` on an actor whose machine emits. It runs after subscribers see the new state. Pure steps collect outputs in `step.outputs` instead.

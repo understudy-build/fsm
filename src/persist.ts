@@ -5,9 +5,9 @@ import type { StateRow } from "./author.js"
 import type { ChildNames, Member, RowsOf } from "./child.js"
 import { shape } from "./edge.js"
 import type { Domain } from "./hierarchy.js"
-import { recorded, historyModels, normalizeHistory, readHistory, withHistory } from "./history.js"
+import { historyModels } from "./history.js"
 import type { Machine } from "./machine.js"
-import { invalid, type StateOf, type Tagged, type Untagged, type Variant } from "./model.js"
+import { invalid, snapshot as snapshotOf, type Snapshot, type StateOf, type Variant } from "./model.js"
 import type { TreeOf } from "./position.js"
 import {
   capture,
@@ -24,10 +24,10 @@ export type { Issue } from "./schema.js"
 let encoder: TextEncoder | undefined
 const treeCodec = Symbol("treeCodec")
 
-type Ok<A> = { readonly _tag: "ok"; readonly value: A }
+type Ok<A> = { readonly status: "ok"; readonly value: A }
 type Invalid =
-  | { readonly _tag: "invalid"; readonly issues: readonly Issue[] }
-  | { readonly _tag: "schemaError"; readonly cause: unknown }
+  | { readonly status: "invalid"; readonly issues: readonly Issue[] }
+  | { readonly status: "schemaError"; readonly cause: unknown }
 
 export type Decoded<A> = Ok<A> | Invalid
 
@@ -36,10 +36,10 @@ export async function decode<A>(schema: Schema<A>, input: unknown): Promise<Deco
   try {
     const result = await schema["~standard"].validate(input)
     return result.issues
-      ? { _tag: "invalid", issues: result.issues }
-      : { _tag: "ok", value: result.value }
+      ? { status: "invalid", issues: result.issues }
+      : { status: "ok", value: result.value }
   } catch (cause) {
-    return { _tag: "schemaError", cause }
+    return { status: "schemaError", cause }
   }
 }
 
@@ -49,41 +49,41 @@ function validateSync<A>(schema: Schema<A>, input: unknown): Decoded<A> {
     if (result && typeof result === "object" && "then" in result) {
       void Promise.resolve(result).catch(() => {})
       return {
-        _tag: "schemaError",
+        status: "schemaError",
         cause: new TypeError(
           "Snapshot schemas must validate synchronously. Use decode for async validation.",
         ),
       }
     }
     return result.issues
-      ? { _tag: "invalid", issues: result.issues }
-      : { _tag: "ok", value: result.value }
+      ? { status: "invalid", issues: result.issues }
+      : { status: "ok", value: result.value }
   } catch (cause) {
-    return { _tag: "schemaError", cause }
+    return { status: "schemaError", cause }
   }
 }
 
-type TooLarge = { readonly _tag: "tooLarge"; readonly maxBytes: number }
+type TooLarge = { readonly status: "tooLarge"; readonly maxBytes: number }
 
 export type Saved =
   | Ok<string>
   | Invalid
   | TooLarge
-  | { readonly _tag: "encodeError"; readonly cause: unknown }
+  | { readonly status: "encodeError"; readonly cause: unknown }
 
 export type Restored<S> =
   | Ok<S>
   | Invalid
   | TooLarge
-  | { readonly _tag: "invalidJSON"; readonly cause: unknown }
-  | { readonly _tag: "invalidSnapshot" }
-  | { readonly _tag: "wrongVersion"; readonly expected: number; readonly found: number }
+  | { readonly status: "invalidJSON"; readonly cause: unknown }
+  | { readonly status: "invalidSnapshot" }
+  | { readonly status: "wrongVersion"; readonly expected: number; readonly found: number }
 
-export type StorageError = { readonly _tag: "storageError"; readonly cause: unknown }
-export type Missing = { readonly _tag: "missing" }
+export type StorageError = { readonly status: "storageError"; readonly cause: unknown }
+export type Missing = { readonly status: "missing" }
 export type Loaded<S> = Restored<S> | Missing | StorageError
 export type Stored = Saved | StorageError
-export type Removed = { readonly _tag: "ok" } | StorageError
+export type Removed = { readonly status: "ok" } | StorageError
 export type PersistFailure = Exclude<Stored, Ok<string>>
 
 type Options<I = unknown> = {
@@ -103,7 +103,7 @@ type SnapshotArgs<S, I> =
     ? [options?: Options<I> & Partial<Encoder<S, I>>]
     : [options: Options<I> & Encoder<S, I>]
 
-export interface Snapshot<S> {
+export interface Codec<S> {
   readonly save: (state: S) => Saved
   readonly restore: (text: unknown) => Restored<S>
 }
@@ -125,8 +125,8 @@ function pair(value: unknown, first: string, second: string): value is Record<st
   )
 }
 
-function isEnvelope(value: unknown): value is { readonly version: number; readonly state: unknown } {
-  return pair(value, "state", "version") && isVersion(value.version)
+function isEnvelope(value: unknown): value is { readonly version: number; readonly value: unknown } {
+  return pair(value, "value", "version") && isVersion(value.version)
 }
 
 function isSchema(value: unknown): value is Schema<unknown> {
@@ -150,20 +150,12 @@ function jsonField(this: object, key: string, value: unknown): unknown {
       if (keys.length === value.length + 1) return value
     } else if (prototype === null || prototype === Object.prototype) {
       if (keys.length === Object.keys(value).length) return value
-      if (recorded.has(value) && keys.length === Object.keys(value).length + 1) {
-        for (const prop of Object.keys(value)) {
-          const desc = Object.getOwnPropertyDescriptor(value, prop)
-          if (!desc?.enumerable || !("value" in desc))
-            invalid(`Field "${prop}" must be a plain data property. Supply an encode function.`)
-        }
-        return { ...value, _history: (value as { readonly _history: unknown })._history }
-      }
     }
   }
   invalid(`Cannot save field "${key}" as JSON. Supply an encode function.`)
 }
 
-function codec<S, I>(schema: Schema<S, I>, options: Options<I> & Partial<Encoder<S, I>>): Snapshot<S> {
+function codec<S, I>(schema: Schema<S, I>, options: Options<I> & Partial<Encoder<S, I>>): Codec<S> {
   const { version = 1, maxBytes = 1_048_576, migrate = {}, encode } = options
   if (!isVersion(version)) throw new RangeError("version must be a non-negative safe integer")
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
@@ -176,7 +168,7 @@ function codec<S, I>(schema: Schema<S, I>, options: Options<I> & Partial<Encoder
     migrations.set(from, migration)
   }
 
-  const tooLarge: TooLarge = { _tag: "tooLarge", maxBytes }
+  const tooLarge: TooLarge = { status: "tooLarge", maxBytes }
   const exceedsLimit = (text: string) =>
     text.length > maxBytes ||
     (text.length * 3 > maxBytes && (encoder ??= new TextEncoder()).encode(text).length > maxBytes)
@@ -184,267 +176,182 @@ function codec<S, I>(schema: Schema<S, I>, options: Options<I> & Partial<Encoder
   return {
     save(state) {
       try {
-        const text = JSON.stringify({ version, state: encode ? encode(state) : state }, jsonField)
+        const text = JSON.stringify({ version, value: encode ? encode(state) : state }, jsonField)
         if (exceedsLimit(text)) return tooLarge
         // Check the bytes we will actually write, before committing them to storage.
         const wire: unknown = JSON.parse(text)
         if (!isEnvelope(wire)) invalid("Invalid snapshot envelope")
-        const checked = validateSync(schema, wire.state)
-        return checked._tag === "ok" ? { _tag: "ok", value: text } : checked
+        const checked = validateSync(schema, wire.value)
+        return checked.status === "ok" ? { status: "ok", value: text } : checked
       } catch (cause) {
-        return { _tag: "encodeError", cause }
+        return { status: "encodeError", cause }
       }
     },
     restore(text) {
-      if (typeof text !== "string") return { _tag: "invalidSnapshot" }
+      if (typeof text !== "string") return { status: "invalidSnapshot" }
       if (exceedsLimit(text)) return tooLarge
       let wire: unknown
       try {
         wire = JSON.parse(text)
       } catch (cause) {
-        return { _tag: "invalidJSON", cause }
+        return { status: "invalidJSON", cause }
       }
-      if (!isEnvelope(wire)) return { _tag: "invalidSnapshot" }
-      if (wire.version === version) return validateSync(schema, wire.state)
+      if (!isEnvelope(wire)) return { status: "invalidSnapshot" }
+      if (wire.version === version) return validateSync(schema, wire.value)
       const migration = migrations.get(wire.version)
-      if (!migration) return { _tag: "wrongVersion", expected: version, found: wire.version }
-      const result = validateSync(migration, wire.state)
-      return result._tag === "ok" ? validateSync(schema, result.value) : result
+      if (!migration) return { status: "wrongVersion", expected: version, found: wire.version }
+      const result = validateSync(migration, wire.value)
+      return result.status === "ok" ? validateSync(schema, result.value) : result
     },
   }
 }
 
 type RuntimeModel = ChildModel & {
   readonly [shape]?: ReadonlyMap<string, Row>
-  readonly groups?: Readonly<Record<string, { readonly tags: readonly string[] }>>
+  readonly groups?: Readonly<Record<string, { readonly names: readonly string[] }>>
 }
 
 type StateRule = {
-  readonly schema?: Schema<object>
-  readonly encode?: (fields: object) => object
+  readonly schema?: Schema<unknown>
+  readonly encode?: (data: unknown) => unknown
 }
-type RawStateEntry =
-  | Schema<object>
-  | { readonly schema: Schema<object>; readonly encode: (fields: object) => object }
+type RawStateEntry = Schema<unknown> | Required<StateRule>
 type RawStates = Readonly<Record<string, RawStateEntry | undefined>>
 
-type FieldsAt<M, K extends string> = Untagged<Variant<Domain<M>, K>>
-type HasOwnFields<M, K extends string> = [keyof FieldsAt<M, K>] extends [never] ? false : true
-type AutoValidated<M, K extends string, T = RowsOf<M>> =
-  HasOwnFields<M, K> extends false
-    ? true
-    : K extends keyof T
-      ? T[K] extends StateRow<infer S, infer I>
-        ? [S] extends [I]
-          ? true
-          : false
-        : false
+type DataAt<M, K extends string> = Variant<Domain<M>, K>["data"]
+type AutoValidated<M, K extends string, T = RowsOf<M>> = K extends keyof T
+  ? T[K] extends StateRow<infer S, infer I>
+    ? [S] extends [I]
+      ? true
       : false
+    : [DataAt<M, K>] extends [void]
+      ? true
+      : false
+  : false
 type RequiredStateKeys<M> = {
-  [K in StateOf<M>["_tag"]]: AutoValidated<M, K> extends true ? never : K
-}[StateOf<M>["_tag"]]
-type OptionalStateKeys<M> = Exclude<StateOf<M>["_tag"], RequiredStateKeys<M>>
+  [K in StateOf<M>["state"]]: AutoValidated<M, K> extends true ? never : K
+}[StateOf<M>["state"]]
+type OptionalStateKeys<M> = Exclude<StateOf<M>["state"], RequiredStateKeys<M>>
 
-type StateEntryCheck<F, E> = E extends { readonly schema: Schema<F, infer I>; readonly encode: unknown }
-  ? { readonly schema: Schema<F, I>; readonly encode: (fields: F) => I }
-  : Schema<F, F>
-type AnyStateEntry<F> =
-  | Schema<F, F>
-  | { readonly schema: Schema<F, any>; readonly encode: (fields: F) => any }
+type StateEntryCheck<D, E> = E extends { readonly schema: Schema<D, infer I>; readonly encode: unknown }
+  ? { readonly schema: Schema<D, I>; readonly encode: (data: D) => I }
+  : Schema<D, D>
+type AnyStateEntry<D> =
+  | Schema<D, D>
+  | { readonly schema: Schema<D, any>; readonly encode: (data: D) => any }
 
 type StatesConfig<M, C> = {
   readonly [K in RequiredStateKeys<M>]: K extends keyof C
-    ? StateEntryCheck<FieldsAt<M, K>, C[K]>
-    : AnyStateEntry<FieldsAt<M, K>>
+    ? StateEntryCheck<DataAt<M, K>, C[K]>
+    : AnyStateEntry<DataAt<M, K>>
 } & {
   readonly [K in OptionalStateKeys<M>]?: K extends keyof C
-    ? StateEntryCheck<FieldsAt<M, K>, C[K]>
-    : AnyStateEntry<FieldsAt<M, K>>
+    ? StateEntryCheck<DataAt<M, K>, C[K]>
+    : AnyStateEntry<DataAt<M, K>>
 } & {
-  readonly [K in Exclude<keyof C, StateOf<M>["_tag"]>]: never
+  readonly [K in Exclude<keyof C, StateOf<M>["state"]>]: never
 }
 
 type SimpleStatesConfig<M> = {
-  readonly [K in RequiredStateKeys<M>]: AnyStateEntry<FieldsAt<M, K>>
+  readonly [K in RequiredStateKeys<M>]: AnyStateEntry<DataAt<M, K>>
 } & {
-  readonly [K in OptionalStateKeys<M>]?: AnyStateEntry<FieldsAt<M, K>>
+  readonly [K in OptionalStateKeys<M>]?: AnyStateEntry<DataAt<M, K>>
+}
+
+type Path = readonly (string | number)[]
+function reject(path: Path, message: string): Invalid {
+  return { status: "invalid", issues: [{ path, message }] }
+}
+function at(path: Path, issues: readonly Issue[]): Invalid {
+  return {
+    status: "invalid",
+    issues: issues.map((issue) => ({ ...issue, path: [...path, ...(issue.path ?? [])] })),
+  }
 }
 
 function compileModelValidator(
   model: RuntimeModel,
   states?: RawStates,
-): { readonly schema: Schema<Tagged>; readonly encode?: (state: Tagged) => unknown } {
+): { readonly schema: Schema<Snapshot>; readonly encode: (state: Snapshot) => Snapshot } {
   const rows = model[shape]
-  const known = new Set(model.states)
-  if (states) {
-    for (const tag of Object.keys(states)) {
-      if (!known.has(tag)) invalid(`Unknown state schema "${tag}"`)
-    }
-  }
+  for (const name of Object.keys(states ?? {}))
+    if (!model.states.includes(name)) invalid(`Unknown state schema "${name}"`)
   const rules = new Map<string, StateRule>()
-  let hasEncoder = false
-  for (const tag of model.states) {
-    const override = states?.[tag]
+  for (const name of model.states) {
+    const override = states?.[name]
     if (override !== undefined) {
-      if (isSchema(override)) {
-        rules.set(tag, { schema: override as Schema<object> })
-      } else if (record(override) && isSchema(override.schema)) {
-        if ("encode" in override && typeof override.encode !== "function")
-          invalid(`Expected an encode function for state "${tag}"`)
-        const encode = override.encode as ((fields: object) => object) | undefined
-        if (encode) hasEncoder = true
-        rules.set(tag, {
-          schema: override.schema as Schema<object>,
-          ...(encode && { encode }),
-        })
-      } else {
-        invalid("Expected Standard Schema v1")
-      }
+      if (isSchema(override)) rules.set(name, { schema: override })
+      else if (record(override) && isSchema(override.schema)) {
+        if (typeof override.encode !== "function")
+          invalid(`Expected an encode function for state "${name}"`)
+        rules.set(name, override)
+      } else invalid("Expected Standard Schema v1")
       continue
     }
-    const rowShape = rows?.get(tag)?.[shape]
-    if (rowShape?.schema) {
-      rules.set(tag, { schema: rowShape.schema })
-    } else if (rowShape) {
-      invalid(`Missing state schema "${tag}"`)
-    } else {
-      rules.set(tag, {})
-    }
+    const rowShape = rows?.get(name)?.[shape]
+    if (rowShape && !rowShape.schema) invalid(`Missing state schema "${name}"`)
+    rules.set(name, rowShape?.schema ? { schema: rowShape.schema } : {})
   }
 
   const remembered = historyModels.get(model)
-  const groupTags = remembered
-    ? new Map(remembered.map((name) => [name, new Set(model.groups?.[name]?.tags ?? [])]))
-    : undefined
+  const groups =
+    remembered && new Map(remembered.map((name) => [name, new Set(model.groups?.[name]?.names)]))
 
-  function parseState(
-    raw: unknown,
-    allowed: ReadonlySet<string> | undefined,
-    allowHistory: boolean,
-    prefix: readonly (string | number)[] = [],
-  ): Decoded<Tagged> {
-    if (!record(raw) || typeof raw._tag !== "string") {
-      return {
-        _tag: "invalid",
-        issues: [{ path: [...prefix, "_tag"], message: "Expected tagged state" }],
-      }
-    }
-    const tag = raw._tag
-    const rule = rules.get(tag)
-    if (!rule || (allowed && !allowed.has(tag))) {
-      return {
-        _tag: "invalid",
-        issues: [{ path: [...prefix, "_tag"], message: "Unknown state" }],
-      }
-    }
-    const fields: Record<string, unknown> = Object.create(null)
-    for (const key of Object.keys(raw)) {
-      if (key === "_tag" || (allowHistory && groupTags && key === "_history")) continue
-      fields[key] = raw[key]
-    }
-    let state: Tagged
+  // A remembered leaf belongs to its group and holds no history of its own.
+  function parseState(raw: unknown, path: Path = [], group?: ReadonlySet<string>): Decoded<Snapshot> {
+    if (!record(raw) || typeof raw.state !== "string")
+      return reject([...path, "state"], "Expected a state name")
+    const { state, data, history, ...rest } = raw
+    const rule = rules.get(state)
+    if (!rule || (group && !group.has(state))) return reject([...path, "state"], "Unknown state")
+    for (const key of Object.keys(rest)) return reject([...path, key], "Unexpected field")
+    let value: unknown
     if (rule.schema) {
-      const checked = validateSync(rule.schema, fields)
-      if (checked._tag !== "ok") {
-        if (checked._tag === "schemaError" || !prefix.length) return checked
-        return {
-          _tag: "invalid",
-          issues: checked.issues.map((issue) => ({
-            ...issue,
-            path: [...prefix, ...(issue.path ?? [])],
-          })),
-        }
-      }
-      if (
-        !record(checked.value) ||
-        Object.hasOwn(checked.value, "_tag") ||
-        (allowHistory && groupTags && Object.hasOwn(checked.value, "_history"))
-      ) {
-        return {
-          _tag: "invalid",
-          issues: [{ path: prefix, message: "Expected plain state fields without _tag" }],
-        }
-      }
-      state = { ...checked.value, _tag: tag }
-    } else {
-      if (Object.keys(fields).length) {
-        return {
-          _tag: "invalid",
-          issues: [{ path: prefix, message: `Unexpected fields for "${tag}"` }],
-        }
-      }
-      state = { _tag: tag }
+      const checked = validateSync(rule.schema, data)
+      if (checked.status === "invalid") return at([...path, "data"], checked.issues)
+      if (checked.status !== "ok") return checked
+      value = checked.value
+    } else if (data !== undefined) return reject([...path, "data"], `Unexpected data for "${state}"`)
+    if (history === undefined) return { status: "ok", value: snapshotOf({ state, data: value }) }
+    if (!groups || group) return reject([...path, "history"], "Unexpected field")
+    if (!record(history)) return reject([...path, "history"], "Expected history record")
+    const saved: Record<string, Snapshot> = Object.create(null)
+    for (const [name, leaf] of Object.entries(history)) {
+      const names = groups.get(name)
+      if (!names) return reject([...path, "history", name], `Unknown history group "${name}"`)
+      const parsed = parseState(leaf, [...path, "history", name], names)
+      if (parsed.status !== "ok") return parsed
+      saved[name] = parsed.value
     }
-    if (allowHistory && groupTags && Object.hasOwn(raw, "_history") && raw._history !== undefined) {
-      if (!record(raw._history)) {
-        return {
-          _tag: "invalid",
-          issues: [{ path: [...prefix, "_history"], message: "Expected history record" }],
-        }
-      }
-      const saved: Record<string, Tagged> = Object.create(null)
-      for (const [group, leaf] of Object.entries(raw._history)) {
-        const tags = groupTags.get(group)
-        if (!tags) {
-          return {
-            _tag: "invalid",
-            issues: [
-              { path: [...prefix, "_history", group], message: `Unknown history group "${group}"` },
-            ],
-          }
-        }
-        if (leaf === undefined) continue
-        const parsed = parseState(leaf, tags, false, [...prefix, "_history", group])
-        if (parsed._tag !== "ok") return parsed
-        saved[group] = parsed.value
-      }
-      return { _tag: "ok", value: withHistory(state, saved) }
-    }
-    return { _tag: "ok", value: state }
+    return { status: "ok", value: snapshotOf({ state, data: value, history: saved }) }
   }
 
-  function encodeState(state: Tagged, allowHistory: boolean): unknown {
-    if (!record(state) || typeof state._tag !== "string") return state
-    const rule = rules.get(state._tag)
-    const hist = allowHistory && groupTags ? readHistory(state) : undefined
-    let encodedHist: Record<string, unknown> | undefined
-    if (hist) {
-      let changed = false
-      const next: Record<string, unknown> = Object.create(null)
-      for (const [group, leaf] of Object.entries(hist)) {
-        const encoded = encodeState(leaf, false)
-        if (encoded !== leaf) changed = true
-        next[group] = encoded
-      }
-      if (changed) encodedHist = next
-    }
-    if (!rule?.encode && !encodedHist) return state
-    let base: Record<string, unknown>
-    if (rule?.encode) {
-      const fields: Record<string, unknown> = Object.create(null)
-      for (const key of Object.keys(state)) {
-        if (key === "_tag" || (allowHistory && groupTags && key === "_history")) continue
-        fields[key] = (state as Record<string, unknown>)[key]
-      }
-      base = { _tag: state._tag, ...rule.encode(fields) }
-    } else {
-      base = { ...state }
-    }
-    if (hist) return { ...base, _history: encodedHist ?? hist }
-    return base
+  // A step or view carries more than the state it names, so save only the state.
+  function encodeState(source: Snapshot): Snapshot {
+    const { state, data, history } = source
+    const encode = rules.get(state)?.encode
+    return snapshotOf({
+      state,
+      data: encode ? encode(data) : data,
+      ...(history && {
+        history: Object.fromEntries(
+          Object.entries(history).map(([group, leaf]) => [group, leaf && encodeState(leaf)]),
+        ),
+      }),
+    })
   }
 
-  const schema: Schema<Tagged> = {
+  const schema: Schema<Snapshot> = {
     "~standard": {
       version: 1,
       validate(input) {
-        const result = parseState(input, undefined, true)
-        if (result._tag === "schemaError") throw result.cause
+        const result = parseState(input)
+        if (result.status === "schemaError") throw result.cause
         return result
       },
     },
   }
-  return hasEncoder ? { schema, encode: (state) => encodeState(state, true) } : { schema }
+  return { schema, encode: encodeState }
 }
 
 type ModelSnapshotOptions<M, C> = Options &
@@ -453,41 +360,39 @@ type ModelSnapshotOptions<M, C> = Options &
     : { readonly states: StatesConfig<M, C> })
 
 /** Construct a storage-independent, versioned JSON codec from a machine or Standard Schema. */
-export function snapshot<S extends Tagged, I>(
+export function snapshot<S extends Snapshot, I>(
   schema: Schema<S, I>,
   ...args: SnapshotArgs<NoInfer<S>, NoInfer<I>>
-): Snapshot<S>
+): Codec<S>
 export function snapshot<const M extends ChildModel, const C extends Record<string, unknown> = {}>(
   model: M,
   ...args: [RequiredStateKeys<NoInfer<M>>] extends [never]
     ? [options?: ModelSnapshotOptions<NoInfer<M>, C>]
     : [options: ModelSnapshotOptions<NoInfer<M>, C>]
-): Snapshot<StateOf<M>>
+): Codec<StateOf<M>>
 export function snapshot(
   target: Schema<any, any> | ChildModel,
   options?: (Options & Partial<Encoder<any, any>> & { readonly states?: Record<string, any> }) | null,
-): Snapshot<any> {
+): Codec<any> {
   const opts = options ?? {}
   if (isSchema(target)) return codec(target, opts)
   const compiled = compileModelValidator(target as unknown as RuntimeModel, opts.states)
-  return codec(compiled.schema, { ...opts, ...(compiled.encode && { encode: compiled.encode }) })
+  return codec(compiled.schema, { ...opts, encode: compiled.encode })
 }
 
-type Path = readonly (string | number)[]
 type Exits = ChildPlan["members"][number]["done"]
 
 function left(plan: ChildPlan, node: Node) {
   const { done } = plan.members[0]!
-  const tag = node.state._tag
   return (
     node.completion !== "refused" &&
-    Object.hasOwn(done, tag) &&
-    done[tag]!.every(({ to }) => to !== null && !plan.keeps(to))
+    Object.hasOwn(done, node.state) &&
+    done[node.state]!.every(({ to }) => to !== null && !plan.keeps(to))
   )
 }
 
 type TreeNodeConfig = {
-  readonly state?: Schema<Tagged>
+  readonly snapshot?: Schema<Snapshot>
   readonly states?: RawStates
   readonly children?: Readonly<Record<string, TreeNodeConfig | undefined>>
 }
@@ -518,10 +423,10 @@ type ChildConfigs<T, CN extends string = ChildNames<T>> = [CN] extends [never]
     : never
 
 type TreeStatePart<M> =
-  | { readonly state: Schema<StateOf<M>>; readonly states?: never }
+  | { readonly snapshot: Schema<StateOf<M>>; readonly states?: never }
   | ([RequiredStateKeys<M>] extends [never]
-      ? { readonly state?: never; readonly states?: SimpleStatesConfig<M> }
-      : { readonly state?: never; readonly states: SimpleStatesConfig<M> })
+      ? { readonly snapshot?: never; readonly states?: SimpleStatesConfig<M> }
+      : { readonly snapshot?: never; readonly states: SimpleStatesConfig<M> })
 
 type TreeSchemaNode<M> = TreeStatePart<M> & ChildConfigs<RowsOf<M>>
 
@@ -535,11 +440,11 @@ function parser(
   model: RuntimeModel,
   { config, done }: { config?: TreeNodeConfig | undefined; done?: Exits },
 ): NodeParser {
-  let stateSchema: Schema<Tagged>
-  let stateEncode: ((state: Tagged) => unknown) | undefined
-  if (config?.state !== undefined) {
-    if (!isSchema(config.state)) invalid("Expected Standard Schema v1")
-    stateSchema = config.state
+  let stateSchema: Schema<Snapshot>
+  let stateEncode: ((state: Snapshot) => Snapshot) | undefined
+  if (config?.snapshot !== undefined) {
+    if (!isSchema(config.snapshot)) invalid("Expected Standard Schema v1")
+    stateSchema = config.snapshot
   } else {
     const compiled = compileModelValidator(model, config?.states)
     stateSchema = compiled.schema
@@ -569,62 +474,46 @@ function parser(
   for (const name of available.keys()) invalid(`Unknown child schema "${name}"`)
 
   const parse = (input: unknown, path: Path): Decoded<Node> => {
-    const fail = (message: string, field: string[] = []): Invalid => ({
-      _tag: "invalid",
-      issues: [{ path: [...path, ...field], message }],
-    })
-    if (
-      !record(input) ||
-      !Object.hasOwn(input, "state") ||
-      !Object.hasOwn(input, "children") ||
-      !record(input.children)
-    )
-      return fail("Expected state and children")
-    if (input.completion === "pending") return fail("Parent did not accept child completion")
-    const refused = input.completion === "refused"
-    if (Object.keys(input).length !== (refused ? 3 : 2)) return fail("Expected state and children")
-    const checked = validateSync(stateSchema, input.state)
-    if (checked._tag !== "ok")
-      return checked._tag === "schemaError"
-        ? checked
-        : {
-            _tag: "invalid",
-            issues: checked.issues.map((issue) => ({
-              ...issue,
-              path: [...path, "state", ...(issue.path ?? [])],
-            })),
-          }
-    const state = historyModels.has(model) ? normalizeHistory(checked.value) : checked.value
-    if (!model.states.includes(state._tag)) return fail("Unknown state", ["state", "_tag"])
+    const fail = (message: string, field: string[] = []) => reject([...path, ...field], message)
+    if (!record(input) || !record(input.children)) return fail("Expected a state and its children")
+    const { children: nodes, completion, ...own } = input
+    if (completion === "pending") return fail("Parent did not accept child completion")
+    const refused = completion === "refused"
+    if (completion !== undefined && !refused) return fail("Unexpected completion", ["completion"])
+    const checked = validateSync(stateSchema, own)
+    if (checked.status === "invalid") return at(path, checked.issues)
+    if (checked.status !== "ok") return checked
+    const { state, data } = checked.value
+    if (!model.states.includes(state)) return fail("Unknown state", ["state"])
     const children: Record<string, Node | Record<string, Node>> = Object.create(null)
-    const names = new Set(Object.keys(input.children))
-    const targets = done && Object.hasOwn(done, state._tag) ? done[state._tag] : undefined
+    const names = new Set(Object.keys(nodes))
+    const targets = done && Object.hasOwn(done, state) ? done[state] : undefined
     // Only a mapper can refuse. Restoring must never replay it to recover a reason.
     if (refused && !targets?.some((target) => target.mapped))
       return fail("Unexpected child refusal", ["completion"])
     if (!targets)
       for (const plan of plans) {
-        if (!plan.from.has(state._tag)) continue
-        if (plan.when && !plan.when(state)) continue
+        if (!plan.from.has(state)) continue
+        if (plan.when && !plan.when(data)) continue
         if (plan.keys) {
           const member = plan.members[0]!
           const { name, parse: parseChild } = member
           const expected = new Set<string>()
-          for (const id of plan.keys(state)) {
+          for (const id of plan.keys(data)) {
             if (!validKey(id))
               return fail("Work keys must be strings, finite numbers or bigints", ["children", name])
             expected.add(encodeKey(id))
           }
           if (!expected.size && !names.has(name)) continue
           if (!names.delete(name)) return fail("Missing child", ["children", name])
-          const raw = input.children[name]
+          const raw = nodes[name]
           if (!record(raw)) return fail("Expected keyed children", ["children", name])
           const parsedMap: Record<string, Node> = Object.create(null)
           const rawKeys = new Set(Object.keys(raw))
           for (const key of expected) {
             if (!rawKeys.delete(key)) return fail("Missing child", ["children", name, key])
             const result = parseChild(raw[key], [...path, "children", name, key])
-            if (result._tag !== "ok") return result
+            if (result.status !== "ok") return result
             if (left(plan, result.value))
               return fail("Completion already left this visit", ["children", name, key])
             parsedMap[key] = result.value
@@ -636,10 +525,10 @@ function parser(
         let completed = 0
         for (const { name, done: childDone, parse: parseChild } of plan.members) {
           if (!names.delete(name)) return fail("Missing child", ["children", name])
-          const result = parseChild(input.children[name], [...path, "children", name])
-          if (result._tag !== "ok") return result
+          const result = parseChild(nodes[name], [...path, "children", name])
+          if (result.status !== "ok") return result
           children[name] = result.value
-          if (Object.hasOwn(childDone, result.value.state._tag)) completed++
+          if (Object.hasOwn(childDone, result.value.state)) completed++
         }
         if (completed === plan.members.length) {
           const first = plan.members[0]!
@@ -649,14 +538,18 @@ function parser(
       }
     for (const name of names) return fail("Inactive child", ["children", name])
     return {
-      _tag: "ok",
-      value: { state, children, ...(refused && { completion: "refused" as const }) },
+      status: "ok",
+      value: {
+        ...snapshotOf<Snapshot>(checked.value),
+        children,
+        ...(refused && { completion: "refused" as const }),
+      },
     }
   }
 
   if (!stateEncode && !childHasEncoder) return { parse }
   const encodeNode = (node: Node): Node => {
-    const nextState = stateEncode ? (stateEncode(node.state) as Tagged) : node.state
+    const { children: _, completion, ...own } = node
     let nextChildren = node.children
     if (childHasEncoder) {
       const encoded: Record<string, Node | Record<string, Node>> = Object.create(null)
@@ -676,7 +569,11 @@ function parser(
       }
       nextChildren = encoded
     }
-    return { ...node, state: nextState, children: nextChildren }
+    return {
+      ...(stateEncode ? stateEncode(own) : own),
+      ...(completion && { completion }),
+      children: nextChildren,
+    }
   }
   return { parse, encode: encodeNode }
 }
@@ -700,7 +597,7 @@ export function tree(model: RuntimeModel, options?: TreeNodeConfig & Options<Nod
       version: 1,
       validate(input) {
         const result = parse(input, [])
-        if (result._tag === "schemaError") throw result.cause
+        if (result.status === "schemaError") throw result.cause
         return result
       },
     },
@@ -737,7 +634,7 @@ export interface AsyncPersisterOptions extends PersisterOptions {
 
 export type { PersistBinding } from "./binding.js"
 
-export interface SyncPersister<Target, S, App, State extends Tagged = Tagged, Rows = any> {
+export interface SyncPersister<Target, S, App, State extends Snapshot = Snapshot, Rows = any> {
   readonly load: (key: string) => Loaded<S>
   readonly save: (key: string, target: Target) => Stored
   readonly remove: (key: string) => Removed
@@ -750,7 +647,7 @@ export interface AsyncBinding {
   readonly stop: () => void
 }
 
-export interface AsyncPersister<Target, S, App, State extends Tagged = Tagged, Rows = any> {
+export interface AsyncPersister<Target, S, App, State extends Snapshot = Snapshot, Rows = any> {
   readonly load: (key: string) => Promise<Loaded<S>>
   readonly save: (key: string, target: Target) => Promise<Stored>
   readonly remove: (key: string) => Promise<Removed>
@@ -763,7 +660,8 @@ function isTreeBusy(app: Live): boolean {
   if (!branch) return false
   if (branch.busy()) return true
   const map = branch.branches()
-  if (!map) return false
+  // Children exist only once the actor starts.
+  if (!map) return true
   for (const family of map.values()) {
     for (const {
       child: { active, saved },
@@ -778,10 +676,16 @@ function isTreeBusy(app: Live): boolean {
   return false
 }
 
+type Following = {
+  isTree: boolean
+  /** The actor may already have moved, so save its state once before the next commit. */
+  running: boolean
+  onCommit: (target: unknown) => void
+}
+
 function watchActor(
-  app: Observable<Tagged> & Partial<Live>,
-  isTree: boolean,
-  onCommit: (target: unknown) => void,
+  app: Observable<Snapshot> & Partial<Live>,
+  { isTree, running, onCommit }: Following,
 ): () => void {
   const waiters = app[observers]
   if (!waiters) return () => {}
@@ -794,7 +698,7 @@ function watchActor(
     unlisten?.()
     unlisten = undefined
   }
-  function onState(state?: Tagged) {
+  function onState(state?: Snapshot) {
     if (!state) return detach()
     if (isTree) {
       if (!isTreeBusy(app as Live)) onCommit(app)
@@ -813,6 +717,7 @@ function watchActor(
       unlisten = () => branch.hooks.delete(onTree)
     }
   }
+  if (running) onState(app.get())
   return detach
 }
 
@@ -828,14 +733,14 @@ export function persister<M>(
   StateOf<M>,
   RowsOf<M>
 >
-export function persister<S extends Tagged>(
+export function persister<S extends Snapshot>(
   storage: SyncStorage,
-  codec: Snapshot<S>,
+  codec: Codec<S>,
   options?: PersisterOptions,
 ): SyncPersister<S, S, Observable<S>, S>
 export function persister(
   storage: SyncStorage,
-  codec: Snapshot<any> | Tree<any>,
+  codec: Codec<any> | Tree<any>,
   options?: PersisterOptions,
 ): SyncPersister<any, any, any, any, any> {
   const isTree = Boolean((codec as unknown as Record<PropertyKey, unknown>)[treeCodec])
@@ -845,25 +750,29 @@ export function persister(
     try {
       raw = storage.getItem(key)
     } catch (cause) {
-      return { _tag: "storageError", cause }
+      return { status: "storageError", cause }
     }
-    if (raw === null || raw === undefined) return { _tag: "missing" }
+    if (raw === null || raw === undefined) return { status: "missing" }
     return codec.restore(raw)
   }
   function save(key: string, target: unknown): Stored {
     const saved = (codec.save as (value: unknown) => Saved)(target)
-    if (saved._tag !== "ok") return saved
+    if (saved.status !== "ok") return saved
     try {
       storage.setItem(key, saved.value)
       return saved
     } catch (cause) {
-      return { _tag: "storageError", cause }
+      return { status: "storageError", cause }
     }
   }
-  function attach(app: Observable<Tagged>, key: string) {
-    return watchActor(app, isTree, (target) => {
-      const result = save(key, target)
-      if (result._tag !== "ok") onError?.(result)
+  function follow(app: Observable<Snapshot>, { key, running }: { key: string; running: boolean }) {
+    return watchActor(app, {
+      isTree,
+      running,
+      onCommit(target) {
+        const result = save(key, target)
+        if (result.status !== "ok") onError?.(result)
+      },
     })
   }
   return {
@@ -872,23 +781,23 @@ export function persister(
     remove(key) {
       try {
         storage.removeItem?.(key)
-        return { _tag: "ok" }
+        return { status: "ok" }
       } catch (cause) {
-        return { _tag: "storageError", cause }
+        return { status: "storageError", cause }
       }
     },
-    attach,
+    attach: (app, key) => follow(app, { key, running: true }),
     bind(key) {
       return {
         key,
         load() {
           const loaded = load(key)
-          if (loaded._tag !== "ok") return undefined
+          if (loaded.status !== "ok") return undefined
           return isTree
-            ? { restore: loaded.value as Position<Tagged, unknown> }
-            : { initial: loaded.value as Tagged }
+            ? { restore: loaded.value as Position<Snapshot, unknown> }
+            : { initial: loaded.value as Snapshot }
         },
-        attach: (app) => attach(app, key),
+        attach: (app) => follow(app, { key, running: false }),
       }
     },
   }
@@ -906,14 +815,14 @@ export function asyncPersister<M>(
   StateOf<M>,
   RowsOf<M>
 >
-export function asyncPersister<S extends Tagged>(
+export function asyncPersister<S extends Snapshot>(
   storage: AsyncStorage,
-  codec: Snapshot<S>,
+  codec: Codec<S>,
   options?: AsyncPersisterOptions,
 ): AsyncPersister<S, S, Observable<S>, S>
 export function asyncPersister(
   storage: AsyncStorage,
-  codec: Snapshot<any> | Tree<any>,
+  codec: Codec<any> | Tree<any>,
   options?: AsyncPersisterOptions,
 ): AsyncPersister<any, any, any, any, any> {
   const throttleMs = options?.throttleMs ?? 0
@@ -921,7 +830,10 @@ export function asyncPersister(
     throw new RangeError("throttleMs must be a finite non-negative number")
   const isTree = Boolean((codec as unknown as Record<PropertyKey, unknown>)[treeCodec])
   const onError = options?.onError
-  function attach(app: Observable<Tagged>, key: string): AsyncBinding {
+  function follow(
+    app: Observable<Snapshot>,
+    { key, running }: { key: string; running: boolean },
+  ): AsyncBinding {
     let queued: string | undefined
     let inFlight: Promise<void> | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -935,7 +847,7 @@ export function asyncPersister(
         try {
           await storage.setItem(key, text)
         } catch (cause) {
-          onError?.({ _tag: "storageError", cause })
+          onError?.({ status: "storageError", cause })
         } finally {
           inFlight = undefined
           if (queued !== undefined) {
@@ -952,14 +864,18 @@ export function asyncPersister(
       })()
     }
 
-    const detach = watchActor(app, isTree, (target) => {
-      const saved = (codec.save as (value: unknown) => Saved)(target)
-      if (saved._tag !== "ok") {
-        onError?.(saved)
-        return
-      }
-      queued = saved.value
-      if (!inFlight && !timer) pump()
+    const detach = watchActor(app, {
+      isTree,
+      running,
+      onCommit(target) {
+        const saved = (codec.save as (value: unknown) => Saved)(target)
+        if (saved.status !== "ok") {
+          onError?.(saved)
+          return
+        }
+        queued = saved.value
+        if (!inFlight && !timer) pump()
+      },
     })
 
     return {
@@ -993,35 +909,35 @@ export function asyncPersister(
       try {
         raw = await storage.getItem(key)
       } catch (cause) {
-        return { _tag: "storageError", cause }
+        return { status: "storageError", cause }
       }
-      if (raw === null || raw === undefined) return { _tag: "missing" }
+      if (raw === null || raw === undefined) return { status: "missing" }
       return codec.restore(raw)
     },
     async save(key, target) {
       const saved = (codec.save as (value: unknown) => Saved)(target)
-      if (saved._tag !== "ok") return saved
+      if (saved.status !== "ok") return saved
       try {
         await storage.setItem(key, saved.value)
         return saved
       } catch (cause) {
-        return { _tag: "storageError", cause }
+        return { status: "storageError", cause }
       }
     },
     async remove(key) {
       try {
         await storage.removeItem?.(key)
-        return { _tag: "ok" }
+        return { status: "ok" }
       } catch (cause) {
-        return { _tag: "storageError", cause }
+        return { status: "storageError", cause }
       }
     },
-    attach,
+    attach: (app, key) => follow(app, { key, running: true }),
     bind(key) {
       return {
         key,
         attach(app) {
-          const binding = attach(app, key)
+          const binding = follow(app, { key, running: false })
           return () => {
             void binding.flush()
             binding.stop()

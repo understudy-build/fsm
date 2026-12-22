@@ -29,12 +29,21 @@ const result = await build({
 const { mini, autoSaveMachine, turn, autoSave, run, search, race, searchBox } = await import(
   "data:text/javascript;base64," + Buffer.from(result.outputFiles[0].contents).toString("base64")
 )
+const tagged = (actor) => (draft) => (actor.attempt ?? actor.send)({ _tag: "edit", draft })
 const implementations = {
-  "mini-fsm": (save) => mini(autoSaveMachine, { deps: { save } }),
-  "turn-v1": turn,
-  prototype: autoSave,
+  "mini-fsm": {
+    create: (save) => mini(autoSaveMachine, { deps: { save } }),
+    edits: tagged,
+    current: (actor) => actor.get().current,
+  },
+  "turn-v1": { create: turn, edits: tagged, current: (actor) => actor.get().current },
+  prototype: {
+    create: (save) => autoSave(save, { run: "observed" }),
+    edits: (actor) => (draft) => actor.attempt("edit", { draft }),
+    current: (actor) => actor.get().data.current,
+  },
 }
-for (const [name, create] of Object.entries(implementations)) {
+for (const [name, { create, edits, current }] of Object.entries(implementations)) {
   test(name + " with an in-flight save, queued edit and unmount", async ({ mock }) => {
     mock.timers.enable({ apis: ["setTimeout"] })
     const writes = []
@@ -44,15 +53,15 @@ for (const [name, create] of Object.entries(implementations)) {
       return result.promise
     })
     const leave = actor.subscribe(() => {})
-    const send = actor.attempt ?? actor.send
-    send({ _tag: "edit", draft: "A" })
+    const edit = edits(actor)
+    edit("A")
     mock.timers.tick(1500)
-    send({ _tag: "edit", draft: "B" })
+    edit("B")
     leave()
     const aborted = writes[0].signal.aborted
     writes[0].result.resolve()
     await setImmediate()
-    const atRest = actor.get()
+    const atRest = current(actor)
     assert.equal(writes.length, 1)
     actor.subscribe(() => {})
     if (aborted) {
@@ -61,7 +70,7 @@ for (const [name, create] of Object.entries(implementations)) {
     }
     const calls = writes.map((w) => w.draft)
     assert.equal(aborted, name === "turn-v1")
-    assert.equal(atRest.current, aborted ? "A" : "B")
+    assert.equal(atRest, aborted ? "A" : "B")
     assert.deepEqual(calls, aborted ? ["A", "A", "B"] : ["A", "B"])
     console.log({ name, aborted, atRest, calls })
     actor.stop()
@@ -92,15 +101,15 @@ test("cancel and repeat the same request, then deliver the first reply", async (
       return request.promise
     },
     () => {},
-  ).start()
-  box.at("idle").search({ query: "story" })
-  const cancel = box.at("loading").cancel
+  )
+  box.view.send.search({ query: "story" })
+  const { cancel } = box.view.send
   cancel()
-  box.at("idle").search({ query: "story" })
-  assert.equal(cancel()._tag, "stale")
+  box.view.send.search({ query: "story" })
+  assert.equal(cancel().status, "stale")
   requests[0].resolve(["Old story"])
   requests[1].resolve(["New story"])
   await setImmediate()
-  assert.deepEqual(box.get().hits, ["New story"])
+  assert.deepEqual(box.get().data.hits, ["New story"])
   box.stop()
 })

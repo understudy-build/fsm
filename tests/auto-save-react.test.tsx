@@ -58,12 +58,12 @@ async function advance(ms: number) {
 it("runs a recovered draft as a child of useMachine and closes after it saves", async () => {
   const writes = server()
   function Recovery({ id, text }: { id: string; text: string }) {
-    const { state, actions, children } = useRecovery(id, text)
-    const { preview } = actions
+    const { state, send, children } = useRecovery(id, text)
+    const { preview } = send
     return (
       <>
-        <output>{state._tag}</output>
-        {children.draft && <p>{children.draft.state._tag}</p>}
+        <output>{state}</output>
+        {children.draft && <p>{children.draft.state}</p>}
         {preview && <button onClick={() => preview()}>Preview</button>}
       </>
     )
@@ -178,7 +178,7 @@ it("a rerender updates the next save handler without restarting the debounce", a
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
   const saved: string[] = []
   function Editor({ prefix }: { prefix: string }) {
-    const { state, actions } = useMachine(drafts, {
+    const { state, send } = useMachine(drafts, {
       key: "notes",
       tasks: {
         async save(current) {
@@ -186,7 +186,7 @@ it("a rerender updates the next save handler without restarting the debounce", a
         },
       },
     })
-    return <button onClick={() => actions.edit({ draft: "A" })}>{state._tag}</button>
+    return <button onClick={() => send.edit({ draft: "A" })}>{state}</button>
   }
   const screen = (prefix: string) => (
     <StrictMode>
@@ -211,8 +211,10 @@ it.each(["pause", "continue"] as const)(
   "lets the document owner %s the queue when its view closes",
   async (policy) => {
     const writes = server()
-    const session = actor(drafts, { tasks: draftWork("notes") })
-    if (policy === "continue") session.start()
+    const session = actor(drafts, {
+      tasks: draftWork("notes"),
+      run: policy === "pause" ? "observed" : undefined,
+    })
     const open = () => render(<SharedDraftEditor session={session} initialText="original" />)
 
     const first = open()
@@ -236,9 +238,9 @@ it.each(["pause", "continue"] as const)(
   },
 )
 
-it("runs a started document's debounce after the view closes and restores a failed draft", async () => {
+it("runs a document's debounce after the view closes and restores a failed draft", async () => {
   const writes = server()
-  const session = actor(drafts, { tasks: draftWork("notes") }).start()
+  const session = actor(drafts, { tasks: draftWork("notes") })
   const open = () => render(<SharedDraftEditor session={session} initialText="original" />)
   const first = open()
   fireEvent.change(first.getByRole("textbox"), { target: { value: "offline" } })

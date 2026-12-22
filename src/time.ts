@@ -7,7 +7,7 @@ import {
   type Choice,
   type Outcome,
 } from "./activity.js"
-import { bind, type Tagged } from "./model.js"
+import { bind, message } from "./model.js"
 import { schedule, type Runner } from "./work.js"
 
 /** Restart on every accepted public input. Private replies leave the delay alone. */
@@ -18,12 +18,12 @@ export function debounce(ms: number, next: Outcome): unknown {
 
 /** Fire once for each absolute timestamp, including overdue timestamps. */
 export function deadline<S, const C extends Choice<S, void>>(
-  at: (state: S) => number,
+  at: (data: S) => number,
   next: C,
 ): Timer<C, S>
-export function deadline(at: (state: Tagged) => number, next: Outcome): unknown {
-  function key(state: Tagged) {
-    const time = at(state)
+export function deadline(at: (data: unknown) => number, next: Outcome): unknown {
+  function key(data: unknown) {
+    const time = at(data)
     if (!Number.isFinite(time) || time < 0) throw new RangeError("Invalid deadline")
     return time
   }
@@ -43,7 +43,7 @@ export function deadline(at: (state: Tagged) => number, next: Outcome): unknown 
             signal,
             fire() {
               if (now() < target) arm()
-              else send({ _tag: event })
+              else send(message(event))
             },
           })
         }

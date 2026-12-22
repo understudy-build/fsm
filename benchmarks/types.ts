@@ -19,17 +19,15 @@ export const search = f.machine("idle", {
 })
 
 export function start(lookup: (query: string, signal: AbortSignal) => Promise<string[]>) {
-  const app = f
-    .actor(search, { tasks: { lookup: (query, { signal }) => lookup(query, signal) } })
-    .start()
-  app.at("idle")?.search({ query: "lake" })
+  const app = f.actor(search, { tasks: { lookup: (query, { signal }) => lookup(query, signal) } })
+  app.view.send.search?.({ query: "lake" })
   const view = f.observe(app)
   const label = () =>
     view.get().match({
       idle: () => "Search",
-      loading: ({ state }) => state.query,
-      ready: ({ state }) => state.results.join(", "),
-      failed: ({ state }) => `Could not find ${state.query}`,
+      loading: ({ data }) => data.query,
+      ready: ({ data }) => data.results.join(", "),
+      failed: ({ data }) => `Could not find ${data.query}`,
     })
   return { app, label }
 }

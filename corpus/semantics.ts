@@ -4,9 +4,9 @@ import { suite } from "./suite.js"
 export const { cases, example, examples } = suite()
 
 example("original/semantics/quote", desk).runs(() => {
-  const quote = { _tag: "quote", amount: 8 } as const
-  const timeout = { _tag: "timeout" } as const
-  const checkout = { _tag: "checkout" } as const
+  const quote = { type: "quote", data: { amount: 8 } } as const
+  const timeout = { type: "timeout" } as const
+  const checkout = { type: "checkout" } as const
   return {
     Early: [[quote, checkout, { receipt: 8 }]],
     "Timer first": [[timeout, quote, { price: 12 }]],

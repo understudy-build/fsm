@@ -14,12 +14,12 @@ test("a parent exit never publishes a sibling from the previous visit", () => {
     open: { close: "closed", left: f.child(lamp), right: f.child(lamp) },
     closed: {},
   })
-  const app = f.actor(panel).start()
+  const app = f.actor(panel)
   const source = observe(app)
   const seen: string[][] = []
   source.subscribe(() => {
     const { state, children } = source.get()
-    seen.push([state._tag, ...Object.keys(children)])
+    seen.push([state, ...Object.keys(children)])
   })
   app.attempt("close")
   expect(seen).toEqual([["closed"]])
@@ -34,40 +34,38 @@ test("a completed child disappears from the parent view before its shared work c
     closed: {},
   })
   const seen: unknown[] = []
-  const app = f
-    .actor(model, {
-      children: {
-        sub: {
-          watch: { feed: () => () => seen.push(app.children.sub, observe(app).get().children.sub) },
-        },
+  const app = f.actor(model, {
+    children: {
+      sub: {
+        watch: { feed: () => () => seen.push(app.children.sub, observe(app).get().children.sub) },
       },
-    })
-    .start()
-  app.children.sub!.at("open")!.finish()
+    },
+  })
+  app.children.sub!.view.send.finish!()
   expect(seen).toEqual([undefined, undefined])
-  expect(app.get()._tag).toBe("closed")
+  expect(app.get().state).toBe("closed")
   app.stop()
 })
 
 test("a faulty view subscriber cannot swallow a child's completion or another subscriber", () => {
   const errors: unknown[] = []
-  const app = f.actor(checkout, { onError: (cause) => errors.push(cause) }).start()
+  const app = f.actor(checkout, { onError: (cause) => errors.push(cause) })
   const source = observe(app)
   const issue = new Error("subscriber")
   source.subscribe(() => {
     if (source.get().is("review")) throw issue
   })
   const seen: string[] = []
-  const read = () => seen.push(source.get().state._tag)
+  const read = () => seen.push(source.get().state)
   const leave = source.subscribe(read)
   source.subscribe(read)
   leave()
   app.children.approval!.attempt("reject")
-  expect(app.get()).toEqual({ _tag: "closed" })
+  expect(app.get()).toEqual({ state: "closed" })
   expect(errors).toEqual([issue])
   expect(seen).toEqual(["review", "closed"])
   app.stop()
-  app.start().attempt("retry")
+  app.attempt("retry")
   expect(seen).toEqual(["review", "closed"])
   app.stop()
 })
@@ -75,29 +73,29 @@ test("a faulty view subscriber cannot swallow a child's completion or another su
 test("only the current approval can complete its checkout", () => {
   const app = openCheckout()
   const other = openCheckout()
-  expect(Object.keys(app.at("review")!)).toEqual(["cancel"])
-  const old = app.children.approval!.at("asking")!.approve
+  expect(Object.keys(app.view.send)).toEqual(["cancel"])
+  const old = app.children.approval!.view.send.approve!
   app.attempt("cancel")
   expect(app.children.approval).toBeUndefined()
   app.attempt("retry")
-  expect(old({ amount: 42 })).toEqual({ _tag: "stale" })
-  expect(app.get()).toEqual({ _tag: "review" })
-  app.children.approval!.at("asking")!.reject()
-  expect(app.get()).toEqual({ _tag: "closed" })
+  expect(old({ amount: 42 })).toEqual({ status: "stale" })
+  expect(app.get()).toEqual({ state: "review" })
+  app.children.approval!.view.send.reject!()
+  expect(app.get()).toEqual({ state: "closed" })
   app.attempt("retry")
-  app.children.approval!.at("asking")!.approve({ amount: 42 })
-  expect(app.get()).toEqual({ _tag: "paid", amount: 42 })
+  app.children.approval!.view.send.approve!({ amount: 42 })
+  expect(app.get()).toEqual({ state: "paid", data: { amount: 42 } })
   expect(app.children.approval).toBeUndefined()
-  expect(other.children.approval?.get()).toEqual({ _tag: "asking" })
+  expect(other.children.approval?.get()).toEqual({ state: "asking" })
   other.stop()
   app.stop()
 })
 
 test("only the child can send its private completion to a live actor", () => {
-  const app = f.actor(checkout).start()
+  const app = f.actor(checkout)
   // @ts-expect-error even untyped callers cannot complete a child from outside
   expect(() => app.attempt("approval.done.denied")).toThrow("Internal event")
-  expect(app.get()).toEqual({ _tag: "review" })
+  expect(app.get()).toEqual({ state: "review" })
   app.stop()
 })
 
@@ -117,11 +115,11 @@ test("a shared completion uses the current row and maps child fields once", () =
     },
   )
   const order = f.machine("review", { ...group.states, paid: price({}) })
-  const app = f.actor(order).start()
-  const accept = app.children.check!.at("asking")!.accept
+  const app = f.actor(order)
+  const accept = app.children.check!.view.send.accept!
   app.attempt("next")
   accept({ amount: 2, id: "ignored" })
-  expect(app.get()).toEqual({ _tag: "paid", amount: 200 })
+  expect(app.get()).toEqual({ state: "paid", data: { amount: 200 } })
   expect(app.children.check).toBeUndefined()
   app.stop()
 })
@@ -130,29 +128,30 @@ test("a completion queued behind re-entry cannot finish the replacement visit", 
   const order = f.machine("review", {
     review: {
       check: f.child(approve, { done: { approved: "paid" } }),
-      update: f.stay(() => ({})),
+      update: f.stay(() => {}),
       replace: "review",
     },
     paid: price({}),
   })
-  const app = f.actor(order).start()
+  const app = f.actor(order)
   const off = app.subscribe(() => {
     off()
     app.attempt("replace")
-    app.children.check!.at("asking")!.accept({ amount: 2, id: "old" })
+    app.children.check!.view.send.accept!({ amount: 2, id: "old" })
   })
   const first = app.children.check!
   app.attempt("update")
-  expect(app.get()).toEqual({ _tag: "review" })
+  expect(app.get()).toEqual({ state: "review" })
   expect(app.children.check).not.toBe(first)
-  expect(app.children.check?.get()).toEqual({ _tag: "asking" })
+  expect(app.children.check?.get()).toEqual({ state: "asking" })
   app.stop()
 })
 
 test("an initial completion passes stored fields to a schema before any child work starts", () => {
   const clock = virtualClock()
   const result = f.machine(
-    { _tag: "ready", raw: "42" },
+    "ready",
+    { raw: "42" },
     {
       ready: f.state<{ raw: string }>()({ leave: f.after(1, "end") }),
       end: {},
@@ -167,8 +166,8 @@ test("an initial completion passes stored fields to a schema before any child wo
       ),
     )({}),
   })
-  const app = f.actor(flow, { clock }).start()
-  expect(app.get()).toEqual({ _tag: "paid", amount: 42 })
+  const app = f.actor(flow, { clock })
+  expect(app.get()).toEqual({ state: "paid", data: { amount: 42 } })
   expect(clock.pending).toBe(0)
   expect(app.children.check).toBeUndefined()
   app.stop()
@@ -178,6 +177,7 @@ test("the last unsubscribe and stop revoke a draft, including a retained reader"
   const clock = virtualClock()
   const app = f.actor(editor, {
     clock,
+    run: "observed",
     children: {
       draft: {
         tasks: {
@@ -193,30 +193,29 @@ test("the last unsubscribe and stop revoke a draft, including a retained reader"
   const leave = app.subscribe(() => {})
   const first = app.children.draft!
   const detach = first.subscribe(() => {})
-  first.at("idle")!.edit({ draft: "A" })
+  first.view.send.edit!({ draft: "A" })
   leave()
   expect(clock.pending).toBe(0)
   expect(app.children.draft).toBeUndefined()
-  app.start()
+  app.subscribe(() => {})
   const second = app.children.draft!
   expect(second).not.toBe(first)
+  expect(second.get()).toEqual({ state: "editing", data: { draft: "A" } })
   app.stop()
-  app.start()
-  expect(second.attempt({ _tag: "edit", draft: "stale" })).toEqual({ _tag: "stale" })
-  expect(app.children.draft?.get()).toEqual({ _tag: "idle" })
+  expect(second.attempt("edit", { draft: "stale" })).toEqual({ status: "stale" })
+  expect(app.children.draft).toBeUndefined()
   detach()
-  app.stop()
 })
 
 test("simulation shares virtual time and replays across the editor group", () => {
   const page = simulate(editor)
-  page.children.draft!.send({ _tag: "edit", draft: "A" })
+  page.children.draft!.send("edit", { draft: "A" })
   page.send("preview")
   page.advance(1500)
   const job = page.children.draft!.job("save")
   expect(job.input).toBe("A")
   job.resolve()
-  expect(simulate(editor, page.trace).children.draft!.get()).toEqual({ _tag: "idle" })
+  expect(simulate(editor, page.trace).children.draft!.get()).toEqual({ state: "idle" })
 })
 
 test("invalid child declarations fail when the parent graph is built", () => {
@@ -263,7 +262,7 @@ test("only an explicit group shares a keyed child across rows", () => {
 
   const group = f.group({ one: { go: "two" }, two: {} }, { items })
   const model = f.machine("one", { ...group.states, archive: f.nest("empty", { empty: {} })() })
-  const app = f.actor(model).start()
+  const app = f.actor(model)
   const first = app.children.items!.get("key")!
   first.attempt("edit")
   app.attempt("go")
@@ -276,14 +275,14 @@ test("only an explicit group shares a keyed child across rows", () => {
       return node.next.edit()
     },
   })
-  if (step._tag !== "accepted") throw Error(step._tag)
-  expect(step.position.next.go().position.children.items.get("key")?.state._tag).toBe("changed")
+  if (step.status !== "accepted") throw Error(step.status)
+  expect(step.position.next.go().position.children.items.get("key")?.state).toBe("changed")
 })
 
 test("bound child outputs precede completion and a throwing completion mapper reports to the parent", () => {
   const events: unknown[] = []
   const receipt = f.machine("waiting", {
-    waiting: { issue: f.to("issued", () => emit({ amount: -1 }, { _tag: "print", copies: 2 })) },
+    waiting: { issue: f.to("issued", () => emit({ amount: -1 }, { type: "print", copies: 2 })) },
     issued: f.state<{ amount: number }>()({}),
   })
   const invalid = new RangeError("Negative total")
@@ -300,21 +299,19 @@ test("bound child outputs precede completion and a throwing completion mapper re
     },
     paid: price({}),
   })
-  const app = f
-    .actor(flow, {
-      children: { receipt: { onOutput: ({ copies }) => events.push(copies) } },
-      onError: (cause) => events.push(cause),
-    })
-    .start()
+  const app = f.actor(flow, {
+    children: { receipt: { onOutput: ({ copies }) => events.push(copies) } },
+    onError: (cause) => events.push(cause),
+  })
   app.children.receipt!.attempt("issue")
   expect(events).toEqual([2, invalid])
   expect(app.children.receipt).toBeUndefined()
-  expect(app.get()).toEqual({ _tag: "review" })
+  expect(app.get()).toEqual({ state: "review" })
   app.stop()
 })
 
 test("actor checks the child's services even when the editor starts closed", () => {
-  const initial = { _tag: "closed" } as const
+  const initial = "closed"
   const save = async () => {}
   // @ts-expect-error an untyped caller omitted the task
   expect(() => f.actor(editor, { initial })).toThrow('Missing task for "save"')
@@ -342,16 +339,16 @@ test("a completed shared child stays absent until the next group visit", () => {
     },
   )
   const flow = f.machine("first", { ...panel.states, closed: { open: "first" } })
-  const app = f.actor(flow).start()
+  const app = f.actor(flow)
   const first = app.children.check!
-  first.at("asking")!.accept({ amount: 1, id: "1" })
-  expect(app.get()._tag).toBe("second")
+  first.view.send.accept!({ amount: 1, id: "1" })
+  expect(app.get().state).toBe("second")
   expect(app.children.check).toBeUndefined()
   app.attempt("back")
   expect(app.children.check).toBeUndefined()
   app.attempt("leave")
   app.attempt("open")
-  expect(app.children.check?.get()._tag).toBe("asking")
+  expect(app.children.check?.get().state).toBe("asking")
   expect(app.children.check).not.toBe(first)
   app.stop()
 })
@@ -364,8 +361,8 @@ test("an explicit parent routes the child's task result and cancels its sibling 
     failed: {},
   })
   const parent = f.machine<{
-    state: f.Cases<{ review: void; paid: { amount: number }; closed: void }>
-    event: f.Cases<{ cancel: void }>
+    state: { review: void; paid: { amount: number }; closed: void }
+    event: { cancel: void }
   }>()({
     initial: "review",
     states: {
@@ -380,17 +377,18 @@ test("an explicit parent routes the child's task result and cancels its sibling 
     },
   })
   const request = Promise.withResolvers<void>()
-  const app = f
-    .actor(parent, { clock, children: { upload: { tasks: { send: () => request.promise } } } })
-    .start()
-  const accept = app.children.check!.at("asking")!.accept
+  const app = f.actor(parent, {
+    clock,
+    children: { upload: { tasks: { send: () => request.promise } } },
+  })
+  const accept = app.children.check!.view.send.accept!
   expect(clock.pending).toBe(1)
   request.resolve()
-  await expect.poll(app.get).toEqual({ _tag: "closed" })
+  await expect.poll(app.get).toEqual({ state: "closed" })
   expect(clock.pending).toBe(0)
   expect(app.children.check).toBeUndefined()
   expect(app.children.upload).toBeUndefined()
-  expect(accept({ amount: 42, id: "late" })).toEqual({ _tag: "stale" })
+  expect(accept({ amount: 42, id: "late" })).toEqual({ status: "stale" })
   app.stop()
 })
 
@@ -413,8 +411,8 @@ test("an initial completion aborts running siblings and skips later work", () =>
       return new Promise<void>(() => {})
     },
   }
-  const app = f.actor(flow, { clock, children: { first: { tasks }, last: { tasks } } }).start()
-  expect(app.get()).toEqual({ _tag: "closed" })
+  const app = f.actor(flow, { clock, children: { first: { tasks }, last: { tasks } } })
+  expect(app.get()).toEqual({ state: "closed" })
   expect(signals.map((signal) => signal.aborted)).toEqual([true])
   expect(clock.pending).toBe(0)
   expect(app.children.first).toBeUndefined()
@@ -426,11 +424,11 @@ test("a completion that re-enters its only row starts a fresh child", () => {
   const flow = f.machine("review", {
     review: { check: f.child(approve, { done: { approved: "review" } }) },
   })
-  const app = f.actor(flow).start()
-  const accept = app.children.check!.at("asking")!.accept
+  const app = f.actor(flow)
+  const accept = app.children.check!.view.send.accept!
   accept({ amount: 1, id: "first" })
-  expect(app.children.check?.get()).toEqual({ _tag: "asking" })
-  expect(accept({ amount: 1, id: "late" })).toEqual({ _tag: "stale" })
+  expect(app.children.check?.get()).toEqual({ state: "asking" })
+  expect(accept({ amount: 1, id: "late" })).toEqual({ status: "stale" })
   app.stop()
 })
 
@@ -448,28 +446,26 @@ test("grouped tasks, timers, and watches share one lifetime across sibling state
     },
   )
   const model = f.machine("editing", { ...open.states, closed: {} })
-  const app = f
-    .actor(model, {
-      clock,
-      tasks: {
-        sync: (_, { signal }) => {
-          signals.push(signal)
-          return work.promise
-        },
+  const app = f.actor(model, {
+    clock,
+    tasks: {
+      sync: (_, { signal }) => {
+        signals.push(signal)
+        return work.promise
       },
-      watch: {
-        feed: (_, { signal }) => {
-          signals.push(signal)
-        },
+    },
+    watch: {
+      feed: (_, { signal }) => {
+        signals.push(signal)
       },
-    })
-    .start()
+    },
+  })
   expect(signals).toHaveLength(2)
   app.attempt("preview")
   expect(signals.every((s) => !s.aborted)).toBe(true)
   expect(signals).toHaveLength(2)
   clock.advance(100)
-  expect(app.get()).toEqual({ _tag: "closed" })
+  expect(app.get()).toEqual({ state: "closed" })
   expect(signals.every((s) => s.aborted)).toBe(true)
   app.stop()
 })
@@ -480,18 +476,17 @@ test("a child wait observes completion before closure and never follows a replac
   const pending = waitFor(first, "approved")
   app.attempt("cancel")
   await expect(pending).rejects.toBeInstanceOf(Stopped)
-  await expect(waitFor(first, "asking")).rejects.toBeInstanceOf(Stopped)
-  expect(first.at("asking")).toBeUndefined()
+  await expect(waitFor(first, "denied")).rejects.toBeInstanceOf(Stopped)
+  expect(first.view.send.reject!()).toEqual({ status: "stale" })
   app.attempt("retry")
   const second = app.children.approval!
   const approved = waitFor(second, "approved")
   const denied = waitFor(second, "denied")
-  second.at("asking")!.approve({ amount: 42 })
+  second.view.send.approve!({ amount: 42 })
   const result = await approved
-  expectTypeOf(result.amount).toEqualTypeOf<number>()
-  expect(result).toEqual({ _tag: "approved", amount: 42 })
+  expectTypeOf(result.data.amount).toEqualTypeOf<number>()
+  expect(result).toEqual({ state: "approved", data: { amount: 42 } })
   await expect(denied).rejects.toBeInstanceOf(Stopped)
-  expect(second.at("approved")).toBeUndefined()
-  expect(app.get()).toEqual({ _tag: "paid", amount: 42 })
+  expect(app.get()).toEqual({ state: "paid", data: { amount: 42 } })
   app.stop()
 })

@@ -17,11 +17,11 @@
 
   function edit() {
     if (!draft) return
-    const { state, actions } = draft
-    actions.edit({ draft: state._tag === "idle" ? "A" : "B" })
+    const { state, send } = draft
+    send.edit({ draft: state === "idle" ? "A" : "B" })
   }
 </script>
 
 {#if draft}
-  <button onclick={edit}>{draft.state._tag}</button>
+  <button onclick={edit}>{draft.state}</button>
 {/if}

@@ -1,26 +1,20 @@
 import { emit } from "../src/output.js"
-import { match as matchOutput } from "../src/index.js"
 import * as f from "../src/index.js"
 
 type Invoice = { invoice: string }
-export type Payment = f.Cases<{
+type States = {
   idle: void
   paying: Invoice
   confirming: Invoice
   redirecting: Invoice
-}>
-type Event = f.Cases<{ pay: Invoice; cancel: void }>
+}
+type Event = { pay: Invoice; cancel: void }
 type Charge = "paid" | "challenged"
-type Confirmation = f.Cases<{ paid: void; redirect: { url: string } }>
+type Confirmation = { type: "paid" } | { type: "redirect"; url: string }
 
-export const isPaymentBusy = (state: Payment) => state._tag === "paying" || state._tag === "confirming"
+const fail = f.to("idle", (_, error: unknown) => emit(undefined, { type: "payFailed", error }))
 
-const fail = f.to("idle", (_, error: unknown) => emit({}, { _tag: "payFailed", error }))
-
-export const paymentMachine = f.machine<{
-  state: Payment
-  event: Event
-}>()({
+export const paymentMachine = f.machine<{ state: States; event: Event }>()({
   initial: "idle",
   states: {
     idle: { pay: f.to("paying", (_, { invoice }) => ({ invoice })) },
@@ -35,6 +29,7 @@ export const paymentMachine = f.machine<{
     confirming: {
       cancel: "idle",
       confirm: f.task<Confirmation>()({
+        by: "type",
         match: {
           paid: "idle",
           redirect: f.to("redirecting", ({ invoice }, result) => emit({ invoice }, result)),
@@ -47,6 +42,9 @@ export const paymentMachine = f.machine<{
   },
 })
 
+export type Payment = f.StateOf<typeof paymentMachine>
+export const isPaymentBusy = ({ state }: Payment) => state === "paying" || state === "confirming"
+
 export type PaymentDeps = f.TasksOf<typeof paymentMachine>
 type Options = {
   redirect: (url: string) => void
@@ -58,9 +56,12 @@ export function createPayment(tasks: PaymentDeps, { redirect, payFailed, ...opti
   return f.actor(paymentMachine, {
     ...options,
     onOutput: (item) =>
-      matchOutput(item, {
-        redirect: ({ url }) => redirect(url),
-        payFailed: ({ error }) => payFailed(error),
+      f.match(item, {
+        by: "type",
+        match: {
+          redirect: ({ url }) => redirect(url),
+          payFailed: ({ error }) => payFailed(error),
+        },
       }),
     tasks,
   })

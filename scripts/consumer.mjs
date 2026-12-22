@@ -15,7 +15,7 @@ const dir = mkdtempSync(join(tmpdir(), "fsm-consumer-"))
 const read = (file) => readFileSync(file, "utf8")
 const write = (name, body) => writeFileSync(join(dir, name), body)
 // Instantiations for benchmarks/types.ts, about 3% above the measured counts.
-const budgets = { ts5: 17900, ts6: 17900, typescript: 17400 }
+const budgets = { ts5: 14200, ts6: 14300, typescript: 14100 }
 const run = (binary, args) => execFileSync(binary, args, { cwd: dir, stdio: "inherit" })
 
 try {
@@ -112,20 +112,20 @@ try {
     // @ts-expect-error the runtime owns service registration
     void plan.manage
     if ("bind" in plan || "manage" in plan) throw Error("public scheduler method")
-    const box=searchBox(async query=>[query],()=>{}).start()
-    box.at("idle")?.search({query:"lake"})
-    const {hits}=await waitFor(box,{tag:"ready",signal:AbortSignal.timeout(1000)})
+    const box=searchBox(async query=>[query],()=>{})
+    box.view.send.search?.({query:"lake"})
+    const {data:{hits}}=await waitFor(box,{state:"ready",signal:AbortSignal.timeout(1000)})
     if(hits[0]!=="lake") throw Error("wrong response")
     box.stop()
     if(typeof snapshot !== "function") throw Error("missing subpath")
     const report=verify(drafts,{
-      events:[{_tag:"edit",draft:"A"},{_tag:"edit",draft:""},"debounce.after","save.done",{_tag:"save.fail",error:"offline"},"retry"],
-      goal: s=>s._tag==="idle"
+      events:[{type:"edit",data:{draft:"A"}},{type:"edit",data:{draft:""}},"debounce.after","save.done",{type:"save.fail",data:"offline"},"retry"],
+      goal: s=>s.state==="idle"
     })
-    if(report._tag!=="checked" || report.uncovered.length) throw Error("coverage")
+    if(report.status!=="checked" || report.uncovered.length) throw Error("coverage")
     for (const edge of report.covered) {
       const step=replay(drafts,edge.trace).at(-1)?.step
-      if(step?._tag!=="accepted"||step.state._tag!==edge.to||step.kind!==edge.kind) throw Error("replay")
+      if(step?.status!=="accepted"||step.state!==edge.to||step.kind!==edge.kind) throw Error("replay")
     }
     console.log("Autosave",report.states,"states,",report.steps,"attempts,",report.covered.length,"edges")
   `,
@@ -160,13 +160,13 @@ try {
         if (!form.is("draft")) throw Error("expected draft")
         return form.next.send()
       })
-      const accepted: "accepted" = sent._tag
+      const accepted: "accepted" = sent.status
       const refusals: readonly "denied"[] = sent.refusals
       // @ts-expect-error the parent's typed refusal survives declaration emit
       const wrong: readonly "busy"[] = sent.refusals
     }
     const text:f.InputOf<typeof count,"loading">="Paris"
-    const value:f.DataOf<typeof count,"ready">=count.next.search(text).next["lookup.done"]({value:5}).state.value
+    const value:f.DataOf<typeof count,"ready">=count.next.search(text).next["lookup.done"](5).data
     // @ts-expect-error the typed phase receives a string
     count.next.search(10)
     f.actor(build,{tasks:{suite}})
@@ -175,9 +175,9 @@ try {
     selected.next.run({ids:["docs"]})
     // @ts-expect-error automatic refusals stay inside the rule chain
     const refused:f.ReasonOf<typeof pipeline>="skip"
-    const finished:import("@local/fsm/output").OutputOf<typeof pipeline>={_tag:"finished"}
+    const finished:import("@local/fsm/output").OutputOf<typeof pipeline>={type:"finished"}
     void feedRunner
-    run.send({_tag:"run",ids:["lint"]})
+    run.send("run",{ids:["lint"]})
     run.job("check","lint").resolve(1)
     // @ts-expect-error the simulation still knows the item result type
     run.job("check","lint").resolve("bad")
@@ -186,39 +186,39 @@ try {
     import {search as city} from "../lib/city.js"
     import {useUpload,usePlayer} from "../lib/adapter-contracts.js"
     const visitCity=city.next.search({city:"Paris"})
-    const place:string=visitCity.next["lookup.done"]({value:{place:"Paris"}}).state.place
+    const place:string=visitCity.next["lookup.done"]({place:"Paris"}).data.place
     // @ts-expect-error a task result must supply the destination
-    visitCity.next["lookup.done"]({value:{city:"Paris"}})
+    visitCity.next["lookup.done"]({city:"Paris"})
     actor(city,{tasks:{lookup:async city=>({place:city.trim()})}})
     // @ts-expect-error a city is required
     city.next.search()
     const upload=useUpload("retry")
     if(upload.is("uploading")){
-      upload.actions.cancel()
-      upload.children.dialog?.actions.close?.()
+      upload.send.cancel()
+      upload.children.dialog?.send.close?.()
       // @ts-expect-error only failed uploads can retry
-      upload.actions.retry()
+      upload.send.retry()
     }
-    if(upload.can("cancel"))upload.state.file.trim()
+    if(upload.can("cancel"))upload.data.file.trim()
     // @ts-expect-error omitted arms
     upload.match({idle:()=>0})
     const player=usePlayer()
-    if(player.can("seek"))player.actions.pause()
-    const file=workspace.next.resume().next.close().state._history?.open
-    if(file?._tag==="open.draft")file.text.trim()
+    if(player.can("seek"))player.send.pause()
+    const file=workspace.next.resume().next.close().history?.open
+    if(file?.state==="open.draft")file.data.text.trim()
     const shelf=actor(workspace,{tasks:{sync:async()=>{}}})
-    shelf.at("open.new")?.edit({text:"hello"})
+    shelf.view.send.edit?.({text:"hello"})
     // @ts-expect-error parent outcomes are private
     shelf.attempt("sync.done")
     // @ts-expect-error a nested input still needs text
-    shelf.at("open.new")?.edit()
+    shelf.view.send.edit?.()
     const entry = billing.next.open({ raw: "25" })
-    const charge: number = entry.state.cents
-    const receipt: "ready" = entry.state._tag
+    const charge: number = entry.data.cents
+    const receipt: "ready" = entry.state
     // @ts-expect-error a schema transform preserves the input contract across declaration emit
     billing.next.open({ cents: 25 })
     // @ts-expect-error the raw form field never enters the state
-    entry.state.raw
+    entry.data.raw
     import { paymentMachine } from "../lib/payment.js"
     import { simulate } from "@local/fsm/verify"
     const visit = simulate(paymentMachine)
@@ -233,11 +233,11 @@ try {
     import {socket} from "../lib/socket.js"
     import {store} from "../lib/socket-store.js"
     const session = simulate(socket)
-    session.children.reader?.send({_tag:"finish",bytes:3})
+    session.children.reader?.send("finish",{bytes:3})
     // @ts-expect-error a joined child's action keeps its payload across declaration emit
-    session.children.writer?.send({_tag:"finish",bytes:"3"})
+    session.children.writer?.send("finish",{bytes:"3"})
     const savedSocket = store.restore("")
-    if(savedSocket._tag==="ok"){
+    if(savedSocket.status==="ok"){
       actor(socket,{restore:savedSocket.value})
       f.position(socket,{restore:savedSocket.value})
     }
@@ -245,54 +245,54 @@ try {
     store.save(openCheckout())
     const order = openCheckout()
     import {waitFor} from "@local/fsm/wait"
-    const approved: Promise<{amount:number}> = waitFor(order.children.approval!, "approved")
+    const approved: Promise<{data:{amount:number}}> = waitFor(order.children.approval!, "approved")
     // @ts-expect-error a child cannot wait for a parent state
     waitFor(order.children.approval!, "paid")
-    order.children.approval?.at("asking")?.approve({amount:42})
+    order.children.approval?.view.send.approve?.({amount:42})
     // @ts-expect-error a child approval needs a number across declaration emit
-    order.children.approval?.at("asking")?.approve({amount:"42"})
+    order.children.approval?.view.send.approve?.({amount:"42"})
     // @ts-expect-error even downstream callers cannot send the private reply
-    order.attempt({_tag:"approval.done.approved",amount:42})
+    order.attempt("approval.done.approved",{amount:42})
     const layout = machine("writing", group(pages, { draft: child(drafts) }).states)
     const { children } = useDocument()
-    children.draft?.actions.edit({draft:"downstream"})
+    children.draft?.send.edit({draft:"downstream"})
     // @ts-expect-error a child view cannot finish a task
-    children.draft?.actions["save.done"]()
+    children.draft?.send["save.done"]()
     // @ts-expect-error consumers only see the declared names
     children.missing
     // @ts-expect-error a parent needs the draft service even across declaration emit
     actor(editorModel)
     const screen = openEditor(async () => {})
     const editor = useEditors(screen.children.draft!)[0]!
-    const parent = actor(layout, {children:{draft:{tasks:{save:async()=>{}}}}}).start()
+    const parent = actor(layout, {children:{draft:{tasks:{save:async()=>{}}}}})
     const shared = parent.children.draft
     if (shared) useEditors(shared)
-    shared?.at("idle")?.edit({draft:"hi"})
+    shared?.view.send.edit({draft:"hi"})
     // @ts-expect-error a child imported from another package still hides task outcomes
     shared?.attempt("save.done")
     parent.stop()
-    if (open.matches(screen.get())) screen.at("writing")?.close()
-    editor.actions.edit({ draft: "hi" })
+    if (open.matches(screen.get())) screen.view.send.close?.()
+    editor.send.edit({ draft: "hi" })
     // @ts-expect-error a second consumer still cannot forge the completion of a save
-    editor.actions["save.done"]()
+    editor.send["save.done"]()
     // @ts-expect-error retry is available only after failure
-    editor.actions.retry()
+    editor.send.retry()
     const bank = paymentMachine.next.pay({ invoice: "I" })
-    const exact: "confirming" = bank.next["pay.done"]({value:"challenged"}).state._tag
+    const exact: "confirming" = bank.next["pay.done"]("challenged").state
     const service:TasksOf<typeof paymentMachine>["pay"] = async invoice => invoice.trim() ? "paid":"challenged"
     // @ts-expect-error a second consumer still needs an invoice
     paymentMachine.next.pay()
     const editing=drafts.next.edit({draft:"A"})
-    const edited:string=editing.state.draft
+    const edited:string=editing.data.draft
     const saving=editing.next["debounce.after"]()
-    const queued:string | undefined=saving.next.edit({draft:"B"}).state.queued
+    const queued:string | undefined=saving.next.edit({draft:"B"}).data.queued
     // @ts-expect-error a queued edit needs the same text as the initial edit
     saving.next.edit({draft:42})
     // @ts-expect-error retry reads the draft from the failed state
-    saving.next["save.fail"]({error:"offline"}).next.retry({draft:"late"})
+    saving.next["save.fail"]("offline").next.retry({draft:"late"})
     const row=state<{id:string}>()
     const m=machine("idle",{idle:{start:"s0"},${rows.join(",")}})
-    const next:"s1"=m.next.start({id:"a"}).next.run({id:"b"}).state._tag
+    const next:"s1"=m.next.start({id:"a"}).next.run({id:"b"}).state
     import {
       explicitBareChild,
       explicitDataChild,
@@ -306,16 +306,16 @@ try {
       exportedHistoryStep,
       exportedTaskStep,
     } from "../lib/compatibility.js"
-    const backTag: "a" = exportedNext.back().next.go().state._tag
+    const returned: "a" = exportedNext.back().next.go().state
     // @ts-expect-error recursive cursor stays typed across declaration emit
     exportedStep.next.back().next.go().next.missing()
-    const startedId: number = exportedDataStep.state.id
+    const startedId: number = exportedDataStep.data.id
     // @ts-expect-error data step cursor stays typed across declaration emit
     exportedDataStep.next.missing()
-    const taskValue: number = exportedTaskStep.next["run.done"]({ value: 42 }).state.value
+    const taskValue: number = exportedTaskStep.next["run.done"](42).data.value
     // @ts-expect-error task cursor enforces result type across declaration emit
-    exportedTaskStep.next["run.done"]({ value: "bad" })
-    if (exportedHistoryStep.state._tag === "open.draft") exportedHistoryStep.state.text.trim()
+    exportedTaskStep.next["run.done"]("bad")
+    if (exportedHistoryStep.state === "open.draft") exportedHistoryStep.data.text.trim()
     void [
       explicitBareChild,
       explicitDataChild,
@@ -323,7 +323,7 @@ try {
       explicitAuto,
       exportedJoin,
       exportedHistory,
-      backTag,
+      returned,
       startedId,
       taskValue,
     ]
@@ -347,10 +347,12 @@ try {
     "loose/check.ts",
     `
     import type * as f from "@local/fsm"
-    type A = { readonly _tag: "a" }
-    type B = { readonly _tag: "b" }
-    declare const narrowChild: f.ChildRef<A, A | B, {}, A, "r1">
-    const widerChild: f.ChildRef<A | B, A, {}, A | B, "r1" | "r2"> = narrowChild
+    type A = { readonly state: "a" }
+    type B = { readonly state: "b" }
+    type Go = { readonly type: "go" }
+    type Back = { readonly type: "back" }
+    declare const narrowChild: f.ChildRef<A, Go | Back, {}, A, "r1">
+    const widerChild: f.ChildRef<A | B, Go, {}, A | B, "r1" | "r2"> = narrowChild
     void widerChild
   `,
   )
@@ -362,9 +364,9 @@ try {
   write(
     "diagnostics/wrong.ts",
     `
-    import { machine, state, stay, task, to, type Cases } from "@local/fsm"
+    import { machine, state, stay, task, to } from "@local/fsm"
     machine("idle",{idle:{pay:"pyaing"},paying:{}})
-    machine<{state:Cases<{idle:void;paid:{amount:number}}>;event:Cases<{charge:void}>}>()({
+    machine<{state:{idle:void;paid:{amount:number}};event:{charge:void}}>()({
       initial:"idle", states:{idle:{charge:"paid"},paid:{}}
     })
     const query=state<{query:string}>()
@@ -395,7 +397,9 @@ try {
       snippets.push(name)
     }
     for (const [, source] of markdown.matchAll(/```tsx\n([\s\S]*?)```/g)) {
-      write("component" + components++ + ".tsx", source)
+      // A first line such as "// post-form.tsx" names a file that another example imports.
+      const file = source.match(/^\/\/ (\S+\.tsx)\n/)?.[1]
+      write(file ?? "component" + components++ + ".tsx", source)
     }
   }
   if (!snippets.length) throw Error("No TypeScript examples found in docs")
@@ -427,7 +431,7 @@ try {
     if (
       bad.status === 0 ||
       !/Unknown destination.*pyaing.*at idle.pay/.test(bad.stdout) ||
-      !bad.stdout.includes("Check input and destination fields at idle.charge") ||
+      !bad.stdout.includes("Check input and destination data at idle.charge") ||
       !bad.stdout.includes("Declare input or key at loading.lookup. Its state can change while it runs")
     ) {
       throw Error("Missing edge diagnostic: " + bad.stdout + bad.stderr)

@@ -1,4 +1,4 @@
-import { row, type InvalidFields, type Named, type State } from "./author.js"
+import { row, type State } from "./author.js"
 import { invalid, plain } from "./model.js"
 
 /** Standard Schema validation issue, including the path supplied by the validator. */
@@ -19,22 +19,16 @@ export type Schema<A, I = unknown> = {
   }
 }
 
-/** A Standard Schema rejected the proposed fields before a transition committed. */
+/** A Standard Schema rejected the proposed data before a transition committed. */
 export class ValidationError extends TypeError {
-  readonly _tag = "ValidationError"
   override readonly name = "ValidationError"
   declare readonly issues: readonly Issue[]
 
   constructor(issues: readonly Issue[]) {
-    super(issues[0]?.message ?? "Invalid state fields")
+    super(issues[0]?.message ?? "Invalid state data")
     this.issues = issues
   }
 }
-
-// Some validators describe an empty object as Record<string, never>. Adding
-// a machine tag to that index signature would make the state impossible.
-type SchemaFields<T> = T extends Record<string, never> ? Named<T> : T
-type FieldsOnly<T> = [InvalidFields<T>] extends [never] ? unknown : never
 
 // A schema can clone nested records on every parse. Only share an unchanged
 // reference supplied by a stay, and only after checking the parsed result.
@@ -74,53 +68,46 @@ function cloned(input: unknown, output: unknown) {
 }
 
 /** Bare transitions take the schema input. State readers see its parsed output. */
-export function schema<I extends object, S extends object>(
-  fields: Schema<S, I> & FieldsOnly<SchemaFields<I> | SchemaFields<S>>,
-): State<SchemaFields<S>, SchemaFields<I>>
-export function schema(validator: Schema<object>): unknown {
+export function schema<I, S>(validator: Schema<S, I>): State<S, I>
+export function schema(validator: Schema<unknown>): unknown {
   const standard = validator["~standard"]
   if (standard.version !== 1) invalid("Expected Standard Schema v1")
   return row({
     schema: validator,
-    project(input) {
-      if (!plain(input)) invalid("Expected plain state fields")
-      const { _tag, ...payload } = input
-      return payload
-    },
-    parse(fields, previous) {
-      const result = standard.validate(fields)
+    parse(data, previous) {
+      const result = standard.validate(data)
       if ("then" in result) {
         // The running validator may reject after the synchronous caller has already failed.
         void Promise.resolve(result).catch(() => {})
         invalid("State schemas must validate synchronously. Use decode for async validation.")
       }
       if (result.issues) throw new ValidationError(result.issues)
-      const value = result.value
-      // State is built by spreading fields. Spreading a class instance would silently lose its methods.
-      // Plain records can come from another realm with its own Object.prototype.
-      if (!plain(value) || "_tag" in value) invalid("Expected plain state fields without _tag")
-      // Object spread copies only enumerable own keys, including symbols.
-      let shared: Record<PropertyKey, unknown> | undefined
-      for (const key of Reflect.ownKeys(value)) {
-        const afterDesc = Object.getOwnPropertyDescriptor(value, key)
-        if (!afterDesc?.enumerable)
-          throw new ValidationError([{ message: "State fields must be enumerable", path: [key] }])
-        if (previous) {
-          const before = Object.getOwnPropertyDescriptor(previous, key)?.value
-          if (before && typeof before === "object") {
-            const after = afterDesc.value
-            if (
-              before !== after &&
-              before === Object.getOwnPropertyDescriptor(fields, key)?.value &&
-              cloned(before, after)
-            ) {
-              shared ??= { ...value }
-              shared[key] = before
-            }
-          }
-        }
-      }
-      return shared ?? value
+      return share(result.value, { data, previous })
     },
   })
+}
+
+/** Keep the references that a stay passed on unchanged, for the whole value or for each field. */
+function share(value: unknown, { data, previous }: { data: unknown; previous: unknown }) {
+  if (previous === data && cloned(previous, value)) return previous
+  if (!plain(value) || !plain(previous) || !plain(data)) return value
+  let shared: Record<PropertyKey, unknown> | undefined
+  for (const key of Reflect.ownKeys(value)) {
+    // A copy would lose this field.
+    if (!Object.getOwnPropertyDescriptor(value, key)!.enumerable) return value
+    const read = (from: object) => Object.getOwnPropertyDescriptor(from, key)?.value
+    const before: unknown = read(previous)
+    const after: unknown = read(value)
+    if (
+      before &&
+      typeof before === "object" &&
+      before !== after &&
+      before === read(data) &&
+      cloned(before, after)
+    ) {
+      shared ??= { ...value }
+      shared[key] = before
+    }
+  }
+  return shared ?? value
 }

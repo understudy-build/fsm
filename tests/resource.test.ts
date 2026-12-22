@@ -15,20 +15,19 @@ const rooms = f.machine("idle", {
   }),
   failed: {},
 })
-const book = { _tag: "book", room: "A" } as const
 test("an owner releases its receipt once, including a late acquisition after exit", () => {
   const sim = simulate(rooms)
-  sim.send(book)
+  sim.send("book", { room: "A" })
   const old = sim.job("reserve")
   sim.send("close")
   expect(old.signal.aborted).toBe(true)
-  sim.send(book)
+  sim.send("book", { room: "A" })
   expect(old.resolve("old")).toBe(true)
   expect(sim.job("reserve.release").input).toBe("old")
   sim.job("reserve.release").resolve()
-  expect(sim.get()).toEqual({ _tag: "open", room: "A" })
+  expect(sim.get()).toEqual({ state: "open", data: { room: "A" } })
   sim.job("reserve").resolve("current")
-  expect(sim.get()).toEqual({ _tag: "open", room: "A", receipt: "current" })
+  expect(sim.get()).toEqual({ state: "open", data: { room: "A", receipt: "current" } })
   sim.send("close")
   expect(sim.job("reserve.release").input).toBe("current")
   sim.job("reserve.release").resolve()
@@ -39,21 +38,19 @@ test("a failed release after stop reports its receipt and supports a single retr
   const failed = Promise.withResolvers<unknown>()
   const released = Promise.withResolvers<void>()
   const attempts: string[] = []
-  const app = f
-    .actor(rooms, {
-      tasks: {
-        reserve: () => late.promise,
-        "reserve.release": async (receipt, { signal }) => {
-          signal.throwIfAborted()
-          attempts.push(receipt)
-          if (attempts.length === 1) throw Error("offline")
-          released.resolve()
-        },
+  const app = f.actor(rooms, {
+    tasks: {
+      reserve: () => late.promise,
+      "reserve.release": async (receipt, { signal }) => {
+        signal.throwIfAborted()
+        attempts.push(receipt)
+        if (attempts.length === 1) throw Error("offline")
+        released.resolve()
       },
-      onError: failed.resolve,
-    })
-    .start()
-  app.attempt(book)
+    },
+    onError: failed.resolve,
+  })
+  app.attempt("book", { room: "A" })
   app.stop()
   late.resolve("hotel")
   const issue = await failed.promise
@@ -69,9 +66,9 @@ test("a failed release after stop reports its receipt and supports a single retr
 
 test("a new key and a pause each release exactly the receipt they own", () => {
   const sim = simulate(rooms)
-  sim.send(book)
+  sim.send("book", { room: "A" })
   sim.job("reserve").resolve("r1")
-  sim.send({ _tag: "move", room: "B" })
+  sim.send("move", { room: "B" })
   const old = sim.job("reserve.release")
   expect(old.input).toBe("r1")
   expect(sim.job("reserve").input).toBe("B")
@@ -86,7 +83,7 @@ test("a new key and a pause each release exactly the receipt they own", () => {
   sim.resume()
   expect(sim.job("reserve").input).toBe("B")
   sim.job("reserve").resolve("r3")
-  expect(sim.get()).toEqual({ _tag: "open", room: "B", receipt: "r3" })
+  expect(sim.get()).toEqual({ state: "open", data: { room: "B", receipt: "r3" } })
   sim.stop()
   expect(sim.job("reserve.release").input).toBe("r3")
   sim.job("reserve.release").resolve()

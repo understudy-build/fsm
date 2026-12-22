@@ -1,7 +1,7 @@
 import { expand, checkRow, compile, compound, type Definition, type Result } from "./graph.js"
-import { historyModels, normalizeHistory, readHistory, withHistory } from "./history.js"
-import { membership, invalid, startup, tagged, type Tagged } from "./model.js"
-import { decision, deliver, shape, skip, type Batch, type Body } from "./edge.js"
+import { historyModels } from "./history.js"
+import { membership, invalid, snapshot, type Snapshot } from "./model.js"
+import { deliver, shape, type Batch } from "./edge.js"
 import type { Context, Outcome, Row } from "./activity.js"
 
 type Layout = Record<string, Group | Leaf>
@@ -15,24 +15,18 @@ export function history<const P extends string>(group: P): History<P> {
   return { [resume]: group }
 }
 
-type Position = Tagged & { readonly _history?: Record<string, Tagged> }
 type Scope = {
   parent: Leaf
   resolve: Resolve
   shared: boolean
   lookup: Resolve
-  source: (state: Position) => Tagged
 }
 
-function qualify(choice: Outcome, { resolve, source }: Scope): Outcome {
+function qualify(choice: Outcome, { resolve }: Scope): Outcome {
   function target(branch: Exclude<Outcome, readonly unknown[]>) {
     if (typeof branch === "string") return resolve(branch)
     if (typeof branch?.map !== "function") return branch
-    const { to, map } = branch
-    return {
-      to: to === null ? null : resolve(to),
-      map: (state: Tagged, event: unknown) => map(source(state), event),
-    }
+    return { ...branch, to: branch.to === null ? null : resolve(branch.to) }
   }
   return Array.isArray(choice)
     ? choice.map(target)
@@ -41,12 +35,12 @@ function qualify(choice: Outcome, { resolve, source }: Scope): Outcome {
 
 // Resolve private outcomes at their declaration site too. Collect a parent's
 // work once while exposing its private routes on every descendant.
-function scoped(value: { [expand]: (context: Context) => void }, { resolve, shared, source }: Scope) {
+function scoped(value: { [expand]: (context: Context) => void }, { resolve, shared }: Scope) {
   const scope = shared && "kind" in value ? new Set<string>() : undefined
   return {
     ...value,
     [expand](context: Context) {
-      value[expand]({ ...context, resolve, source, scope })
+      value[expand]({ ...context, resolve, scope })
       scope?.add(context.state)
     },
   }
@@ -87,7 +81,7 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
   const groups: Record<string, ReturnType<typeof membership>> = Object.create(null)
   const entries = new Map<string, string>()
   function collect(rows: Layout, prefix: string): string[] {
-    const tags: string[] = []
+    const names: string[] = []
     for (const [name, row] of Object.entries(rows)) {
       if (!name || name.includes(".")) invalid("Expected a single state name: " + name)
       const path = prefix + name
@@ -97,59 +91,38 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
         const first = path + "." + row.initial
         entries.set(path, entries.get(first) ?? first)
         groups[path] = membership(leaves)
-        tags.push(...leaves)
-      } else tags.push(path)
+        names.push(...leaves)
+      } else names.push(path)
     }
-    return tags
+    return names
   }
   collect(definition.states, "")
   const remembered = new Set<string>()
-  // Mappers consume the latest leaf. Only history-enabled charts
-  // reserve this key, and the complete position still goes to record().
-  function source(state: Position) {
-    if (!remembered.size || !Object.hasOwn(state, "_history")) return state
-    const { _history: _, ...leaf } = state
-    return leaf
-  }
-  function record(from: Position, step: Result): Result {
-    if (step._tag !== "accepted") return step
-    let saved = readHistory(from)
-    let leaf: Tagged | undefined
+  function record(from: Snapshot, step: Result): Result {
+    if (step.status !== "accepted") return step
+    let saved = from.history
     for (const path of remembered) {
       const group = groups[path]!
-      if (group.matches(from) && !group.matches(step.state)) {
-        if (!leaf) {
-          const { _history: _, ...rest } = from
-          leaf = rest
-        }
-        saved = { ...saved, [path]: leaf }
+      if (group.matches(from) && !group.matches(step)) {
+        saved = { ...saved, [path]: snapshot({ state: from.state, data: from.data }) }
       }
     }
-    if (!saved && !Object.hasOwn(step.state, "_history")) return step
-    const updated: Result = { ...step, state: withHistory(step.state, saved) }
-    const send = (step as Batch<Tagged>)[deliver]
+    if (!saved) return step
+    const updated: Result = { ...step, history: saved }
+    const send = (step as Batch<unknown>)[deliver]
     if (send) Object.defineProperty(updated, deliver, { value: send })
     return updated
   }
-  function restore(path: string): Outcome {
+  function restore(path: string): Row[string] {
     const group = groups[path]
     if (!group) invalid("Unknown history group " + path)
     remembered.add(path)
-    return [
-      ...group.tags.map((to) => ({
-        to,
-        map(state: Position): Body {
-          const leaf = readHistory(state)?.[path]
-          if (leaf?._tag !== to) return skip
-          // Stored fields are already schema outputs. A transform must not run twice.
-          return {
-            [decision]: () =>
-              ({ _tag: "accepted", kind: "enter", state: { ...leaf }, outputs: [] }) as const,
-          }
-        },
-      })),
-      absolute(path),
-    ]
+    return {
+      [expand]({ events, name, add }: Context) {
+        events.add(name)
+        add(name, [...group.names.map((to) => ({ to, resume: path })), { to: absolute(path) }])
+      },
+    }
   }
   // Only effective leaf handlers reserve history. Resolve names in the
   // declaring scope, then validate them after local overrides have won.
@@ -167,7 +140,7 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
   ) {
     const lookup = (name: string) => (Object.hasOwn(rows, name) ? prefix + name : outer(name))
     const resolve = (name: string) => absolute(lookup(name))
-    const inherited = common ? scope(common, { parent, resolve, shared: true, lookup, source }) : parent
+    const inherited = common ? scope(common, { parent, resolve, shared: true, lookup }) : parent
     for (const [name, row] of Object.entries(rows)) {
       const path = prefix + name
       if (compound in row) {
@@ -177,22 +150,14 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
           parent: inherited,
           common: row.common,
         })
-      } else
-        states[path] = leaf(scope(row, { parent: inherited, resolve, shared: false, lookup, source }))
+      } else states[path] = leaf(scope(row, { parent: inherited, resolve, shared: false, lookup }))
     }
   }
   const absolute = (name: string) => entries.get(name) ?? name
   visit(definition.states, { prefix: "", outer: (name) => name, parent: {} })
-  const raw = typeof definition.initial === "string" ? absolute(definition.initial) : definition.initial
-  const initial = remembered.size ? normalizeHistory(tagged(raw)) : raw
+  const initial = absolute(definition.initial)
   const compiled = compile({ ...definition, initial, states }, remembered.size ? record : undefined)
-  const built = Object.freeze({
-    ...compiled,
-    ...(remembered.size && {
-      [startup]: (state?: Tagged) => compiled[startup](state && normalizeHistory(state)),
-    }),
-    groups: Object.freeze(groups),
-  })
+  const built = Object.freeze({ ...compiled, groups: Object.freeze(groups) })
   if (remembered.size) historyModels.set(built, Object.freeze([...remembered]))
   return built
 }

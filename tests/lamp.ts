@@ -11,6 +11,7 @@ export function makeLamp() {
     signals.push(signal)
   }
   const lamp = actor(light, {
+    run: "observed",
     watch: { idle: track, lit: track },
   })
   return { lamp, signals, active: () => signals.filter((signal) => !signal.aborted).length }

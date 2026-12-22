@@ -10,11 +10,11 @@ it.each(["profile", "permissions"])("waits for both tasks with %s first", async 
   const profile = Promise.withResolvers<{ name: string }>()
   const permissions = Promise.withResolvers<Permissions>()
   const app = loadAccount({ profile: () => profile.promise, permissions: () => permissions.promise })
-  const result = app.at("idle")!.load({ user: "Eli", team: "A" })
+  const result = app.view.send.load!({ user: "Eli", team: "A" })
   const updated = waitFor(app, "ready")
   const partial = Promise.withResolvers<void>()
   app.subscribe((s) => {
-    if (s._tag === "loading" && s[first as "profile" | "permissions"]) partial.resolve()
+    if (s.state === "loading" && s.data[first as "profile" | "permissions"]) partial.resolve()
   })
   const resolve = {
     profile: () => profile.resolve({ name: "Eli" }),
@@ -23,8 +23,12 @@ it.each(["profile", "permissions"])("waits for both tasks with %s first", async 
   resolve[first as keyof typeof resolve]()
   await partial.promise
   resolve[first === "profile" ? "permissions" : "profile"]()
-  expect(await result).toEqual({ _tag: "ready", profile: { name: "Eli" }, permissions: ["read"] })
-  expect(await updated).toEqual(await result)
+  expect(await result.finished).toEqual({
+    status: "done",
+    state: "ready",
+    data: { profile: { name: "Eli" }, permissions: ["read"] },
+  })
+  expect(await updated).toEqual(app.get())
   app.stop()
 })
 it("replaces a load and returns the deadline as a domain failure", async () => {
@@ -33,45 +37,50 @@ it("replaces a load and returns the deadline as a domain failure", async () => {
     { profile: () => new Promise(() => {}), permissions: () => new Promise(() => {}) },
     { clock },
   )
-  const first = app.at("idle")!.load({ user: "Eli", team: "A" })
-  const second = app.at("loading")!.load({ user: "Ana", team: "B" })
+  const first = app.view.send.load!({ user: "Eli", team: "A" })
+  const second = app.view.send.load!({ user: "Ana", team: "B" })
   clock.advance(2000)
-  expect(await first).toEqual({ _tag: "cancelled" })
-  expect(await second).toEqual({ _tag: "failed", reason: "timeout" })
+  expect(await first.finished).toEqual({ status: "cancelled" })
+  expect(await second.finished).toEqual({
+    status: "done",
+    state: "failed",
+    data: { reason: "timeout" },
+  })
   app.stop()
 })
 it("keeps the original payment open through confirmation", async () => {
-  const app = f
-    .actor(paymentMachine, {
-      tasks: {
-        pay: async () => "challenged" as const,
-        confirm: async () => ({ _tag: "redirect" as const, url: "/next" }),
-      },
-    })
-    .start()
-  const result = await app.at("idle")!.pay({ invoice: "1" })
-  expect(result).toEqual({ _tag: "redirecting", invoice: "1", url: "/next" })
-  expect(app.get()._tag).toBe("redirecting")
+  const app = f.actor(paymentMachine, {
+    tasks: {
+      pay: async () => "challenged" as const,
+      confirm: async () => ({ type: "redirect" as const, url: "/next" }),
+    },
+  })
+  const result = await app.view.send.pay!({ invoice: "1" }).finished
+  const redirecting = { state: "redirecting", data: { invoice: "1", url: "/next" } }
+  expect(result).toEqual({ status: "done", ...redirecting })
+  expect(app.get()).toEqual(redirecting)
   app.stop()
 })
 it("distinguishes paid, rejected and cancelled and allows the next payment", async () => {
-  const app = f
-    .actor(paymentMachine, {
-      tasks: {
-        pay: async (id) => {
-          if (id === "2") throw "declined"
-          return "paid" as const
-        },
-        confirm: async () => ({ _tag: "paid" as const }),
+  const app = f.actor(paymentMachine, {
+    tasks: {
+      pay: async (id) => {
+        if (id === "2") throw "declined"
+        return "paid" as const
       },
-    })
-    .start()
-  expect(await app.at("idle")!.pay({ invoice: "1" })).toEqual({ _tag: "paid" })
-  expect(await app.at("paid")!.pay({ invoice: "2" })).toEqual({ _tag: "payFailed", error: "declined" })
-  const third = app.at("payFailed")!.pay({ invoice: "3" })
-  app.at("paying")!.cancel()
-  expect(await third).toEqual({ _tag: "idle" })
-  expect(app.get()).toEqual({ _tag: "idle" })
+      confirm: async () => ({ type: "paid" as const }),
+    },
+  })
+  expect(await app.view.send.pay!({ invoice: "1" }).finished).toEqual({ status: "done", state: "paid" })
+  expect(await app.view.send.pay!({ invoice: "2" }).finished).toEqual({
+    status: "done",
+    state: "payFailed",
+    data: { error: "declined" },
+  })
+  const third = app.view.send.pay!({ invoice: "3" })
+  app.view.send.cancel!()
+  expect(await third.finished).toEqual({ status: "done", state: "idle" })
+  expect(app.get()).toEqual({ state: "idle" })
   app.stop()
 })
 it("flush skips debounce, joins an in-flight save and waits for queued changes", async () => {
@@ -84,25 +93,30 @@ it("flush skips debounce, joins an in-flight save and waits for queued changes",
     if (text === "A") return first.promise
     next.resolve()
     return second.promise
-  }).start()
-  expect(await app.at("idle")!.flush()).toEqual({ _tag: "idle" })
-  app.at("idle")!.edit({ draft: "A" })
-  const saving = app.at("editing")!.flush()
+  })
+  expect(await app.view.send.flush!().finished).toEqual({ status: "done", state: "idle" })
+  app.view.send.edit!({ draft: "A" })
+  const saving = app.view.send.flush!()
   expect(writes).toEqual(["A"])
-  app.at("saving")!.edit({ draft: "B" })
-  const joined = app.at("saving")!.flush()
+  app.view.send.edit!({ draft: "B" })
+  const joined = app.view.send.flush!()
   first.resolve()
   await next.promise
   expect(writes).toEqual(["A", "B"])
   second.resolve()
-  expect(await Promise.all([saving, joined])).toEqual([{ _tag: "idle" }, { _tag: "idle" }])
+  const done = { status: "done", state: "idle" }
+  expect(await Promise.all([saving.finished, joined.finished])).toEqual([done, done])
   app.stop()
 })
 it("returns the failed draft on flush", async () => {
   const app = autoSave(async () => {
     throw "offline"
-  }).start()
-  app.at("idle")!.edit({ draft: "A" })
-  expect(await app.at("editing")!.flush()).toEqual({ _tag: "failed", draft: "A" })
+  })
+  app.view.send.edit!({ draft: "A" })
+  expect(await app.view.send.flush!().finished).toEqual({
+    status: "done",
+    state: "failed",
+    data: { draft: "A" },
+  })
   app.stop()
 })

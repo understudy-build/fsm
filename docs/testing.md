@@ -1,14 +1,102 @@
 # Testing and verification
 
-Use `@local/fsm/verify` in tests to find a sequence of events that breaks a rule, then replay it without real services or timers.
+`@local/fsm/verify` runs a machine in tests with a virtual clock and tasks you settle by hand, in the order you choose. It can also search for the order of events that breaks a rule.
 
-| Question                                                    | Tool                                                                      |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Are any declared states unreachable or terminal?            | `analyze`, `mermaid`                                                      |
-| Can a sampled sequence violate an invariant or lose a goal? | [`verify`, `replay`](#verify-reachability-and-invariants)                 |
-| Can concurrent callback orders change the outcome?          | [`interleave`](#compare-callback-orders)                                  |
-| Can a late reply affect a new request?                      | [`simulate`](#reproduce-a-race)                                           |
-| Which deadlines and child schedules can break a rule?       | [`simulate`, `explore`, `virtualClock`](#simulate-timing-and-child-trees) |
+| Question                                                    | Tool                                                        |
+| ----------------------------------------------------------- | ----------------------------------------------------------- |
+| Can a late reply affect a new request?                      | [`simulate`](#reproduce-a-race)                             |
+| Which timings and replies can break a rule?                 | [`explore`](#simulate-timing-and-child-trees)               |
+| Can a sequence of events break a rule or get stuck?         | [`verify`, `replay`](#verify-reachability-and-invariants)   |
+| Does the order of independent callbacks change the outcome? | [`interleave`](#compare-callback-orders)                    |
+| Are any declared states unreachable or terminal?            | [`analyze`, `mermaid`](#verify-reachability-and-invariants) |
+
+## Reproduce a race
+
+```ts
+import * as f from "@local/fsm"
+import * as check from "@local/fsm/verify"
+
+const search = f.machine("idle", {
+  idle: { search: "loading" },
+  loading: f.state<string>()({
+    search: "loading",
+    lookup: f.task({ done: "ready", fail: "idle" }),
+  }),
+  ready: f.state<string>()({}),
+})
+
+const page = check.simulate(search)
+page.send("search", "Paris")
+const paris = page.job("lookup")
+page.send("search", "Lyon")
+console.log(paris.resolve("Eiffel Tower")) // false
+page.job("lookup").resolve("Fourvière")
+console.log(page.get()) // { state: "ready", data: "Fourvière" }
+```
+
+`resolve` and `reject` return `false` when the reply comes too late to count. Real I/O and promise scheduling still need a test with `f.actor`: pass `check.virtualClock()` as its `clock` to avoid sleeping ([`tests/quote.test.ts`](../tests/quote.test.ts)).
+
+## Simulate timing and child trees
+
+`explore` tries sampled events, task outcomes and timers in every order. This example uses [`quote.ts`](../examples/quote.ts), where a deadline supplies a fallback price if the carrier goes offline. If you installed the archive, [copy the file first](development.md#run-guide-examples-in-a-sibling-app).
+
+```ts
+import * as check from "@local/fsm/verify"
+import { checkout } from "./quote.js"
+
+const order = check.simulate(checkout)
+const quote = order.job("quote")
+order.advance(1999)
+quote.reject("offline")
+console.log(quote.resolve(0)) // false
+console.log(order.pending.length, order.next) // 0 2000
+order.advance(1)
+console.log(order.get()) // { state: "priced", data: { price: 12 } }
+
+const result = check.explore(checkout, {
+  events: ["checkout"],
+  tasks: { quote: [{ value: 0 }, { error: "offline" }] },
+  invariants: {
+    positive: ({ get }) => {
+      const { data } = get()
+      return !data || data.price > 0
+    },
+  },
+})
+if (result.status === "broken") console.log(check.simulate(checkout, result.trace).steps)
+```
+
+- A `broken` or `crashed` result has a `trace`. Replay it with `simulate(model, trace)`.
+- `limited` means the search ran out of `depth` (default 8) or `maxSchedules` (default `10_000`).
+- `explore` jumps from one timer to the next. Pass `advances: [ms]` to try other delays and `lifecycle: ["pause", "resume"]` to try losing and regaining the last subscriber.
+- Sample progress with `progress` and streams with `watch`. In a simulation, drive them with `job.push(value)` and `sim.watch(name, key?)`.
+- When one `advance` fires several timers, `explore` checks the rules between them. Its trace can end with `{ advance, through }`, which stops partway. Call `advance(0)` after replaying it to fire the remaining timers.
+
+### Explore a child tree
+
+Sample each child under its name, as deep as the tree goes. This example uses [`socket.ts`](../examples/socket.ts). In a simulation each child has the same methods as the root, except that only the root controls time and holds the trace.
+
+```ts
+import * as check from "@local/fsm/verify"
+import { socket } from "./socket.js"
+
+const side = { events: [{ type: "finish", data: { bytes: 3 } }], tasks: {} } as const
+const result = check.explore(socket, {
+  events: [],
+  tasks: {},
+  children: { reader: side, writer: side },
+  invariants: {
+    // Deliberately too strict so the search returns a replayable trace.
+    bothOpen: ({ children }) => Boolean(children.reader) === Boolean(children.writer),
+  },
+})
+if (result.status === "broken") {
+  const replay = check.simulate(socket, result.trace)
+  console.log(replay.children.reader?.get(), replay.children.writer?.get())
+}
+```
+
+A trace identifies each child by its visit, so a command recorded for one that closed does not replay on its replacement.
 
 ## Verify reachability and invariants
 
@@ -23,101 +111,24 @@ const review = f.machine("draft", {
   published: {},
 })
 
-const result = check.verify(review, { goal: (state) => state._tag === "published" })
-if (result._tag === "stranded") {
+const result = check.verify(review, { goal: ({ state }) => state === "published" })
+if (result.status === "stranded") {
   const steps = check.replay(review, result.trace)
-  console.log(steps.map(({ event }) => event._tag)) // ["submit", "archive"]
+  console.log(steps.map(({ event }) => event.type)) // ["submit", "archive"]
 }
 ```
 
-- Pass `events` whenever any event takes a payload, including private task/timer replies (`pay.done`, `pay.fail`, `deadline.after`). Always inspect `uncovered` even when `_tag === "checked"`.
-- Missing event samples or exhausted bounds return `_tag: "limited"` (defaults: `depth: 32`, `maxStates: 10_000`, `maxSteps: 100_000`).
-- `invariants` checks states; `transitions` checks every attempted step including refusals. Both return `_tag: "broken"` with the failing rule name and a shortest replayable trace.
-- `check.analyze` and `check.mermaid` inspect declared edges without executing mappers or guards.
-- `check.virtualClock()` drives live actor deadlines deterministically without sleeping ([`tests/quote.test.ts`](../tests/quote.test.ts)).
-- State deduplication ignores `Map`/`Set` insertion order. Supply `key(state)` for class instances or when collection order matters; two states sharing a key must have identical futures and invariant outcomes.
+`verify` runs mappers without an actor, so it needs no tasks or timers. It treats a reply as an ordinary event and can deliver both `pay.fail` and `pay.done` to one visit. Use `explore` when the first reply must settle the task.
+
+- If any event carries data, pass sample `events`, including replies: `events: [{ type: "pay.done", data: "R-7" }, { type: "pay.fail", data: "offline" }, "deadline.after"]`. Traces use the same shape.
+- Read `uncovered` even when `status` is `"checked"`: it lists the edges no sample reached.
+- `invariants` check states and `transitions` check every attempted step, refusals included. Either returns `status: "broken"` with the name of the rule and a shortest trace. A mapper that throws returns `"crashed"` with its trace.
+- `status: "limited"` means a sample is missing or a bound was reached (defaults: `depth: 32`, `maxStates: 10_000`, `maxSteps: 100_000`).
+- States are compared by value. Pass `key(state)` for class instances, or when the order of a `Map` or `Set` matters. Two states with the same key must behave the same from then on.
+- `check.analyze` and `check.mermaid` read the declared edges without running mappers.
 
 ## Compare callback orders
 
-`check.interleave` tests every valid merge of independent ordered event lanes (with optional fixed `before` and `after` sequences) and stops at the first differing outcome, returning two replayable witness traces on `_tag: "different"` (defaults: `maxSchedules: 10_000`, `maxSteps: 100_000`). See [`corpus.md`](corpus.md#callback-order-needs-a-witness) and [`tests/interleave.test.ts`](../tests/interleave.test.ts).
+`check.interleave` runs every merge of independent event feeds (`lanes`), keeping the order within each feed. It stops at the first difference and returns two traces to replay (`status: "different"`). Optional `before` and `after` events run around every merge. The number of merges grows fast, so pass only the callbacks in question (defaults: `maxSchedules: 10_000`, `maxSteps: 100_000`).
 
-## Reproduce a race
-
-Switching teams should replace the permissions request and keep the loaded profile. Use [the account example](../examples/account.ts) as `account.ts` beside this snippet. Follow the [setup for local imports](development.md#run-guide-examples-in-a-sibling-app) if you installed the archive.
-
-```ts
-import * as check from "@local/fsm/verify"
-import { account } from "./account.js"
-
-const page = check.simulate(account)
-page.send({ _tag: "load", user: "Ada", team: "A" })
-const old = page.job("permissions")
-page.job("profile").resolve({ name: "Ada" })
-page.advance(500)
-page.send({ _tag: "switchTeam", team: "B" })
-console.log(old.resolve(["write"])) // false
-page.job("permissions").resolve(["read"])
-console.log(page.get()) // ready with Ada's profile and read access
-```
-
-## Simulate timing and child trees
-
-Pure `verify` and `replay` can apply both `fail` and `done` in one visit. Use `simulate` and `explore` when the first reply should settle the task. This example uses [`quote.ts`](../examples/quote.ts). The deadline supplies a fallback price if the carrier goes offline.
-
-```ts
-import * as check from "@local/fsm/verify"
-import { checkout } from "./quote.js"
-
-const order = check.simulate(checkout)
-const quote = order.job("quote")
-order.advance(1999)
-quote.reject("offline")
-console.log(quote.resolve(0)) // false
-console.log(order.pending.length, order.next) // 0 2000
-order.advance(1)
-console.log(order.get()) // { price: 12, _tag: "priced" }
-
-const result = check.explore(checkout, {
-  events: ["checkout"],
-  tasks: { quote: [{ value: 0 }, { error: "offline" }] },
-  invariants: {
-    positive: ({ get }) => {
-      const state = get()
-      return state._tag === "waiting" || state.price > 0
-    },
-  },
-})
-if (result._tag === "broken") console.log(check.simulate(checkout, result.trace).steps)
-```
-
-- `simulate` starts with one subscriber (`pause()` removes it, `resume()` restores it, `start()` pins work until `stop()`). Drive progress tasks with `job.push(...)`, declared watches with `sim.watch(name, item?)`, and replay any trace with `simulate(model, trace)`; activation IDs prevent old settlements from hitting replacement visits.
-- `explore` searches handled public events, sampled task outcomes, task progress samples (`progress: { ... }` for tasks declaring `each`), declared `watch` stream samples (`watch: { ... }`), and jumps to `next` (optionally adding `advances` or `lifecycle` actions). Defaults: `depth: 8`, `maxSchedules: 10_000`.
-- When one `advance` triggers multiple timers, `explore` checks invariants and branches between deliveries; tied deadlines otherwise fire in registration order. A `broken` trace can end with `{ advance, through }` to stop mid-instant (call `advance(0)` after replay to fire remaining timers due at that timestamp).
-- A `crashed` result includes the thrown `cause` and the trace that triggered it. A `limited` result means the search reached its depth or schedule budget.
-- Use live actor tests for real I/O and promise scheduling.
-
-### Explore a child tree
-
-Supply recursive `children` samples for declared single, conditional, joined, or keyed child machines ([`examples/socket.ts`](../examples/socket.ts)). Each child exposes its own `get`, `send`, `job`, `watch`, `pending`, `streams`, `steps`, `outputs`, and `children` (keyed children as `ReadonlyMap`), while the root owns time, lifecycle, and the trace.
-
-```ts
-import * as check from "@local/fsm/verify"
-import { socket } from "./socket.js"
-
-const side = { events: [{ _tag: "finish", bytes: 3 }], tasks: {} } as const
-const result = check.explore(socket, {
-  events: [],
-  tasks: {},
-  children: { reader: side, writer: side },
-  invariants: {
-    // Deliberately too strict so the search returns a replayable trace.
-    bothOpen: ({ children }) => Boolean(children.reader) === Boolean(children.writer),
-  },
-})
-if (result._tag === "broken") {
-  const replay = check.simulate(socket, result.trace)
-  console.log(replay.children.reader?.get(), replay.children.writer?.get())
-}
-```
-
-Child commands record ancestor names and activation IDs, so replaying a command from a cancelled child visit fails even if that child re-activates. See [`tests/tree.test.ts`](../tests/tree.test.ts) for grandchild task failures.
+[A release pipeline](corpus.md#callback-order-needs-a-witness) shows a bug found this way.

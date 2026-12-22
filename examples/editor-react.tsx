@@ -19,7 +19,7 @@ export function useRecovery(id: string, draft: string) {
     key: id,
     children: {
       draft: {
-        initial: { _tag: "editing", draft },
+        initial: { state: "editing", data: { draft } },
         tasks: draftWork(id),
       },
     },
@@ -29,16 +29,17 @@ export function useRecovery(id: string, draft: string) {
 type Document = { id: string; initialText: string }
 
 export function Editor({ id, initialText }: Document) {
-  const { state, actions, children } = useMachine(editor, {
+  const view = useMachine(editor, {
     key: id,
     children: { draft: { tasks: draftWork(id) } },
   })
-  const { preview, resume, close, reopen } = actions
+  const { draft } = view.children
+  const { preview, resume, close, reopen } = view.send
 
   return (
     <>
-      {children.draft && open.matches(state) && (
-        <Draft key={id} initialText={initialText} mode={state._tag} {...children.draft} />
+      {draft && open.matches(view) && (
+        <Draft key={id} initialText={initialText} mode={view.state} {...draft} />
       )}
       {preview && <button onClick={() => preview()}>Preview</button>}
       {resume && <button onClick={() => resume()}>Resume writing</button>}
@@ -48,11 +49,11 @@ export function Editor({ id, initialText }: Document) {
   )
 }
 
-type DraftProps = f.ViewOf<typeof drafts> & { initialText: string; mode: (typeof open.tags)[number] }
+type DraftProps = f.ViewOf<typeof drafts> & { initialText: string; mode: (typeof open.names)[number] }
 
-function Draft({ state, actions, initialText, mode }: DraftProps) {
+function Draft({ state, send, initialText, mode }: DraftProps) {
   const [text, setText] = useState(initialText)
-  const { edit, retry } = actions
+  const { edit, retry } = send
   return (
     <>
       {mode === "preview" ? (
@@ -67,7 +68,7 @@ function Draft({ state, actions, initialText, mode }: DraftProps) {
           }}
         />
       )}
-      <output>{state._tag}</output>
+      <output>{state}</output>
       {retry && <button onClick={() => retry()}>Retry</button>}
     </>
   )

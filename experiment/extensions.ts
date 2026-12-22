@@ -14,11 +14,11 @@ export const build = f.machine("idle", {
   failed: f.state<{ failure: BatchFailure<string> }>()({}),
 })
 export async function run() {
-  const app = f.actor(build, { tasks: { check: async (id) => (id === "api" ? 1 : 2) } }).start()
+  const app = f.actor(build, { tasks: { check: async (id) => (id === "api" ? 1 : 2) } })
   const waiting = waitFor(app, "ready")
-  const job = app.at("idle")!.start()
-  const [{ check }, state] = await Promise.all([job, waiting])
-  if (check._tag !== "done" || state.results.map((item) => item.value).join(",") !== "2,1")
+  const job = app.view.send.start!()
+  const [{ check }, state] = await Promise.all([job.settled, waiting])
+  if (check.status !== "done" || state.data.results.map((item) => item.value).join(",") !== "2,1")
     throw Error("Batch result out of order")
   const stopped = waitFor(app, "idle").then(
     () => false,
