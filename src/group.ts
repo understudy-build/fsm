@@ -5,13 +5,22 @@ import { membership, invalid } from "./model.js"
 import { shape } from "./edge.js"
 import { checkRow, compile, compound, expand, type Definition as Table } from "./graph.js"
 
+// Every row has to be a table that is always there.
+type Sound<T> = Required<T> & InvalidRows<T>
+// Resolves to unknown for sound rows. TypeScript would otherwise expect each row to have the type it
+// finds here, and that hides the data declared by `state<Data>()` from the work in the row.
+type CheckRows<T> = [keyof T & string] extends [never]
+  ? never
+  : [T] extends [Sound<T>]
+    ? unknown
+    : Sound<T>
+
 /**
  * Share events and work across states. The states keep the names you write, and
  * `machine.groups` tests whether one of them is active. A local event handler always wins.
  */
 export function group<const T extends Definition, const C extends Local<Stored<T[keyof T]>> = {}>(
-  states: T &
-    (keyof NoInfer<T> & string extends never ? never : Required<NoInfer<T>> & InvalidRows<NoInfer<T>>),
+  states: T & NoInfer<CheckRows<T>>,
   common?: C,
 ): Group<T, C>
 export function group(states: Definition, common: object = {}): unknown {

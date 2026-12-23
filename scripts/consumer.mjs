@@ -24,7 +24,12 @@ const noTasks = [
 ]
 const busy =
   'f.machine({ state: "busy", data: "" }, { busy: f.state<string>()({ lookup: f.task({ done: "ready", fail: "ready" }) }), ready: f.state<string>() })'
-// Common mistakes and the facts their errors must state. An empty list only expects an error.
+const city = "f.state<{ city: string }>"
+const misfit = (place, state = "b") =>
+  `The result of ${place} does not fit what '${state}' stores. Return that data from the service, or compute it with to('${state}', (data, result) => ...)`
+const unknownField = `Type '"cty"' is not assignable to type '"city"'.`
+// Common mistakes and the facts their errors must state. An empty list only expects an error, and
+// `only` is the single error there.
 const mistakes = {
   "f.actor(search)": noOptions,
   "react.useMachine(search)": noOptions,
@@ -49,6 +54,112 @@ const mistakes = {
     [
       "done and fail at busy.load take a state, to(state, (data, result) => ...) or a list of them. To read the result, declare it: task<Result>()({ ... })",
     ],
+  // The result of a task goes straight to a bare destination, so no mapper is to blame.
+  [`f.machine("a", { a: { load: f.task<{ x: number }>()({ done: "b", fail: "a" }) }, b: ${city}() })`]:
+    [misfit("a.load")],
+  [`f.machine("a", { a: { go: "b" }, b: ${city}()({ load: f.task<{ x: number }>()({ input: "city", done: "c", fail: "a" }) }), c: ${city}() })`]:
+    [misfit("b.load", "c")],
+  [`f.machine("a", { rows: group({ a: { load: f.task<{ x: number }>()({ done: "b", fail: "a" }) } }), b: ${city}() })`]:
+    [misfit("a.load")],
+  [`f.machine("on", { on: { box: child(f.machine("a", { a: { load: f.task<{ x: number }>()({ done: "b", fail: "a" }) }, b: ${city}() })) } })`]:
+    [misfit("a.load")],
+  [`f.machine("on", { on: parallel({ box: f.machine("a", { a: { load: f.task<{ x: number }>()({ done: "b", fail: "a" }) }, b: ${city}() }) }) })`]:
+    [misfit("a.load")],
+  [`void (<T,>() => f.machine("a", { a: { load: f.task<T>()({ done: "b", fail: "a" }) }, b: ${city}() }))`]:
+    [misfit("a.load")],
+  // A typo in a setting is the only error of its task.
+  [`f.machine("a", { a: { go: "b" }, b: ${city}()({ load: f.task({ input: "cty", done: "a", fail: "a" }) }) })`]:
+    { only: unknownField },
+  [`f.machine("a", { a: { go: "b" }, c: ${city}(), b: ${city}()({ load: f.task<{ city: string }>()({ input: "cty", done: "c", fail: "a" }) }) })`]:
+    { only: unknownField },
+  [`f.machine("a", { a: { go: "b" }, c: {}, b: ${city}()({ load: watch<number>()({ input: "cty", each: "c" }) }) })`]:
+    { only: unknownField },
+  [`f.machine("a", { a: { go: "b" }, b: ${city}()({ load: resource<number>()({ input: "cty", done: "a", fail: "a" }) }) })`]:
+    { only: unknownField },
+  [`group({ b: ${city}()({ load: f.task({ input: "cty", done: "a", fail: "a" }) }) })`]: {
+    only: unknownField,
+  },
+  [`f.machine("on", { on: parallel({ box: f.machine("a", { a: {} }) })({ load: f.task({ input: "bx", done: "on", fail: "on" }) }) })`]:
+    { only: `Type '"bx"' is not assignable to type '"box"'.` },
+  [`f.machine("on", { on: parallel({ box: f.machine("a", { a: { go: "b" }, b: ${city}()({ load: f.task({ input: "cty", done: "a", fail: "a" }) }) }) }) })`]:
+    { only: unknownField },
+  [`void (<T,>() => f.machine("a", { a: { go: "b" }, b: f.state<{ city: T }>()({ load: f.task({ input: "cty", done: "a", fail: "a" }) }) }))`]:
+    { only: unknownField },
+  [`f.machine("a", { a: { go: "b" }, b: ${city}()({ load: f.task({ key: "city", done: "a", fail: "a" }) }) })`]:
+    { only: "Type 'string' is not assignable to type '(data: { city: string; }) => unknown'" },
+  // Work names its destinations like an event does.
+  ...Object.fromEntries(
+    [
+      'f.task({ input: "city", done: "zz", fail: "a" })',
+      'f.task({ input: "city", done: "a", fail: "zz" })',
+      'f.task({ input: "city", done: [f.to("a", ({ city }) => (city ? undefined : f.skip)), "zz"], fail: "a" })',
+      'f.task<number>()({ input: "city", done: f.to("zz", (_, count) => ({ count })), fail: "a" })',
+      'f.task<"x" | "y">()({ input: "city", match: { x: "zz", y: "a" }, fail: "a" })',
+      'f.after(10, "zz")',
+      'f.after(10, [f.to("a", ({ city }) => (city ? undefined : f.skip)), "zz"])',
+      'watch<number>()({ input: "city", each: "zz" })',
+      'when(({ city }) => !city, "zz")',
+    ].map((work) => [
+      `f.machine("a", { a: { go: "b" }, b: ${city}()({ load: ${work} }) })`,
+      ["Unknown destination 'zz' at b.load"],
+    ]),
+  ),
+  'f.machine("a", { a: { load: f.task({ done: "zz", fail: "a" }) } })': [
+    "Unknown destination 'zz' at a.load",
+  ],
+  'f.machine("a", { a: { load: f.after(10, "zz") } })': ["Unknown destination 'zz' at a.load"],
+  [`f.machine("a", { a: { go: "b" }, rows: group({ b: ${city}() }, { load: f.task({ input: "city", done: "zz", fail: "a" }) }) })`]:
+    ["Unknown destination 'zz' at b.load"],
+  [`void (<T,>() => f.machine("a", { a: { go: "b" }, b: f.state<T>()({ load: f.task<T>()({ done: "zz", fail: "a" }) }) }))`]:
+    ["Unknown destination 'zz' at b.load"],
+  // Each mistake of a machine keeps its own message.
+  [`f.machine("a", { a: { load: f.task<{ x: number }>()({ done: "b", fail: "a" }), slow: f.after(10, "zz"), go: "yy" }, b: ${city}()({ next: "ww" }) })`]:
+    [
+      misfit("a.load"),
+      "Unknown destination 'zz' at a.slow",
+      "Unknown destination 'yy' at a.go",
+      "Unknown destination 'ww' at b.next",
+    ],
+  // Mistakes that once shared a single vague message.
+  'f.machine("a", { a: { load: f.task({ done: "b", fail: "b" }) }, b: { load: f.task({ done: "a", fail: "a" }) } })':
+    ["Other work also has the name of a.load. Rename one, or share the work in a group"],
+  'f.machine("a", { a: { go: f.to("b", (_, id: number) => {}) }, b: { go: f.to("a", (_, id: string) => {}) } })':
+    ["The mapper at a.go takes other data than 'go' can carry. Give every 'go' the same type"],
+  [`f.machine("a", { a: { go: "b" }, b: ${city}()({ go: "c" }), c: f.state<{ x: number }>() })`]: [
+    "'go' can carry other data than 'b' stores at a.go",
+  ],
+  'f.machine("a", { a: { go: ["b", "c"] }, b: {}, c: {} })': [
+    "'b' at a.go always applies, so the routes after it never run. Put it last",
+  ],
+  'f.machine("a", { a: { go: [] } })': ["a.go has an empty list. Name at least one state"],
+  [`f.machine("a", { a: { go: f.to("b", (_, name: string) => (name ? { city: name } : f.skip)) }, b: ${city}() })`]:
+    ["The last route at a.go returns skip, and no route follows it. Return data or refuse(reason)"],
+  'f.machine("a", { a: { load: f.task({ done: f.stay(), fail: "a" }) } })': [
+    "stay() stores the data of an event, and a.load is not one. Compute the data with stay((data, result) => ...)",
+  ],
+  'f.machine("a", { a: { load: f.task({ done: "b", fail: f.to("b", (_, error: Error) => {}) }) }, b: {} })':
+    ["A service can fail with anything, so the mapper at a.load must take the error as unknown"],
+  'f.machine("a", { a: { load: f.task<"x">()({ match: { x: "b", y: "b" }, fail: "b" }) }, b: {} })': [
+    "Unknown outcome 'y' in match at a.load",
+  ],
+  'f.machine("a", { a: { load: f.task({ inptu: "city", done: "b", fail: "b" }) }, b: {} })': [
+    "Unknown option 'inptu' at a.load",
+    "Did you mean to write 'input'?",
+  ],
+  'f.machine("a", { a: { go: "b" }, b: f.state<string>()({ load: f.task({ input: "length", done: "a", fail: "a" }) }) })':
+    ["input at b.load names a field, and 'b' stores no fields. Leave it out to pass the data itself"],
+  'f.machine("a", { a: { go: () => "b" }, b: {} })': [
+    "a.go takes a state, to(state, (data, payload) => ...), a list of them, or work such as task<Result>()({ ... })",
+  ],
+  'f.machine("a", { a: { load: f.after(10, "b"), "load.after": "b" }, b: {} })': [
+    "The event at a.load.after has the name of a private reply. Rename it",
+  ],
+  'f.machine("a", { a: { go: history("rows") }, b: {} })': ["Unknown nested group 'rows' at a.go"],
+  // An explicit contract reports the same mistakes in its work.
+  [`f.machine<{ state: { a: void; b: { city: string } }; event: { go: void } }>()({ initial: "a", states: { a: { load: f.task<{ x: number }>()({ done: "b", fail: "a" }) }, b: ${city}() } })`]:
+    [misfit("a.load")],
+  'f.machine<{ state: { a: void }; event: { go: void }; reason: "busy" }>()({ initial: "a", states: { a: { go: f.stay(() => f.refuse("full")) } } })':
+    ["The mapper at a.go refuses with a reason that the contract does not declare"],
   "react.useMachine(search, {})": noTasks,
   "vue.useMachine(search, {})": noTasks,
   "solid.useMachine(search, {})": noTasks,
@@ -570,7 +681,9 @@ try {
   )
   const setup = `
     import * as f from "@local/fsm"
-    import { child } from "@local/fsm/compose"
+    import { child, group, history, parallel } from "@local/fsm/compose"
+    import { resource, watch } from "@local/fsm/activities"
+    import { when } from "@local/fsm/workflow"
     import * as react from "@local/fsm/react"
     import * as vue from "@local/fsm/vue"
     import * as solid from "@local/fsm/solid"
@@ -672,7 +785,9 @@ try {
     if (
       bad.status === 0 ||
       !/Unknown destination.*pyaing.*at idle.pay/.test(bad.stdout) ||
-      !bad.stdout.includes("Check input and destination data at idle.charge") ||
+      !bad.stdout.includes(
+        "'paid' stores data that idle.charge does not have. Compute it with to('paid', (data, payload) => ...)",
+      ) ||
       !bad.stdout.includes(
         "Declare input or key at loading.lookup. Its state can change while it runs",
       ) ||
@@ -695,11 +810,18 @@ try {
     const messages = wrong.stdout.split(/^(?=messages\/wrong\.ts\()/m)
     const reported = (code) => {
       const at = `messages/wrong.ts(${lines.indexOf(code) + 1},`
-      return messages.filter((message) => message.startsWith(at)).join("")
+      return messages.filter((message) => message.startsWith(at))
     }
-    for (const [code, facts] of Object.entries(mistakes)) {
-      const message = reported(code)
-      if (!message || internals.test(message) || !facts.every((fact) => message.includes(fact))) {
+    for (const [code, expected] of Object.entries(mistakes)) {
+      const errors = reported(code)
+      const message = errors.join("")
+      const facts = expected.only ? [expected.only] : expected
+      if (
+        !message ||
+        (expected.only && errors.length > 1) ||
+        internals.test(message) ||
+        !facts.every((fact) => message.includes(fact))
+      ) {
         throw Error(
           `Unclear error on ${compiler} for ${code}\n${message || wrong.stdout + wrong.stderr}`,
         )

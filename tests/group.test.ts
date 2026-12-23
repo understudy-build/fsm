@@ -1,10 +1,11 @@
 import { at } from "./record.js"
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
-import { after, actor, machine, refuse, state, stay, to, type StateOf } from "../src/index.js"
+import { after, actor, machine, refuse, state, stay, task, to, type StateOf } from "../src/index.js"
 import { group, history, join, nest } from "../src/compose.js"
 import { callbacks } from "../src/follow.js"
 import { analyze, replay, virtualClock } from "../src/verify.js"
+import { waitFor } from "../src/workflow.js"
 
 test("Escape unwinds the nearest handler. A refusal consumes the event", () => {
   const cell = machine("editing", {
@@ -45,6 +46,54 @@ test("shared mappers and matches narrow to the member states with their fields",
   const archived = at(view.next.archive())
   expect(archived).toEqual({ state: "archived", data: { id: 8 } })
   expect(id(archived)).toBeUndefined()
+})
+
+type City = { city: string }
+const city = state<City>()
+const forecast = machine("idle", {
+  idle: { search: "loading" },
+  open: group({
+    loading: state<City>()({
+      load: task({ input: "city", done: to("shown", ({ city }) => ({ city })), fail: "idle" }),
+    }),
+    shown: state<City>()({ again: to("loading", ({ city }) => ({ city })) }),
+  }),
+})
+const declared = machine<{
+  state: { idle: void; loading: City; shown: City }
+  event: { search: City; again: void }
+}>()({
+  initial: "idle",
+  states: {
+    idle: { search: to("loading", (_, place) => place) },
+    open: group({
+      loading: city({
+        load: task({ input: "city", done: to("shown", ({ city }) => ({ city })), fail: "idle" }),
+      }),
+      shown: city({ again: to("loading", ({ city }) => ({ city })) }),
+    }),
+  },
+})
+
+test("work and events inside a group read the data of their own state", async () => {
+  const asked: string[] = []
+  const load = async (city: string) => {
+    asked.push(city)
+  }
+  const app = actor(forecast, { tasks: { load } })
+  app.attempt("search", { city: "Lyon" })
+  await waitFor(app, "shown")
+  app.attempt("again")
+  await waitFor(app, "shown")
+  expect(app.get()).toEqual({ state: "shown", data: { city: "Lyon" } })
+  app.stop()
+
+  const other = actor(declared, { tasks: { load } })
+  other.attempt("search", { city: "Nice" })
+  await waitFor(other, "shown")
+  expect(other.get()).toEqual({ state: "shown", data: { city: "Nice" } })
+  other.stop()
+  expect(asked).toEqual(["Lyon", "Lyon", "Nice"])
 })
 
 test("a shared deadline survives navigation and starts fresh on return", () => {

@@ -380,6 +380,24 @@ describe("visits and work", () => {
     app.stop()
   })
 
+  it("runs a task of the parent state without a declared result beside the regions", async () => {
+    const model = f.machine("on", {
+      on: parallel({ lock })({ save: f.task({ input: "lock", done: "off", fail: "off" }) }),
+      off: {},
+    })
+    const saved: string[] = []
+    const app = f.actor(model, {
+      tasks: {
+        save: async (region) => {
+          saved.push(region.state)
+        },
+      },
+    })
+    await waitFor(app, "off")
+    expect(saved).toEqual(["open"])
+    app.stop()
+  })
+
   it("feeds a watch of one region without disturbing the other", () => {
     const signals: AbortSignal[] = []
     let push: (n: number) => void = () => {}

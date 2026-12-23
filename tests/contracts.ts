@@ -323,6 +323,8 @@ toast.next.show().next["hide.after"]()
 actor(toast).attempt("hide.after")
 // @ts-expect-error a timer cannot reference a missing state
 machine("hidden", { hidden: { hide: after(100, "missing") } })
+// @ts-expect-error any string is not the name of a state
+machine("hidden", { hidden: { show: to(String("visible")) }, visible: { hide: "hidden" } })
 const expiry = after(10, { key: (s: { id: string }) => s.id.toLowerCase(), next: "done" })
 // @ts-expect-error a fieldless state cannot host a timer keyed by id
 machine("idle", { idle: { timeout: expiry }, done: {} })

@@ -8,6 +8,7 @@ import {
   type Choice,
   type Provider,
   type Request,
+  type Spec,
   type TaskPlan,
 } from "./activity.js"
 import { message } from "./model.js"
@@ -19,8 +20,8 @@ type Settings<S, R> = {
   readonly done: Choice<S, R>
   readonly fail: Choice<S, unknown>
 }
-type Declare<R> = <S, const C extends Settings<S, R>>(
-  spec: C & Record<Exclude<keyof C, keyof Settings<S, R>>, never>,
+type Declare<R> = <S, const C>(
+  spec: Spec<Settings<S, R>, C> & Record<Exclude<keyof C, keyof Settings<S, R>>, never>,
 ) => Request<S, R, C & Provider<{ release: R }>>
 
 /** An acquired receipt remains owned until its activation ends. Retry only the failed release. */

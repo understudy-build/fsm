@@ -9,8 +9,12 @@ import type {
   Refusals,
   Replies,
   RowReplies,
-  CheckActivity,
+  ActivityOk,
+  By,
+  Failure,
   Local,
+  Matched,
+  OptionFault,
   Provider,
   Request,
   RowEventKeys,
@@ -19,6 +23,7 @@ import type {
   Names,
   ChildModel,
 } from "./activity.js"
+import type { History } from "./scope.js"
 import type { Stream } from "./watch.js"
 import {
   shape,
@@ -26,7 +31,6 @@ import {
   type BareData,
   type BranchOk,
   type ChoiceOk,
-  type Destinations,
   type Direct as Unmapped,
   type Emission,
   type Target,
@@ -53,11 +57,13 @@ import {
   type Event,
   type EventAt,
   type Fits,
+  type IsKnown,
   type IsNever,
   type IsUnknown,
   type IsVoid,
   type Named,
   type Problem,
+  type Say,
   type Snapshot,
   type StateAt,
   type Variant,
@@ -237,22 +243,19 @@ type OtherOwner<T, F extends keyof T, K extends string, Kind extends string> = {
     : never
 }[Exclude<keyof T, F>]
 type UniqueKind<Kind extends string> = Kind extends "task" | "watch" ? "task" | "watch" : Kind
-type CheckUnique<T, F extends keyof T, K extends string, C extends Declaration> =
+type UniqueOk<T, F extends keyof T, K extends string, C extends Declaration> =
   C extends Rule<unknown>
-    ? unknown
+    ? true
     : [OtherOwner<T, F, K, UniqueKind<C["kind"]>>] extends [never]
-      ? unknown
-      : Shared<T, F, K, UniqueKind<C["kind"]>> extends true
-        ? unknown
-        : Problem<"Duplicate activity name">
+      ? true
+      : Shared<T, F, K, UniqueKind<C["kind"]>>
+type Releases = { readonly spec: Provider<{ readonly release: unknown }> }
 // Automatic rules belong to a row. A running activity name identifies one owner.
-type CheckName<T, F extends keyof T, K extends string, C extends Declaration> = C extends {
-  readonly spec: Provider<{ readonly release: unknown }>
-}
+type NameOk<T, F extends keyof T, K extends string, C extends Declaration> = C extends Releases
   ? `${K}.release` extends Names<T>
-    ? Problem<"Release name already taken">
-    : CheckUnique<T, F, K, C>
-  : CheckUnique<T, F, K, C>
+    ? false
+    : UniqueOk<T, F, K, C>
+  : UniqueOk<T, F, K, C>
 type EntryMap<T> = { [K in keyof T]: EntryData<T[K]> }
 type ExplicitMap<T, S extends Snapshot> = {
   [K in S["state"]]: K extends keyof T
@@ -267,7 +270,6 @@ type DestinationOk<T, Map, K, Data> = K extends keyof T & keyof Map
     ? Fits<K, Data, Map[K]>
     : BareData<K, Map[K]>
   : false
-type Destination<T, Map, K, Data> = DestinationOk<T, Map, K, Data> extends true ? K : never
 type ChildDoneOk<
   T,
   Map,
@@ -282,7 +284,7 @@ type ChildDoneOk<
 > = Target extends string
   ? DestinationOk<T, Map, Target, Exit<M, K, KBox>>
   : ChoiceOk<Map, F, From, Exit<M, K, KBox>, O, R, Target>
-type CheckChild<T, Map, F extends string, From, N, C, O, R> =
+type ChildOk<T, Map, F extends string, From, N, C, O, R> =
   C extends Child<infer M, infer D, infer S, infer KeyType, boolean>
     ? Fits<C, From, S> extends true
       ? [DeclarationOf<T, N>] extends [C]
@@ -290,42 +292,20 @@ type CheckChild<T, Map, F extends string, From, N, C, O, R> =
             {
               [K in keyof D & string]: ChildDoneOk<T, Map, F, From, M, K, KeyType, D[K], O, R>
             }[keyof D & string]
-          > extends true
-          ? unknown
-          : {
-              readonly done: {
-                [K in keyof D & string]: ChildDoneOk<
-                  T,
-                  Map,
-                  F,
-                  From,
-                  M,
-                  K,
-                  KeyType,
-                  D[K],
-                  O,
-                  R
-                > extends true
-                  ? D[K]
-                  : never
-              }
-            }
-        : Problem<"Conflicting child declaration">
-      : Problem<"Child source mismatch">
-    : never
+          >
+        : false
+      : false
+    : false
 // A name has one owner. Reusing the same join across group rows is valid.
-type CheckJoin<T, Map, N, C> =
+type JoinOk<T, Map, N, C> =
   C extends Join<infer P, infer D>
     ? [keyof P & ChildNames<T, N>, N & Names<T>, DeclarationOf<T, N, Join>] extends [never, never, C]
-      ? DestinationOk<T, Map, D, Results<P>> extends true
-        ? unknown
-        : { readonly done: Destination<T, Map, D, Results<P>> }
-      : Problem<"Conflicting child declaration">
-    : never
+      ? DestinationOk<T, Map, D, Results<P>>
+      : false
+    : false
 // A region answers to a name beside the children, so the machine cannot use that name twice.
-type CheckRegions<T, F extends keyof T, N, Taken = N & OtherChildren<T, F>> = [Taken] extends [never]
-  ? unknown
-  : Problem<`Region '${Taken & string}' shares its name with another child or region`>
+type RepeatedRegion<T, F extends keyof T, C> =
+  C extends Parallel<infer P, unknown> ? keyof P & OtherChildren<T, F> & string : never
 type OtherChildren<T, F extends keyof T> =
   | { [G in Exclude<keyof T, F>]: RowChildNames<T[G]> }[Exclude<keyof T, F>]
   | RowTreeNames<T[F]>
@@ -373,12 +353,12 @@ type Stale<T, F extends keyof T, K extends string, C, From> = C extends {
         ? false
         : true
   : false
-type StaleProblem<
+type StaleAdvice<
   F extends string,
   K extends string,
-> = Problem<`Declare input or key at ${F}.${K}. Its state can change while it runs`>
+> = `Declare input or key at ${F}.${K}. Its state can change while it runs`
 // Both authoring forms share declaration ownership and destination checks.
-type CheckDeclaration<
+type DeclarationOk<
   T,
   Map,
   F extends keyof T & string,
@@ -389,30 +369,24 @@ type CheckDeclaration<
   R,
 > =
   C extends Rule<infer D, From>
-    ? ChoiceOk<Map, F, From, void, O, R, D> extends true
-      ? unknown
-      : never
+    ? ChoiceOk<Map, F, From, void, O, R, D>
     : C extends Child
-      ? CheckUnique<T, F, K, C> extends infer U
-        ? unknown extends U
-          ? CheckChild<T, Map, F, From, K, C, O, R>
-          : U
-        : never
+      ? UniqueOk<T, F, K, C> extends true
+        ? ChildOk<T, Map, F, From, K, C, O, R>
+        : false
       : C extends Join
-        ? CheckUnique<T, F, K, C> extends infer U
-          ? unknown extends U
-            ? CheckJoin<T, Map, K, C>
-            : U
-          : never
-        : C extends Parallel<infer P, unknown>
-          ? CheckRegions<T, F, keyof P>
-          : CheckName<T, F, K, C> extends infer U
-            ? unknown extends U
-              ? Stale<T, F, K, C, From> extends true
-                ? StaleProblem<F, K>
-                : CheckActivity<Map, F, From, C, O, R>
-              : U
-            : never
+        ? UniqueOk<T, F, K, C> extends true
+          ? JoinOk<T, Map, K, C>
+          : false
+        : C extends Parallel
+          ? [RepeatedRegion<T, F, C>] extends [never]
+            ? true
+            : false
+          : NameOk<T, F, K, C> extends true
+            ? Stale<T, F, K, C, From> extends true
+              ? false
+              : ActivityOk<Map, F, From, C, O, R>
+            : false
 
 type CellOk<
   T,
@@ -430,9 +404,7 @@ type CellOk<
       ? BareData<C, Map[C]>
       : false
     : C extends Declaration
-      ? unknown extends CheckDeclaration<T, Map, F, K, C, From, unknown, unknown>
-        ? true
-        : false
+      ? DeclarationOk<T, Map, F, K, C, From, unknown, unknown>
       : K extends keyof Pub
         ? ChoiceOk<Map, F, From, Payload<Pub[K]>, unknown, unknown, C>
         : false
@@ -471,71 +443,240 @@ type RowInvalid<T, Map, N, Pub, Rep extends string, F extends keyof T & keyof N 
 type TableInvalid<T, Map, N, Pub, Rep extends string> = {
   [F in keyof T & keyof N & string]: RowInvalid<T, Map, N, Pub, Rep, F>
 }[keyof T & keyof N & string]
+/** Data that arrives at a cell, the choice that takes it, and what a mapper there reads. */
+interface Arrival<out E, out C, out Reads extends string> {
+  readonly data: E
+  readonly next: C
+  readonly reads: Reads
+}
+type Arrivals<T, C, Sent> =
+  C extends Request<infer _S, infer V, infer J, infer P>
+    ? Replied<J, V, P, "(data, result)">
+    : C extends Stream<infer _S, infer V, infer J>
+      ? Replied<J, V, V, "(data, value)">
+      : C extends Timer<infer D> | Rule<infer D>
+        ? Arrival<void, D, "(data)">
+        : C extends Child<infer M, infer D, infer _S, infer KeyType, boolean>
+          ? {
+              [K in keyof D & string]: Arrival<Exit<M, K, KeyType>, Passed<T, D[K]>, "(data, result)">
+            }[keyof D & string]
+          : C extends Join<infer P, infer D>
+            ? Arrival<Results<P>, Passed<T, D>, "(data, result)">
+            : C extends Declaration
+              ? never
+              : Arrival<Sent, C, "(data, payload)">
+type Replied<J, V, P, Reads extends string> =
+  | (J extends { done: infer D } ? Arrival<V, D, Reads> : never)
+  | (J extends { each: infer D } ? Arrival<P, D, Reads> : never)
+  | (J extends { fail: infer D } ? Arrival<Failure<J>, D, "(data, error)"> : never)
+  | (J extends { match: infer M }
+      ? { [K in keyof M]: Arrival<Matched<V, K, By<J>>, M[K], Reads> }[keyof M]
+      : never)
+// The bare name of a child's or join's destination passes the completion data on, like a public event.
+type Passed<T, C> = C extends string ? Edge<T, C> : C
+
+/** The cell that an error is about, with the types that its routes have to agree with. */
+interface Spot<
+  T = unknown,
+  Map = unknown,
+  F extends string = string,
+  J extends string = string,
+  C = unknown,
+  From = unknown,
+  O = unknown,
+  R = unknown,
+> {
+  readonly table: T
+  readonly entry: Map
+  readonly state: F
+  readonly event: J
+  readonly at: `${F}.${J}`
+  readonly kind: KindName<C>
+  readonly data: From
+  readonly output: O
+  readonly reason: R
+}
+type KindName<C> = unknown extends C
+  ? string
+  : C extends { readonly kind: infer Kind extends string }
+    ? Kind
+    : "event"
+/** Every mistake in a cell that does not pass. Each message names its place as state.event. */
 type Explain<
   T,
   F extends keyof T & string,
   J extends string,
   C,
-  From,
-  Missing = Exclude<Destinations<C, never>, keyof T>,
-> = [Missing] extends [never]
-  ? Stale<T, F, J, C, From> extends true
-    ? StaleProblem<F, J>
-    : C extends Parallel<infer P, unknown>
-      ? CheckRegions<T, F, keyof P>
-      : Mismatch<T, `${F}.${J}`, Unfilled<T, C>, Misfits<EntryMap<T>, F, From, C>, C>
-  : Problem<`Unknown destination '${Missing & string}' at ${F}.${J}`>
-// A bare name of a private reply enters a state that waits for data nobody computed.
-type Unfilled<T, C> =
-  Branches<C, true> extends infer B
-    ? B extends string
-      ? Needy<T, B>
-      : B extends Unmapped<infer K extends string>
-        ? Needy<T, K>
-        : never
+  X extends Spot,
+  Sent,
+  A = Arrivals<T, C, Sent>,
+> = [Unread] extends [A["next" & keyof A]]
+  ? Problem<Usage<X>>
+  : Together<
+        | OwnerFault<T, F, J, C>
+        | ActivityFault<X, C>
+        | (Stale<T, F, J, C, X["data"]> extends true ? Problem<StaleAdvice<F, J>> : never)
+        | ArrivalFault<X, A>
+      > extends infer Found
+    ? [Found] extends [never]
+      ? Problem<Usage<X>>
+      : Found
     : never
-type Needy<T, K> = K extends keyof T ? (T[K] extends StateRow<unknown, unknown> ? K : never) : never
-// The destinations whose mapper returns something else than they store.
-type Misfits<Map, F extends string, From, C> =
-  Branches<C, true> extends infer B
-    ? B extends Route<infer _S, infer E, infer K, infer _D>
-      ? BranchOk<Map, F, From, E, unknown, unknown, B, typeof skip> extends true
+// TypeScript replaces a choice that it cannot accept by every possible choice.
+type Unread = string | Unmapped<null>
+// It replaces a whole row in the same way, and then reports what is wrong in that row by itself.
+type UnreadRow = Unread | { readonly kind: "parallel" }
+type Usage<X extends Spot> = X["kind"] extends "task"
+  ? `done and fail at ${X["at"]} take a state, to(state, (data, result) => ...) or a list of them. To read the result, declare it: task<Result>()({ ... })`
+  : X["kind"] extends "event"
+    ? `${X["at"]} takes a state, to(state, (data, payload) => ...), a list of them, or work such as task<Result>()({ ... })`
+    : X["kind"] extends "when"
+      ? `${X["at"]} takes a state or to(state, (data) => ...)`
+      : X["kind"] extends "watch"
+        ? `each and fail at ${X["at"]} take a state, to(state, (data, value) => ...) or a list of them`
+        : `${X["at"]} takes a state, to(state, (data) => ...) or a list of them`
+/** Every problem of a union at once. */
+type Together<U> = [U] extends [never]
+  ? never
+  : (U extends unknown ? (fault: U) => void : never) extends (fault: infer All) => void
+    ? All
+    : never
+type OwnerFault<T, F extends keyof T & string, K extends string, C> = C extends Parallel
+  ? Say<`Region '${RepeatedRegion<T, F, C>}' shares its name with another child or region`>
+  : C extends Declaration
+    ? | (C extends Releases
+          ? Say<`'${`${K}.release` & Names<T>}' already names work, and ${F}.${K} needs it to release. Rename one`>
+          : never)
+      | (C extends Join<infer P>
+          ? Say<`${F}.${K} joins a child named '${keyof P & ChildNames<T, K> & string}', and another child has that name. Rename one`>
+          : never)
+      | ([UniqueOk<T, F, K, C>, C extends Join ? K & Names<T> : never] extends [true, never]
+          ? never
+          : Problem<`Other work also has the name of ${F}.${K}. Rename one, or share the work in a group`>)
+    : never
+type ActivityFault<X extends Spot, C> = C extends Declaration
+  ? | (Fits<C, X["data"], SourceOf<C>> extends true
         ? never
-        : K extends null
-          ? F
-          : K
-      : never
+        : Problem<`${X["at"]} reads other data than '${X["state"]}' stores`>)
+    | OptionFault<X["state"], X["data"], X["at"], C>
+  : never
+type SourceOf<C> =
+  C extends Request<infer S, infer _V, infer _J, infer _P>
+    ? S
+    : C extends Stream<infer S, infer _V, infer _J>
+      ? S
+      : C extends Timer<infer _D, infer S> | Rule<infer _D, infer S>
+        ? S
+        : C extends Child<infer _M, infer _D, infer S, infer _K, boolean>
+          ? S
+          : unknown
+type ArrivalFault<X extends Spot, A> =
+  A extends Arrival<infer E, infer C, infer Reads>
+    ? C extends readonly []
+      ? Problem<`${X["at"]} has an empty list. Name at least one state`>
+      : C extends readonly [...infer Init, infer Last]
+        ? BranchFault<X, E, Reads, typeof skip, Init[number]> | BranchFault<X, E, Reads, never, Last>
+        : BranchFault<X, E, Reads, never, C>
     : never
-type Mismatch<T, At extends string, Bare, Mapped, C> = [Bare] extends [never]
-  ? [string] extends [Mapped]
-    ? C extends { readonly kind: "task" }
-      ? Problem<`done and fail at ${At} take a state, to(state, (data, result) => ...) or a list of them. To read the result, declare it: task<Result>()({ ... })`>
-      : Problem<`Check input and destination data at ${At}`>
-    : [Mapped] extends [never]
-      ? Problem<`Check input and destination data at ${At}`>
-      : [Needy<T, Mapped>] extends [never]
-        ? Problem<`The mapper at ${At} returns data, and '${Mapped & string}' stores none. Declare it with state<Data>()`>
-        : Problem<`The mapper at ${At} returns other data than '${Mapped & string}' stores`>
-  : Problem<`'${Bare & string}' stores data that ${At} does not have. Compute it with to('${Bare & string}', ${Reads<C, Bare>} => ...)`>
-/** What a mapper on this route receives, so that the advice shows where the error or the result is. */
-type Reads<C, Bare> = C extends { readonly kind: "task"; readonly spec: infer J }
-  ? J extends { readonly fail: infer X }
-    ? [Extract<Destinations<X, never>, Bare>] extends [never]
-      ? "(data, result)"
-      : "(data, error)"
-    : "(data, result)"
-  : "(data)"
+type BranchFault<X extends Spot, E, Reads extends string, Pass, B> = B extends
+  | string
+  | { readonly to: string | null }
+  ? Target<B, X["state"]> extends infer K extends string
+    ? K extends keyof X["table"]
+      ? BranchOk<X["entry"], X["state"], X["data"], E, X["output"], X["reason"], B, Pass> extends true
+        ? never
+        : Problem<Misfit<X, E, Reads, Pass, B, K>>
+      : string extends K
+        ? Problem<`${X["at"]} leads to any string. Write the name of a state`>
+        : Problem<`Unknown destination '${K}' at ${X["at"]}`>
+    : never
+  : B extends History<infer G> | { readonly unknownGroup: infer G extends string }
+    ? Problem<`Unknown nested group '${G}' at ${X["at"]}`>
+    : Problem<Usage<X>>
+/** Why branch B, which leads to the known state K, does not take data E there. */
+type Misfit<X extends Spot, E, Reads extends string, Pass, B, K extends string> = B extends
+  | string
+  | Unmapped<string>
+  ? [B, typeof skip] extends [string, Pass]
+    ? `'${K}' at ${X["at"]} always applies, so the routes after it never run. Put it last`
+    : Carried<X, E, K> extends true
+      ? `'${K}' stores the data of ${X["at"]} once you declare it with state<Data>()`
+      : `'${K}' stores data that ${X["at"]} does not have. Compute it with ${Compute<B, K, Reads>}`
+  : B extends Unmapped<null>
+    ? `stay() stores the data of an event, and ${X["at"]} is not one. Compute the data with ${Compute<B, K, Reads>}`
+    : B extends Route<infer S, infer Takes, string | null, infer D>
+      ? Bare<B, D> extends true
+        ? IsUnknown<B, S> extends true
+          ? Refused<X, B, K, Reads>
+          : `'${K}' takes other data than '${X["state"]}' stores at ${X["at"]}. Compute it with ${Compute<B, K, Reads>}`
+        : Fits<B, X["data"], S> extends true
+          ? Fits<B, E, Takes> extends true
+            ? Returned<X, Pass, B, K, D>
+            : X["kind"] extends "event"
+              ? `The mapper at ${X["at"]} takes other data than '${X["event"]}' can carry. Give every '${X["event"]}' the same type`
+              : IsUnknown<B, E> extends true
+                ? `A service can fail with anything, so the mapper at ${X["at"]} must take the error as unknown`
+                : `The mapper at ${X["at"]} takes other data than the ${X["kind"]} gives. Declare that type first: ${X["kind"]}<Data>()({ ... })`
+          : `The mapper at ${X["at"]} reads other data than '${X["state"]}' stores`
+      : Usage<X>
+type Compute<B, K extends string, Reads extends string> = B extends { readonly to: null }
+  ? `stay(${Reads} => ...)`
+  : `to('${K}', ${Reads} => ...)`
+// Only an explicit contract can say that a state stores data when its row does not.
+type Carried<X extends Spot, E, K> = K extends keyof X["table"] & keyof X["entry"]
+  ? X["table"][K] extends StateRow<unknown, unknown>
+    ? false
+    : IsVoid<K, E> extends true
+      ? false
+      : Fits<K, E, X["entry"][K]>
+  : false
+/** Whether a route was written without a mapper. Emission says so, see Edge. */
+type Bare<B, D> =
+  IsKnown<B, D> extends true ? ([D] extends [Emission<unknown, never>] ? true : false) : false
+type Refused<X extends Spot, B, K extends string, Reads extends string> = X["kind"] extends "event"
+  ? `'${X["event"]}' can carry other data than '${K}' stores at ${X["at"]}. Compute it with ${Compute<B, K, Reads>}, or give every '${X["event"]}' the same type`
+  : X["kind"] extends "join"
+    ? `The results of ${X["at"]} do not fit what '${K}' stores. Declare '${K}' with the data of each child under its name`
+    : X["kind"] extends "task"
+      ? `The result of ${X["at"]} does not fit what '${K}' stores. Return that data from the service, or compute it with ${Compute<B, K, Reads>}`
+      : `The result of ${X["at"]} does not fit what '${K}' stores. Compute it with ${Compute<B, K, Reads>}`
+/** What is wrong with the value D that a mapper returns. */
+type Returned<X extends Spot, Pass, B, K extends string, D> =
+  IsUnknown<B, D> extends true
+    ? `The mapper at ${X["at"]} returns any or unknown. Give its result the type that '${K}' stores`
+    : Fits<B, symbol, D> extends true
+      ? `The mapper at ${X["at"]} always returns skip, so its route to '${K}' never applies. Remove that route`
+      : [Fits<B, typeof skip, D>, Pass] extends [true, never]
+        ? `The last route at ${X["at"]} returns skip, and no route follows it. Return data or refuse(reason)`
+        : Fits<B, Reasons<B>, X["reason"]> extends true
+          ? Fits<B, Outputs<B>, X["output"]> extends true
+            ? IsVoid<B, X["entry"][K & keyof X["entry"]]> extends true
+              ? `The mapper at ${X["at"]} returns data, and '${K}' stores none. Declare it with state<Data>()`
+              : `The mapper at ${X["at"]} returns other data than '${K}' stores`
+            : `The mapper at ${X["at"]} emits an output that the contract does not declare`
+          : `The mapper at ${X["at"]} refuses with a reason that the contract does not declare`
 type Diagnose<T, Map, N, Pub, Rep extends string> = {
   [F in keyof T & keyof N & string]: T[F] extends StateRow<unknown, unknown>
     ? Raise<DiagnoseRow<T, Map, N, Pub, Rep, F>>
     : DiagnoseRow<T, Map, N, Pub, Rep, F>
 }
 type DiagnoseRow<T, Map, N, Pub, Rep extends string, F extends keyof T & keyof N & string> = {
-  [J in keyof N[F] & string]: SelfNamed<F, T[F][J & keyof T[F]]> extends true
-    ? Problem<SelfAdvice<F, J>>
-    : CellOk<T, Map, Pub, Rep, F, J, N[F][J], Data<T[F]>> extends true
-      ? unknown
-      : Explain<T, F, J, N[F][J], Data<T[F]>>
+  [J in keyof N[F] & string]: [UnreadRow] extends [T[F][J & keyof T[F]]]
+    ? unknown
+    : SelfNamed<F, T[F][J & keyof T[F]]> extends true
+      ? Problem<SelfAdvice<F, J>>
+      : CellOk<T, Map, Pub, Rep, F, J, N[F][J], Data<T[F]>> extends true
+        ? unknown
+        : J extends Rep
+          ? Problem<`The event at ${F}.${J} has the name of a private reply. Rename it`>
+          : Explain<
+              T,
+              F,
+              J,
+              N[F][J],
+              Spot<T, Map, F, J, N[F][J], Data<T[F]>, unknown, unknown>,
+              Payload<Pub[J & keyof Pub]>
+            >
 }
 // TypeScript points into an object literal, but not into the result of state<T>()({ ... }). There the
 // whole row carries the messages of its cells, which puts them in the first line of the error.
@@ -666,11 +807,17 @@ type ExactRow<T, E extends Event, O, R, N, Map, F extends keyof T & keyof N & st
 > & {
   [J in keyof N[F] & string]?: SelfNamed<F, T[F][J & keyof T[F]]> extends true
     ? Problem<SelfAdvice<F, J>>
-    : N[F][J] extends Declaration
-      ? CheckDeclaration<T, Map, F, J, N[F][J], From, O, R>
-      : J extends E["type"]
-        ? ChoiceOk<Map, F, From, Named<E, J>["data"], O, R, Exclude<N[F][J], undefined>> extends true
+    : N[F][J] extends infer C
+      ? C extends Declaration
+        ? DeclarationOk<T, Map, F, J, C, From, O, R> extends true
           ? unknown
-          : Explain<T, F, J, N[F][J], From>
-        : Problem<`Unknown event at ${F}.${J}`>
+          : Explain<T, F, J, C, Spot<T, Map, F, J, C, From, O, R>, never>
+        : J extends E["type"]
+          ? ExactEvent<T, Map, F, J, Exclude<C, undefined>, From, Named<E, J>["data"], O, R>
+          : Problem<`Unknown event at ${F}.${J}`>
+      : never
 }
+type ExactEvent<T, Map, F extends keyof T & string, J extends string, C, From, Sent, O, R> =
+  ChoiceOk<Map, F, From, Sent, O, R, C> extends true
+    ? unknown
+    : Explain<T, F, J, C, Spot<T, Map, F, J, C, From, O, R>, Sent>

@@ -39,11 +39,13 @@ import {
   type EventAt,
   type Surely,
   type Named,
+  type Say,
   type Snapshot,
   type Variant,
 } from "./model.js"
 import type { Child, Exit, Join, Completions, Parallel, RegionReplies, Results } from "./child.js"
 import type { Shape, State } from "./author.js"
+import type { Capture } from "./direct.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
@@ -89,6 +91,11 @@ export type Operation<S, V, Progress = { readonly each?: never }> = {
     | { readonly done: Choice<S, V>; readonly by?: never; readonly match?: never }
     | ({ readonly done?: never } & Match<S, V>)
   )
+/**
+ * A spec that is checked against D and keeps its own type R. If D were the constraint of R, a typo in
+ * `input` would replace R by D, and the table around it could no longer tell where the work leads.
+ */
+export type Spec<D, R> = Capture<NoInfer<D>, R>
 
 declare const service: unique symbol
 export type Provider<Spec> = { readonly [service]: Spec }
@@ -160,7 +167,12 @@ type WatchKeys<J> =
   | KeyedWatchKeys
   | typeof service
   | (J extends Provider<{ key: never }> ? "key" | "input" | "by" | "match" : never)
-type Verify<Map, F extends string, From, J, V, P, O, R> = J extends { fail: infer X }
+/** The labels of `match` that no result has. */
+type ExtraLabel<J, V> = J extends { match: infer M } ? Exclude<keyof M, Label<V, By<J>>> : never
+type MatchOk<Map, F extends string, From, J, V, O, R, M> = [ExtraLabel<J, V>] extends [never]
+  ? All<{ [K in keyof M]: ChoiceOk<Map, F, From, Matched<V, K, By<J>>, O, R, M[K]> }[keyof M]>
+  : false
+type OperationOk<Map, F extends string, From, J, V, P, O, R> = J extends { fail: infer X }
   ? [Exclude<keyof J, OperationKeys>] extends [never]
     ? ChoiceOk<Map, F, From, Failure<J>, O, R, X> extends true
       ? (
@@ -171,63 +183,21 @@ type Verify<Map, F extends string, From, J, V, P, O, R> = J extends { fail: infe
               : false
         ) extends true
         ? J extends { match: infer M }
-          ? [Exclude<keyof M, Label<V, By<J>>>] extends [never]
-            ? All<
-                {
-                  [K in keyof M]: ChoiceOk<Map, F, From, Matched<V, K, By<J>>, O, R, M[K]>
-                }[keyof M]
-              > extends true
-              ? unknown
-              : {
-                  match: {
-                    [K in keyof M]: ChoiceOk<
-                      Map,
-                      F,
-                      From,
-                      Matched<V, K, By<J>>,
-                      O,
-                      R,
-                      M[K]
-                    > extends true
-                      ? unknown
-                      : never
-                  }
-                }
-            : { match: Record<Exclude<keyof M, Label<V, By<J>>>, never> }
-          : ChoiceOk<Map, F, From, V, O, R, Success<J>> extends true
-            ? unknown
-            : never
-        : never
-      : never
-    : Record<Exclude<keyof J, OperationKeys>, never>
-  : never
-type VerifyWatch<Map, F extends string, From, J, V, O, R> = [Exclude<keyof J, WatchKeys<J>>] extends [
-  never,
-]
+          ? MatchOk<Map, F, From, J, V, O, R, M>
+          : ChoiceOk<Map, F, From, V, O, R, Success<J>>
+        : false
+      : false
+    : false
+  : false
+type WatchOk<Map, F extends string, From, J, V, O, R> = [Exclude<keyof J, WatchKeys<J>>] extends [never]
   ? (J extends { fail: infer X } ? ChoiceOk<Map, F, From, Failure<J>, O, R, X> : true) extends true
     ? J extends { match: infer M }
-      ? [Exclude<keyof M, Label<V, By<J>>>] extends [never]
-        ? All<
-            {
-              [K in keyof M]: ChoiceOk<Map, F, From, Matched<V, K, By<J>>, O, R, M[K]>
-            }[keyof M]
-          > extends true
-          ? unknown
-          : {
-              match: {
-                [K in keyof M]: ChoiceOk<Map, F, From, Matched<V, K, By<J>>, O, R, M[K]> extends true
-                  ? unknown
-                  : never
-              }
-            }
-        : { match: Record<Exclude<keyof M, Label<V, By<J>>>, never> }
+      ? MatchOk<Map, F, From, J, V, O, R, M>
       : J extends { each: infer D }
-        ? ChoiceOk<Map, F, From, V, O, R, D> extends true
-          ? unknown
-          : never
-        : unknown
-    : never
-  : Record<Exclude<keyof J, WatchKeys<J>>, never>
+        ? ChoiceOk<Map, F, From, V, O, R, D>
+        : true
+    : false
+  : false
 // The keys of these are methods, so none of them can name an input.
 type Bare =
   | string
@@ -241,26 +211,31 @@ type Bare =
 type Misnames<Site, D, J> = J extends { readonly input: string }
   ? Surely<Site, D, [Extract<D, Bare>] extends [never] ? false : true>
   : false
-export type CheckActivity<Map, F extends string, From, C, O, R> =
+export type ActivityOk<Map, F extends string, From, C, O, R> =
   C extends Request<From, infer V, infer J, infer P>
-    ? (Misnames<F, From, J> extends true ? never : Verify<Map, F, From, J, V, P, O, R>) extends infer E
-      ? unknown extends E
-        ? unknown
-        : { spec: E }
-      : never
+    ? Misnames<F, From, J> extends true
+      ? false
+      : OperationOk<Map, F, From, J, V, P, O, R>
     : C extends Stream<From, infer V, infer J>
-      ? (
-          Misnames<F, From, J> extends true ? never : VerifyWatch<Map, F, From, J, V, O, R>
-        ) extends infer E
-        ? unknown extends E
-          ? unknown
-          : { spec: E }
-        : never
+      ? Misnames<F, From, J> extends true
+        ? false
+        : WatchOk<Map, F, From, J, V, O, R>
       : C extends Timer<infer D, From> | Rule<infer D, From>
-        ? ChoiceOk<Map, F, From, void, O, R, D> extends true
-          ? unknown
-          : never
-        : never
+        ? ChoiceOk<Map, F, From, void, O, R, D>
+        : false
+/** What is wrong with the options of a task or a watch, apart from where they lead. */
+export type OptionFault<F extends string, From, At extends string, C> =
+  C extends Request<infer _S, infer V, infer J, infer _P>
+    ? SpecFault<F, From, At, J, V, OperationKeys>
+    : C extends Stream<infer _S, infer V, infer J>
+      ? SpecFault<F, From, At, J, V, WatchKeys<J>>
+      : never
+type SpecFault<F extends string, From, At extends string, J, V, Known> =
+  | Say<`Unknown option '${Exclude<keyof J, Known> & string}' at ${At}`>
+  | Say<`Unknown outcome '${ExtraLabel<J, V> & string}' in match at ${At}`>
+  | (Misnames<F, From, J> extends true
+      ? Say<`input at ${At} names a field, and '${F}' stores no fields. Leave it out to pass the data itself`>
+      : never)
 
 export type CellValues<T> = T[keyof T] extends infer R
   ? R extends unknown
@@ -589,14 +564,14 @@ export function select(data: unknown, input: string): unknown {
     : (data as Record<string, unknown>)[input]
 }
 
-type Declare<V> = <S, const R extends Operation<S, V>>(spec: R) => Request<S, V, R>
-type DeclareProgress<V, P> = <S, const R extends Operation<S, V, { readonly each: Choice<S, P> }>>(
-  spec: R,
+type Declare<V> = <S, const R>(spec: Spec<Operation<S, V>, R>) => Request<S, V, R>
+type DeclareProgress<V, P> = <S, const R>(
+  spec: Spec<Operation<S, V, { readonly each: Choice<S, P> }>, R>,
 ) => Request<S, V, R, P>
 /** A direct done destination can infer the result from its trusted fields. */
 export function task<V>(): Declare<V>
 export function task<V, P>(): DeclareProgress<V, P>
-export function task<S, const R extends Operation<S, void>>(spec: R): Request<S, never, R>
+export function task<S, const R>(spec: Spec<Operation<S, void>, R>): Request<S, never, R>
 export function task(spec?: unknown): unknown {
   if (spec === undefined) return task
   const has = Object.hasOwn

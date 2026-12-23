@@ -97,6 +97,10 @@ f.machine("off", {
   on: parallel({ gate }),
 })
 
+declare const wide: Record<string, "off">
+// @ts-expect-error a row with any event can take one that a region handles
+parallel({ gate })(wide)
+
 // Data that every region can do without stays optional, and is required once one of them needs it.
 const filter = f.machine("all", {
   all: { search: f.to("some", (_, query: string | undefined) => query ?? "") },

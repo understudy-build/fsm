@@ -259,13 +259,15 @@ The synchronous actor excludes the scheduler. Of its size, about 235 gzip bytes 
 
 | Compiler       | `f25379a` | Current | Budget |
 | -------------- | --------: | ------: | -----: |
-| TypeScript 5.9 |    57,076 |  15,583 | 15,600 |
-| TypeScript 6.0 |    57,557 |  15,667 | 15,700 |
-| TypeScript 7.0 |    65,679 |  15,339 | 15,400 |
+| TypeScript 5.9 |    57,076 |  15,596 | 15,600 |
+| TypeScript 6.0 |    57,557 |  15,680 | 15,700 |
+| TypeScript 7.0 |    65,679 |  15,352 | 15,400 |
 
 TypeScript compares every member of a generic type twice per parameter to learn how it varies. For `Machine`, that expanded the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` now carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members. `observe` and the `useActor` hooks infer from the type of `actor.view` alone, which spares the compiler from taking the whole actor type apart to rebuild the same view.
 
 The TypeScript 7 count depends on the order of the exports in `src/index.ts`: listing `machine` before `schema` and `state` adds 128. Run `pnpm run consumer` after you reorder them.
+
+`f.task` and the other calls that take settings infer the type of what you wrote, then check it against what the call accepts (`Spec` in `src/activity.ts`). Checking it as the constraint of the type parameter would lose it: after one misspelled setting, TypeScript infers the constraint instead, and `done` and `fail` get blamed for a mistake in `input`.
 
 [A machine inside a generic function](api.md#reuse-a-machine-for-any-type) stores a type parameter `T` that TypeScript cannot take apart yet. It holds back the answer to a conditional type such as `[T] extends [void]`, and every type built on that answer stays unsettled: the machine's own states and events, then the parameter of `f.actor`, which matched nothing. The types in `src/model.ts` therefore never ask that question about user data directly:
 

@@ -220,9 +220,15 @@ type Taken<R, P> = {
     J in keyof R & PublicNames<P>
   ]: Problem<`Region '${Handlers<P, J> & string}' already handles '${J}'`>
 }
+// While TypeScript infers the cells of a row, R is still any row, which would hold every event.
+type CheckRow<R, P> = string extends keyof R
+  ? [Local<RegionData<P>>] extends [R]
+    ? unknown
+    : Taken<R, P>
+  : Taken<R, P>
 // An interface keeps its name in emitted declarations, where its parts could not be named.
 export interface WithRow<P> {
-  <const R extends Local<RegionData<P>>>(row: R & Taken<NoInfer<R>, P>): R & ParallelRow<P>
+  <const R extends Local<RegionData<P>>>(row: R & NoInfer<CheckRow<R, P>>): R & ParallelRow<P>
 }
 /** A state that runs regions. Use it alone, or call it with its own events and work. */
 export type ParallelState<P> = ParallelRow<P> & WithRow<P>

@@ -34,6 +34,8 @@ export function plain(value: unknown): value is Record<PropertyKey, unknown> {
 
 /** A compile error whose missing property is the message. */
 export type Problem<M extends string> = { readonly [K in M]: never }
+/** One problem for each message, so that an error prints them apart. */
+export type Say<M extends string> = M extends string ? Problem<M> : never
 /** One committed state: its name, and the data stored for it. */
 export type Snapshot = {
   readonly state: string

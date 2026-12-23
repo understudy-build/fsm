@@ -11,6 +11,7 @@ import {
   type Match,
   type Outcome,
   type Provider,
+  type Spec,
   type WatchPlan,
 } from "./activity.js"
 import type { BatchFailure, Item } from "./batch.js"
@@ -63,8 +64,8 @@ type HasEachOf<R> = R extends { readonly each: unknown } | { readonly match: unk
 type HasFailOf<R> = R extends { readonly fail: unknown } ? true : false
 
 type Declare<V> = {
-  <S, const R extends WatchSpec<S, V>>(
-    spec: R,
+  <S, const R>(
+    spec: Spec<WatchSpec<S, V>, R>,
   ): Stream<
     S,
     V,
@@ -78,13 +79,9 @@ type Declare<V> = {
         failure: unknown
       }>
   >
-  <
-    S,
-    const I extends string | ((data: S) => Iterable<Key>),
-    const R extends KeyedWatchSpec<S, KeyOf<S, I>, V> & Exact<R>,
-  >(
+  <S, const I extends string | ((data: S) => Iterable<Key>), const R>(
     keys: I & KeysArg<S>,
-    spec: R,
+    spec: Spec<KeyedWatchSpec<S, KeyOf<S, I>, V>, R> & Exact<R>,
   ): Stream<
     S,
     Item<KeyOf<S, I>, V>,
@@ -250,8 +247,8 @@ function bindKeyed(this: WatchPlan, { watches, control }: Bindings): Runner {
 
 /** Declare a long-lived stream, subscription, or lifecycle effect in the machine table. */
 export function watch<V = void>(): Declare<V>
-export function watch<S, const R extends WatchSpec<S, void>>(
-  spec: R,
+export function watch<S, const R>(
+  spec: Spec<WatchSpec<S, void>, R>,
 ): Stream<
   S,
   void,
@@ -265,13 +262,9 @@ export function watch<S, const R extends WatchSpec<S, void>>(
       failure: unknown
     }>
 >
-export function watch<
-  S,
-  const I extends string | ((data: S) => Iterable<Key>),
-  const R extends KeyedWatchSpec<S, KeyOf<S, I>, void> & Exact<R>,
->(
+export function watch<S, const I extends string | ((data: S) => Iterable<Key>), const R>(
   keys: I & KeysArg<S>,
-  spec: R,
+  spec: Spec<KeyedWatchSpec<S, KeyOf<S, I>, void>, R> & Exact<R>,
 ): Stream<
   S,
   Item<KeyOf<S, I>, void>,

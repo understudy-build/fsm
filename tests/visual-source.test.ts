@@ -56,8 +56,7 @@ describe.each(["typescript", "ts6", "ts5"])("with %s", (typescript) => {
       expect.objectContaining({
         state: "review",
         event: "approval.done.denied",
-        message:
-          "'paid' stores data that review.approval does not have. Compute it with to('paid', (data) => ...)",
+        message: "Unknown destination 'closed' at review.approval",
       }),
       expect.objectContaining({
         state: "review",
@@ -96,6 +95,42 @@ export const upload = f.machine("idle", {
         message:
           "'sent' stores data that sending.slow does not have. Compute it with to('sent', (data) => ...)",
       },
+    ])
+  })
+
+  test("a fault in a task names the result that does not fit, or the state that is gone", async () => {
+    const lookup = `import * as f from "../src/index.js"
+export const lookup = f.machine("idle", {
+  idle: { find: "loading" },
+  loading: f.state<{ city: string }>()({
+    load: f.task<{ x: number }>()({ input: "city", done: "found", fail: "idle" }),
+  }),
+  found: f.state<{ x: number }>()({ read: f.to("shown", ({ x }) => ({ text: String(x) })) }),
+  shown: f.state<{ text: string }>()({ again: "idle" }),
+})
+`
+    const shop = await workshop({ "lookup.ts": lookup }, { typescript })
+    const graph = await shop.load("lookup.ts", "lookup")
+    const faultsOf = async (edit: Edit) => opened(await shop.ask({ graph, edits: [edit] })).faults
+    const load = { state: "loading", event: "load" }
+
+    expect(
+      await faultsOf({
+        kind: "retarget event",
+        from: "loading",
+        event: "load.done",
+        to: "found",
+        next: "shown",
+      }),
+    ).toMatchObject([
+      {
+        ...load,
+        message:
+          "The result of loading.load does not fit what 'shown' stores. Return that data from the service, or compute it with to('shown', (data, result) => ...)",
+      },
+    ])
+    expect(await faultsOf({ kind: "remove state", state: "found" })).toMatchObject([
+      { ...load, message: "Unknown destination 'found' at loading.load" },
     ])
   })
 
