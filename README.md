@@ -1,10 +1,12 @@
 # @local/fsm
 
-`@local/fsm` runs the async work of a screen in a TypeScript state machine. A late reply or a stale click cannot change a newer screen.
+`@local/fsm` manages a screen's states, per-state data, and async work in TypeScript so a late response or stale click can never corrupt a newer screen.
+
+Know XState v5 / v6? Start with the [XState translation guide](docs/from-xstate.md).
 
 ## Install
 
-This package is private. From the repository root, use Node 24 and pnpm 12.
+This package is private. From the repository root, use Node 24 and pnpm 12:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -15,25 +17,52 @@ For a separate app, [install the local archive](docs/development.md#install-in-a
 
 ## Run a search
 
-A machine is a table. Each key is a state. Inside a state, each key is an event it takes or a task it runs. Save this as `search.mts` in the repository root and run `node search.mts`. It works offline.
+A state machine lists the named states a screen can be in, what events each state accepts, and what async work runs while that state is active.
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> loading: search
+  loading --> loading: search (restarts lookup)
+  loading --> idle: cancel
+  loading --> ready: lookup done
+  loading --> failed: lookup fail / timeout
+  ready --> loading: search
+  ready --> ready: save (stays)
+  failed --> loading: search
+```
+
+Save this as `search.mts` in the repository root and run `node search.mts` (works offline):
 
 ```ts
 import * as f from "@local/fsm"
 
+// First argument is the initial state; second is a map of stateName -> events and async work.
+// There is no shared global context: each state declares only the data it owns.
 const search = f.machine("idle", {
-  idle: { search: "loading" }, // move to loading, which stores the data of the event
+  // Bare target "loading" accepts loading's data ({ city: string }) as the event payload.
+  idle: { search: "loading" },
+
+  // f.state<Data>()({ ... }) declares data for this state.
+  // The empty ()() is a TypeScript workaround so TS can check state names in the object.
   loading: f.state<{ city: string }>()({
-    search: f.to("loading"), // enter loading again
+    // Re-entering the same state requires f.to("loading") (XState's reenter: true).
+    // This cancels running work and starts it over. A bare "loading" here will not compile.
+    search: f.to("loading"),
     cancel: "idle",
-    // Runs on entry, and again when city changes.
+    // Like XState invoke + fromPromise: runs on entry, restarts if city changes, aborts on exit.
     lookup: f.task({ input: "city", done: "ready", fail: "failed" }),
+    // Like XState after: fires after 10s, cancels automatically when leaving or re-entering.
     timeout: f.after(10_000, "failed"),
   }),
+
   ready: f.state<{ place: string; saved?: boolean }>()({
     search: "loading",
-    // Stay in ready, and store what the function returns. f.stay() stores the data of the event.
+    // f.stay(...) updates ready's data in place without restarting tasks or timers (like XState assign).
+    // Calling f.stay() with no function stores the event payload directly.
     save: f.stay(({ place }) => ({ place, saved: true })),
   }),
+
   failed: { search: "loading" },
 })
 
@@ -41,78 +70,81 @@ const places = new Map([
   ["Paris", "Eiffel Tower"],
   ["Lyon", "Fourvière"],
 ])
+
+// f.actor starts immediately (no .start() call). TypeScript requires every declared task.
 const app = f.actor(search, {
   tasks: {
+    // Return type is inferred from the `done` state (`ready` -> { place: string }).
     async lookup(city) {
       return { place: places.get(city) ?? "No match" }
     },
   },
 })
 
+// Every send returns a step with status + awaitable promises for any tasks it can start.
 const paris = app.view.send.search({ city: "Paris" })
 console.log(paris.status) // accepted
 console.log(app.get()) // { state: "loading", data: { city: "Paris" } }
 
-// Entering loading again cancels the lookup for Paris. Its reply is dropped.
+// Re-entering loading aborts Paris's lookup and drops any late reply.
 const lyon = app.view.send.search({ city: "Lyon" })
 console.log(await paris.tasks.lookup) // { status: "cancelled" }
 console.log(await lyon.tasks.lookup) // { status: "done", value: { place: "Fourvière" } }
 
-// Only ready has save, so check the state first. A bare app.view.send.save() does not compile.
+// Only `ready` has `save`, so narrow view.state first (bare app.view.send.save() will not compile).
 const { view } = app
 if (view.state === "ready") view.send.save()
 console.log(app.get()) // { state: "ready", data: { place: "Fourvière", saved: true } }
 
-// Without a check, call it with ?.() instead. It does nothing here, because ready has no cancel.
+// Optional chaining ?.() safely does nothing when the current state does not accept the event.
 app.view.send.cancel?.()
 app.stop()
 ```
 
-In React, `const view = useMachine(search, { tasks })` replaces `f.actor`, and the component renders `view`.
+In React, `const view = useMachine(search, { tasks })` replaces `f.actor` and re-renders on every state change.
 
-Four rules cover what a machine does:
+Four rules govern every machine:
 
-1. A state takes only the events it lists. On a view that could be in several states, `send.cancel` is possibly `undefined`, because `ready` has no `cancel`. Check first with `if (view.state === "loading")`, or call `view.send.cancel?.()`. To show a button only when it works, write `{view.send.cancel && <button>Cancel</button>}`.
-2. A task or a timer starts when its state is entered. It stops when the state is left or entered again.
-3. A task starts over when its `input` changes. Other changes to the data leave it running.
-4. A view belongs to the state it was read in. After that state is left or entered again, the `send` of the old view returns `{ status: "stale" }` and [changes nothing](docs/api.md#reject-stale-clicks). Read `app.view` for each send. A component gets a new view on each render.
-
-How to write the table:
-
-- `f.state<T>()` declares the data of a state. The second call takes its events and tasks: `f.state<T>()({ ... })`. A state without any is `f.state<T>()` alone. It checks types only, so [validate external input with a schema](docs/persistence.md#validate-state-fields).
-- A service returns what the state after `done` stores: here `{ place: string }`. When `done` has a mapper, name the result yourself: `f.task<Place>()({ ... })`.
-- The promises in `tasks` never reject. A service that throws takes the `fail` route, and its promise resolves with `{ status: "failed", error }`. Pass [`onError`](docs/work.md#log-failures) to log every failure in one place.
+1. **States accept only the events they list.** On an unnarrowed `view`, events not shared by every state are optional (`view.send.cancel?.()`). Check `if (view.state === "loading")` to call them directly, or render `{view.send.cancel && <button>Cancel</button>}` so unavailable buttons disappear automatically.
+2. **Work belongs to its state.** Tasks and timers start on entry and stop on exit or re-entry. Task promises never reject: a thrown error follows the `fail` route and resolves the promise with `{ status: "failed", error }` (use [`onError`](docs/work.md#log-failures) to log failures in one place).
+3. **A view belongs to one entry (visit) of its state.** Once that state is left or re-entered, calling `send` on an old `view` returns `{ status: "stale" }` and [changes nothing](docs/api.md#reject-stale-clicks). Always read `app.view` again after a transition; UI hooks give you a fresh `view` on every render.
+4. **Types are compile-time only.** `f.state<T>()` checks TypeScript types without runtime parsing. For untrusted form or server input, [declare the state with `f.schema`](docs/persistence.md#validate-state-fields). For a state with data and no events, write `f.state<T>()` with no second call. When a task's `done` uses a function instead of a bare state name, pass the return type explicitly: `f.task<Place>()({ ... })`.
 
 ## Build a form in React
 
-An event changes the state in one of three ways. This form needs all three.
+Every event moves the machine in one of three ways:
 
-| Write                    | What happens                                                                                                                                             | In the form                                    |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `"saved"`                | Move to `saved`, which stores the data of the event if it declares any                                                                                   | A save that succeeded                          |
-| `f.to("saving", mapper)` | Move to `saving` with the data that `mapper` returns                                                                                                     | `submit`, and a save that failed               |
-| `f.stay(mapper)`         | Stay, with the data that `mapper` returns. Running work continues, except a task whose `input` changed. `f.stay()` stores the data of the event as it is | `edit`, and `submit` when the title is missing |
+| Write                       | What happens                                                                                                                               | XState v5 equivalent           |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
+| `"saved"`                   | Move to `saved`, storing the event payload if `saved` declares data                                                                        | `target: "saved"` + `assign`   |
+| `f.to("saving", transform)` | Move to `saving` with the data returned by `transform`                                                                                     | `target: "saving"` + `assign`  |
+| `f.stay(transform)`         | Stay in the current state with new data; running work continues (unless its `input` changes). `f.stay()` stores the event payload directly | Targetless / internal `assign` |
 
-To start the current state over, write `f.to` with its own name, as the search does. The bare name does not compile there, because [it could mean either](docs/api.md#re-enter-or-stay).
+To restart the current state's work, write `f.to("sameState")` (like `search` above). A bare state name pointing to itself is a compile error so you cannot accidentally mix up restarting and staying ([details](docs/api.md#re-enter-or-stay)).
 
 ```tsx
 // post-form.tsx
 import * as f from "@local/fsm"
 import { useMachine } from "@local/fsm/react"
 
+// Initial state carries starting data as { state, data } because draft declares data.
 export const post = f.machine(
   { state: "draft", data: { title: "" } },
   {
     draft: f.state<{ title: string; error?: string }>()({
+      // f.stay() with no function replaces draft's data with the event payload.
       edit: f.stay(),
+      // Branches run top to bottom. Return f.skip to fall through to the next branch.
       submit: [
         f.to("saving", ({ title }) => title || f.skip),
         f.stay(({ title }) => ({ title, error: "Add a title" })),
       ],
     }),
+    // A state's data does not need to be an object: here saving stores just the title string.
     saving: f.state<string>()({
       save: f.task({
         done: "saved",
+        // Failed save returns to draft with the title intact and an error message.
         fail: f.to("draft", (title) => ({ title, error: "The post was not saved" })),
       }),
     }),
@@ -123,11 +155,14 @@ export const post = f.machine(
 type Props = { save: f.TaskOf<typeof post, "save">; onSaved: () => void }
 
 export function PostForm({ save, onSaved }: Props) {
+  // Starts on mount and stops on unmount. Inline tasks stay fresh without restarting work.
   const view = useMachine(post, { tasks: { save } })
   if (view.state !== "draft") return <output>{view.state}</output>
 
+  // Narrowing view.state === "draft" guarantees view.data has title/error and send has edit/submit.
   const { data, send } = view
   async function submit() {
+    // Wait for the save task started by this click. Never rejects; resolves with status.
     const save = await send.submit().tasks.save
     if (save.status === "done") onSaved()
   }
@@ -145,13 +180,9 @@ export function PostForm({ save, onSaved }: Props) {
 }
 ```
 
-`useMachine` runs the machine for as long as the component is mounted and returns the current view. Render from its `state` and `data` like any other union.
+Keep screen state (like validation errors) inside state `data` so an `edit` clears it automatically and a failed save returns to `draft` with the title intact. Use `await send.<event>().tasks.<name>` for one-off caller side effects like `onSaved()`.
 
-A list of branches runs in order: `f.skip` moves on to the next one. `f.stay()` without a mapper takes the type of `edit` from `draft`.
-
-Keep what the screen shows in the machine. The error is part of `draft`, so an edit clears it, and a failed save returns to the draft with the title intact. Await a task for work outside the screen, such as calling `onSaved`.
-
-When each state renders something different, `view.match` is an optional alternative to a chain of conditions. TypeScript then reports any state you forget, including one you add to the machine later.
+When every state renders a different UI, `view.match` enforces exhaustiveness at compile time — adding a new state later flags every component that needs an arm:
 
 ```tsx
 import type * as f from "@local/fsm"
@@ -166,11 +197,11 @@ export function PostStatus({ view }: { view: f.ViewOf<typeof post> }) {
 }
 ```
 
-To keep work running after the component unmounts, [create a shared actor and subscribe with `useActor`](docs/frameworks.md#share-an-actor-across-screens). Vue, Svelte and Solid have [the same two hooks](docs/frameworks.md).
+To keep work alive after a component unmounts, [create a shared actor and read it with `useActor`](docs/frameworks.md#share-an-actor-across-screens). Vue, Svelte, and Solid ship [the same two hooks](docs/frameworks.md).
 
 ## Ask a machine what it does
 
-`explain` describes a machine without running it. Use it to check a table you wrote, or to read one you did not.
+`explain` prints a plain-English summary of any machine without running it, or diagnoses why a running screen ignored a click:
 
 ```ts
 import * as f from "@local/fsm"
@@ -181,6 +212,7 @@ const translator = f.machine("empty", {
   translating: f.state<{ text: string; formal: boolean }>()({
     write: f.stay(),
     clear: "empty",
+    // Restarts only when `text` changes; toggling `formal` leaves translate running.
     translate: f.task({ input: "text", done: "shown", fail: "empty" }),
   }),
   shown: f.state<string>()({ write: "translating" }),
@@ -208,39 +240,39 @@ A state takes no event that it does not list.
 Leaving a state, or entering it again, stops its work. Late replies and clicks from before do nothing.
 ```
 
-It also answers for a running screen: `explain(view)` says what it waits for, and `explain(view.send.clear())` says [why a click did nothing](docs/inspection.md).
-
-To see your machines as diagrams over the running app, try events on a copy and edit the source from there, [add one line to its entry file](docs/visual.md).
+In development, pass a live view (`explain(view)`) to see what it is waiting for, or wrap a send (`explain(view.send.clear())`) to see [why a click did nothing](docs/inspection.md). To view live diagrams over your running app, simulate events on a copy, and edit the TypeScript source from the diagram, [add one line to your entry file](docs/visual.md).
 
 ## Await only what you need
 
-A send that starts several tasks has one promise for each. Suppose `load` starts `profile`, `permissions` and `audit`:
+When one send starts multiple tasks (say `profile`, `permissions`, and `audit`), pick how much to wait for:
 
-| What the caller needs               | Code                                                                                                          |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Whether the event was accepted      | `send.load(account).status`, which is `accepted`, `refused` or `stale`                                        |
-| The profile as soon as it arrives   | `await send.load(account).tasks.profile`                                                                      |
-| Two tasks while the third continues | `const { profile, permissions } = send.load(account).tasks`, then `await Promise.all([profile, permissions])` |
-| Every outcome, keyed by task name   | `await send.load(account).settled`                                                                            |
+| What the caller needs                  | Code                                                                                                   |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Whether the event was accepted         | `send.load(account).status` (`"accepted"`, `"refused"`, or `"stale"`)                                  |
+| One task as soon as it finishes        | `await send.load(account).tasks.profile`                                                               |
+| Two tasks while a third keeps running  | `const { profile, permissions } = send.load(account).tasks; await Promise.all([profile, permissions])` |
+| Every task outcome, keyed by task name | `await send.load(account).settled`                                                                     |
 
-[Run the parallel example](docs/work.md#await-a-subset-of-tasks) or [wait for a workflow to reach a specific state](docs/workflows.md#follow-a-payment-through-confirmation).
+See [awaiting parallel tasks](docs/work.md#await-a-subset-of-tasks) or [waiting across multiple states](docs/workflows.md#follow-a-payment-through-confirmation).
 
 ## Beyond the core
 
-Apart from `useMachine` and `explain`, everything above comes from `@local/fsm`. [The core API](docs/api.md) covers its 12 exports. Import any other helper from a subpath when you meet the problem it solves.
+Everything above except `useMachine` and `explain` comes from `@local/fsm` (covered in [the Core API](docs/api.md)). Pull in a subpath only when you need it:
 
-| I want to                                                                     | Import from                                  | Start here                                                   |
+| I want to                                                                     | Import from                                  | Guide                                                        |
 | ----------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------ |
-| Await one task, a subset, or all tasks from one send                          | `@local/fsm`                                 | [Task results and cancellation](docs/work.md)                |
-| Set a timeout, debounce edits, or queue saves                                 | `@local/fsm`, `@local/fsm/activities`        | [Timers and auto-save](docs/timing.md)                       |
-| Subscribe to a stream, run a batch, or release a resource                     | `@local/fsm/activities`                      | [Specialized work](docs/activities.md)                       |
-| Write one machine that serves any type of data                                | `@local/fsm`                                 | [Generic machines](docs/api.md#reuse-a-machine-for-any-type) |
-| Follow a payment to its end, skip a state, or report an event                 | `@local/fsm/workflow`                        | [Workflows and observers](docs/workflows.md)                 |
-| Share events and work across states, run child machines or parallel regions   | `@local/fsm/compose`                         | [Composition](docs/composition.md)                           |
-| Share an actor or subscribe to one field in React, Vue, Svelte, or Solid      | `@local/fsm/react`, `vue`, `svelte`, `solid` | [UI frameworks](docs/frameworks.md)                          |
-| Validate inputs or persist snapshots                                          | `@local/fsm`, `@local/fsm/persist`           | [Schemas and persistence](docs/persistence.md)               |
-| Read what a machine does, or why a screen is stuck                            | `@local/fsm/inspect`                         | [Ask a machine or an actor](docs/inspection.md)              |
-| See a running machine as a diagram, try events on a copy, and edit its source | `@local/fsm/visual`                          | [See, try and edit a machine](docs/visual.md)                |
-| Reproduce races or check reachability                                         | `@local/fsm/verify`                          | [Testing and verification](docs/testing.md)                  |
+| Translate XState v5 / v6 patterns to `@local/fsm`                             | `@local/fsm`                                 | [Coming from XState v5 / v6](docs/from-xstate.md)            |
+| Understand every core export (`refuse`, `skip`, `stay`, `to`, pure stepping)  | `@local/fsm`                                 | [Core API](docs/api.md)                                      |
+| Handle task outcomes, cancellation, `onError`, and restart keys               | `@local/fsm`                                 | [Tasks, results, and cancellation](docs/work.md)             |
+| Set timeouts, absolute deadlines, debounce edits, or queue auto-saves         | `@local/fsm`, `@local/fsm/activities`        | [Timers and auto-save](docs/timing.md)                       |
+| Subscribe to streams (`watch`), run dynamic `batch`es, or release `resource`s | `@local/fsm/activities`                      | [Specialized work](docs/activities.md)                       |
+| Write one generic machine for any data type                                   | `@local/fsm`                                 | [Generic machines](docs/api.md#reuse-a-machine-for-any-type) |
+| Follow multi-state flows (`waitFor`), skip states (`when`), or `emit` outputs | `@local/fsm/workflow`                        | [Workflows and observers](docs/workflows.md)                 |
+| Share events/work (`group`, `nest`, `history`), run `child`ren or `parallel`  | `@local/fsm/compose`                         | [Composition](docs/composition.md)                           |
+| Use React, Vue, Svelte, or Solid hooks and share actors across components     | `@local/fsm/react`, `vue`, `svelte`, `solid` | [UI frameworks](docs/frameworks.md)                          |
+| Validate untrusted input (`f.schema`) or persist snapshots and child trees    | `@local/fsm`, `@local/fsm/persist`           | [Schemas and persistence](docs/persistence.md)               |
+| Ask why a screen is stuck or turn a bug report into a replayable test         | `@local/fsm/inspect`                         | [Ask a machine or an actor](docs/inspection.md)              |
+| Inspect live diagrams, try events on a copy, and edit TypeScript visually     | `@local/fsm/visual`                          | [See, try and edit a machine](docs/visual.md)                |
+| Reproduce race conditions, explore schedules, or check reachability           | `@local/fsm/verify`                          | [Testing and verification](docs/testing.md)                  |
 
-Working on the library: [development commands](docs/development.md), [design and bundle costs](docs/design.md), [corpus lessons](docs/corpus.md).
+Working on the library itself: [development commands](docs/development.md), [design and bundle costs](docs/design.md), [corpus lessons](docs/corpus.md).

@@ -1,23 +1,28 @@
 # UI frameworks
 
-`useMachine` creates an actor that stops with the component. [`useActor`](#share-an-actor-across-screens) reads one that another part of the app owns. For a self-contained React component, start with [the post form](../README.md#build-a-form-in-react).
+Every UI adapter exports the same two hooks:
 
-Install your framework separately. All four adapters export both hooks, and both return the same [view](api.md#narrow-a-live-view).
+- **`useMachine(machine, options)`** creates an actor owned by the component (stops when the component unmounts). Compare to `@xstate/react`'s `useMachine`, except it returns one `view` (`state`, `data`, visit-bound `send`) instead of `[state, send]`.
+- **[`useActor(actor, selector?)`](#share-an-actor-across-screens)** subscribes to an actor owned outside the component (combines XState's `useActorRef` + `useSelector`).
 
-| Import                                 | Read view                                     | Send an event                         | Work starts on                                          |
-| -------------------------------------- | --------------------------------------------- | ------------------------------------- | ------------------------------------------------------- |
-| `@local/fsm/react` (React 18 or later) | `editor`                                      | `editor.send.edit({ draft })`         | The first committed subscription                        |
-| `@local/fsm/vue` (Vue 3.5)             | `editor.value` in setup, `editor` in template | `editor.value.send.edit({ draft })`   | `onMounted`, or at once in a standalone `effectScope()` |
-| `@local/fsm/svelte` (Svelte 5)         | `editor.current`                              | `editor.current.send.edit({ draft })` | `onMount`                                               |
-| `@local/fsm/solid` (Solid 2)           | `editor()`                                    | `editor().send.edit({ draft })`       | `onSettled`                                             |
+For a complete self-contained React component, start with [the post form in the README](../README.md#build-a-form-in-react).
 
-Rendering a component on the server starts no work.
+Install your framework separately. All four adapters return the exact same [`view`](api.md#narrow-a-live-view):
+
+| Import                                 | Read view                                     | Send an event                         | Work starts on                                             |
+| -------------------------------------- | --------------------------------------------- | ------------------------------------- | ---------------------------------------------------------- |
+| `@local/fsm/react` (React 18 or later) | `editor`                                      | `editor.send.edit({ draft })`         | First committed subscription                               |
+| `@local/fsm/vue` (Vue 3.5)             | `editor.value` in setup, `editor` in template | `editor.value.send.edit({ draft })`   | `onMounted` (or immediately in standalone `effectScope()`) |
+| `@local/fsm/svelte` (Svelte 5)         | `editor.current`                              | `editor.current.send.edit({ draft })` | `onMount`                                                  |
+| `@local/fsm/solid` (Solid 2)           | `editor()`                                    | `editor().send.edit({ draft })`       | `onSettled`                                                |
+
+Server-side rendering starts no tasks, timers, or watches in any framework.
 
 ## Choose who owns the work
 
-The React examples use [the two auto-save modules](timing.md#auto-save-while-the-user-keeps-typing). Save them next to the components as `auto-save.ts` and `auto-save-http.ts`.
+The React examples below use [the two auto-save modules](timing.md#auto-save-while-the-user-keeps-typing) saved beside the component as `auto-save.ts` and `auto-save-http.ts`.
 
-Define the machine outside the component: a new machine object starts a new actor. Here each document gets its own editing session.
+Always define the `f.machine(...)` outside the component — passing a new machine reference resets the actor. Pass `key` in React when a prop change should start a fresh session:
 
 ```tsx
 import { useMachine } from "@local/fsm/react"
@@ -25,6 +30,8 @@ import { drafts } from "./auto-save.js"
 import { draftWork } from "./auto-save-http.js"
 
 export function DraftEditor({ id }: { id: string }) {
+  // Changing `key` stops the previous document's actor and starts a new one.
+  // Inline `tasks` stay fresh on re-render without cancelling in-flight work.
   const { state, send } = useMachine(drafts, { key: id, tasks: draftWork(id) })
   const { edit, retry } = send
   return (
@@ -35,6 +42,7 @@ export function DraftEditor({ id }: { id: string }) {
         onChange={(event) => edit({ draft: event.currentTarget.value })}
       />
       <output>{state}</output>
+      {/* `retry` is defined only in the `failed` state, so the button renders only when valid. */}
       {retry && (
         <button type="button" onClick={() => retry()}>
           Retry
@@ -45,13 +53,12 @@ export function DraftEditor({ id }: { id: string }) {
 }
 ```
 
-A new `key` stops the previous actor and starts another. `key` is a React option: in the other adapters, key the component instead.
-
-You can pass inline `tasks` and callbacks. The hook uses the ones from the latest committed render and leaves active work running. Keep the same task, watch and child names for a given `key`.
+- `key` is a React-only option on `useMachine`. In Vue, Svelte, and Solid, key the component itself.
+- Inline `tasks`, `watch`, `onOutput`, and `onError` callbacks always use the latest committed render without restarting running work. Keep the same set of task, watch, and child names for a given `key`.
 
 ## Share an actor across screens
 
-Create the actor when the document opens and call `session.stop()` when it closes. Pass the actor itself through props or context, not its view, so that each component re-renders only for what it selects.
+When state or in-flight work must outlive a component (or be read by several components), create the actor with `f.actor` and call `session.stop()` when the session ends. Pass the **actor** (not its `view`) via props or context, and subscribe with `useActor`:
 
 ```tsx
 import * as f from "@local/fsm"
@@ -66,37 +73,35 @@ export function openDocument(id: string): Session {
 }
 
 export function SaveStatus({ session }: { session: Session }) {
+  // With a selector, SaveStatus re-renders only when `state` changes (compared with Object.is).
   const status = useActor(session, ({ state }) => state)
   return <output>{status}</output>
 }
 ```
 
-Selected values compare with `Object.is`, so a selector that returns a fresh object re-renders on each commit. In React, an inline selector runs again on every render, because it can capture new props: wrap an expensive one in `useCallback`.
+Selectors compare by `Object.is`, so avoid returning a fresh object literal on every call (it will re-render on every commit). In React, an inline selector runs on every render in case it captured new props — wrap expensive selectors in `useCallback`.
 
 ## Find out why a component is stuck
 
-In development, pass what either hook returns to [`explain`](inspection.md) from `@local/fsm/inspect`, when the hook has no selector. `console.log(explain(view))` prints the state, the recent events, the work it waits for and the work that did not start. `explain()` lists every running actor with the line that created it. [One line](visual.md) shows them as diagrams over the page, in every framework. [Record a component](inspection.md#turn-a-bug-report-into-a-test) to turn a user's bug into a test.
+In development, pass any un-selected `view` straight to [`explain(view)`](inspection.md) from `@local/fsm/inspect` to see the current state, recent events, running work, and why a task or timer did not start. Call `explain()` with no arguments to list every live actor and the file/line that created it. [Add one line](visual.md) to overlay interactive diagrams over your app, or [record a component](inspection.md#turn-a-bug-report-into-a-test) to turn a user bug report into a test.
 
 ## Choose what survives unmount
 
-Suppose write A is in flight and the latest edit C is queued when the last reader unmounts. This draft machine sets `onUnsubscribe: "finish"` on its save task.
+Suppose write `A` is in flight and a newer edit `C` is queued when the last UI component unmounts (and the `save` task declares `onUnsubscribe: "finish"`):
 
-| Owner                                               | After the last reader leaves                                                      |
-| --------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `useMachine(drafts, ...)`                           | Aborts A and discards C.                                                          |
-| `useActor(session)`                                 | Finishes A and immediately starts C on success, even with no readers.             |
-| `useActor(session)`, created with `run: "observed"` | Finishes A (`onUnsubscribe: "finish"`), then pauses until a reader returns for C. |
+| How the actor is owned                             | When the last component unmounts                                                                |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `useMachine(drafts, ...)`                          | Stops the actor: aborts `A` and discards `C`.                                                   |
+| `useActor(session)`                                | Keeps running: finishes `A` and immediately starts `C`, even with zero readers.                 |
+| `useActor(session)` created with `run: "observed"` | Finishes in-flight `A` (`onUnsubscribe: "finish"`), then pauses until a reader returns for `C`. |
 
-- With `run: "observed"`, work starts on the first subscriber and pauses when the last one leaves. A pause does not leave the state, so sends still work after it.
-- `stop()` is final and aborts even finishing tasks. `get()` keeps the last state, so `f.actor(drafts, { initial: session.get(), tasks })` picks up from there.
-- [`examples/auto-save-react.tsx`](../examples/auto-save-react.tsx) restores the textarea text across remounts.
-- To survive a reload, [bind a persister](persistence.md#persist-in-ui-frameworks) to `useMachine`.
+- With `run: "observed"`, work starts when the first component subscribes and pauses when the last unsubscribes. Pausing does not leave the state, so captured views stay valid.
+- `session.stop()` is permanent and aborts even `"finish"` tasks. `session.get()` still holds the final snapshot if you want to resume later with `f.actor(drafts, { initial: session.get(), tasks })`.
+- See [`examples/auto-save-react.tsx`](../examples/auto-save-react.tsx) for restoring textarea text across remounts, or [bind a persister](persistence.md#persist-in-ui-frameworks) to survive page reloads.
 
 ## Read a child from `useMachine`
 
-Save the [shared editor definition](composition.md#share-a-child-across-states) in `editor.ts` alongside the auto-save modules. Copy the imports and `editor`, stopping before `const screen`. Its shared group keeps the draft alive when you switch to preview.
-
-A child's view is at `children.<name>`. Keyed children are a `ReadonlyMap` of views.
+Save the [shared editor machine](composition.md#share-a-child-across-states) in `editor.ts` alongside `auto-save.ts` and `auto-save-http.ts` (copy imports and `export const editor = ...`). Child and parallel region views live on `view.children.<name>` (and keyed children are a `ReadonlyMap` of views):
 
 ```tsx
 import { useMachine } from "@local/fsm/react"
@@ -109,6 +114,7 @@ export function Editor({ id }: { id: string }) {
     children: { draft: { tasks: draftWork(id) } },
   })
   const { preview, resume, close, reopen } = send
+  // `children.draft` is undefined before mount, during SSR, and while the editor is closed.
   const draft = children.draft
   if (reopen) return <button onClick={() => reopen()}>Reopen</button>
   if (!draft) return null
@@ -132,15 +138,12 @@ export function Editor({ id }: { id: string }) {
 }
 ```
 
-The view of a [region](composition.md#run-regions-that-share-events) is at `children.<name>` too, and is there whenever its state is.
-
-`children.draft` is `undefined` before mount, on the server and while closed. A commit in the child re-renders the parent component too.
+A commit inside a child re-renders the parent component too. For [parallel regions](composition.md#run-regions-that-share-events), `children.<region>` is always defined whenever the parallel state is active.
 
 ## Adapter lifecycle notes
 
-These apply to `useMachine` in React.
+React `useMachine` details:
 
-- Strict Mode subscribes twice without duplicating requests. It also runs effects twice, so in development one of two sends made from an effect can resolve as `stale`.
-- A send from `useLayoutEffect`, or from the `useEffect` of a child component, runs before `useMachine` subscribes. Its task starts with the subscription, and its promise resolves with the real outcome.
-- Hiding an `<Activity>` stops the work, and showing it again restarts it at the last state of the parent machine.
-- A send from a hidden `<Activity>` waits until the tree is shown. If React removes the tree first, the promise never resolves, so drive spinners from `view.state` and use the promise for follow-up work.
+- **Strict Mode**: double-subscribing in development does not duplicate requests. However, effects still run twice, so a second `send` fired from the same `useEffect` can resolve as `"stale"`.
+- **Early sends**: a send from `useLayoutEffect` or a child component's `useEffect` runs before `useMachine` finishes subscribing. Its task starts once `useMachine` subscribes, and its promise resolves with the real outcome.
+- **React `<Activity>`**: hiding an `<Activity>` stops work; showing it again restarts work in the parent's last state. A send fired inside a hidden `<Activity>` waits until the tree becomes visible (and never resolves if React discards the hidden tree), so drive loading indicators from `view.state` and use task promises for follow-up actions.

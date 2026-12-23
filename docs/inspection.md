@@ -1,23 +1,23 @@
 # Ask a machine or an actor
 
-`@local/fsm/inspect` says in words what a machine does and why an actor is where it is. There is nothing to subscribe to and nothing to add before a bug: development builds remember recent events on their own.
+`@local/fsm/inspect` answers debugging questions in plain English — what a machine does, why an actor is stuck, and why a click was ignored. You do not need to wire up logging before a bug happens: development builds automatically remember recent history for every actor.
 
-| Question                                                | Call                                                               |
-| ------------------------------------------------------- | ------------------------------------------------------------------ |
-| What does this machine do in each state?                | [`explain(machine)`](#read-a-machine)                              |
-| Why is the screen in this state? What does it wait for? | [`explain(app)`](#read-the-state-of-an-actor)                      |
-| Why did this click do nothing?                          | [`explain(view.send.save())`](#follow-one-send)                    |
-| What would this event do now, and why not?              | [`explain(app, "save", data)`](#ask-before-you-send)               |
-| Which actors exist, and which line created them?        | `explain()`                                                        |
-| How do I get a bug from a user's browser into a test?   | [`record`, then `check.reproduce`](#turn-a-bug-report-into-a-test) |
+| Question                                                     | Call                                                           |
+| ------------------------------------------------------------ | -------------------------------------------------------------- |
+| What does this machine do in every state?                    | [`explain(machine)`](#read-a-machine)                          |
+| Why is the screen stuck? What tasks/timers is it waiting on? | [`explain(app)`](#read-the-state-of-an-actor)                  |
+| Why did this click do nothing?                               | [`explain(view.send.save())`](#follow-one-send)                |
+| What would happen if I sent this event right now?            | [`explain(app, "save", data)`](#ask-before-you-send)           |
+| Which actors are currently alive and where were they made?   | `explain()`                                                    |
+| How do I turn a user's bug report into a deterministic test? | [`record` + `check.reproduce`](#turn-a-bug-report-into-a-test) |
 
-[`@local/fsm/visual`](visual.md) shows the same answers next to a diagram of the machine. There you can step through the past, and try events on a copy.
+Want an interactive diagram over your running app instead of text? See [`@local/fsm/visual`](visual.md) (similar to Stately Inspector, running locally in your browser).
 
-`explain` returns text, so it reads the same in a console, a failed test and a chat. It takes whatever you hold: a machine, an actor, a child, the view that `useMachine` returns, its `send`, the result of a send, or a [simulation](testing.md).
+`explain` returns a plain string so you can print it in DevTools, a failed test, or an error log. Pass whatever you have: a machine, an actor, a child, a `useMachine` view, `view.send`, the return value of a send, or a [simulation](testing.md).
 
 ## Read a machine
 
-`explain(machine)` lists the events that each state takes, where they lead, and the work that starts, stops or starts over. It runs nothing and works in production builds too. Name an event or a task to see only its rows.
+`explain(machine)` summarizes every state, event, task, and timer without running anything (works in production builds too). Pass a second argument (`explain(machine, "pick")`) to filter to one event or task:
 
 ```ts
 import * as f from "@local/fsm"
@@ -26,8 +26,8 @@ import { explain } from "@local/fsm/inspect"
 const booking = f.machine("browsing", {
   browsing: { pick: "holding" },
   holding: f.state<{ seat: string; guests: number }>()({
-    pick: f.to("holding"),
-    invite: f.stay(({ seat, guests }) => ({ seat, guests: guests + 1 })),
+    pick: f.to("holding"), // re-enters holding -> restarts both hold and expiry
+    invite: f.stay(({ seat, guests }) => ({ seat, guests: guests + 1 })), // leaves hold running (seat unchanged)
     hold: f.task({ input: "seat", done: "held", fail: "browsing" }),
     expiry: f.after(60_000, "browsing"),
   }),
@@ -58,9 +58,9 @@ A state takes no event that it does not list.
 Leaving a state, or entering it again, stops its work. Late replies and clicks from before do nothing.
 ```
 
-`invite` leaves `hold` running, because `seat` stays the same. `pick` starts both `hold` and `expiry` over, even for the same seat.
-
 ## Read the state of an actor
+
+Unlike an event logger (which only shows events that happened), `explain(app)` also shows **Not running** — timers and tasks that did NOT start because a `when` guard returned `false`:
 
 ```ts
 import * as f from "@local/fsm"
@@ -75,6 +75,7 @@ const checkout = f.machine(
         done: "paid",
         fail: f.to("paying", ({ retries }) => ({ retries: retries + 1 })),
       }),
+      // Bug: only runs when retries === 0, so a retry never times out!
       timeout: f.after(8000, { when: ({ retries }) => retries === 0, next: "expired" }),
     }),
     paid: {},
@@ -85,10 +86,12 @@ const checkout = f.machine(
 let calls = 0
 const app = f.actor(checkout, {
   tasks: {
+    // 1st attempt fails (503); 2nd attempt hangs forever.
     charge: () => (calls++ ? new Promise<void>(() => {}) : Promise.reject(new Error("503"))),
   },
   onError() {},
 })
+
 if (app.view.state === "cart") await app.view.send.pay().tasks.charge
 console.log(explain(app))
 ```
@@ -112,16 +115,13 @@ Takes
   nothing  no event leaves paying
 ```
 
-The bug is in **Not running**: the retry turned the timeout off. A log of events cannot show that, because a timer that never starts sends none.
-
-- `Waiting for` lists running tasks, streams and children, and the time left on each timer.
-- `Not running` lists work that this state declares and that does not run, with the reason.
-- An actor lists its children and regions. Pass a child to read only its own events: `explain(app.children.upload)`.
-- `explain` calls guards and mappers to answer, which must be pure anyway. It never changes the actor.
+- `Waiting for` lists active tasks, streams, children, and remaining time on every running timer.
+- Pass a child (`explain(app.children.upload)`) to inspect only that child's history.
+- `explain` evaluates guards and transition functions without mutating the actor.
 
 ## Follow one send
 
-Wrap the call that does nothing. The answer says whether the state ignored it, which branch refused it, or which event had ended the view it came from.
+Wrap a send call directly in `explain(...)` to see whether it was accepted, ignored, refused by a branch, or dropped because its `view` was stale:
 
 ```ts
 import * as f from "@local/fsm"
@@ -131,10 +131,12 @@ const search = f.machine("idle", {
   idle: { search: "loading" },
   loading: f.state<string>()({ search: f.to("loading"), cancel: "idle" }),
 })
+
 const app = f.actor(search)
 app.attempt("search", "Paris")
-const paris = app.view
-app.attempt("search", "Lyon")
+const paris = app.view // view from the "Paris" visit
+app.attempt("search", "Lyon") // starts a new visit, invalidating `paris`
+
 if (paris.state === "loading") console.log(explain(paris.send.cancel()))
 // cancel, just now
 // Dropped: it was sent from an earlier loading, which "search" had ended just before.
@@ -144,11 +146,11 @@ if (paris.state === "loading") console.log(explain(paris.send.cancel()))
 // Now loading "Lyon" for 0 ms
 ```
 
-An accepted send also lists what happened since. Pass the result of a method of `view.send`: a copy of a step and the result of `attempt` do not lead back to their actor.
+Pass the direct return value of `view.send.<event>(...)` — cloned steps and `actor.attempt(...)` do not carry the link back to the actor.
 
 ## Ask before you send
 
-`explain(app, event, data)` runs the event without sending it.
+`explain(app, event, data)` simulates an event dry-run without changing the actor. If the current state ignores it, it even tells you the shortest path to a state that accepts it:
 
 ```ts
 import * as f from "@local/fsm"
@@ -160,6 +162,7 @@ const post = f.machine("draft", {
   ready: { publish: "live" },
   live: {},
 })
+
 console.log(explain(f.actor(post), "publish"))
 // draft for 0 ms
 //
@@ -168,11 +171,11 @@ console.log(explain(f.actor(post), "publish"))
 // Shortest way there: submit → review, then approve → ready.
 ```
 
-For an event that the state takes, it names the destination, the data that changes, the work that stops and starts, and each branch of an ordered choice with the reason it was skipped.
+When the current state accepts the event, `explain` shows the destination, changed data, stopped/started work, and why any earlier branches in an array were skipped.
 
 ## Turn a bug report into a test
 
-`record(app)` keeps what an actor and its children do, as JSON. `check.reproduce` runs it again on a virtual clock, with the recorded replies in place of your services.
+`record(app)` captures an actor's events, task replies, and timings as plain JSON. `check.reproduce(machine, recording)` replays that exact session on a virtual clock without calling your real APIs — ideal for regression tests:
 
 ```ts
 import * as f from "@local/fsm"
@@ -186,15 +189,17 @@ const search = f.machine("idle", {
   ready: f.state<{ place: string }>(),
 })
 
+// 1. Record a buggy session (empty `place: ""` mistakenly entered `ready`).
 const app = f.actor(search, { tasks: { lookup: async () => ({ place: "" }) } })
 const tape = record(app)
 if (app.view.state === "idle") await app.view.send.search().tasks.lookup
 const report = JSON.stringify(tape)
 
+// 2. Reproduce the exact bug against the original machine.
 const found = check.reproduce(search, JSON.parse(report))
 console.log(found.status, found.sim.get()) // same { state: "ready", data: { place: "" } }
 
-// After the fix, an empty reply goes back to idle.
+// 3. Fix the machine so empty replies return to `idle`, then replay the same recording to verify the fix.
 const fixed = f.machine("idle", {
   idle: { search: "loading" },
   loading: {
@@ -211,9 +216,9 @@ if (result.status === "different") console.log(result.why)
 console.log(explain(result.sim, "search"))
 ```
 
-`sim` is a normal [simulation](testing.md#reproduce-a-race): send it more events, or pass it to `explain`.
+`result.sim` is a normal [simulation](testing.md#reproduce-a-race): you can send further events or inspect it with `explain`.
 
-In development, call `record` after the bug: the recording already holds the past that `explain` knows. It also takes a view, so `copy(JSON.stringify(record(view)))` works from a component. A production build keeps nothing until `record` runs, and `record` needs the actor itself. For a component, `persist` hands it over:
+In development, `record(view)` can be called **after** a bug occurs (because dev builds keep recent history automatically). In production, nothing is recorded until `record(app)` attaches — pass a custom `persist.attach` hook to `useMachine` if you want a "Report a bug" button in production:
 
 ```tsx
 import * as f from "@local/fsm"
@@ -225,6 +230,7 @@ let tape: Recorder | undefined
 
 export function Toggle({ report }: { report: (json: string) => void }) {
   const view = useMachine(toggle, {
+    // Attaches record(app) in production without changing persistence behavior.
     persist: { key: "toggle", attach: (app) => (tape = record(app)).stop },
   })
   return (
@@ -236,14 +242,11 @@ export function Toggle({ report }: { report: (json: string) => void }) {
 }
 ```
 
-- A recording holds the data of every event and state. Remove secrets before it leaves the browser: `JSON.stringify(tape, (key, value) => (key === "password" ? undefined : value))`.
-- JSON keeps the name and message of an `Error`, and loses a `Map`, a `Set` or a class instance. A recording passed without JSON keeps them all.
-- `record(app, { limit })` keeps at least the last `limit` steps (default 1000). Older ones go in batches, counted in `dropped`, and the rest starts from a saved position. A timer that ran at that moment starts over, so its next deadline can differ.
-- `reproduce` accepts a timer that fired up to 100 ms after an event that came later than its deadline, as busy browsers do.
-- Outputs are not recorded. Read them in `sim.outputs`.
-
-To look at a recording instead of testing it, [open it in the inspector](visual.md#open-a-recording).
+- **Sanitize secrets**: recordings contain every event and state payload. Strip sensitive keys before sending them off the device: `JSON.stringify(tape, (key, value) => (key === "password" ? undefined : value))`.
+- **Serialization limits**: JSON keeps `Error` names and messages, but drops `Map`, `Set`, and class prototypes (in-memory recordings preserve them). Outputs are not recorded (read them on `sim.outputs`).
+- **Retention & timing**: `record(app, { limit })` retains at least `limit` steps (default `1000`), dropping older batches from a saved checkpoint (`dropped` counts trimmed steps; timers running at the cut point restart). `reproduce` tolerates timers firing up to 100 ms late in busy browsers.
+- You can also [open any recording inside the visual inspector](visual.md#open-a-recording).
 
 ## What it costs
 
-Production bundles hold none of this unless they import `@local/fsm/inspect`, and `pnpm run size` checks it. In development, each actor keeps its last 100 to 400 steps. Under Node, development means that `NODE_ENV` is not `"production"`, so set it on a server.
+Production bundles include zero inspection code unless they explicitly import `@local/fsm/inspect` (enforced by `pnpm run size`). In development (`NODE_ENV !== "production"` in Node), each actor buffers its last 100–400 steps in memory.

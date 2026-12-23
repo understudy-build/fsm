@@ -1,93 +1,90 @@
 # See, try and edit a machine
 
-`@local/fsm/visual` opens a panel over your running app that shows where each machine stands, why the last event did nothing, and what the next one would do. You can also change the machine there, and your TypeScript changes with it.
+`@local/fsm/visual` renders an interactive state-diagram overlay directly over your running app (similar to Stately Inspector, with no external service or separate visual format). It lets you inspect live actors, simulate events on a copy, and edit your actual TypeScript source file right from the diagram.
 
-Add one line to the entry file of the app, in any framework or none:
+Add one line to your app's entry file (works with any framework or none):
 
 ```js
 if (import.meta.env.DEV) import("@local/fsm/visual").then(({ inspect }) => inspect())
 ```
 
-Vite, SvelteKit, Nuxt and Astro define `import.meta.env.DEV`. With another bundler, test `process.env.NODE_ENV !== "production"`. Production builds drop the line and the module with it.
+Vite, SvelteKit, Nuxt, and Astro define `import.meta.env.DEV`; with other bundlers check `process.env.NODE_ENV !== "production"`. Production builds tree-shake the module out completely.
 
-The panel has three modes: **Inspect** follows the app, **Simulate** tries events on a copy, and **Edit** changes the source.
+The panel has three modes: **Inspect** (live app), **Simulate** (try events on a copy), and **Edit** (modify TypeScript source).
 
 ## Find out why nothing happened
 
-Use the app until it goes wrong. **Details**, at the bottom right, explains the last step in the words of [`explain`](inspection.md): which guard was false, which state takes the event, which work did not start.
+Use your app until something misbehaves. **Details** (bottom right) explains the last step in the plain English of [`explain`](inspection.md) — which guard returned `false`, which state accepts an ignored event, or why a timer/task did not start.
 
-- **What can happen next** lists the events that the state takes, the replies of its running work, and the events of its children. Press one to learn what it would do, without sending it.
-- **History** lists every step, the ignored ones included. Pick one, or press `‹`, to see the diagram, the data and the explanation of that moment. The app does not move, and `Live` returns to the present.
-- **Actors** lists every running machine by the name of its file, with its children below. A second actor of the same machine gets a number, and its tooltip has the line that created it.
+- **What can happen next** lists valid events, pending task replies, and child events. Click one to preview what it would do without sending it.
+- **History** lists every step (including ignored clicks). Click any step, or press `‹`, to inspect the diagram and data at that moment without disturbing the live app; press **Live** to return.
+- **Actors** lists every active machine by filename, with children nested underneath. Hover a duplicate actor's tooltip to see the exact file and line that created it.
 
 ## Try events on a copy
 
-Press **Simulate**, then press events in the list or in the diagram. The copy starts at the step on screen, so go back first to try something else from an earlier one.
+Switch to **Simulate** to test hypothetical sequences starting from whichever History step is selected:
 
-- Your services do not run. You answer for them: press `save.done` or `save.fail`.
-- The clock stands still. A timer fires when you press it, after the ones due before it.
-- Your mappers, guards and rules do run. One that writes outside the machine writes for real.
-- An event carries the data that it carried last time. The panel cannot know what a new one needs, so press **+ data** and write it as JSON.
-- An event that the state does not take is sent too, and Details says why it was ignored.
-- Step back and send something else to start another branch. The menu next to History switches between them.
-- **Reset** drops the branches and starts at the first step that the panel has, usually the initial state. In Inspect it opens a simulation there, because only your app can restart its own actor.
+- Real tasks do not run; click `save.done` or `save.fail` to settle them manually.
+- The clock pauses; click a timer to fire it (firing any earlier due timers first).
+- Transition functions, guards, and `when` rules do run for real — keep them pure.
+- Events default to the last payload they carried; press **+ data** to enter custom JSON.
+- Step back and send a different event to branch the timeline (switch branches from the menu next to History).
+- **Reset** returns to the panel's earliest recorded step (in Inspect mode it opens a simulation from there, since only your app can reset its live actor).
 
 ## Edit the source
 
-The browser cannot write files, so a tool on your machine does. Run it in the project that holds the machines, then press **Edit**:
+Because the browser cannot write to disk, start the local companion CLI in your project directory, then switch the panel to **Edit**:
 
 ```sh
 npx fsm-visual
 ```
 
-It uses the TypeScript that your project has, 5.9 or later.
+Requires TypeScript 5.9 or later in your project.
 
-1. **Pick** a state or an event in the diagram. The state that the app is in comes picked.
-2. **Change** it on the left. The diagram follows at once, and the file stays as it is.
-3. **Save** on the right, where every change waits in plain words, with the lines it touches in the file. **Undo** takes back the last one.
+1. **Pick** a state or event on the diagram (the active state is pre-selected).
+2. **Change** it on the left — the diagram updates live without touching disk yet.
+3. **Save** on the right, where every pending edit appears in plain words with the affected source lines (**Undo** reverts the last edit).
 
-| To                      | Do                                                                            | In the source                                                       |
-| ----------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Move an arrow           | Drag its event onto another state, or pick the event and choose **Leads to**  | Changes the name of the destination and nothing else                |
-| Add an event            | Pick the state it starts from, and fill in **Add an event**                   | Adds a property                                                     |
-| Add a state             | Add an event that leads to **A new state…**, since every state needs a way in | Adds the property and an empty row                                  |
-| Rename a state          | Pick it and change **Name**                                                   | Changes its key and every place in the machine that names it        |
-| Delete a state or event | Pick it and press **Delete**                                                  | Removes the row or property. For a reply, the work with its replies |
+| Edit                    | Action in panel                                                       | Source change                                                     |
+| ----------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Retarget an event       | Drag its arrow onto another state, or change **Leads to**             | Updates only the target state name                                |
+| Add an event            | Select source state -> fill in **Add an event**                       | Inserts a new property in that state                              |
+| Add a state             | Add an event targeting **A new state…** (every state needs a path in) | Inserts the event and a new empty state                           |
+| Rename a state          | Select state -> edit **Name**                                         | Renames the key and every reference inside the machine            |
+| Delete a state or event | Select it -> press **Delete**                                         | Removes the state or event (for a reply, removes the parent work) |
 
-Your file stays the only definition of the machine. An edit replaces the characters it is about, so mappers, comments, types and formatting elsewhere stay as they are. If the file changed on disk in between, Save shows the new diff and does not write.
+Your TypeScript file remains the single source of truth: edits patch only the targeted characters, preserving comments, types, functions, and formatting. If the file changed on disk since you started editing, **Save** shows the updated diff instead of overwriting.
 
-After each edit, your TypeScript checks the project with the change applied. A message appears on the state or event that causes it, with a link to the line. Delete a state that others lead to, and each of those events shows its problem until it leads somewhere else. You can save with problems left, for instance to write a mapper that a new destination needs.
-
-A running actor keeps the old machine until the page reloads, and so does a simulation. Most development servers reload after a save, and the panel then opens in Edit again. Otherwise press **Reload page**.
+After every edit, your project's TypeScript compiler typechecks the change and annotates any resulting errors right on the diagram with links to the source line. You can save even with remaining TypeScript errors (for example, before writing a new transition function). Running actors keep the old machine until the page reloads (most dev servers auto-reload on save; otherwise click **Reload page**).
 
 ## Read the diagram
 
-A card is a state. A label on an arrow is what causes the move, and a line inside a card is something that does not leave the state.
+Each card is a state. Labeled arrows show transitions to other states; lines inside a card show in-state events and async work:
 
-| Mark | Meaning                                                               |
-| ---- | --------------------------------------------------------------------- |
-| `·`  | The event updates the data and stays in the state.                    |
-| `↺`  | The event enters the same state again, so its work restarts.          |
-| `↻`  | A task.                                                               |
-| `◷`  | A timer. The active state counts down.                                |
-| `≈`  | A stream that `watch` reads.                                          |
-| `◫`  | A child machine. It has its own entry under Actors.                   |
-| `▥`  | A parallel region. Its machine has a diagram of its own.              |
-| `ƒ`  | A rule that `when` checks after each step.                            |
-| `!`  | A problem that your last edit caused, or a state that does not exist. |
+| Mark | Meaning                                                                 |
+| ---- | ----------------------------------------------------------------------- |
+| `·`  | `f.stay` — updates data in place without leaving the state.             |
+| `↺`  | `f.to(same)` — re-enters the same state and restarts its work.          |
+| `↻`  | `f.task` (or `batch` / `resource`).                                     |
+| `◷`  | Timer (`f.after`, `deadline`, or `debounce`); active state counts down. |
+| `≈`  | `watch` stream/subscription.                                            |
+| `◫`  | `child` machine (also appears under **Actors**).                        |
+| `▥`  | `parallel` region (has its own diagram).                                |
+| `ƒ`  | `when` automatic transition checked after every step.                   |
+| `!`  | TypeScript error or missing target state.                               |
 
-Events that a whole group shares sit in one card, `any of <group>`.
+Events shared by a `group` or `nest` appear in one card labeled `any of <group>`.
 
-| Key                             | What it does                                    |
-| ------------------------------- | ----------------------------------------------- |
-| Arrow keys in the diagram       | Move between events and states                  |
-| `Enter`, `Escape`               | Pick an event, or send it in Simulate. Clear it |
-| Arrow keys in History           | Walk through the past                           |
-| `↑` and `↓` on the panel's edge | Resize the panel                                |
+| Shortcut                      | Action                                           |
+| ----------------------------- | ------------------------------------------------ |
+| Arrow keys in diagram         | Navigate between states and events               |
+| `Enter` / `Escape`            | Select an event (or send it in Simulate) / clear |
+| Arrow keys in History         | Step backward and forward through past steps     |
+| `↑` / `↓` on the panel's edge | Resize the panel                                 |
 
 ## Open a recording
 
-[`record`](inspection.md#turn-a-bug-report-into-a-test) turns a session into JSON. Choose the actor of the same machine, press **Recording**, then **Open recording**, and pick the file, or pass both from code:
+Load any JSON session created with [`record`](inspection.md#turn-a-bug-report-into-a-test) via **Recording -> Open recording**, or programmatically:
 
 ```ts
 import * as f from "@local/fsm"
@@ -100,18 +97,17 @@ app.attempt("shut")
 app.attempt("open")
 const report = JSON.stringify(record(app))
 
+// Replays the recording on a virtual clock without running real services.
 inspect(door, { recording: JSON.parse(report) })
 ```
 
-The machine runs again with the recorded replies, on a virtual clock and without your services. If your code has changed since and no longer does the same, the panel names the first step that differs. Simulate works from any of its steps, so you can try what the user could have done instead.
+If your machine has changed since the recording was taken, the panel highlights the first step that diverges. You can switch to **Simulate** from any step to test alternatives.
 
-**Save recording**, in the same menu, downloads the steps of the actor on screen. It is the only way data leaves the panel: nothing is sent, and only the size of the panel and the name of the actor you were editing are stored, in `localStorage` and `sessionStorage`. The file holds the data of every event and state, secrets included.
-
-On screen, the panel hides values whose name looks like a secret, such as `password`, `token` or `cardNumber`, until you ask for one. It judges by name only, so a password in a field called `text` is visible. Getters run when you ask.
+**Save recording** downloads the active actor's steps as JSON (nothing is ever uploaded; the panel stores only its height and last edited actor name in browser storage). On screen, fields whose names look sensitive (`password`, `token`, `cardNumber`) are masked until clicked, though downloaded recordings include raw data.
 
 ## Open one actor from code
 
-`inspect` takes what `explain` takes: an actor, a child, or the view that `useMachine` returns.
+Pass any actor, child, or `useMachine` view directly to `inspect(...)` to focus on one machine:
 
 ```ts
 import * as f from "@local/fsm"
@@ -124,36 +120,34 @@ app.attempt("open")
 inspector.close()
 ```
 
-A production build keeps no past and no table to draw. There, `inspect(app)` shows the steps and the data from that call on, without a diagram.
+In production builds (which strip machine tables and history), `inspect(app)` still logs live steps and data from the moment it is called, without drawing a diagram.
 
 ## What stays read only
 
-The tool compares what it reads in the source with the machine that runs, and compares again after each edit. If the result is not exactly the edit you asked for, it changes nothing and says why. These parts show the reason and a link to the line:
+`fsm-visual` verifies that every source patch matches the running machine; anything it cannot edit safely stays read-only with a reason and source link:
 
-- destinations that code computes, such as `f.to(next, ...)` or a function call
-- rows and events that come from a spread, another file, or a constant that serves several places
-- `stay` events, because they have no destination. You can delete them
-- renaming or deleting a group, and the first event that a group shares
-- states of a [machine with a contract](api.md#use-existing-state-and-event-types), because its type lists them too
-- deleting the state that the machine or a group starts in
-- events that regions handle together. Edit them in the machine of the region
+- Computed targets (e.g. `f.to(nextVar, ...)` or helper function calls)
+- States or events coming from object spreads, another file, or a shared constant
+- `f.stay` events (cannot change destination, though you can delete them)
+- Renaming or deleting a group, or its first shared event
+- States of an explicit `f.machine<Contract>()` (its type also lists them)
+- Deleting the initial state of a machine or group
+- Shared events of `parallel` regions (edit them in the region's own machine)
 
-A machine that code assembles, for example in a loop, is not found at all. The inspector still draws it.
+Dynamically generated machines (e.g. built in a loop) cannot be edited on disk, though the inspector still draws them.
 
 ## Who can reach the tool
 
-`fsm-visual` listens on `127.0.0.1` and answers only pages that this machine serves, on `localhost` or `127.0.0.1`. It takes no file path from the page, and refuses files that a symbolic link brings in from outside the directory. While it runs, any page on your `localhost` can ask it for an edit, so stop it when you are done.
+`fsm-visual` binds strictly to `127.0.0.1`, accepts requests only from `localhost` / `127.0.0.1` pages, never accepts arbitrary file paths from the browser, and refuses symlinks pointing outside the project directory. Stop the CLI when you are done editing.
 
-| Need                                       | Command                                                           |
-| ------------------------------------------ | ----------------------------------------------------------------- |
-| Edit one package of a repository           | `npx fsm-visual packages/app`                                     |
-| Use another port                           | `npx fsm-visual --port 4800`, with `inspect(app, { port: 4800 })` |
-| Open lines in an editor other than VS Code | `npx fsm-visual --editor "idea://open?file={file}&line={line}"`   |
+| Option                           | Command                                                           |
+| -------------------------------- | ----------------------------------------------------------------- |
+| Scope to one package             | `npx fsm-visual packages/app`                                     |
+| Change port (default `4700`)     | `npx fsm-visual --port 4800`, with `inspect(app, { port: 4800 })` |
+| Open source links in another IDE | `npx fsm-visual --editor "idea://open?file={file}&line={line}"`   |
 
-The panel says "Start the editor" when it gets no answer. If the tool runs and **Connect** does not help, check that the page itself comes from `localhost`, and that its `connect-src` policy allows `http://127.0.0.1:4700`. Safari blocks the request from an `https` page.
+If the panel says "Start the editor" even while `fsm-visual` is running, verify the app is served from `localhost`, CSP `connect-src` allows `http://127.0.0.1:4700`, and you are not on `https://` in Safari (which blocks local `http://` requests).
 
 ## What it costs
 
-The panel is 43 kB gzipped, and only a page that imports it loads it. It adds no dependency to your app: the drawing code of [`figure`](https://www.npmjs.com/package/@understudy-build/figure) ships inside it.
-
-A modal `<dialog>` makes the rest of the page inert, the panel included. Close the dialog, then step back to the moment it was open.
+The panel is 43 kB gzipped (bundled with [`@understudy-build/figure`](https://www.npmjs.com/package/@understudy-build/figure), adding zero runtime dependencies) and loads only when imported. Note that an open native modal `<dialog>` marks the rest of the page inert, including the panel — close the dialog, then step back in History to inspect it.
