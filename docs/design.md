@@ -173,50 +173,52 @@ The actor checks work guards and restart keys once before committing a transitio
 | Framework `useActor`             | Observes an existing actor without pulling in actor creation or work scheduling.                                                                                                                          |
 | React `useMachine`               | Adds committed-render callback forwarding (`follow.js`); Vue, Svelte, and Solid omit it.                                                                                                                  |
 | `@local/fsm/inspect`             | The only import that brings `journal.js` into a production bundle. `verify` reads recordings without it. `scripts/size.mjs` checks both.                                                                  |
+| `@local/fsm/visual`              | One bundled file with the panel, its styles and the drawing code of `figure`. It shares the other modules with the app. `fsm-visual` never enters a page. No other import loads it.                       |
 | `@local/fsm/persist`             | `snapshot`, `tree`, `persister`, `asyncPersister`, and `decode` each tree-shake independently; framework adapters never import `persist.js`.                                                              |
 
 ### Entry points and example workloads
 
 Each row measures a separate production bundle. The optional helper rows include both `machine` and `actor`. Brotli uses the Node default settings.
 
-| Import or workload                                               | Minified |     Gzip |   Brotli |
-| ---------------------------------------------------------------- | -------: | -------: | -------: |
-| `machine`                                                        |  2,656 B |  1,335 B |  1,222 B |
-| `machine`, `actor`                                               |  6,601 B |  3,118 B |  2,835 B |
-| `machine`, `actor`, `task`                                       | 10,889 B |  5,066 B |  4,610 B |
-| `machine`, `actor`, `task`, `after`                              | 12,054 B |  5,553 B |  5,077 B |
-| `machine`, `actor`, `waitFor` from `@local/fsm/workflow`         |  8,028 B |  3,736 B |  3,389 B |
-| `machine`, `actor`, `emit` from `@local/fsm/workflow`            |  6,915 B |  3,236 B |  2,950 B |
-| `machine`, `actor`, `task`, `waitFor` from `@local/fsm/workflow` | 12,298 B |  5,654 B |  5,159 B |
-| `machine`, `actor`, `watch` from `@local/fsm/activities`         | 12,921 B |  5,839 B |  5,321 B |
-| `machine`, `actor`, `batch` from `@local/fsm/activities`         | 11,655 B |  5,361 B |  4,890 B |
-| `benchmarks/request.ts`                                          | 11,210 B |  5,209 B |  4,742 B |
-| Review child via `position`                                      | 13,299 B |  5,652 B |  5,161 B |
-| Review child via `actor`                                         | 14,095 B |  6,214 B |  5,666 B |
-| Review child via both APIs                                       | 16,989 B |  7,229 B |  6,578 B |
-| `machine` with `parallel` from `@local/fsm/compose`              | 12,155 B |  5,354 B |  4,886 B |
-| Two regions with a timer via `actor`                             | 18,030 B |  7,976 B |  7,270 B |
-| React `useActor`                                                 |    522 B |    325 B |    284 B |
-| Solid `useActor`                                                 |    527 B |    324 B |    286 B |
-| Svelte `useActor`                                                |    647 B |    369 B |    326 B |
-| Vue `useActor`                                                   |    629 B |    382 B |    336 B |
-| Solid `machine` + `useMachine`                                   |  6,916 B |  3,255 B |  2,962 B |
-| Svelte `machine` + `useMachine`                                  |  6,952 B |  3,258 B |  2,965 B |
-| Vue `machine` + `useMachine`                                     |  7,021 B |  3,305 B |  3,010 B |
-| React `machine` + `useMachine`                                   |  7,586 B |  3,510 B |  3,181 B |
-| `examples/auto-save.ts` (incl. Valibot)                          | 16,892 B |  7,289 B |  6,660 B |
-| `examples/payment.ts` (incl. Valibot)                            | 17,226 B |  7,414 B |  6,755 B |
-| React autosave editor (incl. Valibot)                            | 18,738 B |  8,074 B |  7,334 B |
-| React editor with child (incl. Valibot)                          | 27,118 B | 11,276 B | 10,219 B |
-| All `@local/fsm` exports                                         | 13,839 B |  6,207 B |  5,660 B |
-| All `@local/fsm/compose` exports                                 | 24,966 B | 10,096 B |  9,148 B |
-| All `@local/fsm/activities` exports                              | 11,234 B |  4,843 B |  4,397 B |
-| All `@local/fsm/workflow` exports                                |  4,280 B |  2,004 B |  1,803 B |
-| All `@local/fsm/verify` exports                                  | 24,152 B |  9,535 B |  8,634 B |
-| All `@local/fsm/inspect` exports                                 | 23,617 B |  9,868 B |  9,013 B |
-| `@local/fsm/persist` `snapshot`                                  |  5,002 B |  2,072 B |  1,873 B |
-| `@local/fsm/persist` `snapshot` + `persister`                    |  6,563 B |  2,679 B |  2,430 B |
-| All `@local/fsm/persist` exports                                 | 12,046 B |  4,452 B |  4,018 B |
+| Import or workload                                               |  Minified |     Gzip |   Brotli |
+| ---------------------------------------------------------------- | --------: | -------: | -------: |
+| `machine`                                                        |   2,656 B |  1,335 B |  1,222 B |
+| `machine`, `actor`                                               |   6,601 B |  3,118 B |  2,835 B |
+| `machine`, `actor`, `task`                                       |  10,889 B |  5,066 B |  4,610 B |
+| `machine`, `actor`, `task`, `after`                              |  12,054 B |  5,553 B |  5,077 B |
+| `machine`, `actor`, `waitFor` from `@local/fsm/workflow`         |   8,028 B |  3,736 B |  3,389 B |
+| `machine`, `actor`, `emit` from `@local/fsm/workflow`            |   6,915 B |  3,236 B |  2,950 B |
+| `machine`, `actor`, `task`, `waitFor` from `@local/fsm/workflow` |  12,298 B |  5,654 B |  5,159 B |
+| `machine`, `actor`, `watch` from `@local/fsm/activities`         |  12,921 B |  5,839 B |  5,321 B |
+| `machine`, `actor`, `batch` from `@local/fsm/activities`         |  11,655 B |  5,361 B |  4,890 B |
+| `benchmarks/request.ts`                                          |  11,210 B |  5,209 B |  4,742 B |
+| Review child via `position`                                      |  13,299 B |  5,652 B |  5,161 B |
+| Review child via `actor`                                         |  14,095 B |  6,214 B |  5,666 B |
+| Review child via both APIs                                       |  16,989 B |  7,229 B |  6,578 B |
+| `machine` with `parallel` from `@local/fsm/compose`              |  12,155 B |  5,354 B |  4,886 B |
+| Two regions with a timer via `actor`                             |  18,030 B |  7,976 B |  7,270 B |
+| React `useActor`                                                 |     522 B |    325 B |    284 B |
+| Solid `useActor`                                                 |     527 B |    324 B |    286 B |
+| Svelte `useActor`                                                |     647 B |    369 B |    326 B |
+| Vue `useActor`                                                   |     629 B |    382 B |    336 B |
+| Solid `machine` + `useMachine`                                   |   6,916 B |  3,255 B |  2,962 B |
+| Svelte `machine` + `useMachine`                                  |   6,952 B |  3,258 B |  2,965 B |
+| Vue `machine` + `useMachine`                                     |   7,021 B |  3,305 B |  3,010 B |
+| React `machine` + `useMachine`                                   |   7,586 B |  3,510 B |  3,181 B |
+| `examples/auto-save.ts` (incl. Valibot)                          |  16,892 B |  7,289 B |  6,660 B |
+| `examples/payment.ts` (incl. Valibot)                            |  17,226 B |  7,414 B |  6,755 B |
+| React autosave editor (incl. Valibot)                            |  18,738 B |  8,074 B |  7,334 B |
+| React editor with child (incl. Valibot)                          |  27,118 B | 11,276 B | 10,219 B |
+| All `@local/fsm` exports                                         |  13,839 B |  6,207 B |  5,660 B |
+| All `@local/fsm/compose` exports                                 |  24,966 B | 10,096 B |  9,148 B |
+| All `@local/fsm/activities` exports                              |  11,234 B |  4,843 B |  4,397 B |
+| All `@local/fsm/workflow` exports                                |   4,280 B |  2,004 B |  1,803 B |
+| All `@local/fsm/verify` exports                                  |  24,152 B |  9,535 B |  8,634 B |
+| All `@local/fsm/inspect` exports                                 |  24,239 B | 10,095 B |  9,256 B |
+| All `@local/fsm/visual` exports (incl. `inspect` and `verify`)   | 111,724 B | 43,213 B | 38,767 B |
+| `@local/fsm/persist` `snapshot`                                  |   5,002 B |  2,072 B |  1,873 B |
+| `@local/fsm/persist` `snapshot` + `persister`                    |   6,563 B |  2,679 B |  2,430 B |
+| All `@local/fsm/persist` exports                                 |  12,046 B |  4,452 B |  4,018 B |
 
 The [review child fixture](../scripts/size.mjs) finishes one child and reads the resulting parent state. The size check limits either API alone to about 6 KiB gzip and both to about 7 KiB. It also sets an upper bound on the gzip size of each flat machine, actor, task and timer bundle.
 

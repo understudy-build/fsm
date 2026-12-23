@@ -1,5 +1,11 @@
 import { plain } from "./model.js"
 
+/** The names whose values a reader should not see. The inspector sets it while it draws. */
+export const mask: { hides?: ((name: string) => boolean) | undefined } = {}
+/** Write a value that has a name. */
+export const showAs = (name: string, value: unknown, room?: number) =>
+  mask.hides?.(name) ? "(hidden)" : show(value, room)
+
 /** Write a value on one line, without running its getters, for a reader and not for a parser. */
 export function show(value: unknown, room = 80): string {
   const above: object[] = []
@@ -31,7 +37,7 @@ export function show(value: unknown, room = 80): string {
   }
   function field(owner: object, key: string) {
     const { value, get, set } = Object.getOwnPropertyDescriptor(owner, key) ?? {}
-    return get || set ? "(getter)" : write(value)
+    return get || set ? "(getter)" : mask.hides?.(key) ? "(hidden)" : write(value)
   }
   function object(value: object): string {
     const name = (Object.getPrototypeOf(value) as object | null)?.constructor?.name

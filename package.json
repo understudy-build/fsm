@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "description": "A standalone prototype for typed transitions, visit-bound actions and scoped work",
+  "bin": {
+    "fsm-visual": "dist/visual/source/cli.js"
+  },
   "files": [
     "dist",
     "README.md",
@@ -22,6 +25,10 @@
     "./inspect": {
       "types": "./dist/inspect.d.ts",
       "default": "./dist/inspect.js"
+    },
+    "./visual": {
+      "types": "./dist/visual/index.d.ts",
+      "default": "./dist/visual/index.js"
     },
     "./persist": {
       "types": "./dist/persist.d.ts",
@@ -57,9 +64,9 @@
     }
   },
   "scripts": {
-    "build": "node -e 'require(\"node:fs\").rmSync(\"dist\", { recursive: true, force: true })' && tsc -p tsconfig.build.json && node scripts/compact.mjs",
+    "build": "node -e 'require(\"node:fs\").rmSync(\"dist\", { recursive: true, force: true })' && tsc -p tsconfig.build.json && tsc -p tsconfig.tool.json && node scripts/visual.mjs && node scripts/compact.mjs",
     "typecheck": "tsc --noEmit && tsc -p experiment/tests.json",
-    "test": "pnpm build && vitest run",
+    "test": "pnpm build && vitest run && vitest run --mode dist tests/visual.test.ts tests/visual-source.test.ts",
     "format": "oxfmt",
     "lint": "oxlint --deny-warnings",
     "check": "pnpm format --check && pnpm lint && pnpm typecheck && pnpm test && node scripts/consumer.mjs && node scripts/size.mjs && node scripts/benchmark.mjs && node scripts/authoring.mjs && pnpm demo",
@@ -78,6 +85,7 @@
     "@types/node": "^24.0.0",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "@understudy-build/figure": "0.8.0",
     "esbuild": "0.28.2",
     "happy-dom": "21.0.4",
     "oxfmt": "0.82.0",
@@ -100,6 +108,7 @@
     "react": ">=18",
     "solid-js": "^2.0.4",
     "svelte": "^5.57.3",
+    "typescript": ">=5.9",
     "vue": "^3.5.45"
   },
   "peerDependenciesMeta": {
@@ -116,6 +125,9 @@
       "optional": true
     },
     "svelte": {
+      "optional": true
+    },
+    "typescript": {
       "optional": true
     }
   },

@@ -1,0 +1,280 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { request } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { describe, expect, onTestFinished, test } from "vitest"
+import type { Draft, Edit, Graph, Response } from "../src/visual/graph.js"
+import { workshop } from "./project.js"
+
+type Workshop = Awaited<ReturnType<typeof workshop>>
+
+function opened(answer: Response): Draft {
+  if (answer.status !== "open") throw new Error(JSON.stringify(answer))
+  return answer
+}
+/** Look at the edits, then save what was shown, as the inspector does. */
+async function save(shop: Workshop, { graph, edits }: { graph: Graph; edits: readonly Edit[] }) {
+  const draft = opened(await shop.ask({ graph, edits }))
+  return opened(await shop.ask({ graph, edits, write: draft.version }))
+}
+
+describe.each(["typescript", "ts6", "ts5"])("with %s", (typescript) => {
+  test("edits a real machine and leaves a file that compiles and means what the diagram shows", async () => {
+    const shop = await workshop(["checkout.ts"], { typescript })
+    const before = shop.read("checkout.ts")
+    const graph = await shop.load("checkout.ts", "checkout")
+    const draft = await save(shop, {
+      graph,
+      edits: [
+        { kind: "rename state", state: "closed", name: "cancelled" },
+        { kind: "add state", state: "archived", from: "cancelled", event: "archive" },
+        { kind: "add event", from: "archived", event: "reopen", to: "review" },
+        { kind: "retarget event", from: "review", event: "cancel", to: "cancelled", next: "archived" },
+      ],
+    })
+
+    expect(draft).toMatchObject({ written: true, faults: [], file: "examples/checkout.ts" })
+    expect(shop.read("checkout.ts")).toBe(
+      before
+        .replace('denied: "closed" }', 'denied: "cancelled" }')
+        .replace('cancel: "closed"', 'cancel: "archived"')
+        .replace(
+          '  closed: { retry: "review" },\n',
+          '  cancelled: { retry: "review", archive: "archived" },\n  archived: { reopen: "review" },\n',
+        ),
+    )
+    expect(await shop.load("checkout.ts", "checkout")).toEqual(draft.graph)
+  })
+
+  test("removing a state that others target names each event that breaks, with the library's words", async () => {
+    const shop = await workshop(["checkout.ts"], { typescript })
+    const before = shop.read("checkout.ts")
+    const graph = await shop.load("checkout.ts", "checkout")
+    const draft = opened(await shop.ask({ graph, edits: [{ kind: "remove state", state: "closed" }] }))
+
+    expect(draft.faults).toEqual([
+      expect.objectContaining({
+        state: "review",
+        event: "approval.done.denied",
+        message: "Check input and destination data at review.approval",
+      }),
+      expect.objectContaining({
+        state: "review",
+        event: "cancel",
+        message: 'Unknown destination "closed" at review.cancel',
+      }),
+    ])
+    const lines = before.split("\n").filter((line) => !line.includes("  closed: {"))
+    expect(draft.faults.map(({ line }) => lines[line - 1]!.trim())).toEqual([
+      "approval: child(approval, {",
+      'cancel: "closed",',
+    ])
+    expect(shop.read("checkout.ts")).toBe(before)
+  })
+
+  test("edits files that no configuration lists", async () => {
+    const lamp = (name: string) =>
+      `import * as f from "../src/index.js"\nexport const ${name} = f.machine("off", { off: { ${name}: "on" }, on: {} })\n`
+    const shop = await workshop(
+      { "desk.ts": lamp("desk"), "floor.ts": lamp("floor") },
+      { typescript, include: ["nowhere"] },
+    )
+    for (const name of ["desk", "floor"]) {
+      const graph = await shop.load(name + ".ts", name)
+      const edits: Edit[] = [
+        { kind: "rename state", state: "on", name: "lit" },
+        { kind: "add event", from: "lit", event: "press", to: "off" },
+      ]
+      expect(await save(shop, { graph, edits })).toMatchObject({ written: true, faults: [] })
+      expect(shop.read(name + ".ts")).toBe(
+        lamp(name).replace('"on"', '"lit"').replace("on: {}", 'lit: { press: "off" }'),
+      )
+      const broken = await shop.ask({
+        graph,
+        edits: [{ kind: "remove state", state: "on" }],
+      })
+      expect(broken.status).toBe("missing")
+    }
+  })
+})
+
+const letter = `\ufeff// The desk.
+import * as f from '../src/index.js'
+
+const page = f.state<{ text: string }>()
+
+/* prettier-ignore */
+export const desk = f.machine({ state: 'draft', data: { text: '' } }, {
+    draft : page({
+        // Typing keeps the state.
+        write: f.stay((_, text: string) => ({ text })), // no trim
+        send:   f.to('sent',   (page) => ({ text:page.text   }) ),
+        drop: 'binned' /* for good */ },
+    ),
+    // Where it waits.
+    sent: page({ recall: f.to('draft', ({ text }) => ({ text })), drop: 'binned' }),
+
+    binned: {}, // the end
+})
+`.replaceAll("\n", "\r\n")
+
+test("an edit keeps every other byte: comments, spacing, quotes, line ends and the byte order mark", async () => {
+  const shop = await workshop({ "desk.ts": letter })
+  const graph = await shop.load("desk.ts", "desk")
+  const draft = await save(shop, {
+    graph,
+    edits: [
+      { kind: "rename state", state: "binned", name: "trash can" },
+      { kind: "add event", from: "trash can", event: "restore-it", to: "draft" },
+      { kind: "remove event", from: "sent", event: "drop" },
+    ],
+  })
+
+  expect(draft.written).toBe(true)
+  expect(readFileSync(join(shop.root, "examples/desk.ts"), "utf8")).toBe(
+    letter
+      .replace("drop: 'binned' /*", "drop: 'trash can' /*")
+      .replace("({ text })), drop: 'binned' }", "({ text })) }")
+      .replace("binned: {},", "'trash can': { 'restore-it': 'draft' },"),
+  )
+  // The new event carries the text that a draft needs.
+  expect(draft.faults).toEqual([])
+})
+
+test("removing a state takes the comment above it, and nothing around it", async () => {
+  const shop = await workshop({ "desk.ts": letter })
+  const graph = await shop.load("desk.ts", "desk")
+  await save(shop, { graph, edits: [{ kind: "remove state", state: "sent" }] })
+  expect(shop.read("desk.ts")).toBe(letter.replace(/ {4}\/\/ Where it waits\.\r\n {4}sent: .*\r\n/, ""))
+})
+
+const shared = `import * as f from "../src/index.js"
+
+const common = { stop: "idle" } as const
+export const goals = { finish: "done" } as const
+const step = (to: "done") => f.to(to)
+
+export const model = f.machine("idle", {
+  idle: { start: "busy", ...common },
+  busy: { ...common, finish: goals.finish, skip: step("done"), count: f.stay() },
+  done: {},
+})
+`
+
+test("what the diagram cannot express is read only, with a reason and a line", async () => {
+  const shop = await workshop({ "model.ts": shared })
+  const text = shop.read("model.ts")
+  const graph = await shop.load("model.ts", "model")
+  const { source } = opened(await shop.ask({ graph, edits: [] }))
+  const line = (part: string) => text.split("\n").findIndex((item) => item.includes(part)) + 1
+
+  expect(source.rows["busy"]).toMatchObject({
+    line: line("busy: {"),
+    events: {
+      finish: { pinned: { done: "The diagram cannot read `goals.finish`" } },
+      skip: { pinned: { done: 'The diagram cannot read `step("done")`' } },
+    },
+  })
+  const attempts: Edit[] = [
+    { kind: "retarget event", from: "busy", event: "finish", to: "done", next: "idle" },
+    { kind: "retarget event", from: "busy", event: "skip", to: "done", next: "idle" },
+    { kind: "remove event", from: "busy", event: "stop" },
+    { kind: "rename state", state: "done", name: "over" },
+    { kind: "remove state", state: "idle" },
+  ]
+  for (const edit of attempts) {
+    const draft = opened(await shop.ask({ graph, edits: [edit] }))
+    expect(draft.refused?.why ?? "made", JSON.stringify(edit)).toMatch(/\w+ .+\.$/)
+    expect(draft).toMatchObject({ diff: "", written: false, graph })
+    const kept = opened(await shop.ask({ graph, edits: [edit], write: draft.version }))
+    expect(kept.written).toBe(false)
+  }
+  expect(shop.read("model.ts")).toBe(text)
+})
+
+test("a file that changed after the review is not overwritten", async () => {
+  const shop = await workshop(["checkout.ts"])
+  const graph = await shop.load("checkout.ts", "checkout")
+  const edits: Edit[] = [{ kind: "add event", from: "paid", event: "refund", to: "closed" }]
+  const { version } = opened(await shop.ask({ graph, edits }))
+  const mine = shop.read("checkout.ts") + "// written by hand\n"
+  shop.write("checkout.ts", mine)
+
+  const late = opened(await shop.ask({ graph, edits, write: version }))
+  expect(late.written).toBe(false)
+  expect(shop.read("checkout.ts")).toBe(mine)
+
+  expect(opened(await shop.ask({ graph, edits, write: late.version })).written).toBe(true)
+  expect(shop.read("checkout.ts")).toContain("// written by hand")
+})
+
+test("machines that look the same are told apart by the developer", async () => {
+  const lamp = (name: string) =>
+    `export const ${name} = f.machine("off", { off: { press: "on" }, on: { press: "off" } })\n`
+  const shop = await workshop({
+    "lamps.ts": `import * as f from "../src/index.js"\n${lamp("desk")}${lamp("floor")}`,
+  })
+  const graph = await shop.load("lamps.ts", "floor")
+  const answer = await shop.ask({ graph, edits: [] })
+  expect(answer).toMatchObject({ status: "several", choices: [{ name: "desk" }, { name: "floor" }] })
+  const pick = answer.status === "several" ? answer.choices[1]!.id : ""
+  expect(opened(await shop.ask({ graph, pick, edits: [] })).name).toBe("floor")
+})
+
+test("a file that a link brings in from outside the project is neither read nor written", async () => {
+  const away = mkdtempSync(join(tmpdir(), "fsm-away-"))
+  onTestFinished(() => rmSync(away, { recursive: true }))
+  const secret =
+    'import * as f from "../src/index.js"\nexport const m = f.machine("a", { a: { go: "b" }, b: {} })\n'
+  writeFileSync(join(away, "away.ts"), secret)
+  const shop = await workshop({ "home.ts": secret })
+  const graph = await shop.load("home.ts", "m")
+  rmSync(join(shop.root, "examples/home.ts"))
+  symlinkSync(join(away, "away.ts"), join(shop.root, "examples/away.ts"))
+
+  const answer = await shop.ask({ graph, edits: [{ kind: "rename state", state: "b", name: "c" }] })
+  expect(answer.status).toBe("missing")
+  expect(readFileSync(join(away, "away.ts"), "utf8")).toBe(secret)
+  expect(existsSync(join(shop.root, "examples/home.ts"))).toBe(false)
+})
+
+describe("the listener", () => {
+  test("answers only pages of this machine, and only what a page has to ask permission for", async () => {
+    const shop = await workshop(["checkout.ts"])
+    const graph = await shop.load("checkout.ts", "checkout")
+    const body = JSON.stringify({ graph, edits: [] })
+    expect((await shop.post(body)).status).toBe(200)
+    expect((await shop.post(body, { origin: "https://example.com" })).status).toBe(403)
+    expect((await shop.post(body, { origin: "http://localhost.example.com" })).status).toBe(403)
+    expect((await shop.post(body, { origin: "null" })).status).toBe(403)
+    expect((await shop.post(body, { "content-type": "text/plain" })).status).toBe(415)
+    // A name that an attacker points at this machine arrives in the host header.
+    const rebound = await new Promise<number | undefined>((resolve, reject) => {
+      request(
+        {
+          port: shop.port,
+          host: "127.0.0.1",
+          method: "POST",
+          headers: {
+            host: "evil.test",
+            origin: "http://localhost:5173",
+            "content-type": "application/json",
+          },
+        },
+        (reply) => resolve(reply.resume().statusCode),
+      )
+        .on("error", reject)
+        .end(body)
+    })
+    expect(rebound).toBe(403)
+  })
+
+  test("refuses a request that is not one", async () => {
+    const shop = await workshop(["checkout.ts"])
+    expect(await shop.post("{")).toMatchObject({ status: 400 })
+    expect(await shop.post('{"graph":1,"edits":[]}')).toMatchObject({
+      status: 400,
+      text: "request.graph is not an object.\n",
+    })
+  })
+})

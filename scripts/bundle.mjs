@@ -42,7 +42,9 @@ export async function bundle(
   const inputs = Object.entries(Object.values(result.metafile.outputs)[0].inputs)
     .filter(([, stats]) => stats.bytesInOutput)
     .map(([path]) => path)
-  const modules = inputs.map((path) => basename(path))
+  const modules = inputs.map((path) =>
+    path.includes("dist/visual/") ? "visual/" + basename(path) : basename(path),
+  )
   const validators = ["valibot", "zod"].filter((name) =>
     inputs.some((path) => path.includes(`node_modules/${name}/`)),
   )

@@ -10,6 +10,8 @@
 | Which actors exist, and which line created them?        | `explain()`                                                        |
 | How do I get a bug from a user's browser into a test?   | [`record`, then `check.reproduce`](#turn-a-bug-report-into-a-test) |
 
+[`@local/fsm/visual`](visual.md) shows the same answers next to a diagram of the machine. There you can step through the past, and try events on a copy.
+
 `explain` returns text, so it reads the same in a console, a failed test and a chat. It takes whatever you hold: an actor, a child, the view that `useMachine` returns, its `send`, the result of a send, or a [simulation](testing.md).
 
 ## Read the state of an actor
@@ -193,6 +195,8 @@ export function Toggle({ report }: { report: (json: string) => void }) {
 - `record(app, { limit })` keeps at least the last `limit` steps (default 1000). Older ones go in batches, counted in `dropped`, and the rest starts from a saved position. A timer that ran at that moment starts over, so its next deadline can differ.
 - `reproduce` accepts a timer that fired up to 100 ms after an event that came later than its deadline, as busy browsers do.
 - Outputs are not recorded. Read them in `sim.outputs`.
+
+To look at a recording instead of testing it, [open it in the inspector](visual.md#open-a-recording).
 
 ## What it costs
 

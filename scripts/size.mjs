@@ -26,6 +26,7 @@ const budgets = new Map(
     "pure + live child": 7270,
     "machine,parallel": 5510,
     "live parallel": 8220,
+    visual: 43 * 1024,
   }),
 )
 
@@ -40,8 +41,11 @@ async function measure(name, contents) {
   const result = await bundle(contents)
   checkRegions(result.modules, contents)
   // Development builds remember events for `explain`. No other bundle pays for it.
-  const inspects = contents.includes("@local/fsm/inspect")
-  assert.equal(result.modules.includes("journal.js"), inspects, "journal.js in " + contents)
+  const inspects = /@local\/fsm\/(inspect|visual)/.test(contents)
+  for (const id of ["journal.js", "facts.js"])
+    assert.equal(result.modules.includes(id), inspects, id + " in " + contents)
+  const visual = contents.includes("@local/fsm/visual")
+  assert.equal(result.modules.includes("visual/index.js"), visual, "visual in " + contents)
   console.log(name.padEnd(27), result.minified, "minified bytes,", result.gzip, "gzipped bytes")
   const budget = budgets.get(name)
   if (budget !== undefined) assert(result.gzip <= budget, name + " exceeds " + budget + " bytes")
@@ -441,6 +445,8 @@ for (const file of Object.values(optional))
   assert(!core.modules.includes(file), "core pulled in " + file)
 for (const name of [...Object.keys(subpaths), "verify", "persist", "inspect"])
   await measure(name, 'export * from "@local/fsm/' + name + '"')
+// The inspector counts everything that it needs, with the parts it shares with the app.
+await measure("visual", 'export * from "@local/fsm/visual"')
 for (const framework of ["react", "vue", "svelte", "solid"]) {
   const adapter = "@local/fsm/" + framework
   const { code, modules: included } = await measure(

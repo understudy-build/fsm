@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.build.json",
+  "compilerOptions": {
+    "declaration": false,
+    "lib": ["ES2024"],
+    "types": ["node"]
+  },
+  "include": ["src/visual/source"],
+  "exclude": []
+}

@@ -175,7 +175,7 @@ function seeds(
   )
 }
 
-type Operation = {
+export type Operation = {
   readonly name: string
   readonly item?: unknown
   readonly resolve: (value: unknown) => boolean
@@ -183,13 +183,13 @@ type Operation = {
   readonly push?: (value: unknown) => boolean
   readonly fail?: (error: unknown) => boolean
 }
-type Branch = {
+export type Branch = {
   readonly children: Record<string, Branch | ReadonlyMap<unknown, Branch> | undefined>
   readonly pending: readonly Operation[]
   readonly streams: readonly Operation[]
   readonly send: (event: Event) => void
 }
-type Site = {
+export type Site = {
   readonly plan: Exclude<Plan, { members: unknown }>
   readonly type: string
   readonly data: unknown
@@ -221,7 +221,7 @@ function owner(node: Branch, plans: readonly Plan[], type: string): Branch {
   return node
 }
 
-function descend(view: Branch, path: Path): Branch | undefined {
+export function descend(view: Branch, path: Path): Branch | undefined {
   let node: Branch | undefined = view
   for (const [name, key] of path) {
     const child: Branch | ReadonlyMap<unknown, Branch> | undefined = node?.children[name]
@@ -235,7 +235,7 @@ function descend(view: Branch, path: Path): Branch | undefined {
 const titled = (path: Path) =>
   path.map(([name, key]) => (key ? `${name}[${key.slice(2)}]` : name)).join(" › ")
 
-function reply(node: Branch, { plan, type, data }: Site): string | undefined {
+export function reply(node: Branch, { plan, type, data }: Site): string | undefined {
   const { name } = plan
   const jobs = (plan.kind === "watch" ? node.streams : node.pending).filter((job) => job.name === name)
   const missing = `${name} is not running, so "${type}" cannot arrive`

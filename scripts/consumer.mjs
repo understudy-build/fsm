@@ -108,6 +108,8 @@ try {
   const file = readdirSync(dir).find((name) => name.endsWith(".tgz"))
   write("package.json", JSON.stringify({ name: "consumer", private: true, type: "module" }))
   run("npm", ["install", "--offline", "--no-audit", "--no-fund", "--ignore-scripts", "./" + file])
+  const help = execFileSync(join(dir, "node_modules/.bin/fsm-visual"), ["--help"], { encoding: "utf8" })
+  if (!help.startsWith("Usage: fsm-visual")) throw Error("Packed editor does not start: " + help)
   // The consumer provides its own validators and optional framework peers.
   mkdirSync(join(dir, "node_modules/@types"), { recursive: true })
   for (const peer of ["react", "@types/react", "vue", "solid-js", "svelte", "valibot", "zod"]) {

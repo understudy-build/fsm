@@ -86,6 +86,9 @@ const owners = /* @__PURE__ */ new WeakMap<object, Pick<Scope, "name" | "id" | "
 /** Actors that run now, for `explain()` without arguments. */
 const roots = /* @__PURE__ */ new Set<WeakRef<Scope>>()
 
+/** Called after each entry, while the step that wrote it may still start work. */
+export const watchers = /* @__PURE__ */ new Set<() => void>()
+
 export function scopeOf(handles: object) {
   const scope = scopes.get(handles)
   return scope?.log.closed ? undefined : scope
@@ -110,10 +113,25 @@ export function alias(target: object, handles: object) {
   if (scope) scopes.set(target, scope)
 }
 
+/** An object that `explain` and `record` take in place of the actor. */
+export function handle(scope: Scope): object {
+  const made = {}
+  scopes.set(made, scope)
+  return made
+}
+
 /** Tell a session, by the owner it will receive, where it sits in the tree. */
 export function adopt(owner: object, place: { handles: object; name: string; id?: Key | undefined }) {
   owners.set(owner, { name: place.name, id: place.id, above: scopes.get(place.handles) })
 }
+
+const births = /* @__PURE__ */ new WeakMap<object, string>()
+/** Remember where a machine was written. The engine formats the stack when it is read. */
+export function born<A extends object>(model: A): A {
+  births.set(model, new Error().stack ?? "")
+  return model
+}
+export const birthOf = (model: object) => births.get(model)
 
 let muted = false
 /** Run a search over thousands of throwaway actors without their histories. */
@@ -287,6 +305,7 @@ function write(
   const { entries } = log.segments.at(-1)!
   entries.push(entry)
   scope.last = entry
+  for (const watch of watchers) watch()
   // Start a segment between two runs, when the tree is at rest and its position can be restored.
   if (entries.length >= log.limit && !log.turning) {
     log.turning = true

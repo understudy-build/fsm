@@ -4,21 +4,27 @@ Use Node 24 and pnpm 12 from the repository root. The packed tarball ships `dist
 
 ## Commands
 
-| Command              | What it does                                                                                                                                                                                                                                                                                           |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pnpm run check`     | Everything below except `corpus` and `compare`, after format, lint, typecheck and tests. Run it before a commit.                                                                                                                                                                                       |
-| `pnpm run consumer`  | Packs the library, then typechecks every TS and TSX snippet in `README.md` and `docs/`, runs every TS snippet, checks that a module importing only `@local/fsm` can emit its declarations, and enforces the [type instantiation budget](design.md#type-checking-cost), on TypeScript 5.9, 6.0 and 7.0. |
-| `pnpm run size`      | Measures [bundle sizes](design.md#bundle-costs) against their budgets and checks tree-shaking in esbuild and Vite.                                                                                                                                                                                     |
-| `pnpm run benchmark` | Bundles and runs five consumers: toggle, actor, request, payment and auto-save. The first three have size budgets.                                                                                                                                                                                     |
-| `pnpm run demo`      | Writes `artifacts/autosave.html`, an offline page for debounce, retries, delays and cancellation.                                                                                                                                                                                                      |
-| `pnpm run corpus`    | Checks source digests and replays [725 corpus runs](corpus.md#reproduce-a-case) into `artifacts/corpus.html`. Needs the sibling corpus.                                                                                                                                                                |
-| `pnpm run compare`   | [Compares behavior](#behavioral-comparisons) with sibling checkouts. Set `FSM_PROJECTS` if they are not in the parent directory.                                                                                                                                                                       |
+| Command              | What it does                                                                                                                                                                                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm run check`     | Everything below except `corpus` and `compare`, after format, lint, typecheck and tests. Run it before a commit.                                                                                                                                                                                                                     |
+| `pnpm run consumer`  | Packs the library, then typechecks every TS and TSX snippet in `README.md` and `docs/`, runs every TS snippet, runs the packed `fsm-visual`, checks that a module importing only `@local/fsm` can emit its declarations, and enforces the [type instantiation budget](design.md#type-checking-cost), on TypeScript 5.9, 6.0 and 7.0. |
+| `pnpm run size`      | Measures [bundle sizes](design.md#bundle-costs) against their budgets and checks tree-shaking in esbuild and Vite.                                                                                                                                                                                                                   |
+| `pnpm run benchmark` | Bundles and runs five consumers: toggle, actor, request, payment and auto-save. The first three have size budgets.                                                                                                                                                                                                                   |
+| `pnpm run demo`      | Writes `artifacts/autosave.html`, an offline page for debounce, retries, delays and cancellation.                                                                                                                                                                                                                                    |
+| `pnpm run corpus`    | Checks source digests and replays [725 corpus runs](corpus.md#reproduce-a-case) into `artifacts/corpus.html`. Needs the sibling corpus.                                                                                                                                                                                              |
+| `pnpm run compare`   | [Compares behavior](#behavioral-comparisons) with sibling checkouts. Set `FSM_PROJECTS` if they are not in the parent directory.                                                                                                                                                                                                     |
 
 The snippet check runs the code but does not compare it with the `// output` comments. Check those by hand when you edit one.
 
 ### Compare dispatch throughput
 
 Build both revisions with the same compiler, then run `node scripts/dispatch.mjs /path/to/reference/dist` from the current checkout on an idle machine, and not alongside `pnpm run check`. The reference must have the current API, because both builds run the same consumer. The script reports the median of 15 samples after four warmups and fails if throughput falls by more than 5%.
+
+### Work on the inspector
+
+`src/visual/` is the panel, which runs in the page. `src/visual/source/` is `fsm-visual`, which runs in Node and is the only code that reads or writes TypeScript. The panel and `explain` both read `src/facts.ts`. A simulation in the panel is `reproduce` on the recording of the actor, cut at the step on screen.
+
+`pnpm test` runs the tests of both twice: from `src`, then from `dist`, where the build has bundled the panel and shortened private names. To run them on the last build alone, use `pnpm exec vitest run --mode dist tests/visual.test.ts tests/visual-source.test.ts`.
 
 ## Install in another app
 
@@ -40,16 +46,17 @@ Your app needs `strict` TypeScript, an ES2022 target, and DOM or Node types for 
 
 Some guides import a local file such as `./quote.js`. Copy [`examples/quote.ts`](../examples/quote.ts) beside the snippet, with any local module it imports, and keep the `.js` suffix in the import. Then replace the repository paths in the copies:
 
-| Repository import      | Package import          |
-| ---------------------- | ----------------------- |
-| `../src/index.js`      | `@local/fsm`            |
-| `../src/activities.js` | `@local/fsm/activities` |
-| `../src/workflow.js`   | `@local/fsm/workflow`   |
-| `../src/compose.js`    | `@local/fsm/compose`    |
-| `../src/react.js`      | `@local/fsm/react`      |
-| `../src/persist.js`    | `@local/fsm/persist`    |
-| `../src/verify.js`     | `@local/fsm/verify`     |
-| `../src/inspect.js`    | `@local/fsm/inspect`    |
+| Repository import        | Package import          |
+| ------------------------ | ----------------------- |
+| `../src/index.js`        | `@local/fsm`            |
+| `../src/activities.js`   | `@local/fsm/activities` |
+| `../src/workflow.js`     | `@local/fsm/workflow`   |
+| `../src/compose.js`      | `@local/fsm/compose`    |
+| `../src/react.js`        | `@local/fsm/react`      |
+| `../src/persist.js`      | `@local/fsm/persist`    |
+| `../src/verify.js`       | `@local/fsm/verify`     |
+| `../src/inspect.js`      | `@local/fsm/inspect`    |
+| `../src/visual/index.js` | `@local/fsm/visual`     |
 
 ## Examples in the checkout
 

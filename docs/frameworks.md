@@ -75,7 +75,7 @@ Selected values compare with `Object.is`, so a selector that returns a fresh obj
 
 ## Find out why a component is stuck
 
-In development, pass what either hook returns to [`explain`](inspection.md) from `@local/fsm/inspect`, when the hook has no selector. `console.log(explain(view))` prints the state, the recent events, the work it waits for and the work that did not start. `explain()` lists every running actor with the line that created it. [Record a component](inspection.md#turn-a-bug-report-into-a-test) to turn a user's bug into a test.
+In development, pass what either hook returns to [`explain`](inspection.md) from `@local/fsm/inspect`, when the hook has no selector. `console.log(explain(view))` prints the state, the recent events, the work it waits for and the work that did not start. `explain()` lists every running actor with the line that created it. [One line](visual.md) shows them as diagrams over the page, in every framework. [Record a component](inspection.md#turn-a-bug-report-into-a-test) to turn a user's bug into a test.
 
 ## Choose what survives unmount
 

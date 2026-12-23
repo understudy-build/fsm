@@ -1,5 +1,6 @@
 import type { Flow } from "./automatic.js"
 import { decision, shape, skip } from "./edge.js"
+import { born } from "./journal.js"
 import type { TimerPlan, Context, Branch, Outcome, Row } from "./activity.js"
 import {
   bind,
@@ -35,11 +36,11 @@ export type Definition = {
 }
 
 export function build(definition: Definition) {
-  for (const row of Object.values(definition.states)) {
-    const nest = (row as Partial<Compound>)?.[compound]
-    if (nest) return nest(definition)
-  }
-  return compile(definition)
+  const nest = Object.values(definition.states)
+    .map((row) => (row as Partial<Compound>)?.[compound])
+    .find(Boolean)
+  const made = (nest ?? compile)(definition)
+  return (rawBrowser ? "production" : process.env.NODE_ENV) === "production" ? made : born(made)
 }
 
 type Compound = { [compound]: (definition: Definition) => ReturnType<typeof compile> }
