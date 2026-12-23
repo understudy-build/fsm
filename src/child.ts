@@ -51,7 +51,8 @@ export interface Child<
   readonly model: M
   readonly done: D
   readonly source?: (state: S) => void
-  readonly keyType?: KBox
+  // Without exactOptionalPropertyTypes, KBox | undefined would infer a never as undefined.
+  readonly keyType?: () => KBox
   readonly conditional?: Cond
 }
 type Members = Record<string, readonly [unknown, string]>

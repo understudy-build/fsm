@@ -34,7 +34,7 @@ From an app next to the `fsm-prototype` checkout, install the archive.
 pnpm add ../fsm-prototype/artifacts/local-fsm-0.1.0.tgz
 ```
 
-Your app needs strict TypeScript, an ES2022 target, and DOM or Node types for `AbortSignal`. Install your framework and validator yourself.
+Your app needs `strict` TypeScript, an ES2022 target, and DOM or Node types for `AbortSignal`. `exactOptionalPropertyTypes` can be on or off. Install your framework and validator yourself.
 
 ## Run guide examples in a sibling app
 

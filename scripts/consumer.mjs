@@ -150,6 +150,7 @@ try {
   }
   write("request.ts", read("benchmarks/request.ts"))
   write("contracts.ts", consumerSource("tests/contracts.ts"))
+  write("child-contracts.ts", consumerSource("tests/child-contracts.ts"))
   write("compatibility.ts", consumerSource("tests/compatibility.ts"))
   write("adapter-contracts.ts", consumerSource("tests/adapter-contracts.ts"))
   write("work-contracts.ts", consumerSource("tests/work-contracts.ts"))
@@ -551,6 +552,10 @@ try {
     run(process.execPath, [tsc, "--project", "core"])
     run(process.execPath, [tsc, "--project", "loose"])
     run(process.execPath, [tsc, "--project", "optional"])
+    // An app with strict alone gets the same types from the library and from its emitted declarations.
+    const plain = ["--exactOptionalPropertyTypes", "false", "--noUncheckedIndexedAccess", "false"]
+    run(process.execPath, [tsc, "--project", ".", "--noEmit", ...plain])
+    run(process.execPath, [tsc, "--project", "downstream", ...plain])
     // Parallel checkers repeat work, so TypeScript 7 counts with one.
     const serial = compiler === "typescript" ? ["--singleThreaded"] : []
     const cost = execFileSync(
