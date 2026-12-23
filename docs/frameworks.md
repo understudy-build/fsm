@@ -87,7 +87,7 @@ Suppose write A is in flight and the latest edit C is queued when the last reade
 | `useActor(session)`                                 | Finishes A and immediately starts C on success, even with no readers.             |
 | `useActor(session)`, created with `run: "observed"` | Finishes A (`onUnsubscribe: "finish"`), then pauses until a reader returns for C. |
 
-- With `run: "observed"`, work starts on the first subscriber and pauses when the last one leaves. The visit is kept, so sends still work after a pause.
+- With `run: "observed"`, work starts on the first subscriber and pauses when the last one leaves. A pause does not leave the state, so sends still work after it.
 - `stop()` is final and aborts even finishing tasks. `get()` keeps the last state, so `f.actor(drafts, { initial: session.get(), tasks })` picks up from there.
 - [`examples/auto-save-react.tsx`](../examples/auto-save-react.tsx) restores the textarea text across remounts.
 - To survive a reload, [bind a persister](persistence.md#persist-in-ui-frameworks) to `useMachine`.

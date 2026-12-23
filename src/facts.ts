@@ -160,7 +160,7 @@ export const wrote = ({ type, data }: Event) =>
   data === undefined ? type : `${type} ${showAs(type, data, 40)}`
 const thrown = (cause: unknown) => (cause instanceof Error ? show(cause) : `the value ${show(cause)}`)
 /** `lookup` for `lookup.done`. */
-const jobOf = (type: string) => type.replace(/\.(done|fail|each|after)(\..*)?$/, "")
+export const jobOf = (type: string) => type.replace(/\.(done|fail|each|after|when)(\..*)?$/, "")
 
 export function outcome(entry: Entry): string {
   const { kind, status, from, to, source, event, reason, cause } = entry
@@ -202,7 +202,7 @@ function expired({ read, at }: Entry) {
 export function outdated(scope: Scope, visit: Visit) {
   const by = visit.by?.event ? `"${visit.by.event.type}"` : "a stop"
   const since = visit.until === undefined ? "" : " " + ago(scope, visit.until)
-  return `This view is out of date: ${by} ended its visit to ${visit.state}${since}, so its methods do nothing now.`
+  return `This view is out of date: ${by} left ${visit.state}${since}, so its methods do nothing now.`
 }
 
 /** Where a step went, through every automatic rule. */
@@ -297,18 +297,23 @@ export function takes(scope: Scope): string[] {
 }
 
 /** Whether a state runs this work. */
-const belongs = (plan: Exclude<Plan, { members: unknown }>, state: string) =>
+export const belongs = (plan: Exclude<Plan, { members: unknown }>, state: string) =>
   plan.keep ? plan.keep(state) : plan.state === state
+
+/** A guard or a key as its author wrote it. */
+export function code(test: (data: never) => unknown) {
+  const text = Function.prototype.toString.call(test).replace(/\s+/g, " ")
+  return text.length > 100 || text.includes("[native code]") ? "" : text
+}
 
 /** A guard is the author's code, so quote it: its answer alone does not tell which field to fix. */
 function guard(test: (data: unknown) => unknown, data: unknown) {
-  const text = Function.prototype.toString.call(test).replace(/\s+/g, " ")
-  const code = text.length > 100 || text.includes("[native code]") ? "" : `: ${text}`
+  const text = code(test) && `: ${code(test)}`
   try {
     const passes = !!test(data)
-    return { passes, says: `is ${passes}${code}` }
+    return { passes, says: `is ${passes}${text}` }
   } catch (cause) {
-    return { passes: false, says: `throws ${thrown(cause)}${code}` }
+    return { passes: false, says: `throws ${thrown(cause)}${text}` }
   }
 }
 
@@ -384,7 +389,7 @@ export function jobs(scope: Scope, prefix = ""): Job[] {
     }
     const test = plan.when && guard(plan.when, data)
     const why = job
-      ? `it ${kind === "timer" ? "fired" : "replied"} in this visit`
+      ? `it ${kind === "timer" ? "fired" : "replied"} since ${state} was entered`
       : test && !test.passes
         ? `its when ${test.says}`
         : "it has not started"

@@ -398,7 +398,7 @@ test("deleting a state that others target shows the problem on the event, and ca
   fireEvent.click(form().getByRole("button", { name: "Delete state" }))
 
   await waitFor(() => expect(changes().getByRole("heading", { name: "2 problems" })).toBeTruthy())
-  expect(changes().getByText('Unknown destination "closed" at review.cancel')).toBeTruthy()
+  expect(changes().getByText("Unknown destination 'closed' at review.cancel")).toBeTruthy()
   const broken = button(/^cancel, leads to closed, which does not exist, problem: Unknown destination/)
   fireEvent.click(changes().getByRole("button", { name: "review, cancel" }))
   expect(broken.getAttribute("aria-pressed")).toBe("true")

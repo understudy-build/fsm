@@ -39,7 +39,7 @@ type Methods<
 
 type Cases<S extends Snapshot, E extends Event, T, C extends Child, A = T> = {
   [V in S as V["state"]]: V & {
-    /** One method per event of this state, bound to the current visit. */
+    /** One method per event of this state. They return stale once it is left or entered again. */
     readonly send: Methods<S, E, V["state"], T[V["state"] & keyof T], A>
   } & Family<C, V["state"]>
 }

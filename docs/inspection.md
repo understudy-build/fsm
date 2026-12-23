@@ -1,10 +1,11 @@
-# Ask an actor why
+# Ask a machine or an actor
 
-`@local/fsm/inspect` answers questions about a running actor. There is nothing to subscribe to and nothing to add before a bug: development builds remember recent events on their own.
+`@local/fsm/inspect` says in words what a machine does and why an actor is where it is. There is nothing to subscribe to and nothing to add before a bug: development builds remember recent events on their own.
 
 | Question                                                | Call                                                               |
 | ------------------------------------------------------- | ------------------------------------------------------------------ |
-| Why is the screen in this state? What does it wait for? | `explain(app)`                                                     |
+| What does this machine do in each state?                | [`explain(machine)`](#read-a-machine)                              |
+| Why is the screen in this state? What does it wait for? | [`explain(app)`](#read-the-state-of-an-actor)                      |
 | Why did this click do nothing?                          | [`explain(view.send.save())`](#follow-one-send)                    |
 | What would this event do now, and why not?              | [`explain(app, "save", data)`](#ask-before-you-send)               |
 | Which actors exist, and which line created them?        | `explain()`                                                        |
@@ -12,7 +13,52 @@
 
 [`@local/fsm/visual`](visual.md) shows the same answers next to a diagram of the machine. There you can step through the past, and try events on a copy.
 
-`explain` returns text, so it reads the same in a console, a failed test and a chat. It takes whatever you hold: an actor, a child, the view that `useMachine` returns, its `send`, the result of a send, or a [simulation](testing.md).
+`explain` returns text, so it reads the same in a console, a failed test and a chat. It takes whatever you hold: a machine, an actor, a child, the view that `useMachine` returns, its `send`, the result of a send, or a [simulation](testing.md).
+
+## Read a machine
+
+`explain(machine)` lists the events that each state takes, where they lead, and the work that starts, stops or starts over. It runs nothing and works in production builds too. Name an event or a task to see only its rows.
+
+```ts
+import * as f from "@local/fsm"
+import { explain } from "@local/fsm/inspect"
+
+const booking = f.machine("browsing", {
+  browsing: { pick: "holding" },
+  holding: f.state<{ seat: string; guests: number }>()({
+    pick: f.to("holding"),
+    invite: f.stay(({ seat, guests }) => ({ seat, guests: guests + 1 })),
+    hold: f.task({ input: "seat", done: "held", fail: "browsing" }),
+    expiry: f.after(60_000, "browsing"),
+  }),
+  held: { release: "browsing" },
+})
+console.log(explain(booking))
+```
+
+```text
+Starts in browsing.
+
+browsing
+  pick  → holding, stores the data of the event, starts expiry, hold
+
+holding
+  pick     enters holding again, stores the data of the event, restarts expiry, hold
+  invite   stays in holding, changes its data
+  expiry   timer, fires 1 min after entry
+    after  → browsing
+  hold     task, starts on entry with "seat", and starts over when "seat" changes
+    done   → held
+    fail   → browsing
+
+held
+  release  → browsing
+
+A state takes no event that it does not list.
+Leaving a state, or entering it again, stops its work. Late replies and clicks from before do nothing.
+```
+
+`invite` leaves `hold` running, because `seat` stays the same. `pick` starts both `hold` and `expiry` over, even for the same seat.
 
 ## Read the state of an actor
 

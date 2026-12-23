@@ -1,6 +1,6 @@
 # Core API
 
-A machine defines which events each state accepts. An [actor](../README.md#run-a-search) owns the current state and [runs its tasks](work.md). Its `view` is that state: the name in `state`, the `data`, and one method in `send` for each event the state accepts.
+A machine defines which events each state takes. An [actor](../README.md#run-a-search) owns the current state and [runs its tasks](work.md). Its `view` is that state: the name in `state`, the `data`, and one method in `send` for each event the state takes.
 
 This page covers everything `@local/fsm` exports, in the order an app usually needs it. Start with [the README](../README.md), which builds a search and a form.
 
@@ -82,7 +82,7 @@ console.log(app.get()) // { state: "locked" }
 
 ## Reject stale clicks
 
-A send belongs to the visit that created it. Once that visit ends, calling it returns `stale`, even when the next screen has the same name.
+A send belongs to the view it was read from. Once the state of that view is left or entered again, calling the send returns `stale`, even when the next screen has the same name.
 
 ```ts
 import * as f from "@local/fsm"
@@ -103,11 +103,11 @@ viewer.view.send.close?.()
 console.log(viewer.get()) // { state: "grid" }
 ```
 
-A message from a socket or a queue belongs to no visit. Deliver it to whichever state is active with `actor.attempt("open", { file })`, or `actor.attempt(message)` when its type is known only at run time.
+A message from a socket or a queue belongs to no view. Deliver it to whichever state is active with `actor.attempt("open", { file })`, or `actor.attempt(message)` when its type is known only at run time.
 
 ## Re-enter or stay
 
-An event that keeps the same state name says which of two things it means. `f.stay` updates the data within the current visit. `f.to("editing")` leaves the state and enters it again, which starts a new visit. The bare name would hide that restart, so TypeScript rejects it in the state's own events.
+An event that keeps the same state name says which of two things it means. `f.stay` updates the data and leaves the work running. `f.to("editing")` leaves the state and enters it again, which starts its work over. The bare name would hide that restart, so TypeScript rejects it in the state's own events.
 
 ```ts
 import * as f from "@local/fsm"
@@ -245,7 +245,7 @@ const editor = f.machine("idle", {
 
 const article = { title: "Field notes", revision: 3 }
 console.log(editor.next.copy(article).data) // { title: "Field notes" }
-// @ts-expect-error Unknown field "revision"
+// @ts-expect-error Unknown field 'revision'
 editor.next.open(article)
 ```
 
@@ -258,7 +258,7 @@ For untrusted input, declare the row with [`f.schema(validator)`](persistence.md
 
 ### Reach every state
 
-A state that no event can enter is usually a typo or a leftover, so it fails to compile with `No event leads to "imported"`. The check follows every edge from the initial state: events, task and child results, timers, watches, [`when`](workflows.md#skip-a-state-that-has-nothing-to-do) and [`history`](composition.md#nest-states-and-restore-history). A pair of states that lead only to each other also fails.
+A state that no event can enter is usually a typo or a leftover, so it fails to compile with `No event leads to 'imported'`. The check follows every edge from the initial state: events, task and child results, timers, watches, [`when`](workflows.md#skip-a-state-that-has-nothing-to-do) and [`history`](composition.md#nest-states-and-restore-history). A pair of states that lead only to each other also fails.
 
 An actor can start in a state that no event enters, for example with [`initial`](persistence.md#validate-state-fields) from a file import or an old snapshot. List such states in `starts`:
 
@@ -313,17 +313,17 @@ When the first state needs data, start in `{ state, data }`: `f.machine({ state:
 
 ## Diagnose a missing update
 
-In development, wrap the send: [`explain(view.send.save())`](inspection.md#follow-one-send) from `@local/fsm/inspect` says in words what happened to it and why. `explain(app)` does the same for a state that never ends. In code, read the `status` of the step.
+Before you run it, [`explain(machine)`](inspection.md#read-a-machine) lists what each state takes and starts. In development, wrap the send: [`explain(view.send.save())`](inspection.md#follow-one-send) from `@local/fsm/inspect` says in words what happened to it and why. `explain(app)` does the same for a state that never ends. In code, read the `status` of the step.
 
-| Status     | Cause                                                                    |
-| ---------- | ------------------------------------------------------------------------ |
-| `accepted` | The transition committed. The step carries the new `state` and `data`.   |
-| `ignored`  | The state active at delivery has no handler for the event.               |
-| `refused`  | A mapper returned `f.refuse(reason)`.                                    |
-| `stale`    | The visit ended or the child closed. Read a fresh handle from the owner. |
-| `queued`   | Another transition is running. Inspect delivery order with `simulate`.   |
+| Status     | Cause                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------ |
+| `accepted` | The transition committed. The step carries the new `state` and `data`.                     |
+| `ignored`  | The current state does not list the event.                                                 |
+| `refused`  | A mapper returned `f.refuse(reason)`.                                                      |
+| `stale`    | The state of the view was left or entered again, or the child closed. Read the view again. |
+| `queued`   | Another transition is running. Inspect delivery order with `simulate`.                     |
 
-- A message queued behind another transition goes to the state active when its turn comes. A queued send or activity reply is dropped if the visit that owns it has ended. If a queued send is refused, only [its task promises](work.md#handle-interruptions) say so.
+- A message queued behind another transition goes to the state active when its turn comes. A queued send or activity reply is dropped if the state it belongs to was left or entered again in the meantime. If a queued send is refused, only [its task promises](work.md#handle-interruptions) say so.
 - An error in a direct mapper, or an `f.ValidationError`, throws to the caller and leaves the state unchanged.
 - Errors in queued events, workers and observers go to `onError`. Without one, or if it throws too, the actor rethrows them in a microtask and carries on.
 - A failed task, watch, batch or resource takes its `fail` route, which picks the next state, and also reaches `onError`, before the transition. Without `onError` it stays silent, because the machine has handled it. Cancelled work is not a failure.

@@ -82,8 +82,10 @@ export function span(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)} ms`
   if (ms < 60_000) return `${Number((ms / 1000).toFixed(1))} s`
   const minutes = Math.floor(ms / 60_000)
-  if (minutes < 60) return `${minutes} min ${Math.floor((ms % 60_000) / 1000)} s`
-  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+  const both = (whole: string, rest: number, unit: string) =>
+    rest ? `${whole} ${rest} ${unit}` : whole
+  if (minutes < 60) return both(`${minutes} min`, Math.floor((ms % 60_000) / 1000), "s")
+  return both(`${Math.floor(minutes / 60)} h`, minutes % 60, "min")
 }
 
 /** The names closest to a mistyped one. */
@@ -107,4 +109,13 @@ function distance(a: string, b: string) {
     row = next
   }
   return row.at(-1)!
+}
+
+/** Align every column but the last one. A long cell pushes its own line only. */
+export function table(rows: readonly (readonly string[])[]) {
+  const width = (column: number) =>
+    Math.min(36, Math.max(...rows.map((row) => row[column]?.length ?? 0)))
+  const line = (row: readonly string[]) =>
+    row.map((cell, i) => (i < row.length - 1 ? cell.padEnd(width(i)) : cell)).join("  ")
+  return rows.map((row) => `  ${line(row)}`.trimEnd()).join("\n")
 }

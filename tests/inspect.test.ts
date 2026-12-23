@@ -101,7 +101,7 @@ test("a late click explains which event ended the view it came from", async () =
     Now loading { city: "Lyon" } for 50 ms"
   `)
   expect(explain(paris)).toMatch(
-    'This view is out of date: "search" ended its visit to loading 50 ms ago, so its methods do nothing now.',
+    'This view is out of date: "search" left loading 50 ms ago, so its methods do nothing now.',
   )
 })
 
@@ -327,10 +327,10 @@ test("hostile values are cut short and never run code", () => {
 
 test("wrong arguments get an answer, not a crash", () => {
   expect(explain(undefined as never)).toMatch(
-    "explain needs an actor, a view or the result of a send, and got undefined.",
+    "explain needs a machine, an actor, a view or the result of a send, and got undefined.",
   )
   expect(explain({})).toMatch(
-    "explain needs an actor, a child, a view, its send, or the result of a send.",
+    "explain needs a machine, an actor, a child, a view, its send, or the result of a send.",
   )
   expect(explain(open().app, 5 as never)).toBe("The event is its name or { type, data }, and got 5.")
   expect(explain(open().app.attempt("search", { city: "Oslo" }))).toMatch("The result of attempt")

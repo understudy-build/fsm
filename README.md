@@ -1,6 +1,6 @@
 # @local/fsm
 
-`@local/fsm` runs async work in TypeScript state machines and prevents late replies or stale clicks from changing a newer screen.
+`@local/fsm` runs the async work of a screen in a TypeScript state machine. A late reply or a stale click cannot change a newer screen.
 
 ## Install
 
@@ -15,19 +15,25 @@ For a separate app, [install the local archive](docs/development.md#install-in-a
 
 ## Run a search
 
-Save this as `search.mts` in the repository root and run `node search.mts`. It works offline.
+A machine is a table. Each key is a state. Inside a state, each key is an event it takes or a task it runs. Save this as `search.mts` in the repository root and run `node search.mts`. It works offline.
 
 ```ts
 import * as f from "@local/fsm"
 
 const search = f.machine("idle", {
-  idle: { search: "loading" },
+  idle: { search: "loading" }, // move to loading, which stores the data of the event
   loading: f.state<{ city: string }>()({
-    search: f.to("loading"),
+    search: f.to("loading"), // enter loading again
     cancel: "idle",
+    // Runs on entry, and again when city changes.
     lookup: f.task({ input: "city", done: "ready", fail: "failed" }),
+    timeout: f.after(10_000, "failed"),
   }),
-  ready: f.state<{ place: string }>()({ search: "loading" }),
+  ready: f.state<{ place: string; saved?: boolean }>()({
+    search: "loading",
+    // Stay in ready, and store what the function returns. f.stay() stores the data of the event.
+    save: f.stay(({ place }) => ({ place, saved: true })),
+  }),
   failed: { search: "loading" },
 })
 
@@ -43,38 +49,51 @@ const app = f.actor(search, {
   },
 })
 
-const step = app.view.send.search({ city: "Paris" })
-console.log(step.status) // accepted
-console.log(await step.tasks.lookup) // { status: "done", value: { place: "Eiffel Tower" } }
-console.log(app.get()) // { state: "ready", data: { place: "Eiffel Tower" } }
-
 const paris = app.view.send.search({ city: "Paris" })
+console.log(paris.status) // accepted
+console.log(app.get()) // { state: "loading", data: { city: "Paris" } }
+
+// Entering loading again cancels the lookup for Paris. Its reply is dropped.
 const lyon = app.view.send.search({ city: "Lyon" })
 console.log(await paris.tasks.lookup) // { status: "cancelled" }
 console.log(await lyon.tasks.lookup) // { status: "done", value: { place: "Fourvière" } }
+
+// Only ready has save, so check the state first. A bare app.view.send.save() does not compile.
+const { view } = app
+if (view.state === "ready") view.send.save()
+console.log(app.get()) // { state: "ready", data: { place: "Fourvière", saved: true } }
+
+// Without a check, call it with ?.() instead. It does nothing here, because ready has no cancel.
+app.view.send.cancel?.()
 app.stop()
 ```
 
-- Each key of the machine is a state, and each key of a state is an event it accepts or work it runs.
-- `f.state<T>()` declares the data a state holds. Call the result with the events and work of the state, or use it as it is when the state has none. It checks types only, so [validate external input with a schema](docs/persistence.md#validate-state-fields).
-- `f.task` runs on entry. TypeScript checks the service against the machine: `lookup` receives the `city` field and must return the data of `ready`.
-- `f.actor` runs the machine until `stop()`. A send changes the state before it returns. The promises in `tasks` never reject: a service that throws takes the `fail` route and resolves its promise with `{ status: "failed", error }`. Pass [`onError`](docs/work.md#log-failures) to log every failure in one place.
+In React, `const view = useMachine(search, { tasks })` replaces `f.actor`, and the component renders `view`.
 
-### A new visit cancels the old work
+Four rules cover what a machine does:
 
-Each entry into a state starts a **visit**, and leaving the state ends it. The search for Lyon arrives in `loading`, and `f.to("loading")` enters that state again, so the visit for Paris ends: its lookup is cancelled, and the actor drops the reply even if the service sends it later. A click handler captured during an ended visit [does nothing either](docs/api.md#reject-stale-clicks).
+1. A state takes only the events it lists. On a view that could be in several states, `send.cancel` is possibly `undefined`, because `ready` has no `cancel`. Check first with `if (view.state === "loading")`, or call `view.send.cancel?.()`. To show a button only when it works, write `{view.send.cancel && <button>Cancel</button>}`.
+2. A task or a timer starts when its state is entered. It stops when the state is left or entered again.
+3. A task starts over when its `input` changes. Other changes to the data leave it running.
+4. A view belongs to the state it was read in. After that state is left or entered again, the `send` of the old view returns `{ status: "stale" }` and [changes nothing](docs/api.md#reject-stale-clicks). Read `app.view` for each send. A component gets a new view on each render.
+
+How to write the table:
+
+- `f.state<T>()` declares the data of a state. The second call takes its events and tasks: `f.state<T>()({ ... })`. A state without any is `f.state<T>()` alone. It checks types only, so [validate external input with a schema](docs/persistence.md#validate-state-fields).
+- A service returns what the state after `done` stores: here `{ place: string }`. When `done` has a mapper, name the result yourself: `f.task<Place>()({ ... })`.
+- The promises in `tasks` never reject. A service that throws takes the `fail` route, and its promise resolves with `{ status: "failed", error }`. Pass [`onError`](docs/work.md#log-failures) to log every failure in one place.
 
 ## Build a form in React
 
 An event changes the state in one of three ways. This form needs all three.
 
-| Write                        | When                                                                                         | In the form                                    |
-| ---------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `"saved"`                    | Move to another state, which stores the data that arrives                                    | A save that succeeded                          |
-| `f.to("saving", mapper)`     | Move to a state and compute its data                                                         | `submit`, and a save that failed               |
-| `f.stay()`, `f.stay(mapper)` | Change the data of the current state. The visit continues, with its running tasks and timers | `edit`, and `submit` when the title is missing |
+| Write                    | What happens                                                                                                                                             | In the form                                    |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `"saved"`                | Move to `saved`, which stores the data of the event if it declares any                                                                                   | A save that succeeded                          |
+| `f.to("saving", mapper)` | Move to `saving` with the data that `mapper` returns                                                                                                     | `submit`, and a save that failed               |
+| `f.stay(mapper)`         | Stay, with the data that `mapper` returns. Running work continues, except a task whose `input` changed. `f.stay()` stores the data of the event as it is | `edit`, and `submit` when the title is missing |
 
-To enter the current state again, write `f.to`, as the search does. TypeScript rejects a state that names itself, because [the restart would look like an update](docs/api.md#re-enter-or-stay).
+To start the current state over, write `f.to` with its own name, as the search does. The bare name does not compile there, because [it could mean either](docs/api.md#re-enter-or-stay).
 
 ```tsx
 // post-form.tsx
@@ -149,13 +168,57 @@ export function PostStatus({ view }: { view: f.ViewOf<typeof post> }) {
 
 To keep work running after the component unmounts, [create a shared actor and subscribe with `useActor`](docs/frameworks.md#share-an-actor-across-screens). Vue, Svelte and Solid have [the same two hooks](docs/frameworks.md).
 
+## Ask a machine what it does
+
+`explain` describes a machine without running it. Use it to check a table you wrote, or to read one you did not.
+
+```ts
+import * as f from "@local/fsm"
+import { explain } from "@local/fsm/inspect"
+
+const translator = f.machine("empty", {
+  empty: { write: "translating" },
+  translating: f.state<{ text: string; formal: boolean }>()({
+    write: f.stay(),
+    clear: "empty",
+    translate: f.task({ input: "text", done: "shown", fail: "empty" }),
+  }),
+  shown: f.state<string>()({ write: "translating" }),
+})
+console.log(explain(translator))
+```
+
+```text
+Starts in empty.
+
+empty
+  write  → translating, stores the data of the event, starts translate
+
+translating
+  write      stays in translating, stores the data of the event
+  clear      → empty
+  translate  task, starts on entry with "text", and starts over when "text" changes
+    done     → shown
+    fail     → empty
+
+shown
+  write  → translating, stores the data of the event, starts translate
+
+A state takes no event that it does not list.
+Leaving a state, or entering it again, stops its work. Late replies and clicks from before do nothing.
+```
+
+It also answers for a running screen: `explain(view)` says what it waits for, and `explain(view.send.clear())` says [why a click did nothing](docs/inspection.md).
+
+To see your machines as diagrams over the running app, try events on a copy and edit the source from there, [add one line to its entry file](docs/visual.md).
+
 ## Await only what you need
 
 A send that starts several tasks has one promise for each. Suppose `load` starts `profile`, `permissions` and `audit`:
 
 | What the caller needs               | Code                                                                                                          |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Whether the event was accepted      | `send.load(account).status`                                                                                   |
+| Whether the event was accepted      | `send.load(account).status`, which is `accepted`, `refused` or `stale`                                        |
 | The profile as soon as it arrives   | `await send.load(account).tasks.profile`                                                                      |
 | Two tasks while the third continues | `const { profile, permissions } = send.load(account).tasks`, then `await Promise.all([profile, permissions])` |
 | Every outcome, keyed by task name   | `await send.load(account).settled`                                                                            |
@@ -164,7 +227,7 @@ A send that starts several tasks has one promise for each. Suppose `load` starts
 
 ## Beyond the core
 
-Apart from `useMachine`, everything above comes from `@local/fsm`. [The core API](docs/api.md) covers its 12 exports. Import any other helper from a subpath when you meet the problem it solves.
+Apart from `useMachine` and `explain`, everything above comes from `@local/fsm`. [The core API](docs/api.md) covers its 12 exports. Import any other helper from a subpath when you meet the problem it solves.
 
 | I want to                                                                     | Import from                                  | Start here                                                   |
 | ----------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------ |
@@ -176,7 +239,7 @@ Apart from `useMachine`, everything above comes from `@local/fsm`. [The core API
 | Share events and work across states, run child machines or parallel regions   | `@local/fsm/compose`                         | [Composition](docs/composition.md)                           |
 | Share an actor or subscribe to one field in React, Vue, Svelte, or Solid      | `@local/fsm/react`, `vue`, `svelte`, `solid` | [UI frameworks](docs/frameworks.md)                          |
 | Validate inputs or persist snapshots                                          | `@local/fsm`, `@local/fsm/persist`           | [Schemas and persistence](docs/persistence.md)               |
-| Find out why a screen is stuck or a click did nothing                         | `@local/fsm/inspect`                         | [Ask an actor why](docs/inspection.md)                       |
+| Read what a machine does, or why a screen is stuck                            | `@local/fsm/inspect`                         | [Ask a machine or an actor](docs/inspection.md)              |
 | See a running machine as a diagram, try events on a copy, and edit its source | `@local/fsm/visual`                          | [See, try and edit a machine](docs/visual.md)                |
 | Reproduce races or check reachability                                         | `@local/fsm/verify`                          | [Testing and verification](docs/testing.md)                  |
 

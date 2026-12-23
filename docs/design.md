@@ -2,7 +2,7 @@
 
 This document records why the library works the way it does and what it costs. To use it, start with the [guides](../README.md#beyond-the-core).
 
-The machine decides whether an event can change state. The actor decides whether the caller or worker still owns the active visit. They are separate because the state alone cannot tell: a second search for the same city produces the same state and data as the first, yet the first response must never overwrite the second.
+A **visit** is one stay in a state, from the moment it is entered until it is left or entered again. The machine decides whether an event can change state. The actor decides whether the caller or worker belongs to the current visit. They are separate because the state alone cannot tell: a second search for the same city produces the same state and data as the first, yet the first response must never overwrite the second.
 
 | Question                         | Governing mechanism                                                                                                                        |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -51,6 +51,7 @@ A discriminant inside your data is yours. `match` and a task's `match` read the 
 - A state that only holds data is the declaration alone: `saved: f.state<string>()`. Calling it adds the row. A forgotten call therefore reads as a final state, not as an error. `State` is written as an intersection because TypeScript postpones a call that returns a plain function type, and the row would lose its inference.
 - A machine starts from the same `{ state, data }` that it reports, so `f.machine` takes a state name or a snapshot, and `f.actor` takes a snapshot as `initial`.
 - `waitFor` follows a send or an actor. The caller lists the end states, because two callers of one event can care about different ones.
+- `f.state<Data>()(row)` needs two calls because TypeScript infers either all type arguments of a call or none. Two forms with one call fail on TypeScript 5.9, 6.0 and 7.0. A type for the data as a property of the row leaves the data of its mappers `unknown`. One explicit type argument with a default for the row loses the names in it, so no destination can be checked. A data witness as a separate argument, `row(data<Data>(), { ... })`, infers but still takes two calls and adds a name. `f.state<Data>({ ... })` fails with `Add an empty call before the row`.
 
 ### Following a send
 
@@ -117,7 +118,7 @@ The actor checks work guards and restart keys once before committing a transitio
 
 ### Views, groups, and child trees
 
-- A live view (`actor.view`, `observe(actor)` and the framework adapters) bundles `state`, `data`, `send` and declared `children` into one snapshot that updates when state changes, a visit renews, or any child commits. One commit always returns the same view. In a union of states, `send` types an event that some states lack as optional, so one property serves both narrowed and shared controls. `view.is`, `view.hasChild`, and `Group.matches` narrow a single name or group and return a plain boolean for union arguments. `view.accepts` checks whether the state has a handler without running mappers.
+- A live view (`actor.view`, `observe(actor)` and the framework adapters) bundles `state`, `data`, `send` and declared `children` into one snapshot that updates when state changes, a visit renews, or any child commits. One commit always returns the same view. In a union of states, `send` types an event that some states lack as optional, so one property serves both narrowed and shared controls. The check is the point: `send.cancel()` compiles only where the state is known to take `cancel`. A method on every view that answers `ignored` would turn that compile error into a click that does nothing. `view.is`, `view.hasChild`, and `Group.matches` narrow a single name or group and return a plain boolean for union arguments. `view.accepts` checks whether the state has a handler without running mappers.
 - React starts `useMachine` on its first committed subscription, survives Strict Mode subscription replay without duplicating requests, keeps SSR and discarded renders cold, and uses `useInsertionEffect` so real unmounts stop synchronously while transient `<Activity>` hides release on a microtask if no subscriber returns.
 - Both kinds of group sit under a key of the state table and compile to one flat edge representation for pure replay, verification, and simulation. They share the lifetimes of tasks, timers, watches, children and joins, the membership test at `machine.groups`, and the rule that a local handler wins. They differ in naming. `group(rows, common)` keeps names and targets as written, so grouping existing states changes no snapshot. `nest(initial, rows)(common)` prefixes names with its key and resolves targets outward, which lets two groups reuse a name and makes the group a destination with history.
 - State and group names share one space, checked in types and again when the machine is created. Spreading a group's rows into the table would let a later row replace an earlier one without an error.
@@ -142,6 +143,7 @@ The actor checks work guards and restart keys once before committing a transitio
 
 ### Inspection
 
+- `explain(machine)` reads the compiled table, so it cannot drift from what runs. It lives in `inspect.js`, which no bundle contains without importing it.
 - `explain` replaces a step callback such as `onStep`. A callback has to be there before the bug, and it reports events only: a timer that its `when` disables, a click on an old view and a reply that came too late send none.
 - Development builds follow each session in `journal.ts`, behind the same `NODE_ENV` checks as the other diagnostics. `explain` reads that memory and asks the model the rest, so it holds no second copy of the rules of a machine, apart from the forecast of which work a commit stops and starts.
 - The memory keeps two segments. Each one opens with a position that `restore` accepts, taken when no timer runs if possible, so a recording that dropped its oldest steps can still run again. `explore` skips the memory, since it throws thousands of actors away.
@@ -214,8 +216,8 @@ Each row measures a separate production bundle. The optional helper rows include
 | All `@local/fsm/activities` exports                              |  11,234 B |  4,843 B |  4,397 B |
 | All `@local/fsm/workflow` exports                                |   4,280 B |  2,004 B |  1,803 B |
 | All `@local/fsm/verify` exports                                  |  24,152 B |  9,535 B |  8,634 B |
-| All `@local/fsm/inspect` exports                                 |  24,239 B | 10,095 B |  9,256 B |
-| All `@local/fsm/visual` exports (incl. `inspect` and `verify`)   | 111,724 B | 43,213 B | 38,767 B |
+| All `@local/fsm/inspect` exports                                 |  29,061 B | 11,852 B | 10,851 B |
+| All `@local/fsm/visual` exports (incl. `inspect` and `verify`)   | 111,813 B | 43,259 B | 38,817 B |
 | `@local/fsm/persist` `snapshot`                                  |   5,002 B |  2,072 B |  1,873 B |
 | `@local/fsm/persist` `snapshot` + `persister`                    |   6,563 B |  2,679 B |  2,430 B |
 | All `@local/fsm/persist` exports                                 |  12,046 B |  4,452 B |  4,018 B |

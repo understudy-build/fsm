@@ -22,7 +22,9 @@ import type {
 import type { Stream } from "./watch.js"
 import {
   shape,
+  type skip,
   type BareData,
+  type BranchOk,
   type ChoiceOk,
   type Destinations,
   type Direct as Unmapped,
@@ -45,6 +47,8 @@ import type {
 } from "./child.js"
 import type { Machine } from "./machine.js"
 import {
+  invalid,
+  rawBrowser,
   type All,
   type Event,
   type EventAt,
@@ -58,6 +62,8 @@ import {
   type StateAt,
   type Variant,
 } from "./model.js"
+
+declare const process: { env: { NODE_ENV?: string } }
 
 export type Shape = {
   schema?: Schema<unknown>
@@ -81,7 +87,13 @@ export type State<S, I = never> = StateRow<S, I> &
 
 /** Declare the data a state stores: any type, kept as it is. */
 export function state<S>(): State<S>
-export function state(): unknown {
+/** TypeScript infers a row only in a call of its own, so its type cannot follow an explicit S. */
+export function state<S>(
+  row: Problem<"Add an empty call before the row: state<Data>()({ ... })">,
+): State<S>
+export function state(events?: unknown): unknown {
+  if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production" && events)
+    invalid("Add an empty call before the row: state<Data>()({ ... })")
   return row({})
 }
 
@@ -313,7 +325,7 @@ type CheckJoin<T, Map, N, C> =
 // A region answers to a name beside the children, so the machine cannot use that name twice.
 type CheckRegions<T, F extends keyof T, N, Taken = N & OtherChildren<T, F>> = [Taken] extends [never]
   ? unknown
-  : Problem<`Region "${Taken & string}" shares its name with another child or region`>
+  : Problem<`Region '${Taken & string}' shares its name with another child or region`>
 type OtherChildren<T, F extends keyof T> =
   | { [G in Exclude<keyof T, F>]: RowChildNames<T[G]> }[Exclude<keyof T, F>]
   | RowTreeNames<T[F]>
@@ -433,14 +445,14 @@ type BareCellOk<T, Map, Pub, J extends string, Dest> = Dest extends keyof Map
       : false
     : BareData<Dest, Map[Dest]>
   : false
-// A bare name goes to another state. To remain, a route says whether the visit continues.
+// A bare name goes to another state. To remain, a route says whether the state is entered again.
 type SelfNamed<F extends PropertyKey, C> =
   {} extends Record<F, 1> ? false : [C] extends [F | readonly [...unknown[], F]] ? true : false
 // Aliases the text, not the problem: errors print an alias by name and would hide the advice.
 type SelfAdvice<
   F extends string,
   K extends string,
-> = `"${F}" names its own state at ${F}.${K}. Use stay() to update it or to("${F}") to start it again`
+> = `'${F}' names its own state at ${F}.${K}. Use stay() to update it or to('${F}') to start it again`
 type RowInvalid<T, Map, N, Pub, Rep extends string, F extends keyof T & keyof N & string> = {
   [J in keyof N[F] & string]: J extends Rep
     ? J
@@ -471,17 +483,71 @@ type Explain<
     ? StaleProblem<F, J>
     : C extends Parallel<infer P, unknown>
       ? CheckRegions<T, F, keyof P>
-      : Problem<`Check input and destination data at ${F}.${J}`>
-  : Problem<`Unknown destination "${Missing & string}" at ${F}.${J}`>
+      : Mismatch<T, `${F}.${J}`, Unfilled<T, C>, Misfits<EntryMap<T>, F, From, C>, C>
+  : Problem<`Unknown destination '${Missing & string}' at ${F}.${J}`>
+// A bare name of a private reply enters a state that waits for data nobody computed.
+type Unfilled<T, C> =
+  Branches<C, true> extends infer B
+    ? B extends string
+      ? Needy<T, B>
+      : B extends Unmapped<infer K extends string>
+        ? Needy<T, K>
+        : never
+    : never
+type Needy<T, K> = K extends keyof T ? (T[K] extends StateRow<unknown, unknown> ? K : never) : never
+// The destinations whose mapper returns something else than they store.
+type Misfits<Map, F extends string, From, C> =
+  Branches<C, true> extends infer B
+    ? B extends Route<infer _S, infer E, infer K, infer _D>
+      ? BranchOk<Map, F, From, E, unknown, unknown, B, typeof skip> extends true
+        ? never
+        : K extends null
+          ? F
+          : K
+      : never
+    : never
+type Mismatch<T, At extends string, Bare, Mapped, C> = [Bare] extends [never]
+  ? [string] extends [Mapped]
+    ? C extends { readonly kind: "task" }
+      ? Problem<`done and fail at ${At} take a state, to(state, (data, result) => ...) or a list of them. To read the result, declare it: task<Result>()({ ... })`>
+      : Problem<`Check input and destination data at ${At}`>
+    : [Mapped] extends [never]
+      ? Problem<`Check input and destination data at ${At}`>
+      : [Needy<T, Mapped>] extends [never]
+        ? Problem<`The mapper at ${At} returns data, and '${Mapped & string}' stores none. Declare it with state<Data>()`>
+        : Problem<`The mapper at ${At} returns other data than '${Mapped & string}' stores`>
+  : Problem<`'${Bare & string}' stores data that ${At} does not have. Compute it with to('${Bare & string}', ${Reads<C, Bare>} => ...)`>
+/** What a mapper on this route receives, so that the advice shows where the error or the result is. */
+type Reads<C, Bare> = C extends { readonly kind: "task"; readonly spec: infer J }
+  ? J extends { readonly fail: infer X }
+    ? [Extract<Destinations<X, never>, Bare>] extends [never]
+      ? "(data, result)"
+      : "(data, error)"
+    : "(data, result)"
+  : "(data)"
 type Diagnose<T, Map, N, Pub, Rep extends string> = {
-  [F in keyof T & keyof N & string]: {
-    [J in keyof N[F] & string]: SelfNamed<F, T[F][J & keyof T[F]]> extends true
-      ? Problem<SelfAdvice<F, J>>
-      : CellOk<T, Map, Pub, Rep, F, J, N[F][J], Data<T[F]>> extends true
-        ? unknown
-        : Explain<T, F, J, N[F][J], Data<T[F]>>
-  }
+  [F in keyof T & keyof N & string]: T[F] extends StateRow<unknown, unknown>
+    ? Raise<DiagnoseRow<T, Map, N, Pub, Rep, F>>
+    : DiagnoseRow<T, Map, N, Pub, Rep, F>
 }
+type DiagnoseRow<T, Map, N, Pub, Rep extends string, F extends keyof T & keyof N & string> = {
+  [J in keyof N[F] & string]: SelfNamed<F, T[F][J & keyof T[F]]> extends true
+    ? Problem<SelfAdvice<F, J>>
+    : CellOk<T, Map, Pub, Rep, F, J, N[F][J], Data<T[F]>> extends true
+      ? unknown
+      : Explain<T, F, J, N[F][J], Data<T[F]>>
+}
+// TypeScript points into an object literal, but not into the result of state<T>()({ ... }). There the
+// whole row carries the messages of its cells, which puts them in the first line of the error.
+type Raise<Row> = {
+  [J in keyof Row]: unknown extends Row[J] ? never : (row: Row[J]) => void
+}[keyof Row] extends infer Faults
+  ? [Faults] extends [never]
+    ? unknown
+    : [Faults] extends [(row: infer All) => void]
+      ? All
+      : never
+  : never
 // State<S> is a function too. Its shape tells it apart from one passed by mistake.
 type NotRow = (((...args: never[]) => unknown) & { readonly [shape]?: never }) | readonly unknown[]
 export type InvalidRows<T> = {
@@ -517,7 +583,7 @@ export type CheckReach<
   : {
       [
         K in Dead & string
-      ]: Problem<`No event leads to "${K}". Add it to starts if an actor can start there`>
+      ]: Problem<`No event leads to '${K}'. Add it to starts if an actor can start there`>
     }
 type FastEntryMap<T> = [DataRows<T>] extends [never] ? Record<keyof T, void> : EntryMap<T>
 export type Valid<T, I> = [Extract<T[keyof T], NotRow>] extends [never]

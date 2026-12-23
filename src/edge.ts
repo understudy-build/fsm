@@ -288,4 +288,4 @@ export type Reasons<C> =
 type Silent<Site, D> = IsKnown<Site, D> extends true ? false : IsUnknown<Site, D>
 // Everything but the name unknown, which would swallow the rest of a union.
 type Any = {} | null | undefined
-export type { BareData, Behaves, DataOk, Keys, One }
+export type { BareData, Behaves, BranchOk, DataOk, Keys, One }

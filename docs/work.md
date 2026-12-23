@@ -15,8 +15,8 @@ const search = f.machine("idle", {
     search: f.to("loading"),
     lookup: f.task({ input: "city", done: "ready", fail: "offline" }),
   }),
-  ready: f.state<{ place: string }>(),
-  offline: {},
+  ready: f.state<{ place: string }>()({ search: "loading" }),
+  offline: { search: "loading" },
 })
 
 const app = f.actor(search, {
@@ -29,8 +29,8 @@ const app = f.actor(search, {
 })
 
 try {
-  const paris = app.view.send.search!({ city: "Paris" })
-  const lyon = app.view.send.search!({ city: "Lyon" })
+  const paris = app.view.send.search({ city: "Paris" })
+  const lyon = app.view.send.search({ city: "Lyon" })
   console.log(paris.status) // accepted
   console.log(await paris.tasks.lookup) // { status: "cancelled" }
   console.log(await lyon.tasks.lookup) // { status: "done", value: { place: "Fourvière" } }
@@ -39,7 +39,7 @@ try {
 }
 ```
 
-Re-entering `loading` ends the previous visit, even for the same city. Pass `signal` to your HTTP client to stop the underlying request. The actor drops late replies even if the service ignores cancellation.
+Entering `loading` again cancels the previous lookup, even for the same city. Pass `signal` to your HTTP client to stop the underlying request. The actor drops late replies even if the service ignores cancellation.
 
 ## Refused and stale sends
 
@@ -116,8 +116,9 @@ const app = f.actor(directory, {
   },
 })
 
-try {
-  const step = app.view.send.load!({ user: "Ada", team: "editors" })
+const { view } = app
+if (view.state === "idle") {
+  const step = view.send.load({ user: "Ada", team: "editors" })
   const { profile, permissions } = step.tasks
   const [name, access] = await Promise.all([profile, permissions])
   if (name.status === "done" && access.status === "done") {
@@ -126,9 +127,8 @@ try {
   finishAudit()
   const all = await step.settled
   console.log(all.audit.status) // done
-} finally {
-  app.stop()
 }
+app.stop()
 ```
 
 - `settled` waits for every task the event can start, so adding a slow task to the state delays it. Callers that await one task are unaffected.
@@ -142,12 +142,12 @@ try {
 | `done`      | `value` is the service result before the destination mapper or schema runs.                  |
 | `failed`    | `error` is the thrown or rejected value, typed as `unknown`.                                 |
 | `cancelled` | The actor cancelled the task on exit, replacement, pause or child completion.                |
-| `stale`     | The captured send belonged to an earlier visit.                                              |
+| `stale`     | The send came from an old view, whose state was left or entered again.                       |
 | `stopped`   | The actor stopped, or the component that owns it unmounted.                                  |
 | `skipped`   | The task's `when` guard returned a falsy value, or the event did not enter the task's state. |
 | `refused`   | The initiating mapper returned `f.refuse(reason)`. The outcome carries `reason`.             |
 
-A promise waits for its task to start. That matters when nothing subscribes yet: an actor created with `run: "observed"`, or a [send made before a React component subscribes](frameworks.md#adapter-lifecycle-notes). If no subscriber ever arrives, the promise stays pending until another event ends the visit or you call `stop()`. Without a subscriber, read `step.status` and `actor.get()` instead of awaiting the task.
+A promise waits for its task to start. That matters when nothing subscribes yet: an actor created with `run: "observed"`, or a [send made before a React component subscribes](frameworks.md#adapter-lifecycle-notes). If no subscriber ever arrives, the promise stays pending until another event leaves the state or you call `stop()`. Without a subscriber, read `step.status` and `actor.get()` instead of awaiting the task.
 
 `done` reports the service, not the machine: the reply can still be refused or fail validation. Pass the send to [`waitFor`](workflows.md#follow-a-payment-through-confirmation) when you need the state the workflow reaches.
 
@@ -169,7 +169,8 @@ const editor = f.machine(
   },
 )
 const app = f.actor(editor, { tasks: { save: async () => {} } })
-console.log(await app.view.send.blur!().tasks.save) // { status: "skipped" }
+const { view } = app
+if (view.state === "draft") console.log(await view.send.blur().tasks.save) // { status: "skipped" }
 app.stop()
 ```
 
@@ -207,13 +208,13 @@ const meter = f.machine("idle", {
 })
 
 const app = f.actor(meter, { tasks: { poll: async () => "42" } })
-try {
-  const poll = await app.view.send.read!().tasks.poll
-  if (poll.status === "done") console.log(poll.value) // "42" (string)
-  console.log(app.get()) // { state: "ready", data: { reading: 42 } }
-} finally {
-  app.stop()
+const { view } = app
+if (view.state === "idle") {
+  const poll = await view.send.read().tasks.poll
+  if (poll.status === "done") console.log(poll.value) // 42, still a string
 }
+console.log(app.get()) // { state: "ready", data: { reading: 42 } }
+app.stop()
 ```
 
 A schema error while applying a successful reply goes to the actor's `onError` and leaves the machine in `reading`. If bad data should take the `fail` route, decode it inside the service and throw.

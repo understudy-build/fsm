@@ -218,7 +218,7 @@ export type ParallelRow<P> = RegionEvents<P> &
 type Taken<R, P> = {
   readonly [
     J in keyof R & PublicNames<P>
-  ]: Problem<`Region "${Handlers<P, J> & string}" already handles "${J}"`>
+  ]: Problem<`Region '${Handlers<P, J> & string}' already handles '${J}'`>
 }
 // An interface keeps its name in emitted declarations, where its parts could not be named.
 export interface WithRow<P> {
@@ -248,18 +248,18 @@ type Clash<P, N extends keyof P, J extends string> = {
     DataAt<P[Other], J>
   > extends true
     ? never
-    : `"${J}" in "${N & string}.${StatesWith<P[N], J>}" and in "${Other}.${StatesWith<P[Other], J>}" must carry the same data`
+    : `'${J}' in '${N & string}.${StatesWith<P[N], J>}' and in '${Other}.${StatesWith<P[Other], J>}' must carry the same data`
 }[Exclude<Handlers<P, J>, N> & string]
 type Clashes<P, N extends keyof P> = {
   [J in EventsOf<P[N]>["type"]]: Clash<P, N, J>
 }[EventsOf<P[N]>["type"]]
 type CheckRegion<P, N extends keyof P> = [Is<P[N]>] extends [never]
-  ? Problem<`Region "${N & string}" must be a machine`>
+  ? Problem<`Region '${N & string}' must be a machine`>
   : [Kids<Is<P[N]>["rows"]>] extends [never]
     ? IsNever<N, Clashes<P, N>> extends true
       ? unknown
       : Problem<Clashes<P, N>>
-    : Problem<`Region "${N & string}" owns the child "${Kids<Is<P[N]>["rows"]> & string}". Declare it on the state that runs the regions`>
+    : Problem<`Region '${N & string}' owns the child '${Kids<Is<P[N]>["rows"]> & string}'. Declare it on the state that runs the regions`>
 // Tests for {} alone. While P is still unknown it is object, and an error then would fix it there.
 type Filled<P> = P extends Record<string, never> ? Problem<"Name at least one region"> : unknown
 type Check<P> = { readonly [N in keyof P]: CheckRegion<P, N> }

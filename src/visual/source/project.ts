@@ -95,16 +95,18 @@ export function project(compiler: Compiler, { root: given, editor }: Options) {
       const text = item.file === file ? after : load(item.file).text
       const problem = problemOf(item.message)
       const place = item.file === file ? locate(found, item.start) : {}
-      const named = / at (\S+)$/.exec(problem ?? "")?.[1]
+      // The library writes the place of a mistake as state.event, wherever the sentence needs it.
+      const named = problem
+        ?.split(" ")
+        .find((word) => word.startsWith(place.state + "."))
+        ?.replace(/\.$/, "")
       return {
         message: problem ?? item.message.split("\n")[0]!,
         detail: item.message,
         file: relative(root, item.file),
         line: lineOf({ text }, item.start),
         ...place,
-        ...(named?.startsWith(place.state + ".") && {
-          event: place.event ?? named.slice(place.state!.length + 1),
-        }),
+        ...(named && { event: place.event ?? named.slice(place.state!.length + 1) }),
       }
     })
   }

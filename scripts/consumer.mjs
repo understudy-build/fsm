@@ -10,6 +10,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { differences, mark } from "./outputs.mjs"
 
 const dir = mkdtempSync(join(tmpdir(), "fsm-consumer-"))
 const read = (file) => readFileSync(file, "utf8")
@@ -32,6 +33,22 @@ const mistakes = {
   "svelte.useMachine(search)": noOptions,
   "f.actor(parent)": noOptions,
   "f.actor(search, {})": noTasks,
+  'f.machine("shut", { shut: { open: "open" }, open: f.state<{ by: string }>({ close: "shut" }) })': [
+    "Add an empty call before the row: state<Data>()({ ... })",
+  ],
+  'f.machine("idle", { idle: { go: "busy" }, busy: f.state<string>()({ load: f.task({ done: "full", fail: "full" }) }), full: f.state<string>() })':
+    [
+      "'full' stores data that busy.load does not have. Compute it with to('full', (data, error) => ...)",
+    ],
+  'f.machine("idle", { idle: { go: "busy" }, busy: { load: f.task<number>()({ done: f.to("full", (_, count) => count), fail: "idle" }) }, full: f.state<string>() })':
+    ["The mapper at busy.load returns other data than 'full' stores"],
+  'f.machine("idle", { idle: { go: f.to("busy", (_, id: string) => ({ id })) }, busy: {} })': [
+    "The mapper at idle.go returns data, and 'busy' stores none. Declare it with state<Data>()",
+  ],
+  'f.machine("idle", { idle: { go: "busy" }, busy: { load: f.task({ done: (ok: boolean) => (ok ? "idle" : "busy"), fail: "idle" }) } })':
+    [
+      "done and fail at busy.load take a state, to(state, (data, result) => ...) or a list of them. To read the result, declare it: task<Result>()({ ... })",
+    ],
   "react.useMachine(search, {})": noTasks,
   "vue.useMachine(search, {})": noTasks,
   "solid.useMachine(search, {})": noTasks,
@@ -58,27 +75,29 @@ const mistakes = {
     "'Promise<number>' is not assignable to type 'Promise<string>'",
   ],
   'f.actor(f.machine("idle", { idle: { go: "laoding" }, loading: {} }), { maxSteps: 1 })': [
-    'Unknown destination \\"laoding\\" at idle.go',
+    "Unknown destination 'laoding' at idle.go",
   ],
   'f.machine("idle", { idle: { go: "laoding" }, loading: {} })': [
-    'Unknown destination \\"laoding\\" at idle.go',
+    "Unknown destination 'laoding' at idle.go",
   ],
   'f.machine("draft", { draft: { edit: "draft" } })': [
-    'draft\\" names its own state at draft.edit. Use stay() to update it or to(\\"draft\\") to start it again',
+    "'draft' names its own state at draft.edit. Use stay() to update it or to('draft') to start it again",
   ],
-  'f.machine("draft", { draft: f.state<string>() })': ['State \\"draft\\" needs its starting data'],
+  'f.machine("draft", { draft: f.state<string>() })': [
+    "'draft' needs its starting data. Write { state: 'draft', data: ... } instead of its name",
+  ],
   'f.machine({ state: "draf", data: "" }, { draft: f.state<string>()({ send: "sent" }), sent: {} })': [
     "Name one state of this machine",
   ],
   'f.machine({ state: "draft", data: "" }, { draft: f.state<string>()({ edit: "draft" }) })': [
-    'draft\\" names its own state at draft.edit. Use stay() to update it or to(\\"draft\\") to start it again',
+    "'draft' names its own state at draft.edit. Use stay() to update it or to('draft') to start it again",
   ],
   // A fault inside a generic function reads like one outside it.
   'void (<T,>() => f.machine("idle", { idle: { go: "laoding" }, loading: f.state<T>() }))': [
-    'Unknown destination \\"laoding\\" at idle.go',
+    "Unknown destination 'laoding' at idle.go",
   ],
   'void (<T,>() => f.machine("idle", { idle: { go: "full" }, full: f.state<T>(), lost: {} }))': [
-    'No event leads to \\"lost\\"',
+    "No event leads to 'lost'",
   ],
   "void (<T,>() => f.actor(open<T>()))": noOptions,
   "void (<T,>() => f.actor(open<T>(), {}))": [
@@ -605,10 +624,12 @@ try {
   let components = 0
   for (const doc of docFiles) {
     const markdown = read(doc)
-    for (const [, source] of markdown.matchAll(/```ts\n([\s\S]*?)```/g)) {
+    for (const [, source, below] of markdown.matchAll(
+      /```ts\n([\s\S]*?)```(?:\n+```text\n([\s\S]*?)```)?/g,
+    )) {
       const name = "snippet" + snippets.length
-      write(name + ".ts", source)
-      snippets.push(name)
+      write(name + ".ts", mark(source))
+      snippets.push({ name, doc, source, below })
     }
     for (const [, source] of markdown.matchAll(/```tsx\n([\s\S]*?)```/g)) {
       // A first line such as "// post-form.tsx" names a file that another example imports.
@@ -690,7 +711,14 @@ try {
     console.log("Downstream declarations, 320-state workflow and targeted diagnostics passed")
     run(process.execPath, ["lib/consumer.js"])
     run(process.execPath, ["check-corpus.mjs"])
-    for (const name of snippets) run(process.execPath, ["lib/" + name + ".js"])
+    const wrongOutputs = snippets.flatMap(({ name, doc, source, below }) => {
+      const printed = execFileSync(process.execPath, ["lib/" + name + ".js"], {
+        cwd: dir,
+        encoding: "utf8",
+      })
+      return differences(source, { printed, below }).map((text) => doc + " " + text)
+    })
+    if (wrongOutputs.length) throw Error("Wrong output in docs\n" + wrongOutputs.join("\n"))
     console.log("Declarations, negative cases and", snippets.length + components, "doc examples passed")
   }
 } finally {

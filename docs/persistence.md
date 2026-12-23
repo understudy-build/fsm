@@ -342,7 +342,7 @@ import { socket } from "./socket.js"
 import { store } from "./socket-store.js"
 
 const app = f.actor(socket)
-app.children.reader!.view.send.finish?.({ bytes: 3 })
+app.children.reader?.view.send.finish?.({ bytes: 3 })
 const saved = store.save(app)
 app.stop()
 if (saved.status !== "ok") throw Error(saved.status)
@@ -350,7 +350,7 @@ if (saved.status !== "ok") throw Error(saved.status)
 const restored = store.restore(saved.value)
 if (restored.status !== "ok") throw Error(restored.status)
 const next = f.actor(socket, { restore: restored.value })
-next.children.writer!.view.send.finish?.({ bytes: 5 })
+next.children.writer?.view.send.finish?.({ bytes: 5 })
 const { state, data } = next.get()
 if (state === "released") console.log(data.reader.bytes + data.writer.bytes) // 8
 next.stop()

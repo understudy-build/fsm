@@ -17,7 +17,7 @@ import type {
 // A direct transition stores the data it receives, so that data follows the rule for a mapper's result.
 
 type Extra<D, V> = Exclude<Keys<V>, Keys<D>>
-type Label<K> = K extends string | number ? `"${K}"` : "with a symbol key"
+type Label<K> = K extends string | number ? `'${K}'` : "with a symbol key"
 /**
  * Reject fields that D does not declare. Any other mistake keeps its ordinary error, and so does a
  * value of an open type T, whose fields nobody knows.

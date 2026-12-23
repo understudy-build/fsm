@@ -99,7 +99,7 @@ if (result.status === "broken") {
 
 Sample [regions](composition.md#run-regions-that-share-events) the same way, under `children`. Sample an event that several regions handle once, in the `events` of the root.
 
-A trace identifies each child by its visit, so a command recorded for one that closed does not replay on its replacement.
+Each start of a child gets its own number in a trace, so a command recorded for one that closed does not replay on its replacement.
 
 ## Verify reachability and invariants
 
@@ -121,7 +121,7 @@ if (result.status === "stranded") {
 }
 ```
 
-`verify` runs mappers without an actor, so it needs no tasks or timers. It treats a reply as an ordinary event and can deliver both `pay.fail` and `pay.done` to one visit. Use `explore` when the first reply must settle the task.
+`verify` runs mappers without an actor, so it needs no tasks or timers. It treats a reply as an ordinary event and can deliver both `pay.fail` and `pay.done` without entering the state again. Use `explore` when the first reply must settle the task.
 
 - If any event carries data, pass sample `events`, including replies: `events: [{ type: "pay.done", data: "R-7" }, { type: "pay.fail", data: "offline" }, "deadline.after"]`. Traces use the same shape.
 - Read `uncovered` even when `status` is `"checked"`: it lists the edges no sample reached.

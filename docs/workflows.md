@@ -49,14 +49,14 @@ const checkout = f.actor(paymentMachine, {
   },
 })
 
-try {
-  const payment = checkout.view.send.pay!("inv-42")
+const { view } = checkout
+if (view.state === "idle") {
+  const payment = view.send.pay("inv-42")
   const finished = waitFor(payment, ["paid", "declined", "expired", "idle"])
   console.log(await payment.tasks.charge) // { status: "done", value: "challenged" }
   console.log(await finished) // { status: "done", state: "paid" }
-} finally {
-  checkout.stop()
 }
+checkout.stop()
 ```
 
 The result carries the state reached and its `data`. Its `status` is `done` for every state in the list, so check `state` to tell a payment from a cancellation: here `cancel()` resolves it with `{ status: "done", state: "idle" }`.
@@ -70,7 +70,7 @@ The result carries the state reached and its `data`. Its `status` is `done` for 
 
 ## Observe a state reached elsewhere
 
-Pass the actor when you have no send to follow. The promise resolves to the state, at once if the actor is already there. Otherwise it matches any later visit, whoever sent the event.
+Pass the actor when you have no send to follow. The promise resolves to the state, at once if the actor is already there. Otherwise it matches the next time the actor enters it, whoever sent the event.
 
 ```ts
 import * as f from "@local/fsm"

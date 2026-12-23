@@ -1,3 +1,4 @@
+import { describe } from "./describe.js"
 import {
   ago,
   begin,
@@ -23,20 +24,21 @@ import {
   type Line,
   wrote,
 } from "./facts.js"
-import { descend, entryOf, follow, running, type Entry, type Scope } from "./journal.js"
-import { invalid, toEvent, type Event, type Snapshot } from "./model.js"
+import { descend, entryOf, follow, running, type Entry, type Model, type Scope } from "./journal.js"
+import { invalid, runtime, toEvent, type Event, type Snapshot } from "./model.js"
 import { observers, Trail } from "./ref.js"
 import type { Waiter } from "./send.js"
-import { show } from "./show.js"
+import { show, table } from "./show.js"
 import { tape } from "./tape.js"
 import type { Handles, Live, Node } from "./tree.js"
 
 type Row = readonly string[]
 
 /**
- * Say why an actor is where it is, in plain text. Pass whatever you hold: an actor, a child, the
- * view of a component, its `send`, the result of a send or a simulation. Add an event to learn what
- * it would do now, and why not. Without arguments, list the actors in memory.
+ * Say what a machine does, or why an actor is where it is, in plain text. Pass whatever you hold: a
+ * machine, an actor, a child, the view of a component, its `send`, the result of a send or a
+ * simulation. Add an event to learn what it would do now, and why not. Without arguments, list the
+ * actors in memory.
  *
  * Development builds remember recent events on their own. In production, start with `record`.
  */
@@ -50,7 +52,9 @@ export function explain(...args: [] | [object] | [object, string | Event, unknow
   if (input !== undefined && typeof toEvent(input)?.type !== "string")
     return `The event is its name or { type, data }, and got ${show(input)}.`
   if (!target || (typeof target !== "object" && typeof target !== "function"))
-    return `explain needs an actor, a view or the result of a send, and got ${show(target)}.`
+    return `explain needs a machine, an actor, a view or the result of a send, and got ${show(target)}.`
+  if (runtime in target)
+    return describe(target as Model, input === undefined ? undefined : toEvent(input).type)
   const sent = Trail.of(target)
   if (sent) {
     const entry = entryOf(sent)
@@ -90,7 +94,7 @@ function unknown(target: object, event: Event | undefined) {
   if (typeof state === "string" && send)
     return `${place(target as Snapshot)}.\nTakes: ${names(Object.keys(send))}.\nProduction builds keep no history, and cannot find the actor of a view: call record(app).`
   if (typeof get !== "function")
-    return "explain needs an actor, a child, a view, its send, or the result of a send."
+    return "explain needs a machine, an actor, a child, a view, its send, or the result of a send."
   const lines = [place(get()) + "."]
   if (event && can)
     lines.push(
@@ -107,15 +111,6 @@ function overview() {
     return "No actor is in memory. Production builds do not list theirs: pass the actor to explain."
   const rows = found.map((scope): Row => [headline(scope), site(scope)])
   return section(`${found.length} ${found.length === 1 ? "actor" : "actors"} in memory`, rows).join("")
-}
-
-/** Align every column but the last one. A long cell pushes its own line only. */
-function table(rows: readonly Row[]) {
-  const width = (column: number) =>
-    Math.min(36, Math.max(...rows.map((row) => row[column]?.length ?? 0)))
-  const line = (row: Row) =>
-    row.map((cell, i) => (i < row.length - 1 ? cell.padEnd(width(i)) : cell)).join("  ")
-  return rows.map((row) => `  ${line(row)}`.trimEnd()).join("\n")
 }
 
 function section(title: string, rows: readonly Row[]) {

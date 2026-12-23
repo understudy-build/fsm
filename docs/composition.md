@@ -147,7 +147,7 @@ Children start in declaration order. If one starts in a finishing state, the par
 | What the parent does                            | What happens to the child                                                                                                                                                          |
 | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Re-enter a single owning row                    | Starts a fresh child, even when the row re-enters itself.                                                                                                                          |
-| Switch rows inside a shared group               | Keeps the same child. A completed child stays absent until the next group visit.                                                                                                   |
+| Switch rows inside a shared group               | Keeps the same child. A completed child stays absent until the group is entered again.                                                                                             |
 | Lose the last subscriber with `run: "observed"` | Saves child states and partial joins and revokes the handles. Resubscribing creates new handles at the saved states.                                                               |
 | Call `stop()`                                   | Closes every child for good. `initial: app.get()` restores the parent only. To restore the tree, use [`persist.tree`](persistence.md#save-a-child-tree-and-resume-a-partial-join). |
 
@@ -175,9 +175,9 @@ const socket = f.machine("connected", {
 })
 
 const app = f.actor(socket)
-app.children.reader!.view.send.finish?.(3)
+app.children.reader?.view.send.finish?.(3)
 console.log(app.children.reader) // undefined
-app.children.writer!.view.send.finish?.(5)
+app.children.writer?.view.send.finish?.(5)
 console.log(app.get()) // { state: "released", data: { reader: 3, writer: 5 } }
 app.stop()
 ```
@@ -278,7 +278,7 @@ app.stop()
 ### Read and send
 
 - The data of the state is one snapshot per region: `data.playback.state`. Views and handles are at `view.children.playback` and `app.children.playback`, and `useActor(app.children.playback)` re-renders for that region only.
-- `view.send.play()` belongs to the state, so it survives every move of its regions. `view.children.playback.send.play()` belongs to the current visit of `playback`: it goes stale when that region re-enters, and not when a sibling moves. Both reach every region.
+- `view.send.play()` belongs to the state, so it survives every move of its regions. `view.children.playback.send.play()` belongs to the state of `playback`: it goes stale when that region leaves or enters its state again, and not when a sibling moves. Both reach every region.
 - `view.accepts("ready")` is true when some region handles `ready` in one of its states. Ask `view.children.playback.accepts("ready")` or `app.can("ready")` about now.
 - Await a task of a region through its own send: `view.children.upload.send.start().tasks.save`.
 - Type a component that takes a region as `f.ViewOf<typeof player>["children"]["controls"]`. `f.ViewOf<typeof controls>` fits only when no sibling adds data or a refusal to its events.

@@ -103,7 +103,7 @@ type Declare<V> = {
 type WatchCleanup = void | (() => void)
 export type WatchChannel<S, V, HasEach extends boolean, HasFail extends boolean, K = never> = {
   readonly signal: AbortSignal
-  /** Read the latest data of this visit, even after stay updates. */
+  /** Read the latest data of the state, even after stay updates. */
   readonly get: () => S
 } & ([K] extends [never] ? {} : { readonly id: K }) &
   (HasEach extends true

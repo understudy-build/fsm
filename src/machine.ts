@@ -215,7 +215,9 @@ type Events<T> = { [K in keyof T & string]: EventAt<K, T[K]> }[keyof T & string]
 type Out<A extends Spec> = A extends { output: infer O } ? O : unknown
 type Reason<A extends Spec> = A extends { reason: infer R } ? R : unknown
 type NeedsData<D, I> =
-  IsVoid<I, D> extends true ? unknown : Problem<`State "${I & string}" needs its starting data`>
+  IsVoid<I, D> extends true
+    ? unknown
+    : Problem<`'${I & string}' needs its starting data. Write { state: '${I & string}', data: ... } instead of its name`>
 // Data belongs to one state. With several possible names it could reach the wrong one.
 type OneName<I> = [Single<I>] extends [never] ? Problem<"Name one state of this machine"> : unknown
 /** The place where a machine starts, written like the `initial` of an actor. */

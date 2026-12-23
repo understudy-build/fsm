@@ -19,7 +19,7 @@ const clock = virtualClock() // omit in an app
 const app = f.actor(toast, { clock })
 app.view.send.show("Draft saved")
 clock.advance(2_000)
-app.view.send.show("Link copied") // a new visit gets the full 3 seconds
+app.view.send.show("Link copied") // enters visible again, for the full 3 seconds
 clock.advance(2_000)
 console.log(app.get()) // { state: "visible", data: "Link copied" }
 clock.advance(1_000)

@@ -174,13 +174,15 @@ export type CheckOptions<C, S extends Snapshot, T, Extra extends string = never>
     : MutualInit<C> & CheckNested<C, S, T, OptionKeys | Extra>
   : never
 
+// A machine without tasks takes an empty record, like one whose last task was just removed.
+type Empty = { readonly [name: string]: never }
 export type ServiceOptions<
   S extends Snapshot,
   E extends Event,
   T,
   K extends string = ServiceKinds<T>,
 > = [K] extends [never]
-  ? { readonly tasks?: never; readonly watch?: never; readonly children?: never }
+  ? { readonly tasks?: Empty; readonly watch?: never; readonly children?: never }
   : [K] extends ["task"]
     ? {
         readonly tasks: TasksFor<S, E, T, RawNames<T, "task">>
@@ -189,7 +191,7 @@ export type ServiceOptions<
       }
     : ("task" extends K
         ? { readonly tasks: TasksFor<S, E, T, RawNames<T, "task">> }
-        : { readonly tasks?: never }) &
+        : { readonly tasks?: Empty }) &
         ("watch" extends K
           ? { readonly watch: WatchesFor<S, T, RawNames<T, "watch">> }
           : { readonly watch?: never }) &

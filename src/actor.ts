@@ -97,7 +97,7 @@ export type Actions<
 /** A borrowed actor can receive events but only its owner controls its lifetime. */
 export interface ActorRef<out S extends Snapshot, E extends Event, in out T, out O, out R>
   extends Readable<S>, Receiver<E> {
-  /** The current state with its sends. A send belongs to its visit, so a late call returns stale. */
+  /** The current state with its sends. A send of an older state returns stale. */
   readonly view: MachineView<S, E, T>
   /** Deliver a message from outside, such as a socket or a queue. Use view.send for known events. */
   readonly attempt: Deliver<E, Ways<T>, Step<S, O, R> | typeof queued | typeof stale>

@@ -56,12 +56,13 @@ describe.each(["typescript", "ts6", "ts5"])("with %s", (typescript) => {
       expect.objectContaining({
         state: "review",
         event: "approval.done.denied",
-        message: "Check input and destination data at review.approval",
+        message:
+          "'paid' stores data that review.approval does not have. Compute it with to('paid', (data) => ...)",
       }),
       expect.objectContaining({
         state: "review",
         event: "cancel",
-        message: 'Unknown destination "closed" at review.cancel',
+        message: "Unknown destination 'closed' at review.cancel",
       }),
     ])
     const lines = before.split("\n").filter((line) => !line.includes("  closed: {"))
@@ -70,6 +71,32 @@ describe.each(["typescript", "ts6", "ts5"])("with %s", (typescript) => {
       'cancel: "closed",',
     ])
     expect(shop.read("checkout.ts")).toBe(before)
+  })
+
+  test("a fault in a state with data names the work that causes it", async () => {
+    const upload = `import * as f from "../src/index.js"
+export const upload = f.machine("idle", {
+  idle: { pick: "sending" },
+  sending: f.state<{ file: string }>()({ send: "sent", slow: f.after(1000, "idle") }),
+  sent: f.state<{ url: string }>()({ reset: "idle" }),
+})
+`
+    const shop = await workshop({ "upload.ts": upload }, { typescript })
+    const graph = await shop.load("upload.ts", "upload")
+    const faultsOf = async (next: string) => {
+      const event = "slow.after"
+      const edit = { kind: "retarget event", from: "sending", event, to: "idle", next } as const
+      return opened(await shop.ask({ graph, edits: [edit] })).faults
+    }
+
+    expect(await faultsOf("sent")).toMatchObject([
+      {
+        state: "sending",
+        event: "slow",
+        message:
+          "'sent' stores data that sending.slow does not have. Compute it with to('sent', (data) => ...)",
+      },
+    ])
   })
 
   test("edits files that no configuration lists", async () => {
