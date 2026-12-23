@@ -21,6 +21,8 @@ const noTasks = [
   "Property 'tasks' is missing",
   "required in type '{ readonly tasks: { readonly lookup: Task<string, string, never>; }; }'",
 ]
+const busy =
+  'f.machine({ state: "busy", data: "" }, { busy: f.state<string>()({ lookup: f.task({ done: "ready", fail: "ready" }) }), ready: f.state<string>() })'
 // Common mistakes and the facts their errors must state. An empty list only expects an error.
 const mistakes = {
   "f.actor(search)": noOptions,
@@ -47,6 +49,16 @@ const mistakes = {
   ],
   "f.actor(parent, { children: { box: { tasks: { lookup: count } } } })": [
     "'Promise<number>' is not assignable to type 'Promise<string>'",
+  ],
+  // A machine written in the call reports the same mistakes.
+  [`f.actor(${busy})`]: noOptions,
+  [`f.actor(${busy}, {})`]: noTasks,
+  [`react.useMachine(${busy}, {})`]: noTasks,
+  [`f.actor(${busy}, { tasks: { lookup: count } })`]: [
+    "'Promise<number>' is not assignable to type 'Promise<string>'",
+  ],
+  'f.actor(f.machine("idle", { idle: { go: "laoding" }, loading: {} }), { maxSteps: 1 })': [
+    'Unknown destination \\"laoding\\" at idle.go',
   ],
   'f.machine("idle", { idle: { go: "laoding" }, loading: {} })': [
     'Unknown destination \\"laoding\\" at idle.go',
@@ -168,6 +180,7 @@ try {
   write("child-contracts.ts", consumerSource("tests/child-contracts.ts"))
   write("compatibility.ts", consumerSource("tests/compatibility.ts"))
   write("adapter-contracts.ts", consumerSource("tests/adapter-contracts.ts"))
+  write("inline-contracts.ts", consumerSource("tests/inline-contracts.ts"))
   write("work-contracts.ts", consumerSource("tests/work-contracts.ts"))
   write("generic-contracts.ts", consumerSource("tests/generic-contracts.ts"))
   write("parallel-contracts.ts", consumerSource("tests/parallel-contracts.ts"))

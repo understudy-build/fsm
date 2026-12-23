@@ -268,7 +268,8 @@ export type Checked<
     : Opts & C & NoInfer<CheckOptions<C, S, T, Extra>>
   : { readonly [K in Needed]: Opts[K & keyof Opts] } & Given<keyof C & (OptionKeys | Extra)>
 type Given<K extends PropertyKey> = [K] extends [never] ? unknown : { readonly [N in K]: unknown }
-// The first inference pass skips an inline f.machine(...) call and leaves T unknown.
+// T is unknown for a machine typed as any, and at first for one made in the call by a helper with an
+// overload that returns a function.
 type NeedsOptions<T, O> = unknown extends T
   ? false
   : None<NeededNames<T, O>> extends true

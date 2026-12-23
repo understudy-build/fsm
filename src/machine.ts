@@ -285,8 +285,10 @@ export function machine<
   /** Other states an actor can start in. No event has to lead to them. */
   readonly starts?: readonly X[]
 }): Built<T, I, P>
+// Keep this an intersection. If any overload returns a plain function type, TypeScript first checks
+// a call such as `actor(machine(...), options)` without its machine, and rejects the valid options.
 /** Declare the states and events up front. The table still determines each edge and its result. */
-export function machine<A extends Spec>(): Define<A>
+export function machine<A extends Spec>(): Define<A> & Function
 export function machine(
   ...args: [] | [Definition] | [Definition["initial"], Definition["states"]]
 ): unknown {
