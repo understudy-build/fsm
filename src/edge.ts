@@ -95,6 +95,10 @@ export function stay(map?: unknown): unknown {
   return { to: null, map }
 }
 
+declare const quiet: unique symbol
+/** Marks a route that can leave its event unhandled, as when no region takes it. */
+export type Quiet = { readonly [quiet]: true }
+
 type Keys<T> = T extends unknown ? keyof T : never
 type BareData<D> = [D] extends [never] ? false : IsVoid<D>
 type PresentExtra<F, Extra extends keyof F> = {

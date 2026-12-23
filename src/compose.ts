@@ -10,5 +10,18 @@ export {
   type ChildRef,
   type ChildOf,
 } from "./child.js"
+export {
+  parallel,
+  type ParallelRow,
+  type ParallelState,
+  type RegionCell,
+  type RegionData,
+  type RegionEvents,
+  type RegionSeeds,
+  type WithRow,
+} from "./parallel.js"
+export type { Decision, Parallel, RegionReplies } from "./child.js"
+export type { Quiet } from "./edge.js"
+export type { Vetoed } from "./model.js"
 export { position, type TreeNode, type TreeOf, type TreePosition } from "./position.js"
 export { observe, type Source } from "./binding.js"

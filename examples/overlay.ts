@@ -1,0 +1,26 @@
+import * as f from "../src/index.js"
+import { parallel } from "../src/compose.js"
+
+type Clip = { at: number }
+const clip = f.state<Clip>()
+const keep = (current: Clip) => current
+const seek = f.stay((_: Clip, at: number) => ({ at }))
+
+export const playback = f.machine(
+  { state: "paused", data: { at: 0 } },
+  {
+    paused: clip({ play: f.to("playing", keep), seek }),
+    playing: clip({ pause: f.to("paused", keep), stall: f.to("buffering", keep), seek }),
+    buffering: clip({ pause: f.to("paused", keep), ready: f.to("playing", keep), seek }),
+  },
+)
+
+const again = f.to("visible")
+export const controls = f.machine("pinned", {
+  pinned: { play: "visible" },
+  visible: { move: again, seek: again, pause: "pinned", hide: f.after(3_000, "hidden") },
+  hidden: { move: "visible", seek: "visible", pause: "pinned" },
+})
+
+/** The video and the controls over it. Both hear play, pause and seek, and move in one commit. */
+export const player = f.machine("on", { on: parallel({ playback, controls }) })

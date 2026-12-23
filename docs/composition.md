@@ -8,6 +8,7 @@
 | They also need dotted names, or a way back to the last one | [`nest` and `history`](#nest-states-and-restore-history)        |
 | A workflow needs its own current state and events          | [`child`](#return-a-child-result-to-its-parent)                 |
 | Several workflows run at once and all must finish          | [`join`](#join-several-children)                                |
+| One event must move several running workflows together     | [`parallel`](#run-regions-that-share-events)                    |
 
 ## Nest states and restore history
 
@@ -182,6 +183,120 @@ app.stop()
 ```
 
 The destination receives each member's final data under its name. Bind services under the member names too: `children: { reader: { tasks } }`. Leaving the row or group cancels unfinished members and drops partial results. A join and a task in the same row need different names, because both reply as `<name>.done`.
+
+## Run regions that share events
+
+`parallel` keeps several machines active in one state. An event reaches every region that handles it, and all of them move in one commit.
+
+Reach for a simpler tool first:
+
+| Your workflows                                                          | Use                                                                                                            |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Never run at the same time                                              | A state for each, in a [`group`](#share-a-child-across-states) if they share events                            |
+| Run together, but one lives only while the other is in certain states   | A [`child`](#share-a-child-across-states) on a group of those states, as in [`video.ts`](../examples/video.ts) |
+| Run together and share no event                                         | One `child` each, or [`join`](#join-several-children) to move on when all finish                               |
+| Both survive an event that moves them, or must never be seen half moved | `parallel`                                                                                                     |
+
+A video and the controls over it both hear `play`, `pause` and `seek`:
+
+```ts
+import * as f from "@local/fsm"
+import { parallel } from "@local/fsm/compose"
+
+type Clip = { at: number }
+const clip = f.state<Clip>()
+const keep = (current: Clip) => current
+const seek = f.stay((_: Clip, at: number) => ({ at }))
+const show = f.to("visible")
+
+const playback = f.machine(
+  { state: "paused", data: { at: 0 } },
+  {
+    paused: clip({ play: f.to("playing", keep), seek }),
+    playing: clip({ pause: f.to("paused", keep), stall: f.to("buffering", keep), seek }),
+    buffering: clip({ pause: f.to("paused", keep), ready: f.to("playing", keep), seek }),
+  },
+)
+const controls = f.machine("pinned", {
+  pinned: { play: "visible" },
+  visible: { move: show, seek: show, pause: "pinned", hide: f.after(3_000, "hidden") },
+  hidden: { move: "visible", seek: "visible", pause: "pinned" },
+})
+const player = f.machine("on", { on: parallel({ playback, controls }) })
+
+const app = f.actor(player)
+app.subscribe(({ data }) => console.log(data.playback.state, data.controls.state))
+app.view.send.play() // playing visible
+app.view.send.stall() // buffering visible, and the 3 second delay keeps running
+app.view.send.seek(42) // buffering visible, with a fresh delay
+
+const { children } = app.view
+if (children.playback.is("buffering")) children.playback.send.ready() // playing visible
+app.stop()
+```
+
+Without `seek`, the controls could be a child of the group that holds `playing` and `buffering`: leaving the group closes them, and entering it starts them. `seek` breaks that, because the video keeps playing while its controls restart.
+
+Regions are ordinary machines. `parallel(...)` is a state like `f.state<T>()`: use it alone, or call it with the state's own events and work.
+
+```ts
+import * as f from "@local/fsm"
+import { parallel } from "@local/fsm/compose"
+import { when } from "@local/fsm/workflow"
+
+const reader = f.machine("open", { open: { end: "closed", drop: "closed" }, closed: {} })
+const writer = f.machine("open", { open: { finish: "closed", drop: "closed" }, closed: {} })
+
+const socket = f.machine("connected", {
+  connected: parallel({ reader, writer })({
+    closed: when(
+      ({ reader, writer }) => reader.state === "closed" && writer.state === "closed",
+      "released",
+    ),
+  }),
+  released: { half: f.to("connected", () => ({ reader: "closed" as const })) },
+})
+
+const app = f.actor(socket)
+app.view.send.end?.()
+console.log(app.get().state) // connected
+app.view.send.finish?.()
+console.log(app.get().state) // released
+app.view.send.half?.()
+console.log(app.get().data) // { reader: { state: "closed" }, writer: { state: "open" } }
+app.stop()
+```
+
+### What an event does
+
+- Regions decide in declaration order, each from its own state. A region that does not handle the event stays as it is. If none does, the send returns `ignored`.
+- If one region refuses, no region moves and the send returns its reason. If one throws, no region moves and the error reaches the caller.
+- Subscribers and hooks run once per commit. Outputs follow in declaration order, through the `onOutput` of the actor.
+- Work in a region that did not move keeps running, with its original deadline.
+- Regions that share an event must agree on its data. A region that reads none can share it with one that does.
+
+### Read and send
+
+- The data of the state is one snapshot per region: `data.playback.state`. Views and handles are at `view.children.playback` and `app.children.playback`, and `useActor(app.children.playback)` re-renders for that region only.
+- `view.send.play()` belongs to the state, so it survives every move of its regions. `view.children.playback.send.play()` belongs to the current visit of `playback`: it goes stale when that region re-enters, and not when a sibling moves. Both reach every region.
+- `view.accepts("ready")` is true when some region handles `ready` in one of its states. Ask `view.children.playback.accepts("ready")` or `app.can("ready")` about now.
+- Await a task of a region through its own send: `view.children.upload.send.start().tasks.save`.
+- Type a component that takes a region as `f.ViewOf<typeof player>["children"]["controls"]`. `f.ViewOf<typeof controls>` fits only when no sibling adds data or a refusal to its events.
+- Bind services under the region: `children: { playback: { tasks } }`.
+
+### Data, start and finish
+
+- Each region owns its data and cannot read a sibling's. Send what both need with the event, or give it a region of its own.
+- Entering the state starts every region in its initial state. A mapper can pick another for some of them, as `half` does. In a `f.stay` mapper of the state, a region whose snapshot you replace starts again, and one you pass on continues.
+- Nothing happens on its own when every region reaches a last state. Write the condition with [`when`](workflows.md#skip-a-state-that-has-nothing-to-do), as above. `join` does this for children, which close as they finish. Regions stay open.
+
+### Combine with other helpers
+
+- A region can use groups, `nest`, `history`, `when` and `parallel`. The state itself can sit in a `group` or `nest`, be restored by `history`, or belong to a child machine.
+- A region cannot own a `child` or a `join`. Declare it on the state, beside the regions, and tie it to a region with a condition: `chat: child(chat, { when: ({ playback }) => playback.state === "playing" })`.
+- Region and child names must be unique in a machine.
+- An automatic rule cannot `emit` while the state is being entered.
+- [`persist.snapshot`](persistence.md#save-and-restore-a-snapshot) saves the regions with the state. [`simulate` and `explore`](testing.md#explore-a-child-tree) address them like children.
 
 ## Conditional and keyed children
 

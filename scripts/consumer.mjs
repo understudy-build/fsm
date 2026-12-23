@@ -154,6 +154,7 @@ try {
   write("compatibility.ts", consumerSource("tests/compatibility.ts"))
   write("adapter-contracts.ts", consumerSource("tests/adapter-contracts.ts"))
   write("work-contracts.ts", consumerSource("tests/work-contracts.ts"))
+  write("parallel-contracts.ts", consumerSource("tests/parallel-contracts.ts"))
   write(
     "consumer.ts",
     `
@@ -214,6 +215,14 @@ try {
     `
     import {count,build,booking,suite,release,selected,check,pipeline,run,feedRunner,review} from "../lib/work-contracts.js"
     import * as f from "@local/fsm"
+    import {app as film,desk,toggle} from "../lib/parallel-contracts.js"
+    toggle(film.view)
+    const shown:"pinned"|"visible"|"hidden"=film.view.children.controls.state
+    film.view.send.seek(4)
+    // @ts-expect-error a region event keeps its data across declaration emit
+    film.view.send.seek("4")
+    // @ts-expect-error the services of a region survive declaration emit
+    f.actor(desk)
     if (review.hasChild("form")) {
       const sent = review.advance("form", (form) => {
         if (!form.is("draft")) throw Error("expected draft")
@@ -450,6 +459,8 @@ try {
     }),
   )
   write("optional/data-contracts.ts", consumerSource("tests/data-contracts.ts"))
+  write("optional/parallel-contracts.ts", consumerSource("tests/parallel-contracts.ts"))
+  write("optional/overlay.ts", consumerSource("examples/overlay.ts"))
   mkdirSync(join(dir, "types"))
   write("types/tsconfig.json", read(join(dir, "downstream/tsconfig.json")))
   write("types/search.ts", read("benchmarks/types.ts"))
@@ -459,6 +470,7 @@ try {
     "diagnostics/wrong.ts",
     `
     import { machine, state, stay, task, to } from "@local/fsm"
+    import { child, parallel } from "@local/fsm/compose"
     machine("idle",{idle:{pay:"pyaing"},paying:{}})
     machine<{state:{idle:void;paid:{amount:number}};event:{charge:void}}>()({
       initial:"idle", states:{idle:{charge:"paid"},paid:{}}
@@ -473,6 +485,15 @@ try {
       ready:state<{query:string;hit:string}>(),
     })
     machine("idle",{idle:{go:"done"},done:{},never:{}})
+    const door=machine("open",{open:{shut:"shut"},shut:{lift:"open"}})
+    const crane=machine("up",{up:{lift:stay((_,by:number)=>{})}})
+    const winch=machine("up",{up:{lift:stay((_,by:string)=>{})}})
+    machine("on",{on:parallel({door,lamp:machine("lit",{lit:{dim:"shut"}})})})
+    machine("on",{on:parallel({door,lamp:machine("lit",{lit:{dim:"dark"},dark:{},broken:{}})})})
+    parallel({crane,winch})
+    parallel({porch:machine("on",{on:{front:child(door)}})})
+    parallel({door})({shut:stay()})
+    machine("a",{a:parallel({door})({go:"b"}),b:parallel({door})})
     const article={title:"Field notes",secret:1}
     machine("idle",{idle:{open:"page"},page:state<{title:string}>()}).next.open(article)
   `,
@@ -579,7 +600,14 @@ try {
         "Declare input or key at loading.lookup. Its state can change while it runs",
       ) ||
       !/No event leads to .*never/.test(bad.stdout) ||
-      !/Unknown field .*secret/.test(bad.stdout)
+      !/Unknown field .*secret/.test(bad.stdout) ||
+      // A state of another region is as unknown as a typo.
+      !/Unknown destination.*shut.*at lit.dim/.test(bad.stdout) ||
+      !/No event leads to .*broken/.test(bad.stdout) ||
+      !/lift.* in .*crane\.up.* and in .*winch\.up.* must carry the same data/.test(bad.stdout) ||
+      !/Region .*porch.* owns the child .*front.*\. Declare it on the state/.test(bad.stdout) ||
+      !/Region .*door.* already handles .*shut/.test(bad.stdout) ||
+      !/Region .*door.* shares its name with another child or region/.test(bad.stdout)
     ) {
       throw Error("Missing edge diagnostic: " + bad.stdout + bad.stderr)
     }

@@ -1,8 +1,8 @@
 import { observers, type ActorOf, type Observable } from "./actor.js"
 import type { PersistBinding } from "./binding.js"
 import { validKey, type ChildModel, type ChildPlan, type Row } from "./activity.js"
-import type { StateRow } from "./author.js"
-import type { ChildNames, Member, RowsOf } from "./child.js"
+import type { Codable, StateRow } from "./author.js"
+import type { Member, Parallel, RowsOf, TreeNames as ChildNames } from "./child.js"
 import { shape } from "./edge.js"
 import type { Waiter } from "./send.js"
 import { historyModels } from "./history.js"
@@ -219,23 +219,27 @@ type RuntimeModel = ChildModel & {
   readonly groups?: Readonly<Record<string, { readonly names: readonly string[] }>> | undefined
 }
 
-type StateRule = {
-  readonly schema?: Schema<unknown>
-  readonly encode?: (data: unknown) => unknown
-}
-type RawStateEntry = Schema<unknown> | Required<StateRule>
+type StateRule = Partial<Codable>
+type RawStateEntry = Schema<unknown> | Codable
 type RawStates = Readonly<Record<string, RawStateEntry | undefined>>
 
 type DataAt<M, K extends string> = Variant<StateOf<M>, K>["data"]
 type AutoValidated<M, K extends string, T = RowsOf<M>> = K extends keyof T
-  ? T[K] extends StateRow<infer S, infer I>
-    ? [S] extends [I]
+  ? T[K] extends { readonly "(regions)": Parallel<infer P> }
+    ? [RegionStateKeys<P>] extends [never]
       ? true
       : false
-    : IsVoid<DataAt<M, K>> extends true
-      ? true
-      : false
+    : T[K] extends StateRow<infer S, infer I>
+      ? [S] extends [I]
+        ? true
+        : false
+      : IsVoid<DataAt<M, K>> extends true
+        ? true
+        : false
   : false
+type RegionStateKeys<P> = {
+  [N in keyof P]: P[N] extends readonly [infer M, unknown] ? RequiredStateKeys<M> : never
+}[keyof P]
 type RequiredStateKeys<M> = {
   [K in StateOf<M>["state"]]: AutoValidated<M, K> extends true ? never : K
 }[StateOf<M>["state"]]
@@ -279,7 +283,7 @@ function at(path: Path, issues: readonly Issue[]): Invalid {
 
 function compileModelValidator(
   model: RuntimeModel,
-  states?: RawStates,
+  { states, within = "" }: { states?: RawStates | undefined; within?: string },
 ): { readonly schema: Schema<Snapshot>; readonly encode: (state: Snapshot) => Snapshot } {
   const rows = model[shape]
   for (const name of Object.keys(states ?? {}))
@@ -297,7 +301,13 @@ function compileModelValidator(
       continue
     }
     const rowShape = rows?.get(name)?.[shape]
-    if (rowShape && !rowShape.schema) invalid(`Missing state schema "${name}"`)
+    if (rowShape?.regions) {
+      const compile = (region: string, model: ChildModel) =>
+        compileModelValidator(model as RuntimeModel, { within: `${within}${name}.${region}.` })
+      rules.set(name, rowShape.regions(compile))
+      continue
+    }
+    if (rowShape && !rowShape.schema) invalid(`Missing state schema "${within}${name}"`)
     rules.set(name, rowShape?.schema ? { schema: rowShape.schema } : {})
   }
 
@@ -387,7 +397,7 @@ export function snapshot(
     const { encode = (state: Snapshot) => state } = opts
     return codec(target as Schema<Snapshot>, { ...opts, encode: (state) => encode(snapshotOf(state)) })
   }
-  const compiled = compileModelValidator(target as unknown as RuntimeModel, opts.states)
+  const compiled = compileModelValidator(target as unknown as RuntimeModel, opts)
   return codec(compiled.schema, { ...opts, encode: compiled.encode })
 }
 
@@ -457,7 +467,7 @@ function parser(
     if (!isSchema(config.snapshot)) invalid("Expected Standard Schema v1")
     stateSchema = config.snapshot
   } else {
-    const compiled = compileModelValidator(model, config?.states)
+    const compiled = compileModelValidator(model, { states: config?.states })
     stateSchema = compiled.schema
     stateEncode = compiled.encode
   }

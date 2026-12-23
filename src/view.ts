@@ -4,16 +4,26 @@ import { tree, type Branch } from "./tree.js"
 import type { Actions } from "./actor.js"
 import type { Event, Single, Snapshot } from "./model.js"
 
-type Child = { name: string; from: string; view: unknown }
+// A region is there for as long as its state. Any other child can be absent from its own.
+type Child = { name: string; from: string; view: unknown; region: boolean }
 type ChildAt<C extends Child, K extends string> = C extends Child
   ? K extends C["from"]
     ? C["view"]
     : never
   : never
+type Region<C extends Child, K extends string> = C extends { region: true }
+  ? K extends C["from"]
+    ? C["name"]
+    : never
+  : never
 type Family<C extends Child, K extends string> = [C] extends [never]
   ? unknown
   : {
-      readonly children: { readonly [N in C["name"]]?: ChildAt<Extract<C, { name: N }>, K> }
+      readonly children: {
+        readonly [N in Extract<C, { region: false }>["name"]]?: ChildAt<Extract<C, { name: N }>, K>
+      } & {
+        readonly [N in Region<C, K>]: ChildAt<Extract<C, { name: N }>, K>
+      }
     }
 
 type Present<R> = { [K in keyof R]-?: Exclude<R[K], undefined> }

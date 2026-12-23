@@ -70,7 +70,7 @@ export type Work = {
 }
 
 // A task, timer or watch installs the scheduler. Child-only trees need none of it.
-export function manage(plans: readonly Exclude<Plan, { kind: "child" }>[], host: Host): Work {
+export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], host: Host): Work {
   const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
   const { opts, control, report, notify, get, internal, listeners, queue } = host
   const services = new Map<string, unknown>(Object.entries(opts?.tasks ?? {}))

@@ -24,6 +24,7 @@ import {
   type Snapshot,
   type Status,
   type Step,
+  type VetoOf,
 } from "./model.js"
 import type { ChildRef, Children, Checked, Omitted } from "./child.js"
 import type { AutoTable, Machine, RequiredEvents, Strict } from "./machine.js"
@@ -79,7 +80,13 @@ export type Actions<
     T,
     Row[J],
     Named<E, J>,
-    Sent<S, T, K, Row[J], Strict<S, K, Row[J], AutoTable<T>> | typeof queued | typeof stale>
+    Sent<
+      S,
+      T,
+      K,
+      Row[J],
+      Strict<S, K, Row[J], AutoTable<T>> | VetoOf<Named<E, J>> | typeof queued | typeof stale
+    >
   >
 }
 
@@ -141,7 +148,7 @@ const settled = {
   },
 }
 // Pending outcomes stay out of enumeration, so a logged, stored or compared step is plain data.
-function sent(source: object, mail: Sending) {
+export function sent(source: object, mail: Sending) {
   // Every send gets here, and one defineProperties call takes twice as long as these two.
   const define = Object.defineProperty
   const step = define({ ...source }, "tasks", { value: mail.request?.tasks ?? idle })

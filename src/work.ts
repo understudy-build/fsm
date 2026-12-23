@@ -193,7 +193,7 @@ export type ServiceOptions<
         ("watch" extends K
           ? { readonly watch: WatchesFor<S, T, RawNames<T, "watch">> }
           : { readonly watch?: never }) &
-        ([Extract<K, "child" | "join">] extends [never]
+        ([Extract<K, "child" | "join" | "parallel">] extends [never]
           ? { readonly children?: never }
           : Bindings<T, S, RawChildNames<T>>)
 

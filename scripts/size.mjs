@@ -1,6 +1,6 @@
 import * as v from "valibot"
 import assert from "node:assert/strict"
-import { resolve } from "node:path"
+import { basename, resolve } from "node:path"
 import { runInNewContext } from "node:vm"
 import { version } from "esbuild"
 import { build as vite, rolldownVersion } from "vite"
@@ -24,11 +24,21 @@ const budgets = new Map(
     "pure child": 6 * 1024,
     "live child": 6250,
     "pure + live child": 7270,
+    "machine,parallel": 5510,
+    "live parallel": 8220,
   }),
 )
 
+// Only a bundle that names parallel, or takes all of compose, may contain regions.
+function checkRegions(modules, contents) {
+  const expected = /\bparallel\b|\* from "@local\/fsm\/compose"/.test(contents)
+  for (const id of ["parallel.js", "regions.js"])
+    assert.equal(modules.includes(id), expected, id + " in " + contents)
+}
+
 async function measure(name, contents) {
   const result = await bundle(contents)
+  checkRegions(result.modules, contents)
   console.log(name.padEnd(27), result.minified, "minified bytes,", result.gzip, "gzipped bytes")
   const budget = budgets.get(name)
   if (budget !== undefined) assert(result.gzip <= budget, name + " exceeds " + budget + " bytes")
@@ -61,7 +71,14 @@ async function roll(contents) {
       rolldownOptions: { input, preserveEntrySignatures: "strict", output: { format: "es" } },
     },
   })
-  return bundle.output[0].code
+  const [{ code, modules }] = bundle.output
+  checkRegions(
+    Object.keys(modules)
+      .filter((id) => modules[id].renderedLength)
+      .map((id) => basename(id)),
+    contents,
+  )
+  return code
 }
 
 // Run each minified bundle and check both possible declaration orders.
@@ -125,7 +142,7 @@ console.log("Activity bundles passed in esbuild and Vite (Rolldown", rolldownVer
 
 // A declaration imports only the compiler and runner that implement it.
 const subpaths = {
-  compose: ["group", "nest", "history", "child", "join", "position", "observe"],
+  compose: ["group", "nest", "history", "child", "join", "parallel", "position", "observe"],
   activities: ["watch", "batch", "resource", "deadline", "debounce"],
   workflow: ["when", "waitFor", "emit", "match"],
 }
@@ -298,7 +315,9 @@ for (const names of [
   }
 }
 for (const names of ["machine,group", "machine,actor,child", "machine,actor,group,child"]) {
-  const { modules } = await measure(names, exportsFor(names))
+  const contents = exportsFor(names)
+  const { modules } = await measure(names, contents)
+  await roll(contents)
   assert.equal(modules.includes("group.js"), names.includes("group"), names)
   assert(!modules.includes("scope.js"), names)
   assert.equal(modules.includes("child.js"), names.includes("child"), names)
@@ -347,6 +366,39 @@ for (const [name, entry] of [
       api.a.stop()
     }
   }
+}
+// Regions need no child sessions, and a pure machine with regions needs no actor.
+await measure("machine,parallel", exportsFor("machine,parallel"))
+const overlay = `
+  import * as f from "@local/fsm"
+  import { parallel } from "@local/fsm/compose"
+  const playback = f.machine("paused", {
+    paused: { play: "playing" },
+    playing: { pause: "paused", stall: "buffering" },
+    buffering: { pause: "paused" },
+  })
+  const controls = f.machine("pinned", {
+    pinned: { play: "visible" },
+    visible: { pause: "pinned", hide: f.after(3000, "hidden") },
+    hidden: { pause: "pinned" },
+  })
+  export const a = f.actor(f.machine("on", { on: parallel({ playback, controls }) }))
+  export const read = () => a.get().data
+`
+const regions = await measure("live parallel", overlay)
+for (const id of ["child.js", "branches.js", "mount.js", "position.js", "scope.js", "group.js"])
+  assert(!regions.modules.includes(id), "parallel pulled in " + id)
+for (const source of [regions.code, await roll(overlay)]) {
+  const { a, read } = await import(
+    "data:text/javascript;base64," + Buffer.from(source).toString("base64")
+  )
+  a.view.send.play()
+  a.view.children.playback.send.stall()
+  assert.equal(read().playback.state, "buffering")
+  assert.equal(read().controls.state, "visible")
+  a.view.send.pause()
+  assert.equal(read().controls.state, "pinned")
+  a.stop()
 }
 const flat = await measure(
   "flat player",

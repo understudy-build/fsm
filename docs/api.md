@@ -367,12 +367,13 @@ An accepted step is the new state with `status`, `kind` (`"enter"` or `"stay"`) 
 
 Each subpath exports the types of its own helpers:
 
-| Type                                                                       | Import from             | Resolves to                                        |
-| -------------------------------------------------------------------------- | ----------------------- | -------------------------------------------------- |
-| [`OutputOf<M>`](workflows.md#report-a-transition-without-a-caller)         | `@local/fsm/workflow`   | Emitted outputs.                                   |
-| [`WatchesOf<M>`, `WatchOf<M, N>`](activities.md#streams-and-subscriptions) | `@local/fsm/activities` | All watch runners, or one by name.                 |
-| [`ChildOf<M>`](composition.md#share-a-child-across-states)                 | `@local/fsm/compose`    | A child handle, which has no `stop`.               |
-| [`TreeOf<M>`](composition.md#step-a-child-tree-without-an-actor)           | `@local/fsm/compose`    | The immutable tree that `position(model)` returns. |
+| Type                                                                       | Import from             | Resolves to                                                            |
+| -------------------------------------------------------------------------- | ----------------------- | ---------------------------------------------------------------------- |
+| [`OutputOf<M>`](workflows.md#report-a-transition-without-a-caller)         | `@local/fsm/workflow`   | Emitted outputs.                                                       |
+| [`WatchesOf<M>`, `WatchOf<M, N>`](activities.md#streams-and-subscriptions) | `@local/fsm/activities` | All watch runners, or one by name.                                     |
+| [`ChildOf<M>`](composition.md#share-a-child-across-states)                 | `@local/fsm/compose`    | A child handle, which has no `stop`.                                   |
+| [`TreeOf<M>`](composition.md#step-a-child-tree-without-an-actor)           | `@local/fsm/compose`    | The immutable tree that `position(model)` returns.                     |
+| [`RegionData<P>`](composition.md#run-regions-that-share-events)            | `@local/fsm/compose`    | The data of a state with regions `P`, such as `{ door: typeof door }`. |
 
 ## Use existing state and event types
 

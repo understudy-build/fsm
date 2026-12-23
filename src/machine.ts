@@ -46,7 +46,7 @@ import type {
   Selected,
   Refusals,
 } from "./activity.js"
-import type { Destinations, Outputs, Reasons } from "./edge.js"
+import type { Destinations, Outputs, Quiet, Reasons } from "./edge.js"
 import type { Capture, CheckMessage, CheckFields, Send, Stored, Stores, Ways } from "./direct.js"
 export type StateName<T> = T extends string
   ? T
@@ -67,11 +67,12 @@ export type RequiredEvents<Row> = [
     }[keyof Row] &
       string
 type Denied<C> =
-  Reasons<C> extends infer R
-    ? [R] extends [never]
-      ? never
-      : { readonly status: "refused"; readonly reason: R }
-    : never
+  | (Reasons<C> extends infer R
+      ? [R] extends [never]
+        ? never
+        : { readonly status: "refused"; readonly reason: R }
+      : never)
+  | (C extends Quiet ? { readonly status: "ignored" } : never)
 type Kind<C> = C extends string
   ? "enter"
   : C extends { to: infer K extends string | null }

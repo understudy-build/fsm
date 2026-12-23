@@ -16,12 +16,13 @@ import {
   type RawNames,
 } from "./activity.js"
 import type { Item } from "./batch.js"
-import type { Delivery } from "./edge.js"
+import type { Delivery, Emission, Refusal } from "./edge.js"
 import type { Machine } from "./machine.js"
 import {
   invalid,
   message,
   type Event,
+  type EventAt,
   type Input,
   type Snapshot,
   type StateOf,
@@ -56,6 +57,27 @@ export interface Child<
   readonly conditional?: Cond
 }
 type Members = Record<string, readonly [unknown, string]>
+/** What a decision of the regions can report, whichever of them made it. */
+export type Decision<O, R> = Emission<void, O> | ([R] extends [never] ? never : Refusal<R>)
+/** The regions of a state, each with the handle, the view and the services of a child. */
+export interface Parallel<P = Members, D = unknown> {
+  readonly kind: "parallel"
+  readonly [expand]: (context: never) => void
+  readonly members: P
+  readonly map: (data: never) => D
+}
+/** A region decides its own tasks and timers. Its replies carry its name, and stay private. */
+export type RegionReplies<P> = {
+  [N in keyof P & string]: P[N] extends readonly [
+    Machine<infer _S, infer E, infer _O, infer _R, infer _T, infer _I, infer X>,
+    unknown,
+  ]
+    ? Prefixed<N, Extract<E, { type: X }>>
+    : never
+}[keyof P & string]
+type Prefixed<N extends string, E> = E extends { readonly type: infer K extends string }
+  ? EventAt<`${N}.${K}`, E["data" & keyof E]>
+  : never
 export interface Join<P extends Members = Members, D extends string = string> {
   readonly kind: "join"
   readonly [expand]: (context: never) => void
@@ -96,17 +118,35 @@ type RowJoins<Row, Except> =
         [K in Exclude<keyof Row & string, Except>]: Row[K] extends Join<infer P, infer _D> ? P : never
       }[Exclude<keyof Row & string, Except>]
     : never
+type RowRegions<Row> =
+  "parallel" extends KindOf<Row>
+    ? Row extends { readonly "(regions)": Parallel<infer P> }
+      ? P
+      : never
+    : never
+type Regions<T> = { [F in keyof T]: RowRegions<T[F]> }[keyof T]
+export type RegionNames<T> = JoinedNames<Regions<T>>
 type Joins<T, Except = never> = { [F in keyof T]: RowJoins<T[F], Except> }[keyof T]
 type JoinedNames<P> = P extends unknown ? keyof P & string : never
-export type RowChildNames<Row> = [KindOf<Row> & ("child" | "join")] extends [never]
+/** The children that have a state of their own. The state of a region is data of its machine. */
+export type RowTreeNames<Row> = [KindOf<Row> & ("child" | "join")] extends [never]
   ? never
   : Keys<Row, "child"> | JoinedNames<RowJoins<Row, never>>
-export type RawChildNames<T, Except = never> = RawNames<T, "child"> | JoinedNames<Joins<T, Except>>
-export type ChildNames<T, Except = never> = [Kinds<T> & ("child" | "join")] extends [never]
+export type TreeNames<T> = [Kinds<T> & ("child" | "join")] extends [never]
+  ? never
+  : RawNames<T, "child"> | JoinedNames<Joins<T>>
+/** Every name under `children`: those children, and the regions. */
+export type RowChildNames<Row> = [KindOf<Row> & ("child" | "join" | "parallel")] extends [never]
+  ? never
+  : Keys<Row, "child"> | JoinedNames<RowJoins<Row, never> | RowRegions<Row>>
+export type RawChildNames<T, Except = never> =
+  | RawNames<T, "child">
+  | JoinedNames<Joins<T, Except> | Regions<T>>
+export type ChildNames<T, Except = never> = [Kinds<T> & ("child" | "join" | "parallel")] extends [never]
   ? never
   : RawChildNames<T, Except>
 type JoinedModel<P, N> = P extends Members ? (N extends keyof P ? P[N][0] : never) : never
-export type Member<T, N> = DeclarationOf<T, N>["model"] | JoinedModel<Joins<T>, N>
+export type Member<T, N> = DeclarationOf<T, N>["model"] | JoinedModel<Joins<T> | Regions<T>, N>
 export type ChildKeyed<T, N> =
   DeclarationOf<T, N> extends infer D
     ? [D] extends [never]
@@ -147,13 +187,16 @@ export type Children<T> = {
 export type RowsOf<M> =
   M extends Machine<infer _S, infer _E, infer _O, infer _R, infer T, infer _I, infer _P> ? T : never
 
+// Never marks a region: its outputs, failures and first state are those of the whole machine.
 type ChildSource<T, N, S extends Snapshot> =
-  ChildKeyed<T, N> extends true
-    ? ChildKey<T, N>
-    : Variant<
-        S,
-        { [F in keyof T & string]: N extends RowChildNames<T[F]> ? F : never }[keyof T & string]
-      >["data"]
+  N extends RegionNames<T>
+    ? never
+    : ChildKeyed<T, N> extends true
+      ? ChildKey<T, N>
+      : Variant<
+          S,
+          { [F in keyof T & string]: N extends RowChildNames<T[F]> ? F : never }[keyof T & string]
+        >["data"]
 
 type ChildSettings<M, Source> =
   M extends Machine<infer CS, infer CE, infer CO, infer _CR, infer CT, infer _CI, infer _CP>
@@ -162,28 +205,32 @@ type ChildSettings<M, Source> =
           ? { readonly tasks?: never; readonly watch?: never; readonly children?: never }
           : ("task" extends K ? { readonly tasks: Tasks<CS, CE, CT> } : { readonly tasks?: never }) &
               ("watch" extends K ? { readonly watch: Watches<CS, CT> } : { readonly watch?: never }) &
-              ([Extract<K, "child" | "join">] extends [never]
+              ([Extract<K, "child" | "join" | "parallel">] extends [never]
                 ? { readonly children?: never }
                 : Bindings<CT, CS, RawChildNames<CT>>)) &
-          ([CO] extends [never]
-            ? { readonly onOutput?: never }
-            : { readonly onOutput: Delivery<CO> }) & {
-            readonly initial?: Input<CS> | ((source: Source) => Input<CS>)
-            readonly onError?: (cause: unknown) => void
-          }
+          ([Source] extends [never]
+            ? { readonly onOutput?: never; readonly initial?: never; readonly onError?: never }
+            : ([CO] extends [never]
+                ? { readonly onOutput?: never }
+                : { readonly onOutput: Delivery<CO> }) & {
+                readonly initial?: Input<CS> | ((source: Source) => Input<CS>)
+                readonly onError?: (cause: unknown) => void
+              })
       : never
     : never
 
-type HasRequiredServices<M> =
+type HasRequiredServices<M, Region> =
   M extends Machine<infer _CS, infer _CE, infer CO, infer _CR, infer CT, infer _CI, infer _CP>
-    ? [NeededNames<CT, CO>] extends [never]
+    ? [NeededNames<CT, Region extends true ? never : CO>] extends [never]
       ? false
       : true
     : false
 type RequiredChildNames<T, CN extends string = ChildNames<T>> = [CN] extends [never]
   ? never
   : {
-      [N in CN]: HasRequiredServices<Member<T, N>> extends true ? N : never
+      [N in CN]: HasRequiredServices<Member<T, N>, N extends RegionNames<T> ? true : false> extends true
+        ? N
+        : never
     }[CN]
 // An alias of its own spares machines without children the lookup.
 type ChildrenName<T> = [RequiredChildNames<T, RawChildNames<T>>] extends [never] ? never : "children"
@@ -192,6 +239,7 @@ type ServiceNames<T> = {
   watch: "watch"
   child: ChildrenName<T>
   join: ChildrenName<T>
+  parallel: ChildrenName<T>
 }
 /** The options a machine cannot start without. */
 type NeededNames<T, O> = ServiceNames<T>[ServiceKinds<T>] | ([O] extends [never] ? never : "onOutput")

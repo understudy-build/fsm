@@ -128,6 +128,8 @@ export function Editor({ id }: { id: string }) {
 }
 ```
 
+The view of a [region](composition.md#run-regions-that-share-events) is at `children.<name>` too, and is there whenever its state is.
+
 `children.draft` is `undefined` before mount, on the server and while closed. A commit in the child re-renders the parent component too.
 
 ## Adapter lifecycle notes

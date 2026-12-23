@@ -71,6 +71,7 @@ console.log(app.get()) // { state: "open" }
 `save` also takes a step or a view and stores only the state.
 
 - A row declared with `f.state<T>()` has nothing to check it with, so give it a schema: `states: { open: schema }`. A row whose `f.schema` transforms its input needs [a schema of the stored output](#migrate-versions-and-encode-non-json-values).
+- A state with [regions](composition.md#run-regions-that-share-events) is checked by the rows of each region. If one of them declares `f.state<T>()`, give the state one schema for all its regions: `states: { on: schema }`.
 - Snapshot schemas must be synchronous too. A promise gives `schemaError`.
 - `maxBytes` limits the whole JSON string, in UTF-8 bytes (default `1_048_576`, 1 MiB).
 - To check the whole `{ state, data }` value with your own union, pass that schema in place of the machine.

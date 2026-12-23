@@ -22,6 +22,7 @@ import {
   type ChoiceOk,
   type One,
   type Route,
+  type Quiet,
   type Reasons,
 } from "./edge.js"
 import {
@@ -39,7 +40,7 @@ import {
   type Snapshot,
   type Variant,
 } from "./model.js"
-import type { Child, Exit, Join, Completions, Results } from "./child.js"
+import type { Child, Exit, Join, Completions, Parallel, RegionReplies, Results } from "./child.js"
 import type { Shape, State } from "./author.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -105,7 +106,9 @@ export interface Timer<C, S = never> {
   readonly kind: "timer"
   readonly next: C
 }
-export type Declaration = { readonly kind: "task" | "timer" | "watch" | "child" | "join" | "when" }
+export type Declaration = {
+  readonly kind: "task" | "timer" | "watch" | "child" | "join" | "when" | "parallel"
+}
 export type Scheduled<S> =
   | Request<S, unknown, unknown, unknown>
   | Stream<S, unknown>
@@ -123,6 +126,7 @@ export type Local<S> = Record<
   | { readonly kind: "child"; readonly source?: (state: S) => void }
   | Join
   | History
+  | { readonly kind: "parallel" }
 >
 type TableRow<S extends Snapshot, E extends Event, From> = {
   readonly [T in E["type"]]?: Choice<From, Named<E, T>["data"]> | S["state"] | Scheduled<From>
@@ -295,7 +299,9 @@ export type RowReplies<Row> = [HasDecl<Row>] extends [never]
                     }[keyof D & string]
                   : Row[K] extends Join<infer P, infer _D>
                     ? EventAt<`${K}.done`, Results<P>>
-                    : never
+                    : Row[K] extends Parallel<infer P, unknown>
+                      ? RegionReplies<P>
+                      : never
         : never
     }[keyof Row & string]
 type RowReplyNames<Row> = [HasDecl<Row>] extends [never]
@@ -317,7 +323,9 @@ type RowReplyNames<Row> = [HasDecl<Row>] extends [never]
                   ? `${K}.done.${keyof D & string}`
                   : Row[K] extends { readonly kind: "join" }
                     ? `${K}.done`
-                    : never
+                    : Row[K] extends Parallel<infer P, unknown>
+                      ? RegionReplies<P>["type"]
+                      : never
         : never
     }[keyof Row & string]
 export type ReplyNames<T> = [Kinds<T>] extends [never]
@@ -364,6 +372,9 @@ type ChildReplies<R, C extends { event: string; target: unknown } = Completions<
 type WhenReplies<R, N extends string = Keys<R, "when">> = [N] extends [never]
   ? unknown
   : { [K in N as `${K}.when`]?: R[K & keyof R] extends Rule<infer C> ? C : never }
+type RegionRoutes<R> = R extends { readonly "(regions)": Parallel<infer P, infer D> }
+  ? { [E in RegionReplies<P> as E["type"]]: Quiet & Route<unknown, E["data"], null, D> }
+  : unknown
 export type RowOf<R> =
   HasDecl<R> extends infer D extends Declaration
     ? [D] extends [never]
@@ -373,7 +384,8 @@ export type RowOf<R> =
           ("task" extends D["kind"] ? TaskReplies<R> : unknown) &
           ("watch" extends D["kind"] ? WatchReplies<R> : unknown) &
           ("timer" extends D["kind"] ? TimerReplies<R> : unknown) &
-          ("when" extends D["kind"] ? WhenReplies<R> : unknown)
+          ("when" extends D["kind"] ? WhenReplies<R> : unknown) &
+          ("parallel" extends D["kind"] ? RegionRoutes<R> : unknown)
     : R
 export type RowAt<T, F> = F extends keyof T ? RowOf<T[F]> : never
 /** The branches an event or activity can take. */
@@ -462,7 +474,13 @@ export type ChildPlan = {
   readonly name: string
   readonly [runtime]?: never
 }
-export type Plan = TaskPlan | WatchPlan | TimerPlan | ChildPlan
+/** The regions of a state. Each one runs the plans of its own machine. */
+export type ParallelPlan = {
+  readonly kind: "parallel"
+  readonly members: readonly { readonly name: string; readonly model: ChildModel }[]
+  readonly [runtime]?: never
+}
+export type Plan = TaskPlan | WatchPlan | TimerPlan | ChildPlan | ParallelPlan
 
 export type Outcome = Choice<unknown, unknown>
 export type Row = Record<
@@ -494,7 +512,7 @@ export type Context = {
   state: string
   name: string
   timers: TimerPlan[]
-  jobs: (TaskPlan | WatchPlan | ChildPlan)[]
+  jobs: (TaskPlan | WatchPlan | ChildPlan | ParallelPlan)[]
   replies: Map<string, object>
   states: Map<string, Row>
   resolve?: (name: string) => string

@@ -56,6 +56,12 @@ export type EventAt<K extends string, D> =
     : undefined extends D
       ? { readonly type: K; readonly data?: D }
       : { readonly type: K; readonly data: D }
+declare const veto: unique symbol
+/** An event that a sibling region can refuse with R. */
+export type Vetoed<R> = { readonly [veto]?: readonly [R] }
+export type VetoOf<E> = typeof veto extends keyof E
+  ? { readonly status: "refused"; readonly reason: Extract<E[typeof veto], readonly unknown[]>[0] }
+  : never
 export type Variant<S extends Snapshot, K extends string> = Extract<S, { readonly state: K }>
 export type Named<E extends Event, K extends string> = Extract<E, { readonly type: K }>
 /** A state or event without data can be written as its name. */

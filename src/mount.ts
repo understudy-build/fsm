@@ -25,7 +25,7 @@ function validate(plans: readonly Plan[], services: Bound | undefined) {
       if (plan.release) takeTask(tasks, plan.release)
     } else if (plan.kind === "watch") {
       takeWatch(watches, plan.name)
-    } else if (plan.kind === "child") {
+    } else if ("members" in plan) {
       for (const { model, name } of plan.members) {
         validate(model.plans, children.get(name))
         children.delete(name)
@@ -50,7 +50,8 @@ export function mount(plans: readonly Plan[], host: Host): Work {
   const { opts, control, handles, queue, listeners } = host
   const children = plans.filter((plan) => plan.kind === "child")
   const services = new Map(Object.entries(opts?.children ?? {}))
-  const jobs = plans.filter((plan) => plan.kind !== "child")
+  // Regions take their own plans off this list.
+  const jobs = plans.filter((plan) => plan.kind !== "child") as Exclude<Plan, { members: unknown }>[]
   const work = jobs[0]?.[runtime](jobs, { ...host, opts: { ...opts, children: undefined } })
   if (!control) validate(plans, opts)
   const store = views()

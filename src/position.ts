@@ -16,11 +16,11 @@ import {
   type ChildKey,
   type ChildKeyed,
   type DeclarationOf,
-  type ChildNames,
+  type TreeNames as ChildNames,
   type Join,
   type Member,
   type RowsOf,
-  type RowChildNames as DirectRowChildNames,
+  type RowTreeNames as DirectRowChildNames,
 } from "./child.js"
 import type { Send } from "./direct.js"
 import type { Destinations, Reasons } from "./edge.js"

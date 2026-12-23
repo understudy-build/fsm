@@ -166,15 +166,15 @@ A send that starts several tasks has one promise for each. Suppose `load` starts
 
 Apart from `useMachine`, everything above comes from `@local/fsm`. [The core API](docs/api.md) covers its 12 exports. Import any other helper from a subpath when you meet the problem it solves.
 
-| I want to                                                                | Import from                                  | Start here                                     |
-| ------------------------------------------------------------------------ | -------------------------------------------- | ---------------------------------------------- |
-| Await one task, a subset, or all tasks from one send                     | `@local/fsm`                                 | [Task results and cancellation](docs/work.md)  |
-| Set a timeout, debounce edits, or queue saves                            | `@local/fsm`, `@local/fsm/activities`        | [Timers and auto-save](docs/timing.md)         |
-| Subscribe to a stream, run a batch, or release a resource                | `@local/fsm/activities`                      | [Specialized work](docs/activities.md)         |
-| Follow a payment to its end, skip a state, or report an event            | `@local/fsm/workflow`                        | [Workflows and observers](docs/workflows.md)   |
-| Share events and work across states, or run child machines               | `@local/fsm/compose`                         | [Composition](docs/composition.md)             |
-| Share an actor or subscribe to one field in React, Vue, Svelte, or Solid | `@local/fsm/react`, `vue`, `svelte`, `solid` | [UI frameworks](docs/frameworks.md)            |
-| Validate inputs or persist snapshots                                     | `@local/fsm`, `@local/fsm/persist`           | [Schemas and persistence](docs/persistence.md) |
-| Reproduce races or check reachability                                    | `@local/fsm/verify`                          | [Testing and verification](docs/testing.md)    |
+| I want to                                                                   | Import from                                  | Start here                                     |
+| --------------------------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------- |
+| Await one task, a subset, or all tasks from one send                        | `@local/fsm`                                 | [Task results and cancellation](docs/work.md)  |
+| Set a timeout, debounce edits, or queue saves                               | `@local/fsm`, `@local/fsm/activities`        | [Timers and auto-save](docs/timing.md)         |
+| Subscribe to a stream, run a batch, or release a resource                   | `@local/fsm/activities`                      | [Specialized work](docs/activities.md)         |
+| Follow a payment to its end, skip a state, or report an event               | `@local/fsm/workflow`                        | [Workflows and observers](docs/workflows.md)   |
+| Share events and work across states, run child machines or parallel regions | `@local/fsm/compose`                         | [Composition](docs/composition.md)             |
+| Share an actor or subscribe to one field in React, Vue, Svelte, or Solid    | `@local/fsm/react`, `vue`, `svelte`, `solid` | [UI frameworks](docs/frameworks.md)            |
+| Validate inputs or persist snapshots                                        | `@local/fsm`, `@local/fsm/persist`           | [Schemas and persistence](docs/persistence.md) |
+| Reproduce races or check reachability                                       | `@local/fsm/verify`                          | [Testing and verification](docs/testing.md)    |
 
 Working on the library: [development commands](docs/development.md), [design and bundle costs](docs/design.md), [corpus lessons](docs/corpus.md).

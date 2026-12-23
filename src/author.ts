@@ -17,6 +17,7 @@ import type {
   Timer,
   Declaration,
   Names,
+  ChildModel,
 } from "./activity.js"
 import type { Stream } from "./watch.js"
 import {
@@ -31,7 +32,17 @@ import {
   type Reasons,
   type Route,
 } from "./edge.js"
-import type { Child, ChildNames, DeclarationOf, Exit, Join, Results } from "./child.js"
+import type {
+  Child,
+  ChildNames,
+  DeclarationOf,
+  Exit,
+  Join,
+  Parallel,
+  Results,
+  RowChildNames,
+  RowTreeNames,
+} from "./child.js"
 import type { Machine } from "./machine.js"
 import {
   type Event,
@@ -47,6 +58,13 @@ import {
 export type Shape = {
   schema?: Schema<unknown>
   parse?: (data: unknown, previous?: unknown) => unknown
+  /** How to save data made of the snapshots of other machines, given how to save one of them. */
+  regions?: (compile: (region: string, model: ChildModel) => Codable) => Codable
+}
+/** Checks and encodes a value that leaves for storage. */
+export type Codable = {
+  readonly schema: Schema<unknown>
+  readonly encode: (data: any) => unknown
 }
 export type StateRow<S, I = never> = {
   readonly [shape]: { data: S; input: I }
@@ -301,6 +319,13 @@ type CheckJoin<T, Map, N, C> =
         : { readonly done: Destination<T, Map, D, Results<P>> }
       : Problem<"Conflicting child declaration">
     : never
+// A region answers to a name beside the children, so the machine cannot use that name twice.
+type CheckRegions<T, F extends keyof T, N, Taken = N & OtherChildren<T, F>> = [Taken] extends [never]
+  ? unknown
+  : Problem<`Region "${Taken & string}" shares its name with another child or region`>
+type OtherChildren<T, F extends keyof T> =
+  | { [G in Exclude<keyof T, F>]: RowChildNames<T[G]> }[Exclude<keyof T, F>]
+  | RowTreeNames<T[F]>
 // A service reads its state once, at the start. Only a change of input or key restarts it.
 // Batches and keyed watches pass IDs, and restart when the selected IDs change.
 type Restarts<J> = [J] extends [
@@ -376,13 +401,15 @@ type CheckDeclaration<
             ? CheckJoin<T, Map, K, C>
             : U
           : never
-        : CheckName<T, F, K, C> extends infer U
-          ? unknown extends U
-            ? Stale<T, F, K, C, From> extends true
-              ? StaleProblem<F, K>
-              : CheckActivity<Map, F, From, C, O, R>
-            : U
-          : never
+        : C extends Parallel<infer P, unknown>
+          ? CheckRegions<T, F, keyof P>
+          : CheckName<T, F, K, C> extends infer U
+            ? unknown extends U
+              ? Stale<T, F, K, C, From> extends true
+                ? StaleProblem<F, K>
+                : CheckActivity<Map, F, From, C, O, R>
+              : U
+            : never
 
 type CellOk<
   T,
@@ -455,7 +482,9 @@ type Explain<
 > = [Missing] extends [never]
   ? Stale<T, F, J, C, From> extends true
     ? StaleProblem<F, J>
-    : Problem<`Check input and destination data at ${F}.${J}`>
+    : C extends Parallel<infer P, unknown>
+      ? CheckRegions<T, F, keyof P>
+      : Problem<`Check input and destination data at ${F}.${J}`>
   : Problem<`Unknown destination "${Missing & string}" at ${F}.${J}`>
 type Diagnose<T, Map, N, Pub, Rep extends string> = {
   [F in keyof T & keyof N & string]: {

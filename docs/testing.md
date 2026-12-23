@@ -96,6 +96,8 @@ if (result.status === "broken") {
 }
 ```
 
+Sample [regions](composition.md#run-regions-that-share-events) the same way, under `children`. Sample an event that several regions handle once, in the `events` of the root.
+
 A trace identifies each child by its visit, so a command recorded for one that closed does not replay on its replacement.
 
 ## Verify reachability and invariants
@@ -125,6 +127,7 @@ if (result.status === "stranded") {
 - `invariants` check states and `transitions` check every attempted step, refusals included. Either returns `status: "broken"` with the name of the rule and a shortest trace. A mapper that throws returns `"crashed"` with its trace.
 - `status: "limited"` means a sample is missing or a bound was reached (defaults: `depth: 32`, `maxStates: 10_000`, `maxSteps: 100_000`).
 - States are compared by value. Pass `key(state)` for class instances, or when the order of a `Map` or `Set` matters. Two states with the same key must behave the same from then on.
+- Events of [regions](composition.md#run-regions-that-share-events) count as one edge each, from the state to itself. `uncovered`, `analyze` and `mermaid` do not look inside, so check the machine of each region too. `invariants` see every combination that the samples reach.
 - `check.analyze` and `check.mermaid` read the declared edges without running mappers.
 
 ## Compare callback orders

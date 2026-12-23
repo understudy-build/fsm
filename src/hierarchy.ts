@@ -85,13 +85,15 @@ type Enter<K, G> = K extends keyof G ? (G[K] extends { entry: infer I } ? I : ne
 type Target<K, Aliases, Groups> = Enter<Resolve<K, Aliases>, Groups>
 type Branch<B, A, G> = B extends string
   ? Target<B, A, G>
-  : B extends Direct<infer K extends string>
-    ? Direct<Target<K, A, G> & string>
-    : B extends Route<infer S, infer E, infer K, infer D>
-      ? Route<S, E, Target<K, A, G> & (string | null), D>
-      : B extends readonly unknown[]
-        ? { [K in keyof B]: Branch<B[K], A, G> }
-        : B
+  : B extends { readonly to: null }
+    ? B
+    : B extends Direct<infer K extends string>
+      ? Direct<Target<K, A, G> & string>
+      : B extends Route<infer S, infer E, infer K, infer D>
+        ? Route<S, E, Target<K, A, G> & (string | null), D>
+        : B extends readonly unknown[]
+          ? { [K in keyof B]: Branch<B[K], A, G> }
+          : B
 type Spec<J, A, G> = {
   [K in keyof J]: K extends "match"
     ? { [L in keyof J[K]]: Branch<J[K][L], A, G> }
@@ -177,7 +179,8 @@ export type Initial<T> =
   | ([Nested<T>] extends [never] ? never : keyof Entries<T> & string)
 type Leaf<T, I> = [Nested<T>] extends [never] ? I : Enter<I, Entries<T>>
 /** The stored data of the state where the machine starts. */
-export type InitialData<T, I> = Data<InitialRow<T, I>>
+export type InitialData<T, I> =
+  InitialRow<T, I> extends { readonly "(regions)": unknown } ? void : Data<InitialRow<T, I>>
 export type InitialRow<T, I> = Table<T>[Leaf<T, I> & keyof Table<T>]
 export type Names<T> = EventNames<Table<T>>
 type Conflicts<Row, Parent> = {

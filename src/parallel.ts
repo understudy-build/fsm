@@ -1,0 +1,337 @@
+import { reply, type Context, type Local, type ParallelPlan } from "./activity.js"
+import type { Shape, StateRow } from "./author.js"
+import type { Flow } from "./automatic.js"
+import type { Decision, Parallel } from "./child.js"
+import { decision, deliver, shape, type Batch, type Quiet, type Route } from "./edge.js"
+import { expand, type Result } from "./graph.js"
+import type { Machine } from "./machine.js"
+import {
+  invalid,
+  message,
+  snapshot,
+  startup,
+  type Entry,
+  type Event,
+  type EventAt,
+  type Input,
+  type IsVoid,
+  type Named,
+  type Path,
+  type Problem,
+  type Snapshot,
+  type StateOf,
+  type Vetoed,
+} from "./model.js"
+import { decided, regions as mount } from "./regions.js"
+import type { Issue } from "./schema.js"
+
+type RuntimeModel = Machine<Snapshot, Event, unknown, unknown, {}, unknown, never>
+export type Member = { readonly name: string; readonly model: RuntimeModel }
+export type Data = Readonly<Record<string, Snapshot>>
+type Accepted = Extract<Result, { status: "accepted" }> & Path & Batch<unknown>
+/** What one event did to one region. `state` is the snapshot that the machine stores. */
+export type Move = { readonly step: Accepted; readonly state: Snapshot; readonly event: Event }
+export type Moves = ReadonlyMap<string, Move>
+type Decide = (data: Data, payload: unknown) => Exclude<Result, Accepted> | Decided
+type Decided = {
+  readonly status: "accepted"
+  readonly moves: Moves
+  readonly outputs: readonly unknown[]
+  readonly send: Batch<unknown>[typeof deliver]
+}
+/** A state that runs regions, and the decision behind each event that they handle. */
+export type Site = {
+  readonly members: readonly Member[]
+  readonly events: Record<string, Decide>
+  readonly fill: (seeds: unknown, previous?: Data) => Data
+}
+
+const ignored = Object.freeze({ status: "ignored" } as const)
+const settled = new WeakSet<Data>()
+
+// Ask every region before any of them moves. The first refusal answers for all, and a
+// throwing mapper leaves with the previous data still in place.
+function decide(members: readonly Member[], type: string): Decide {
+  return (data, payload) => {
+    const event = message(type, payload)
+    const moves = new Map<string, Move>()
+    const outputs: unknown[] = []
+    let send: Decided["send"]
+    for (const { name, model } of members) {
+      const step = model.attempt(data[name]!, event) as Result
+      if (step.status === "refused") return step
+      if (step.status !== "accepted") continue
+      moves.set(name, { step, state: snapshot(step), event })
+      outputs.push(...step.outputs)
+      send ??= (step as Accepted)[deliver]
+    }
+    return moves.size ? { status: "accepted", moves, outputs, send } : ignored
+  }
+}
+
+// One route per event keeps the regions inside the ordinary transition: a stay on their state.
+function route(choose: Decide) {
+  return {
+    to: null,
+    map: (data: unknown, payload: unknown) => ({
+      [decision]({ kind, enter }: { kind: "stay"; enter: (data: Data) => Snapshot }) {
+        const result = choose(data as Data, payload)
+        if (result.status !== "accepted") return result
+        const next: Record<string, Snapshot> = { ...(data as Data) }
+        for (const [name, { state }] of result.moves) next[name] = state
+        settled.add(next)
+        decided.set(data as Data, result.moves)
+        const step = { status: "accepted", kind, ...enter(next), outputs: result.outputs }
+        return result.send ? Object.defineProperty(step, deliver, { value: result.send }) : step
+      },
+    }),
+  }
+}
+
+function begin({ name, model }: Member, seed: Input<Snapshot> | undefined): Snapshot {
+  const entry = model[startup](seed) as Entry<Snapshot> & { outputs?: readonly unknown[] }
+  // The step that enters the regions was already decided, so nothing could deliver these.
+  if (entry.outputs?.length) invalid(`Region "${name}" cannot emit from an automatic rule on entry`)
+  return snapshot(entry)
+}
+
+// Persistence brings the check of one machine, so its bundle holds nothing about regions.
+function storage(members: readonly Member[]): NonNullable<Shape["regions"]> {
+  return (compile) => {
+    const parts = members.map(({ name, model }) => ({ name, ...compile(name, model) }))
+    function validate(input: unknown) {
+      const rest: Record<string, unknown> = { ...(input as object) }
+      const value: Record<string, unknown> = {}
+      for (const { name, schema } of parts) {
+        const result = schema["~standard"].validate(rest[name]) as { value: unknown; issues?: Issue[] }
+        if (result.issues)
+          return {
+            issues: result.issues.map((issue) => ({ ...issue, path: [name, ...(issue.path ?? [])] })),
+          }
+        value[name] = result.value
+        delete rest[name]
+      }
+      for (const name of Object.keys(rest))
+        return { issues: [{ path: [name], message: "Unknown region" }] }
+      return { value }
+    }
+    return {
+      schema: { "~standard": { version: 1, validate } },
+      encode: (data: Data) =>
+        Object.fromEntries(parts.map(({ name, encode }) => [name, encode(data[name]!)])),
+    }
+  }
+}
+
+const sites = new WeakMap<Flow, Map<string, Site>>()
+// Other declarations of the same machine install their own hooks, before or after this one.
+function install(flow: Flow): Map<string, Site> {
+  const known = sites.get(flow)
+  if (known) return known
+  const found = new Map<string, Site>()
+  sites.set(flow, found)
+  let { mount: inner, start } = flow
+  Object.defineProperties(flow, {
+    mount: {
+      get: () => mount(found, inner),
+      set(next: Flow["mount"]) {
+        inner = next
+      },
+    },
+    start: {
+      get: () => (state: Snapshot) => {
+        const site = found.get(state.state)
+        const filled = site ? { ...state, data: site.fill(state.data) } : state
+        return start?.(filled) ?? filled
+      },
+      set(next: Flow["start"]) {
+        start = next
+      },
+    },
+  })
+  return found
+}
+
+type Is<M> =
+  M extends Machine<infer S, infer E, infer O, infer R, infer T, infer I, infer P>
+    ? { state: S; event: Exclude<E, { type: P }>; output: O; reason: R; rows: T; start: I; private: P }
+    : never
+type EventsOf<M> = Is<M>["event"]
+type PublicNames<P> = { [N in keyof P]: EventsOf<P[N]>["type"] }[keyof P] & string
+type Handles<M, J> = J extends EventsOf<M>["type"] ? true : false
+type Handlers<P, J> = { [N in keyof P]: Handles<P[N], J> extends true ? N : never }[keyof P]
+type DataAt<M, J extends string> =
+  IsVoid<Named<EventsOf<M>, J>["data"]> extends true ? void : Named<EventsOf<M>, J>["data"]
+// A region that reads no data shares an event with one that does. The event then carries that data,
+// which is optional only when no region needs it.
+type Payload<P, J extends string, D = EachData<P, J>> = [Exclude<D, void>] extends [never]
+  ? void
+  : Exclude<D, void> | ([Needs<P, J>] extends [never] ? undefined : never)
+type EachData<P, J extends string> = { [N in keyof P]: DataAt<P[N], J> }[Handlers<P, J>]
+type Needs<P, J extends string> = {
+  [N in keyof P]: undefined extends DataAt<P[N], J> ? never : N
+}[Handlers<P, J>]
+type ReasonsAt<P, J> = Is<P[Handlers<P, J>]>["reason"]
+/** Each event of the regions is a stay on their state, and is ignored when none can handle it. */
+export type RegionEvents<P> = {
+  readonly [J in PublicNames<P>]: Quiet &
+    Route<unknown, Payload<P, J>, null, Decision<Is<P[Handlers<P, J>]>["output"], ReasonsAt<P, J>>>
+}
+
+/** The data of a state with regions: the snapshot of each region, by its name. */
+export type RegionData<P> = { readonly [N in keyof P]: StateOf<P[N]> }
+/** Where the regions start. A region left out starts in the initial state of its machine. */
+export type RegionSeeds<P> = { readonly [N in keyof P]?: Input<StateOf<P[N]>> | undefined }
+
+// A send from one region reaches the others, so it takes their data and can meet their refusal.
+type Tagged<E, P, N extends keyof P> = E extends { readonly type: infer J extends string }
+  ? J extends PublicNames<Omit<P, N>>
+    ? EventAt<J, Payload<P, J>> &
+        ([ReasonsAt<Omit<P, N>, J>] extends [never] ? unknown : Vetoed<ReasonsAt<Omit<P, N>, J>>)
+    : E
+  : never
+type Veto<P, N extends keyof P> = {
+  [J in EventsOf<P[N]>["type"]]: ReasonsAt<Omit<P, N>, J>
+}[EventsOf<P[N]>["type"]]
+type RegionModel<P, N extends keyof P> = [EventsOf<P[N]>["type"] & PublicNames<Omit<P, N>>] extends [
+  never,
+]
+  ? P[N]
+  : P[N] extends Machine<infer S, infer E, infer O, infer R, infer T, infer I, infer X, infer G>
+    ? Machine<S, Tagged<E, P, N>, O, R | Veto<P, N>, T, I, X, G>
+    : never
+export type RegionCell<P> = {
+  readonly "(regions)": Parallel<
+    { readonly [N in keyof P & string]: readonly [RegionModel<P, N>, never] },
+    Decision<Is<P[keyof P]>["output"], Is<P[keyof P]>["reason"]>
+  >
+}
+export type ParallelRow<P> = RegionEvents<P> &
+  RegionCell<P> &
+  StateRow<RegionData<P>, void | RegionSeeds<P>>
+type Taken<R, P> = {
+  readonly [
+    J in keyof R & PublicNames<P>
+  ]: Problem<`Region "${Handlers<P, J> & string}" already handles "${J}"`>
+}
+// An interface keeps its name in emitted declarations, where its parts could not be named.
+export interface WithRow<P> {
+  <const R extends Local<RegionData<P>>>(row: R & Taken<NoInfer<R>, P>): R & ParallelRow<P>
+}
+/** A state that runs regions. Use it alone, or call it with its own events and work. */
+export type ParallelState<P> = ParallelRow<P> & WithRow<P>
+
+type Kids<T> = {
+  [F in keyof T]: {
+    [K in keyof T[F] & string]: T[F][K] extends { readonly kind: "child" | "join" } ? K : never
+  }[keyof T[F] & string]
+}[keyof T]
+type Agree<A, B> = [A] extends [never]
+  ? true
+  : [B] extends [never]
+    ? true
+    : [A] extends [B]
+      ? [B] extends [A]
+        ? true
+        : false
+      : false
+type StatesWith<M, J> = {
+  [F in keyof Is<M>["rows"] & string]: J extends keyof Is<M>["rows"][F] ? F : never
+}[keyof Is<M>["rows"] & string]
+type Clash<P, N extends keyof P, J extends string> = {
+  [Other in Exclude<Handlers<P, J>, N> & string]: Agree<
+    Exclude<DataAt<P[N], J>, void>,
+    Exclude<DataAt<P[Other], J>, void>
+  > extends true
+    ? never
+    : `"${J}" in "${N & string}.${StatesWith<P[N], J>}" and in "${Other}.${StatesWith<P[Other], J>}" must carry the same data`
+}[Exclude<Handlers<P, J>, N> & string]
+type Clashes<P, N extends keyof P> = {
+  [J in EventsOf<P[N]>["type"]]: Clash<P, N, J>
+}[EventsOf<P[N]>["type"]]
+type CheckRegion<P, N extends keyof P> = [Is<P[N]>] extends [never]
+  ? Problem<`Region "${N & string}" must be a machine`>
+  : [Kids<Is<P[N]>["rows"]>] extends [never]
+    ? [Clashes<P, N>] extends [never]
+      ? unknown
+      : Problem<Clashes<P, N>>
+    : Problem<`Region "${N & string}" owns the child "${Kids<Is<P[N]>["rows"]> & string}". Declare it on the state that runs the regions`>
+// Tests for {} alone. While P is still unknown it is object, and an error then would fix it there.
+type Filled<P> = P extends Record<string, never> ? Problem<"Name at least one region"> : unknown
+type Check<P> = { readonly [N in keyof P]: CheckRegion<P, N> }
+
+/**
+ * Run several machines as the regions of one state. An event reaches every region that handles it,
+ * and all of them move in one commit.
+ */
+export function parallel<const P extends object>(
+  regions: P & NoInfer<Check<P>> & NoInfer<Filled<P>>,
+): ParallelState<P>
+export function parallel(regions: Record<string, RuntimeModel>): unknown {
+  const members: Member[] = Object.entries(regions).map(([name, model]) => ({ name, model }))
+  if (!members.length) invalid("Expected named regions")
+  const events: Site["events"] = Object.create(null)
+  const outcomes: Site["events"] = Object.create(null)
+  for (const member of members) {
+    const { name, model } = member
+    if (model.plans.some((plan) => plan.kind === "child"))
+      invalid(`Declare the children of region "${name}" on the state that runs the regions`)
+    for (const { event, automatic } of model.edges) {
+      if (automatic) continue
+      if ((model.internal as readonly string[]).includes(event))
+        outcomes[name + "." + event] = decide([member], event)
+      else
+        events[event] ??= decide(
+          members.filter(({ model }) => model.edges.some((edge) => edge.event === event)),
+          event,
+        )
+    }
+  }
+  const site: Site = {
+    members,
+    events: Object.assign(Object.create(null), events, outcomes),
+    fill(seeds, previous) {
+      if (previous && (seeds === undefined || seeds === previous)) return previous
+      const given = (seeds ?? {}) as Record<string, Input<Snapshot> | undefined>
+      if (settled.has(given as Data)) return given as Data
+      const data: Record<string, Snapshot> = {}
+      for (const member of members) {
+        const { name } = member
+        const kept = previous?.[name]
+        data[name] =
+          kept && (given[name] === undefined || given[name] === kept)
+            ? kept
+            : begin(member, given[name])
+      }
+      return data
+    },
+  }
+  const plan: ParallelPlan = Object.freeze({ kind: "parallel", members })
+  const row: Record<PropertyKey, unknown> = {
+    "(regions)": {
+      kind: "parallel",
+      [expand](context: Context) {
+        const { flow, jobs, state } = context
+        install(flow).set(state, site)
+        const children = (flow.children ??= new Map())
+        const from = new Set([state])
+        for (const { name } of members) {
+          if (children.has(name)) invalid("Conflicting child " + name)
+          children.set(name, from)
+        }
+        for (const [event, choose] of Object.entries(outcomes))
+          reply(context, { event, choice: route(choose) as never })
+        jobs.push(plan)
+      },
+    },
+    [shape]: { parse: site.fill, regions: storage(members) },
+  }
+  for (const [event, choose] of Object.entries(events)) row[event] = route(choose)
+  // An event can share its name with a property of every function, such as "name".
+  const own = (local: object) => {
+    for (const name of Object.keys(local))
+      if (name in events) invalid(`A region already handles "${name}"`)
+    return { ...local, ...row }
+  }
+  return Object.defineProperties(own, Object.getOwnPropertyDescriptors(row))
+}
