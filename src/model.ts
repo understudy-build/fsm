@@ -42,20 +42,102 @@ export type Snapshot = {
 }
 /** One message for a machine: its name, and the data it carries. */
 export type Event = { readonly type: string; readonly data?: unknown }
-// Test for unknown first. It also catches any, which would otherwise pass for void.
-export type IsVoid<D> = unknown extends D ? false : [D] extends [void] ? true : false
-export type StateAt<K extends string, D> =
-  IsVoid<D> extends true
-    ? { readonly state: K; readonly data?: undefined }
-    : undefined extends D
-      ? { readonly state: K; readonly data?: D }
-      : { readonly state: K; readonly data: D }
-export type EventAt<K extends string, D> =
-  IsVoid<D> extends true
-    ? { readonly type: K; readonly data?: undefined }
-    : undefined extends D
-      ? { readonly type: K; readonly data?: D }
-      : { readonly type: K; readonly data: D }
+/**
+ * True when F is assignable to D, and boolean when it is not.
+ *
+ * A machine can store the type parameter T of the function around it. TypeScript does not answer
+ * `T extends X` while T is open, and a type built on that question never settles. Inference always
+ * answers: a candidate that misses its constraint is replaced by the constraint. It also reads what
+ * T extends, which a conditional type ignores.
+ *
+ * Site is the name, cell or table that asks. TypeScript would answer for our own type parameters
+ * too, once for every table. While Site is still one of them, the question waits.
+ */
+export type Fits<Site, F, D> = [Site, Fit<F, true>] extends [
+  unknown,
+  (infer A extends Fit<D, boolean>) | {},
+]
+  ? A["fits"]
+  : never
+interface Fit<out V, out B> {
+  readonly value: V
+  readonly fits: B
+}
+/** Whether the answer Q is true. False and an answer that an open T holds back both count as no. */
+export type Proved<Site, Q> = [Site, Fit<Q, true>] extends [
+  unknown,
+  (infer A extends Fit<true, boolean>) | {},
+]
+  ? A["fits"]
+  : never
+interface Box<out V> {
+  readonly value: V
+}
+/**
+ * Whether every answer in the union A is true. TypeScript reads a type written inside a tuple again
+ * with T as any, so pass an answer on as a type argument.
+ */
+export type All<A> = [A] extends [true] ? true : false
+/**
+ * Whether the answer Q about V is true. An open T gets a definite no, for half of what the
+ * inference above costs.
+ *
+ * Before TypeScript holds an answer back, it tries its wildcard in place of T. The wildcard turns a
+ * conditional type into itself, and 0 extends it. V never gives 0, and any gives both 1 and 2.
+ */
+export type Surely<Site, V, Q> = [
+  Site,
+  Box<[0] extends [V extends never ? 1 : 2] ? false : Q>,
+] extends [unknown, Box<true>]
+  ? true
+  : false
+// The next three ask it in place, with a test that the wildcard passes and never, void and a type of
+// its own fail. Every machine asks them often.
+/** Whether V is never. */
+export type IsNever<Site, V> = [
+  Site,
+  Box<[0] extends [V] ? false : [V] extends [never] ? true : false>,
+] extends [unknown, Box<true>]
+  ? true
+  : false
+/** Whether D holds nothing. Unknown and any may hold a value. */
+export type IsVoid<Site, D> = [
+  Site,
+  Box<[0] extends [D] ? false : [D] extends [void] ? true : false>,
+] extends [unknown, Box<true>]
+  ? true
+  : false
+/** Whether V is a type of its own: not unknown, any or an open T. */
+export type IsKnown<Site, V> = [Site, Box<[unknown] extends [V] ? false : true>] extends [
+  unknown,
+  Box<true>,
+]
+  ? true
+  : false
+export type IsAny<Site, V> = Surely<Site, V, 0 extends 1 & V ? true : false>
+/** Whether V is unknown or any. */
+export type IsUnknown<Site, V> = Surely<Site, V, unknown extends V ? true : false>
+/** Whether D always holds a value, may hold one, or never does. An open T always does. */
+export type Holds<Site, D> = [
+  Site,
+  Box<[undefined] extends [D] ? false : [D] extends [never] ? false : true>,
+] extends [unknown, Box<true>]
+  ? "some"
+  : IsVoid<Site, D> extends true
+    ? "none"
+    : Surely<Site, D, undefined extends D ? true : false> extends true
+      ? "maybe"
+      : "some"
+export type StateAt<K extends string, D, H = Holds<K, D>> = H extends "some"
+  ? { readonly state: K; readonly data: D }
+  : H extends "maybe"
+    ? { readonly state: K; readonly data?: D }
+    : { readonly state: K; readonly data?: undefined }
+export type EventAt<K extends string, D, H = Holds<K, D>> = H extends "some"
+  ? { readonly type: K; readonly data: D }
+  : H extends "maybe"
+    ? { readonly type: K; readonly data?: D }
+    : { readonly type: K; readonly data?: undefined }
 declare const veto: unique symbol
 /** An event that a sibling region can refuse with R. */
 export type Vetoed<R> = { readonly [veto]?: readonly [R] }
@@ -67,22 +149,20 @@ export type Named<E extends Event, K extends string> = Extract<E, { readonly typ
 /** A state or event without data can be written as its name. */
 export type Input<U extends Snapshot | Event> = U | Bare<U>
 export type Bare<U extends Snapshot | Event> = U extends unknown
-  ? undefined extends U["data"]
-    ? U extends { readonly state: infer K extends string }
+  ? Holds<U, U["data"]> extends "some"
+    ? never
+    : U extends { readonly state: infer K extends string }
       ? K
       : U extends { readonly type: infer K extends string }
         ? K
         : never
-    : never
   : never
 /** Data is required unless the event carries none, or may be undefined. */
-export type Args<E extends Event, D = E["data"]> = unknown extends D
-  ? [data?: D]
-  : [D] extends [undefined]
-    ? []
-    : undefined extends D
-      ? [data?: D]
-      : [data: D]
+export type Args<E extends Event, D = E["data"], H = Holds<E["type"], D>> = H extends "some"
+  ? [data: D]
+  : H extends "maybe"
+    ? [data?: D]
+    : []
 export type Accepted<S extends Snapshot, O> = S extends unknown
   ? S & {
       readonly status: "accepted"
@@ -93,7 +173,7 @@ export type Accepted<S extends Snapshot, O> = S extends unknown
 
 export type Step<S extends Snapshot, O = never, R = never> =
   | Accepted<S, O>
-  | ([R] extends [never] ? never : { readonly status: "refused"; readonly reason: R })
+  | (IsNever<S, R> extends true ? never : { readonly status: "refused"; readonly reason: R })
   | { readonly status: "ignored" }
 
 export type Transition<S extends Snapshot, E extends Event, O = never, R = never> = {

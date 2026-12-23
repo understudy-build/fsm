@@ -13,7 +13,7 @@ import type {
 import type { CheckFields, Known, StartFault, Stores } from "./direct.js"
 import type { Bindings, ChildNames, Member, RawChildNames } from "./child.js"
 import type { WatchRunner } from "./watch.js"
-import type { Edge, Event, Named, Snapshot, Transition, Variant } from "./model.js"
+import type { Edge, Event, IsKnown, IsVoid, Named, Snapshot, Transition, Variant } from "./model.js"
 
 // Keep ownership and inherited services private to the session and its children.
 export const host = Symbol("host")
@@ -24,34 +24,34 @@ export type TaskScope<P = never> = {
 
 // Naming Promise lets an error compare the two results instead of the two `then` methods.
 export type Task<I, V, P = never> = (input: I, scope: TaskScope<P>) => Promise<V> | PromiseLike<V>
-type Value<E extends Event, K extends string, V = Named<E, `${K}.done`>["data"]> = [V] extends [
-  undefined,
-]
-  ? void
-  : V
+// TaskScope cannot tell whether an open P is never, but a task with `each` reports progress.
+type Reporter<N, I, V, P> =
+  IsKnown<N, P> extends true
+    ? Task<I, V, P>
+    : (
+        input: I,
+        scope: TaskScope & { readonly push: (value: P) => void },
+      ) => Promise<V> | PromiseLike<V>
+type Value<E extends Event, K extends string, V = Named<E, `${K}.done`>["data"]> =
+  IsVoid<K, V> extends true ? void : V
 /** What a service receives: the field that `input` names, or all the data. */
 type Arg<J, D> = J extends { spec: { input: infer F extends keyof D } } ? D[F] : D
-type TaskFn<
-  S extends Snapshot,
-  E extends Event,
-  T,
-  N extends string,
-  F extends string = Source<T, N, "task">,
-> = T[F & keyof T][N & keyof T[F & keyof T]] extends infer J
+type TaskFn<S extends Snapshot, T, N extends string, F extends string = Source<T, N, "task">> = T[F &
+  keyof T][N & keyof T[F & keyof T]] extends infer J
   ? ProviderOf<J> extends { item: infer K; result: infer R }
     ? (item: K, scope: { readonly id: K; readonly signal: AbortSignal }) => Promise<R> | PromiseLike<R>
-    : Task<
-        Arg<J, Variant<S, F>["data"]>,
-        Value<E, N>,
-        J extends Request<infer _S, infer _V, { each: unknown }, infer P> ? P : never
-      >
+    : J extends Request<infer _S, infer V, infer C, infer P>
+      ? C extends { each: unknown }
+        ? Reporter<N, Arg<J, Variant<S, F>["data"]>, V, P>
+        : Task<Arg<J, Variant<S, F>["data"]>, V>
+      : never
   : never
 type ReleaseNames<T, N extends string> = {
   [K in N]: Service<T, K> extends { spec: Provider<{ release: unknown }> } ? K : never
 }[N]
 type TasksFor<S extends Snapshot, E extends Event, T, N extends string> = [N] extends [never]
   ? {}
-  : { readonly [K in N]: TaskFn<S, E, T, K> } & ([ReleaseNames<T, N>] extends [never]
+  : { readonly [K in N]: TaskFn<S, T, K> } & ([ReleaseNames<T, N>] extends [never]
       ? {}
       : { readonly [K in ReleaseNames<T, N> as `${K}.release`]: Task<Value<E, K>, void> })
 export type Tasks<S extends Snapshot, E extends Event, T> = TasksFor<S, E, T, Names<T>>
@@ -141,14 +141,14 @@ type CheckNested<C, S extends Snapshot, T, Allowed extends string> = [keyof C] e
 // A bare `done` stores what the service returns, so that value follows the rule for a mapper's result.
 type StoredTasks<T, N extends string = Names<T>> = {
   [K in N]: Service<T, K> extends { readonly spec: { readonly done: infer D } }
-    ? [Stores<T, D>] extends [never]
-      ? never
-      : K
+    ? true extends Stores<T, D>
+      ? K
+      : never
     : never
 }[N]
 type Settled<J> = J extends { readonly result?: (source: never) => infer V } ? V : never
 type ResultFault<V, F> = F extends (...args: never[]) => PromiseLike<infer R>
-  ? Known<CheckFields<V, R>>
+  ? Known<CheckFields<F, V, R>>
   : never
 type CheckResults<C, T, N extends string = StoredTasks<T>> = [N] extends [never]
   ? unknown

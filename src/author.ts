@@ -45,8 +45,12 @@ import type {
 } from "./child.js"
 import type { Machine } from "./machine.js"
 import {
+  type All,
   type Event,
   type EventAt,
+  type Fits,
+  type IsNever,
+  type IsUnknown,
   type IsVoid,
   type Named,
   type Problem,
@@ -87,8 +91,10 @@ export function row(data: Shape): unknown {
 
 export type Definition = Record<string, object>
 export type Data<R> = R extends StateRow<infer S, unknown> ? S : void
-export type Incoming<R> = R extends StateRow<unknown, infer I> ? I : never
-type InputOf<R> = R extends StateRow<infer S, infer I> ? ([I] extends [never] ? S : I) : never
+/** The input of a row with a schema, in a tuple so that an open input still counts as one. */
+export type Incoming<R> =
+  R extends StateRow<unknown, infer I> ? (IsNever<R, I> extends true ? never : [I]) : never
+type InputOf<R> = R extends StateRow<infer S, infer I> ? (IsNever<R, I> extends true ? S : I) : never
 type States<T> = { [K in keyof T & string]: StateAt<K, Data<T[K]>> }[keyof T & string]
 type EventData<T, C, Row> = C extends string
   ? C extends keyof T
@@ -99,7 +105,7 @@ type EventData<T, C, Row> = C extends string
       ? InputOf<T[K]>
       : InputOf<Row>
     : C extends Route<infer _S, infer E, infer _K, infer _D>
-      ? unknown extends E
+      ? IsUnknown<C, E> extends true
         ? never
         : E
       : C extends readonly (infer B)[]
@@ -116,16 +122,12 @@ type Public<T, M = PublicMap<T>> = M[keyof M]
 type Edge<T, C, Private extends boolean = false> = C extends string
   ? C extends keyof T
     ? Private extends true
-      ? Incoming<T[C]> extends infer In
-        ? [In] extends [never]
-          ? C
-          : Route<In, unknown, C, Emission<In, never>>
-        : never
-      : InputOf<T[C]> extends infer In
-        ? [In] extends [never]
-          ? C
-          : Route<unknown, In, C, Emission<In, never>>
-        : never
+      ? [Incoming<T[C]>] extends [never]
+        ? C
+        : Route<Incoming<T[C]>[0], unknown, C, Emission<Incoming<T[C]>[0], never>>
+      : T[C] extends StateRow<unknown, unknown>
+        ? Route<unknown, InputOf<T[C]>, C, Emission<InputOf<T[C]>, never>>
+        : C
     : C
   : C extends readonly unknown[]
     ? { [K in keyof C]: Edge<T, C[K], Private> }
@@ -137,11 +139,8 @@ type Direct<T, J> = J extends { done: infer K extends keyof T & string }
     ? K
     : never
   : never
-type Value<T, J, V> = [V] extends [never]
-  ? [Direct<T, J>] extends [never]
-    ? void
-    : Data<T[Direct<T, J>]>
-  : V
+type Value<T, J, V> =
+  IsNever<J, V> extends true ? ([Direct<T, J>] extends [never] ? void : Data<T[Direct<T, J>]>) : V
 type Success<T, J, D, V> =
   D extends Direct<T, J> ? Route<unknown, V, D & string, Emission<V, never>> : Edge<T, D, true>
 // Preserve the named provider in emitted declarations instead of copying its private symbol.
@@ -162,15 +161,11 @@ type Cell<T, C, HasSchema extends boolean, Row> = C extends { readonly to: strin
     ? C extends Request<infer S, infer V, infer J, infer P>
       ? HasSchema extends false
         ? [Direct<T, J>] extends [never]
-          ? [V] extends [never]
+          ? IsNever<J, V> extends true
             ? Request<S, void, J, P>
             : C
-          : Value<T, J, V> extends infer Val
-            ? Request<S, Val, Routes<T, J, Val>, P>
-            : never
-        : Value<T, J, V> extends infer Val
-          ? Request<S, Val, Routes<T, J, Val>, P>
-          : never
+          : Request<S, Value<T, J, V>, Routes<T, J, Value<T, J, V>>, P>
+        : Request<S, Value<T, J, V>, Routes<T, J, Value<T, J, V>>, P>
       : HasSchema extends false
         ? C
         : C extends Stream<infer S, infer V, infer J>
@@ -186,11 +181,14 @@ type Cell<T, C, HasSchema extends boolean, Row> = C extends { readonly to: strin
 type Direction<T, K extends string | null, Row> = K extends keyof T
   ? Edge<T, K>
   : K extends null
-    ? InputOf<Row> extends infer In
-      ? [In] extends [never]
-        ? Route<unknown, unknown, null, void>
-        : Route<unknown, In, null, [Incoming<Row>] extends [never] ? Emission<In, never> : In>
-      : never
+    ? Row extends StateRow<unknown, unknown>
+      ? Route<
+          unknown,
+          InputOf<Row>,
+          null,
+          [Incoming<Row>] extends [never] ? Emission<InputOf<Row>, never> : InputOf<Row>
+        >
+      : Route<unknown, unknown, null, void>
     : Unmapped<K>
 type DataRows<T> = Extract<T[keyof T], StateRow<unknown, unknown>>
 type NormalRow<T, R, HasSchema extends boolean> = [
@@ -206,12 +204,7 @@ type NormalRow<T, R, HasSchema extends boolean> = [
   : { [J in keyof R & string]: Cell<T, R[J], HasSchema, R> }
 // A table without data keeps its own type, unless a cell of its own needs a rewrite.
 type Normal<T> = [DataRows<T>] extends [never]
-  ? [
-      Extract<
-        CellValues<T>,
-        Unmapped<null> | { readonly kind: "task"; readonly result?: (source: never) => never }
-      >,
-    ] extends [never]
+  ? [Extract<CellValues<T>, Unmapped<null> | { readonly kind: "task" }>] extends [never]
     ? T
     : { [F in keyof T]: NormalRow<T, T[F], false> }
   : [Incoming<T[keyof T]>] extends [never]
@@ -223,7 +216,7 @@ export type Outcomes<T> = [Kinds<T>] extends [never]
     ? { [F in keyof N]: RowReplies<N[F]> }[keyof N]
     : never
 // Every mapper reads the stored output of its source and supplies the input of its destination.
-type EntryData<R> = [Incoming<R>] extends [never] ? Data<R> : Incoming<R>
+type EntryData<R> = [Incoming<R>] extends [never] ? Data<R> : Incoming<R>[0]
 type OtherOwner<T, F extends keyof T, K extends string, Kind extends string> = {
   [P in Exclude<keyof T, F>]: K extends keyof T[P]
     ? T[P][K] extends { readonly kind: Kind }
@@ -253,16 +246,14 @@ type ExplicitMap<T, S extends Snapshot> = {
   [K in S["state"]]: K extends keyof T
     ? [Incoming<T[K]>] extends [never]
       ? Variant<S, K>["data"]
-      : Incoming<T[K]>
+      : Incoming<T[K]>[0]
     : Variant<S, K>["data"]
 }
 // A child or join supplies its completion data to a declared destination.
 type DestinationOk<T, Map, K, Data> = K extends keyof T & keyof Map
   ? T[K] extends StateRow<unknown, unknown>
-    ? [Data] extends [Map[K]]
-      ? true
-      : false
-    : BareData<Map[K]>
+    ? Fits<K, Data, Map[K]>
+    : BareData<K, Map[K]>
   : false
 type Destination<T, Map, K, Data> = DestinationOk<T, Map, K, Data> extends true ? K : never
 type ChildDoneOk<
@@ -281,13 +272,13 @@ type ChildDoneOk<
   : ChoiceOk<Map, F, From, Exit<M, K, KBox>, O, R, Target>
 type CheckChild<T, Map, F extends string, From, N, C, O, R> =
   C extends Child<infer M, infer D, infer S, infer KeyType, boolean>
-    ? [From] extends [S]
+    ? Fits<C, From, S> extends true
       ? [DeclarationOf<T, N>] extends [C]
-        ? [
+        ? All<
             {
               [K in keyof D & string]: ChildDoneOk<T, Map, F, From, M, K, KeyType, D[K], O, R>
-            }[keyof D & string],
-          ] extends [true]
+            }[keyof D & string]
+          > extends true
           ? unknown
           : {
               readonly done: {
@@ -364,7 +355,7 @@ type Stale<T, F extends keyof T, K extends string, C, From> = C extends {
 }
   ? Restarts<J> extends true
     ? false
-    : IsVoid<From> extends true
+    : IsVoid<F, From> extends true
       ? false
       : [Changes<T, F, K, C>] extends [never]
         ? false
@@ -424,7 +415,7 @@ type CellOk<
   ? false
   : C extends string
     ? C extends keyof Map
-      ? BareData<Map[C]>
+      ? BareData<C, Map[C]>
       : false
     : C extends Declaration
       ? unknown extends CheckDeclaration<T, Map, F, K, C, From, unknown, unknown>
@@ -436,15 +427,11 @@ type CellOk<
 // Inferring from an optional property would drop the undefined that the payload may be.
 type Payload<E> = E extends Event ? E["data"] : never
 type BareCellOk<T, Map, Pub, J extends string, Dest> = Dest extends keyof Map
-  ? InputOf<T[Dest & keyof T]> extends infer In
-    ? [In] extends [never]
-      ? BareData<Map[Dest]>
-      : J extends keyof Pub
-        ? [Payload<Pub[J]>] extends [In]
-          ? true
-          : false
-        : false
-    : false
+  ? T[Dest & keyof T] extends StateRow<unknown, unknown>
+    ? J extends keyof Pub
+      ? Fits<J, Payload<Pub[J]>, InputOf<T[Dest & keyof T]>>
+      : false
+    : BareData<Dest, Map[Dest]>
   : false
 // A bare name goes to another state. To remain, a route says whether the visit continues.
 type SelfNamed<F extends PropertyKey, C> =
@@ -500,9 +487,9 @@ type NotRow = (((...args: never[]) => unknown) & { readonly [shape]?: never }) |
 export type InvalidRows<T> = {
   [F in keyof T as T[F] extends undefined | NotRow ? F : never]: Problem<"Expected an event table">
 }
-type ValidWith<T, I, Map, N, Pub, Rep extends string> = [TableInvalid<T, Map, N, Pub, Rep>] extends [
-  never,
-]
+type ValidWith<T, I, Map, N, Pub, Rep extends string, Invalid = TableInvalid<T, Map, N, Pub, Rep>> = [
+  Invalid,
+] extends [never]
   ? CheckReach<T, I>
   : Diagnose<T, Map, N, Pub, Rep>
 // A cell of a wide type can name any state.
@@ -581,13 +568,13 @@ export type Entries<T, S extends Snapshot> = S extends Snapshot
   ? S["state"] extends keyof T
     ? [Incoming<T[S["state"]]>] extends [never]
       ? S
-      : StateAt<S["state"], Incoming<T[S["state"]]>>
+      : StateAt<S["state"], Incoming<T[S["state"]]>[0]>
     : S
   : never
 type Matches<Row, D> =
   Row extends StateRow<infer S, unknown>
-    ? [S] extends [D]
-      ? [D] extends [S]
+    ? Fits<Row, S, D> extends true
+      ? Fits<Row, D, S> extends true
         ? unknown
         : never
       : never
@@ -604,26 +591,20 @@ export type Exact<
   [F in keyof T]: F extends S["state"] & keyof N
     ? string extends keyof T[F]
       ? unknown
-      : Variant<S, F>["data"] extends infer From
-        ? Matches<T[F], From> & {
-            [J in keyof N[F] & string]?: SelfNamed<F, T[F][J & keyof T[F]]> extends true
-              ? Problem<SelfAdvice<F & string, J>>
-              : N[F][J] extends Declaration
-                ? CheckDeclaration<T, Map, F, J, N[F][J], From, O, R>
-                : J extends E["type"]
-                  ? ChoiceOk<
-                      Map,
-                      F,
-                      From,
-                      Named<E, J>["data"],
-                      O,
-                      R,
-                      Exclude<N[F][J], undefined>
-                    > extends true
-                    ? unknown
-                    : Explain<T, F, J, N[F][J], From>
-                  : Problem<`Unknown event at ${F}.${J}`>
-          }
-        : never
+      : ExactRow<T, E, O, R, N, Map, F, Variant<S, F>["data"]>
     : never
+}
+type ExactRow<T, E extends Event, O, R, N, Map, F extends keyof T & keyof N & string, From> = Matches<
+  T[F],
+  From
+> & {
+  [J in keyof N[F] & string]?: SelfNamed<F, T[F][J & keyof T[F]]> extends true
+    ? Problem<SelfAdvice<F, J>>
+    : N[F][J] extends Declaration
+      ? CheckDeclaration<T, Map, F, J, N[F][J], From, O, R>
+      : J extends E["type"]
+        ? ChoiceOk<Map, F, From, Named<E, J>["data"], O, R, Exclude<N[F][J], undefined>> extends true
+          ? unknown
+          : Explain<T, F, J, N[F][J], From>
+        : Problem<`Unknown event at ${F}.${J}`>
 }

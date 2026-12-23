@@ -14,7 +14,10 @@ import {
   type Event,
   type EventAt,
   type Input,
-  type IsVoid,
+  type All,
+  type Fits,
+  type Holds,
+  type IsNever,
   type Named,
   type Path,
   type Problem,
@@ -160,22 +163,25 @@ type EventsOf<M> = Is<M>["event"]
 type PublicNames<P> = { [N in keyof P]: EventsOf<P[N]>["type"] }[keyof P] & string
 type Handles<M, J> = J extends EventsOf<M>["type"] ? true : false
 type Handlers<P, J> = { [N in keyof P]: Handles<P[N], J> extends true ? N : never }[keyof P]
-type DataAt<M, J extends string> =
-  IsVoid<Named<EventsOf<M>, J>["data"]> extends true ? void : Named<EventsOf<M>, J>["data"]
+/** The data that an event needs in one region, or never when it carries none. */
+type DataAt<M, J extends string, D = Named<EventsOf<M>, J>["data"], H = Holds<J, D>> = H extends "some"
+  ? D
+  : H extends "maybe"
+    ? Exclude<D, void>
+    : never
 // A region that reads no data shares an event with one that does. The event then carries that data,
 // which is optional only when no region needs it.
-type Payload<P, J extends string, D = EachData<P, J>> = [Exclude<D, void>] extends [never]
-  ? void
-  : Exclude<D, void> | ([Needs<P, J>] extends [never] ? undefined : never)
+type Payload<P, J extends string, D = EachData<P, J>> =
+  IsNever<J, D> extends true ? void : D | ([Needs<P, J>] extends [never] ? undefined : never)
 type EachData<P, J extends string> = { [N in keyof P]: DataAt<P[N], J> }[Handlers<P, J>]
 type Needs<P, J extends string> = {
-  [N in keyof P]: undefined extends DataAt<P[N], J> ? never : N
+  [N in keyof P]: Holds<J, Named<EventsOf<P[N]>, J>["data"]> extends "some" ? N : never
 }[Handlers<P, J>]
 type ReasonsAt<P, J> = Is<P[Handlers<P, J>]>["reason"]
 /** Each event of the regions is a stay on their state, and is ignored when none can handle it. */
 export type RegionEvents<P> = {
   readonly [J in PublicNames<P>]: Quiet &
-    Route<unknown, Payload<P, J>, null, Decision<Is<P[Handlers<P, J>]>["output"], ReasonsAt<P, J>>>
+    Route<unknown, Payload<P, J>, null, Decision<J, Is<P[Handlers<P, J>]>["output"], ReasonsAt<P, J>>>
 }
 
 /** The data of a state with regions: the snapshot of each region, by its name. */
@@ -187,7 +193,7 @@ export type RegionSeeds<P> = { readonly [N in keyof P]?: Input<StateOf<P[N]>> | 
 type Tagged<E, P, N extends keyof P> = E extends { readonly type: infer J extends string }
   ? J extends PublicNames<Omit<P, N>>
     ? EventAt<J, Payload<P, J>> &
-        ([ReasonsAt<Omit<P, N>, J>] extends [never] ? unknown : Vetoed<ReasonsAt<Omit<P, N>, J>>)
+        (IsNever<J, ReasonsAt<Omit<P, N>, J>> extends true ? unknown : Vetoed<ReasonsAt<Omit<P, N>, J>>)
     : E
   : never
 type Veto<P, N extends keyof P> = {
@@ -203,7 +209,7 @@ type RegionModel<P, N extends keyof P> = [EventsOf<P[N]>["type"] & PublicNames<O
 export type RegionCell<P> = {
   readonly "(regions)": Parallel<
     { readonly [N in keyof P & string]: readonly [RegionModel<P, N>, never] },
-    Decision<Is<P[keyof P]>["output"], Is<P[keyof P]>["reason"]>
+    Decision<P, Is<P[keyof P]>["output"], Is<P[keyof P]>["reason"]>
   >
 }
 export type ParallelRow<P> = RegionEvents<P> &
@@ -226,22 +232,20 @@ type Kids<T> = {
     [K in keyof T[F] & string]: T[F][K] extends { readonly kind: "child" | "join" } ? K : never
   }[keyof T[F] & string]
 }[keyof T]
-type Agree<A, B> = [A] extends [never]
-  ? true
-  : [B] extends [never]
+type Agree<Site, A, B> =
+  IsNever<Site, A> extends true
     ? true
-    : [A] extends [B]
-      ? [B] extends [A]
-        ? true
-        : false
-      : false
+    : IsNever<Site, B> extends true
+      ? true
+      : All<Fits<Site, A, B> | Fits<Site, B, A>>
 type StatesWith<M, J> = {
   [F in keyof Is<M>["rows"] & string]: J extends keyof Is<M>["rows"][F] ? F : never
 }[keyof Is<M>["rows"] & string]
 type Clash<P, N extends keyof P, J extends string> = {
   [Other in Exclude<Handlers<P, J>, N> & string]: Agree<
-    Exclude<DataAt<P[N], J>, void>,
-    Exclude<DataAt<P[Other], J>, void>
+    J,
+    DataAt<P[N], J>,
+    DataAt<P[Other], J>
   > extends true
     ? never
     : `"${J}" in "${N & string}.${StatesWith<P[N], J>}" and in "${Other}.${StatesWith<P[Other], J>}" must carry the same data`
@@ -252,7 +256,7 @@ type Clashes<P, N extends keyof P> = {
 type CheckRegion<P, N extends keyof P> = [Is<P[N]>] extends [never]
   ? Problem<`Region "${N & string}" must be a machine`>
   : [Kids<Is<P[N]>["rows"]>] extends [never]
-    ? [Clashes<P, N>] extends [never]
+    ? IsNever<N, Clashes<P, N>> extends true
       ? unknown
       : Problem<Clashes<P, N>>
     : Problem<`Region "${N & string}" owns the child "${Kids<Is<P[N]>["rows"]> & string}". Declare it on the state that runs the regions`>

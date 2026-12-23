@@ -1,4 +1,16 @@
-import type { Accepted, IsVoid, Snapshot } from "./model.js"
+import type {
+  Accepted,
+  All,
+  Fits,
+  IsAny,
+  IsKnown,
+  IsNever,
+  IsUnknown,
+  IsVoid,
+  Proved,
+  Snapshot,
+  Surely,
+} from "./model.js"
 
 /** Try the next edge of an ordered choice. Its final edge must decide. */
 export const skip = Symbol()
@@ -100,86 +112,131 @@ declare const quiet: unique symbol
 export type Quiet = { readonly [quiet]: true }
 
 type Keys<T> = T extends unknown ? keyof T : never
-type BareData<D> = [D] extends [never] ? false : IsVoid<D>
-type PresentExtra<F, Extra extends keyof F> = {
-  [K in Extra]-?: {} extends Pick<F, K> ? ([F[K]] extends [undefined] ? never : K) : K
+// A state whose data is never cannot be entered.
+type BareData<Site, D> = Surely<
+  Site,
+  D,
+  [D] extends [never] ? false : unknown extends D ? false : [D] extends [void] ? true : false
+>
+type PresentExtra<Site, F, Extra extends keyof F> = {
+  [K in Extra]-?: {} extends Pick<F, K> ? (Fits<Site, F[K], undefined> extends true ? never : K) : K
 }[Extra]
 // A Map or a subclass adds members to the type a state declares. Only a plain record can have a typo.
 // A type without fields, such as unknown or object, accepts any.
-type Behaves<D> = [keyof D] extends [never]
+type Behaves<Site, D> = [keyof D] extends [never]
   ? true
-  : [Extract<D[keyof D], (...args: never[]) => unknown>] extends [never]
-    ? false
-    : true
-type Exact<D, F> = F extends object
+  : Fits<Site, true, Calls<D[keyof D]>> extends true
+    ? true
+    : false
+type Calls<V> = V extends (...args: never[]) => unknown ? true : false
+type Exact<Site, D, F> = F extends object
   ? F extends readonly unknown[]
     ? true
     : Exclude<keyof F, keyof D> extends infer Extra extends keyof F
       ? [Extra] extends [never]
         ? true
-        : [PresentExtra<F, Extra>] extends [never]
+        : [PresentExtra<Site, F, Extra>] extends [never]
           ? true
-          : Behaves<D>
+          : Behaves<Site, D>
       : true
   : true
-type ArmFits<D, F> = D extends unknown ? ([F] extends [D] ? Exact<D, F> : false) : never
-type IsAny<T> = 0 extends 1 & T ? true : false
+type ArmFits<Site, D, F> = D extends unknown
+  ? Fits<Site, F, D> extends true
+    ? Exact<Site, D, F>
+    : false
+  : never
 // Untyped data enters only a state that promises nothing about it.
-type DataOk<D, F> = unknown extends D
-  ? true
-  : IsAny<F> extends true
+type DataOk<Site, D, F> = Proved<Site, Plainly<D, F>> extends true ? true : Checked<Site, D, F>
+// Most data declares exactly the fields of its state. Answer that before the costly questions.
+type Plainly<D, F> = unknown extends D
+  ? false
+  : [D] extends [never]
     ? false
-    : [D] extends [void]
-      ? [F] extends [void]
-        ? true
-        : false
-      : [F extends unknown ? (true extends ArmFits<D, F> ? true : false) : never] extends [true]
-        ? true
-        : false
-export type DecisionOk<D, O, R, Pass, Res> =
-  IsAny<Res> extends true
-    ? DataOk<D, Res>
-    : Res extends typeof skip
-      ? [Pass] extends [never]
-        ? false
-        : true
-      : Res extends Refusal<infer Reason>
-        ? [Reason] extends [R]
+    : 0 extends 1 & F
+      ? false
+      : [F] extends [D]
+        ? [Keys<F>] extends [keyof D]
           ? true
           : false
-        : Res extends Emission<infer Data, infer Out>
-          ? [Out] extends [O]
-            ? DataOk<D, Data>
-            : false
-          : DataOk<D, Res>
+        : false
+type Checked<Site, D, F, A = ArmsFit<Site, D, F>> =
+  IsUnknown<Site, D> extends true
+    ? true
+    : IsAny<Site, F> extends true
+      ? false
+      : IsVoid<Site, D> extends true
+        ? Fits<Site, F, void>
+        : Proved<Site, A> extends true
+          ? true
+          : Fits<Site, false, A> extends true
+            ? false
+            : // The fields of an open T are unknown, so its data only has to be assignable.
+              Fits<Site, F, D>
+type ArmsFit<Site, D, F> = F extends unknown ? (true extends ArmFits<Site, D, F> ? true : false) : never
+type Decision = typeof skip | Refusal<unknown> | Emission<unknown, unknown>
+type DecisionOk<Site, D, O, R, Pass, Res> =
+  Proved<
+    Site,
+    [Res] extends [Emission<infer Data, never>] ? Plainly<D, Data> : Plainly<D, Res>
+  > extends true
+    ? true
+    : IsNever<Site, D> extends true
+      ? false
+      : IsAny<Site, Res> extends true
+        ? DataOk<Site, D, Res>
+        : ArmsOk<Site, D, Res, ArmOk<Site, D, O, R, Pass, Res>>
+type ArmsOk<Site, D, Res, A> =
+  Proved<Site, A> extends true
+    ? true
+    : Fits<Site, false, A> extends true
+      ? false
+      : Fits<Site, Exclude<Res, Decision>, D>
+type ArmOk<Site, D, O, R, Pass, Res> = Res extends typeof skip
+  ? [Pass] extends [never]
+    ? false
+    : true
+  : Res extends Refusal<infer Reason>
+    ? Fits<Site, Reason, R>
+    : Res extends Emission<infer Data, infer Out>
+      ? Fits<Site, Out, O> extends true
+        ? DataOk<Site, D, Data>
+        : false
+      : DataOk<Site, D, Res>
 
 type BranchOk<Map, F extends string, From, Event, O, R, C, Pass> = C extends unknown
   ? C extends string
     ? [Pass] extends [never]
       ? C extends keyof Map
-        ? BareData<Map[C]>
+        ? BareData<C, Map[C]>
         : false
       : false
     : C extends Direct<infer K extends string>
       ? K extends keyof Map
-        ? BareData<Map[K]>
+        ? BareData<K, Map[K]>
         : false
-      : C extends Route<From, Event, infer K extends string | null, infer Res>
-        ? (K extends null ? F : K) extends infer Dest
-          ? [
-              Dest extends keyof Map
-                ? [Map[Dest]] extends [never]
-                  ? false
-                  : DecisionOk<Map[Dest], O, R, Pass, Res>
-                : false,
-            ] extends [true]
-            ? true
+      : Takes<C, From, Event> extends Mapped<infer K extends string | null, infer Res>
+        ? [string | null] extends [K]
+          ? false
+          : (K extends null ? F : K) extends infer Dest
+            ? Dest extends keyof Map
+              ? DecisionOk<C, Map[Dest], O, R, Pass, Res>
+              : false
             : false
-          : false
         : false
   : never
+type Mapped<K extends string | null, D> = {
+  readonly to: K
+  readonly map: (...args: never[]) => D
+}
+/** Route C when its mapper takes From and Event. Otherwise a route to string | null, which no edge has. */
+type Takes<C, From, Event> = [C, C] extends [
+  unknown,
+  (infer R extends Route<From, Event, string | null, unknown>) | {},
+]
+  ? R
+  : never
 
-export type ChoiceOk<Map, F extends string, From, Event, O, R, C> = [
+export type ChoiceOk<Map, F extends string, From, Event, O, R, C> = All<
   C extends unknown
     ? C extends string | { readonly to: string | null }
       ? BranchOk<Map, F, From, Event, O, R, C, never>
@@ -187,10 +244,8 @@ export type ChoiceOk<Map, F extends string, From, Event, O, R, C> = [
         ? | BranchOk<Map, F, From, Event, O, R, Init[number], typeof skip>
           | BranchOk<Map, F, From, Event, O, R, Last, never>
         : false
-    : never,
-] extends [true]
-  ? true
-  : false
+    : never
+>
 
 type One<C> = C extends readonly unknown[] ? C[number] : C
 export type Target<C, F = null> = C extends string
@@ -206,9 +261,12 @@ export type Destinations<C, F extends string> = Target<One<C>, F>
 export type Outputs<C> =
   One<C> extends infer B
     ? B extends { map: (...args: never[]) => infer D }
-      ? unknown extends D
+      ? Silent<B, D> extends true
         ? never
-        : D extends Emission<unknown, infer O>
+        : [B, { data: D | Emission<never, never> }] extends [
+              unknown,
+              { data: { [decision]: (...args: never[]) => { outputs: readonly (infer O)[] } } | Any },
+            ]
           ? O
           : never
       : never
@@ -216,11 +274,18 @@ export type Outputs<C> =
 export type Reasons<C> =
   One<C> extends infer B
     ? B extends { map: (...args: never[]) => infer D }
-      ? unknown extends D
+      ? Silent<B, D> extends true
         ? never
-        : D extends Refusal<infer R>
+        : [B, { data: D | Refusal<never> }] extends [
+              unknown,
+              { data: { [decision]: () => { status: "refused"; reason: infer R } } | Any },
+            ]
           ? R
           : never
       : never
     : never
-export type { BareData, Behaves, DataOk, IsAny, Keys, One }
+/** Whether result D is unknown or any, which declares nothing. Stores asks the first question too. */
+type Silent<Site, D> = IsKnown<Site, D> extends true ? false : IsUnknown<Site, D>
+// Everything but the name unknown, which would swallow the rest of a union.
+type Any = {} | null | undefined
+export type { BareData, Behaves, DataOk, Keys, One }

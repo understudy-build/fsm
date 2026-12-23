@@ -96,3 +96,30 @@ f.machine("off", {
   off: { open: f.to("on", () => ({ gate: "ajar" as const })) },
   on: parallel({ gate }),
 })
+
+// Data that every region can do without stays optional, and is required once one of them needs it.
+const filter = f.machine("all", {
+  all: { search: f.to("some", (_, query: string | undefined) => query ?? "") },
+  some: f.state<string>(),
+})
+const hint = f.machine("shown", { shown: { search: "hidden" }, hidden: {} })
+const log = f.machine("empty", { empty: { search: "full" }, full: f.state<string>() })
+export function search(loose: f.ViewOf<typeof loosely, "on">, strict: f.ViewOf<typeof strictly, "on">) {
+  loose.send.search()
+  loose.send.search("a")
+  // @ts-expect-error a query is a string
+  loose.send.search(1)
+  strict.send.search("a")
+  // @ts-expect-error the log needs the query
+  strict.send.search()
+}
+const loosely = f.machine("on", { on: parallel({ filter, hint }) })
+const strictly = f.machine("on", { on: parallel({ filter, hint, log }) })
+f.machine("on", {
+  on: parallel({
+    // @ts-expect-error the regions disagree on the data of search
+    log,
+    // @ts-expect-error and both are named
+    count: f.machine("empty", { empty: { search: "full" }, full: f.state<number>() }),
+  }),
+})

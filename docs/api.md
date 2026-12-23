@@ -252,7 +252,7 @@ editor.next.open(article)
 - A direct transition is a bare state name, `f.to(name)` or `f.stay()` without a mapper. The rule covers every send, `attempt`, `can` and `step`, the data a machine or an actor starts with, and the result of a task whose `done` is a bare name.
 - On an actor, `attempt` and `can` check an event against every state that stores its data directly, because the current state is known only at run time.
 - A type with methods, such as a class or a `ReadonlyMap`, accepts any subtype. A value typed `any` is not checked.
-- Inside a generic function, a value of type `T extends Article` may hold more fields. Annotate it as `Article` to pass it.
+- Inside a [generic function](#reuse-a-machine-for-any-type), a value of type `T extends Article` is not checked for more fields, because nobody knows the fields of `T` yet.
 
 For untrusted input, declare the row with [`f.schema(validator)`](persistence.md#validate-state-fields). It parses every transition into the state, and the validator decides what happens to unknown keys.
 
@@ -350,6 +350,30 @@ console.log(door.attempt(opened, "unlock")) // { status: "ignored" }
 
 An accepted step is the new state with `status`, `kind` (`"enter"` or `"stay"`) and `outputs` added, so you can pass it straight to the next call. An event that carries data is one object here: `machine.step(state, { type: "open", data: { file } })`. Replay, `verify` and recorded traces use the same `{ type, data }` shape.
 
+## Reuse a machine for any type
+
+Declare the machine inside a generic function, and use the type parameter like any other type. Nothing else changes: the machine needs no cast, wrapper or annotation, and each caller keeps its own type. [`examples/picker.ts`](../examples/picker.ts) searches for items of any type and picks one:
+
+```ts
+import { createPicker } from "./picker.js"
+
+const books = createPicker(async (query: string) => [{ title: query, year: 1998 }])
+await books.view.send.type?.("Paris").tasks.search
+
+const found = books.view
+if (found.is("open")) found.send.pick(found.data[0]!)
+const chosen = books.view
+if (chosen.is("picked")) console.log(chosen.data.year) // 1998
+books.stop()
+```
+
+TypeScript checks the machine once, while `T` is still open. A misspelled state, a missing task, an extra field or a `string` where the state holds `T` is an error there, as in a machine without type parameters. What depends on `T` works like this:
+
+- Data that contains `T`, such as `{ value: T }`, is checked for extra fields. A value of type `T` itself only has to be assignable.
+- A state or event of type `T` always takes data, even for `T | undefined`: pass `undefined` inside the function. A caller that chooses `void` sends without an argument.
+- `match` on a task's result, and field names for `batch`, a keyed `watch` or a keyed child, need the values or fields of a type, so they reject an open `T`. Use `done` for the result and a function for the field: `batch<Row>()(({ ids }) => ids, routes)`. The `input` of a task accepts any field of what `T` extends.
+- `f.TaskScope<P>` has no `push` while `P` is open. Declare the service inline, or annotate its scope as `{ push: (value: P) => void }`.
+
 ## Derive types from a machine
 
 `M` is the type of a machine, for example `f.TaskOf<typeof drafts, "save">`. `K` is the name of a state or a group.
@@ -401,5 +425,6 @@ const desk = f.machine<Contract>()({
 console.log(f.actor(desk).view.send.buy?.()) // { status: "refused", reason: "no price" }
 ```
 
+- A bare name stores its data only when the row declares some. Write `ready: f.state<Report>()` rather than `ready: {}`, or use a mapper.
 - `internal` reserves events for pure steps and replay: actors leave them out of `send` and reject them in `attempt`. An inferred machine takes it as `f.machine({ initial, states, internal })`, next to [`starts`](#reach-every-state). Tasks, timers, watches, children and joins reserve their own replies.
 - On rows with a schema, `event` describes the input and `state` the parsed output.

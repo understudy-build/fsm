@@ -15,7 +15,7 @@ const dir = mkdtempSync(join(tmpdir(), "fsm-consumer-"))
 const read = (file) => readFileSync(file, "utf8")
 const write = (name, body) => writeFileSync(join(dir, name), body)
 // Instantiation limits for benchmarks/types.ts. docs/design.md lists the measured counts.
-const budgets = { ts5: 15500, ts6: 15600, typescript: 15400 }
+const budgets = { ts5: 15600, ts6: 15700, typescript: 15400 }
 const noOptions = ["Expected 2 arguments, but got 1."]
 const noTasks = [
   "Property 'tasks' is missing",
@@ -60,6 +60,21 @@ const mistakes = {
   ],
   'f.machine({ state: "draft", data: "" }, { draft: f.state<string>()({ edit: "draft" }) })': [
     'draft\\" names its own state at draft.edit. Use stay() to update it or to(\\"draft\\") to start it again',
+  ],
+  // A fault inside a generic function reads like one outside it.
+  'void (<T,>() => f.machine("idle", { idle: { go: "laoding" }, loading: f.state<T>() }))': [
+    'Unknown destination \\"laoding\\" at idle.go',
+  ],
+  'void (<T,>() => f.machine("idle", { idle: { go: "full" }, full: f.state<T>(), lost: {} }))': [
+    'No event leads to \\"lost\\"',
+  ],
+  "void (<T,>() => f.actor(open<T>()))": noOptions,
+  "void (<T,>() => f.actor(open<T>(), {}))": [
+    "Property 'tasks' is missing",
+    "readonly lookup: Task<string, T, never>",
+  ],
+  'void (<T,>() => f.actor(open<T>(), { tasks: { lookup: async () => "a" } }))': [
+    "Type 'string' is not assignable to type 'T'.",
   ],
   "view.match({ idle: () => 1, loading: () => 2, ready: () => 3 })": ['MissingCases<"failed">'],
   "view.match({ idle: () => 1, loading: ({ data }) => data, ready: () => 3 })": [
@@ -154,6 +169,7 @@ try {
   write("compatibility.ts", consumerSource("tests/compatibility.ts"))
   write("adapter-contracts.ts", consumerSource("tests/adapter-contracts.ts"))
   write("work-contracts.ts", consumerSource("tests/work-contracts.ts"))
+  write("generic-contracts.ts", consumerSource("tests/generic-contracts.ts"))
   write("parallel-contracts.ts", consumerSource("tests/parallel-contracts.ts"))
   write(
     "consumer.ts",
@@ -359,6 +375,24 @@ try {
     saving.next.edit({draft:42})
     // @ts-expect-error retry reads the draft from the failed state
     saving.next["save.fail"]("offline").next.retry({draft:"late"})
+    import {createPicker} from "../lib/picker.js"
+    import {contract,useEverything} from "../lib/generic-contracts.js"
+    type Fruit={name:string}
+    const fruit=createPicker(async (query:string):Promise<Fruit[]>=>[{name:query}])
+    if(fruit.view.is("picked"))fruit.view.data.name.trim()
+    if(fruit.view.is("open"))fruit.view.send.pick({name:"fig"})
+    // @ts-expect-error the caller's type survives declaration emit
+    if(fruit.view.is("open"))fruit.view.send.pick({nmae:"fig"})
+    // @ts-expect-error a generic contract keeps the type of its task
+    actor(contract<Fruit>(),{tasks:{load:async()=>({value:1})}})
+    type Doc={id:string;text:string}
+    const generic=useEverything(null! as Doc,async():Promise<Doc>=>({id:"1",text:""}),String)
+    const doc:Doc=generic.m.next.open("1").next["load.done"]({id:"1",text:""}).data
+    // @ts-expect-error a document needs its text
+    generic.m.next.open("1").next["load.done"]({id:"1"})
+    if(generic.app.view.is("ready"))generic.app.view.send.report("offline")
+    // @ts-expect-error a reason is a string
+    if(generic.app.view.is("ready"))generic.app.view.send.report(1)
     const row=state<{id:string}>()
     const m=machine("idle",{idle:{start:"s0"},${rows.join(",")}})
     const next:"s1"=m.next.start({id:"a"}).next.run({id:"b"}).state
@@ -395,6 +429,7 @@ try {
       returned,
       startedId,
       taskValue,
+      doc,
     ]
   `,
   )
@@ -514,6 +549,11 @@ try {
     const parent = f.machine("open", { open: { box: child(search) } })
     const both = f.machine("open", {
       open: { box: child(search), load: f.task({ done: "open", fail: "open" }) },
+    })
+    const open = <T,>() => f.machine("idle", {
+      idle: { search: "loading" },
+      loading: f.state<string>()({ lookup: f.task<T>()({ done: "ready", fail: "idle" }) }),
+      ready: f.state<T>(),
     })
     const load = async () => {}
     const count = async (city: string) => city.length

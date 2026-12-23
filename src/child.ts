@@ -24,6 +24,7 @@ import {
   type Event,
   type EventAt,
   type Input,
+  type IsNever,
   type Snapshot,
   type StateOf,
   type Variant,
@@ -58,7 +59,9 @@ export interface Child<
 }
 type Members = Record<string, readonly [unknown, string]>
 /** What a decision of the regions can report, whichever of them made it. */
-export type Decision<O, R> = Emission<void, O> | ([R] extends [never] ? never : Refusal<R>)
+export type Decision<Site, O, R> =
+  | Emission<void, O>
+  | (IsNever<Site, R> extends true ? never : Refusal<R>)
 /** The regions of a state, each with the handle, the view and the services of a child. */
 export interface Parallel<P = Members, D = unknown> {
   readonly kind: "parallel"
@@ -210,7 +213,7 @@ type ChildSettings<M, Source> =
                 : Bindings<CT, CS, RawChildNames<CT>>)) &
           ([Source] extends [never]
             ? { readonly onOutput?: never; readonly initial?: never; readonly onError?: never }
-            : ([CO] extends [never]
+            : (IsNever<M, CO> extends true
                 ? { readonly onOutput?: never }
                 : { readonly onOutput: Delivery<CO> }) & {
                 readonly initial?: Input<CS> | ((source: Source) => Input<CS>)
@@ -221,10 +224,11 @@ type ChildSettings<M, Source> =
 
 type HasRequiredServices<M, Region> =
   M extends Machine<infer _CS, infer _CE, infer CO, infer _CR, infer CT, infer _CI, infer _CP>
-    ? [NeededNames<CT, Region extends true ? never : CO>] extends [never]
+    ? None<NeededNames<CT, Region extends true ? never : CO>> extends true
       ? false
       : true
     : false
+export type None<K> = [K] extends [never] ? true : false
 type RequiredChildNames<T, CN extends string = ChildNames<T>> = [CN] extends [never]
   ? never
   : {
@@ -233,7 +237,7 @@ type RequiredChildNames<T, CN extends string = ChildNames<T>> = [CN] extends [ne
         : never
     }[CN]
 // An alias of its own spares machines without children the lookup.
-type ChildrenName<T> = [RequiredChildNames<T, RawChildNames<T>>] extends [never] ? never : "children"
+type ChildrenName<T> = None<RequiredChildNames<T, RawChildNames<T>>> extends true ? never : "children"
 type ServiceNames<T> = {
   task: "tasks"
   watch: "watch"
@@ -242,7 +246,9 @@ type ServiceNames<T> = {
   parallel: ChildrenName<T>
 }
 /** The options a machine cannot start without. */
-type NeededNames<T, O> = ServiceNames<T>[ServiceKinds<T>] | ([O] extends [never] ? never : "onOutput")
+type NeededNames<T, O> =
+  | ServiceNames<T>[ServiceKinds<T>]
+  | (IsNever<T, O> extends true ? never : "onOutput")
 /**
  * The options parameter for an argument C, which is never until it is inferred. When C lacks a
  * needed option, the parameter shrinks to the needed ones, so the error prints those alone. Valid
@@ -263,7 +269,11 @@ export type Checked<
   : { readonly [K in Needed]: Opts[K & keyof Opts] } & Given<keyof C & (OptionKeys | Extra)>
 type Given<K extends PropertyKey> = [K] extends [never] ? unknown : { readonly [N in K]: unknown }
 // The first inference pass skips an inline f.machine(...) call and leaves T unknown.
-type NeedsOptions<T, O> = unknown extends T ? false : [NeededNames<T, O>] extends [never] ? false : true
+type NeedsOptions<T, O> = unknown extends T
+  ? false
+  : None<NeededNames<T, O>> extends true
+    ? false
+    : true
 /**
  * The rest parameter of a call without options. Its length makes a machine that needs services
  * report the missing argument. A call with options infers them as A and leaves no room for them

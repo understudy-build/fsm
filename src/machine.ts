@@ -20,6 +20,7 @@ import type {
   Args,
   Event,
   EventAt,
+  IsNever,
   IsVoid,
   Input,
   Model,
@@ -47,7 +48,7 @@ import type {
   Refusals,
 } from "./activity.js"
 import type { Destinations, Outputs, Quiet, Reasons } from "./edge.js"
-import type { Capture, CheckMessage, CheckFields, Send, Stored, Stores, Ways } from "./direct.js"
+import type { Capture, CheckMessage, Exactly, Send, Stored, Stores, Ways } from "./direct.js"
 export type StateName<T> = T extends string
   ? T
   : T extends { readonly state: infer K extends string }
@@ -66,13 +67,10 @@ export type RequiredEvents<Row> = [
       [K in keyof Row]-?: undefined extends Row[K] ? never : Row[K] extends Declaration ? never : K
     }[keyof Row] &
       string
-type Denied<C> =
-  | (Reasons<C> extends infer R
-      ? [R] extends [never]
-        ? never
-        : { readonly status: "refused"; readonly reason: R }
-      : never)
-  | (C extends Quiet ? { readonly status: "ignored" } : never)
+type Denied<C, R = Reasons<C>> = C extends string
+  ? never
+  : | (IsNever<C, R> extends true ? never : { readonly status: "refused"; readonly reason: R })
+    | (C extends Quiet ? { readonly status: "ignored" } : never)
 type Kind<C> = C extends string
   ? "enter"
   : C extends { to: infer K extends string | null }
@@ -132,7 +130,7 @@ type Method<
   ? N extends TaskKeysAt<T, F>
     ? Named<E, J> extends { readonly data: infer V }
       ? <const Value extends V>(
-          value: Value & NoInfer<[Stores<T, C>] extends [never] ? unknown : CheckFields<V, Value>>,
+          value: Value & NoInfer<true extends Stores<T, C> ? Exactly<J, V, Value> : unknown>,
         ) => Follow<S, E, T, F, Selected<T[F & keyof T], N, "task", Value, C>, A>
       : (...args: Args<Named<E, J>>) => Follow<S, E, T, F, C, A>
     : Send<T, C, Named<E, J>, Follow<S, E, T, F, C, A>>
@@ -217,12 +215,12 @@ type Events<T> = { [K in keyof T & string]: EventAt<K, T[K]> }[keyof T & string]
 type Out<A extends Spec> = A extends { output: infer O } ? O : unknown
 type Reason<A extends Spec> = A extends { reason: infer R } ? R : unknown
 type NeedsData<D, I> =
-  IsVoid<D> extends true ? unknown : Problem<`State "${I & string}" needs its starting data`>
+  IsVoid<I, D> extends true ? unknown : Problem<`State "${I & string}" needs its starting data`>
 // Data belongs to one state. With several possible names it could reach the wrong one.
 type OneName<I> = [Single<I>] extends [never] ? Problem<"Name one state of this machine"> : unknown
 /** The place where a machine starts, written like the `initial` of an actor. */
 type Place<Row, D, I, V> =
-  IsVoid<D> extends true
+  IsVoid<I, D> extends true
     ? { readonly state: I; readonly data?: undefined }
     : { readonly state: I & OneName<NoInfer<I>>; readonly data: Stored<NoInfer<Row>, NoInfer<D>, V> }
 type Define<

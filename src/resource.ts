@@ -6,7 +6,6 @@ import {
   select,
   type Bindings,
   type Choice,
-  type Field,
   type Provider,
   type Request,
   type TaskPlan,
@@ -15,7 +14,7 @@ import { message } from "./model.js"
 import type { Runner } from "./work.js"
 
 type Settings<S, R> = {
-  readonly input?: Field<S>
+  readonly input?: keyof S & string
   readonly key?: (data: S) => unknown
   readonly done: Choice<S, R>
   readonly fail: Choice<S, unknown>

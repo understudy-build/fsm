@@ -32,10 +32,12 @@ import {
   invalid,
   message,
   plain,
+  type All,
   type Case,
   type Discriminant,
   type Event,
   type EventAt,
+  type Surely,
   type Named,
   type Snapshot,
   type Variant,
@@ -76,13 +78,13 @@ export type Label<V, B> = [B] extends [never]
       : never
     : never
 export type Matched<V, K, B> = [B] extends [never] ? V & K : Case<V, B, K>
-export type Operation<S, V, P = never> = {
+export type Operation<S, V, Progress = { readonly each?: never }> = {
   readonly when?: (data: S) => boolean
   readonly key?: (data: S) => unknown
-  readonly input?: Field<S>
+  readonly input?: keyof S & string
   readonly fail: Choice<S, unknown>
   readonly onUnsubscribe?: Lifetime
-} & ([P] extends [never] ? { readonly each?: never } : { readonly each: Choice<S, P> }) &
+} & Progress &
   (
     | { readonly done: Choice<S, V>; readonly by?: never; readonly match?: never }
     | ({ readonly done?: never } & Match<S, V>)
@@ -162,19 +164,19 @@ type Verify<Map, F extends string, From, J, V, P, O, R> = J extends { fail: infe
   ? [Exclude<keyof J, OperationKeys>] extends [never]
     ? ChoiceOk<Map, F, From, Failure<J>, O, R, X> extends true
       ? (
-          [P] extends [never]
-            ? true
-            : J extends { each: infer Ep }
-              ? ChoiceOk<Map, F, From, P, O, R, Ep>
+          J extends { each: infer Ep }
+            ? ChoiceOk<Map, F, From, P, O, R, Ep>
+            : [P] extends [never]
+              ? true
               : false
         ) extends true
         ? J extends { match: infer M }
           ? [Exclude<keyof M, Label<V, By<J>>>] extends [never]
-            ? [
+            ? All<
                 {
                   [K in keyof M]: ChoiceOk<Map, F, From, Matched<V, K, By<J>>, O, R, M[K]>
-                }[keyof M],
-              ] extends [true]
+                }[keyof M]
+              > extends true
               ? unknown
               : {
                   match: {
@@ -205,11 +207,11 @@ type VerifyWatch<Map, F extends string, From, J, V, O, R> = [Exclude<keyof J, Wa
   ? (J extends { fail: infer X } ? ChoiceOk<Map, F, From, Failure<J>, O, R, X> : true) extends true
     ? J extends { match: infer M }
       ? [Exclude<keyof M, Label<V, By<J>>>] extends [never]
-        ? [
+        ? All<
             {
               [K in keyof M]: ChoiceOk<Map, F, From, Matched<V, K, By<J>>, O, R, M[K]>
-            }[keyof M],
-          ] extends [true]
+            }[keyof M]
+          > extends true
           ? unknown
           : {
               match: {
@@ -226,15 +228,30 @@ type VerifyWatch<Map, F extends string, From, J, V, O, R> = [Exclude<keyof J, Wa
         : unknown
     : never
   : Record<Exclude<keyof J, WatchKeys<J>>, never>
+// The keys of these are methods, so none of them can name an input.
+type Bare =
+  | string
+  | number
+  | bigint
+  | boolean
+  | symbol
+  | readonly unknown[]
+  | ((...args: never[]) => unknown)
+/** Whether operation J selects an input from data without fields of its own. */
+type Misnames<Site, D, J> = J extends { readonly input: string }
+  ? Surely<Site, D, [Extract<D, Bare>] extends [never] ? false : true>
+  : false
 export type CheckActivity<Map, F extends string, From, C, O, R> =
   C extends Request<From, infer V, infer J, infer P>
-    ? Verify<Map, F, From, J, V, P, O, R> extends infer E
+    ? (Misnames<F, From, J> extends true ? never : Verify<Map, F, From, J, V, P, O, R>) extends infer E
       ? unknown extends E
         ? unknown
         : { spec: E }
       : never
     : C extends Stream<From, infer V, infer J>
-      ? VerifyWatch<Map, F, From, J, V, O, R> extends infer E
+      ? (
+          Misnames<F, From, J> extends true ? never : VerifyWatch<Map, F, From, J, V, O, R>
+        ) extends infer E
         ? unknown extends E
           ? unknown
           : { spec: E }
@@ -289,7 +306,7 @@ export type RowReplies<Row> = [HasDecl<Row>] extends [never]
             : Row[K] extends Request<infer _S, infer V, infer J, infer P>
               ? | EventAt<`${K}.done`, V>
                 | EventAt<`${K}.fail`, Failure<J>>
-                | ([P] extends [never] ? never : EventAt<`${K}.each`, P>)
+                | (J extends { each: unknown } ? EventAt<`${K}.each`, P> : never)
               : Row[K] extends Stream<infer _S, infer V, infer J>
                 ? | (J extends { each: unknown } | { match: unknown } ? EventAt<`${K}.each`, V> : never)
                   | (J extends { fail: unknown } ? EventAt<`${K}.fail`, Failure<J>> : never)
@@ -572,9 +589,13 @@ export function select(data: unknown, input: string): unknown {
     : (data as Record<string, unknown>)[input]
 }
 
-type Declare<V, P = never> = <S, const R extends Operation<S, V, P>>(spec: R) => Request<S, V, R, P>
+type Declare<V> = <S, const R extends Operation<S, V>>(spec: R) => Request<S, V, R>
+type DeclareProgress<V, P> = <S, const R extends Operation<S, V, { readonly each: Choice<S, P> }>>(
+  spec: R,
+) => Request<S, V, R, P>
 /** A direct done destination can infer the result from its trusted fields. */
-export function task<V, P = never>(): Declare<V, P>
+export function task<V>(): Declare<V>
+export function task<V, P>(): DeclareProgress<V, P>
 export function task<S, const R extends Operation<S, void>>(spec: R): Request<S, never, R>
 export function task(spec?: unknown): unknown {
   if (spec === undefined) return task

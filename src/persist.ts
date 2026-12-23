@@ -2,7 +2,7 @@ import { observers, type ActorOf, type Observable } from "./actor.js"
 import type { PersistBinding } from "./binding.js"
 import { validKey, type ChildModel, type ChildPlan, type Row } from "./activity.js"
 import type { Codable, StateRow } from "./author.js"
-import type { Member, Parallel, RowsOf, TreeNames as ChildNames } from "./child.js"
+import type { Member, None, Parallel, RowsOf, TreeNames as ChildNames } from "./child.js"
 import { shape } from "./edge.js"
 import type { Waiter } from "./send.js"
 import { historyModels } from "./history.js"
@@ -11,6 +11,7 @@ import {
   invalid,
   snapshot as snapshotOf,
   stopped,
+  type Fits,
   type IsVoid,
   type Snapshot,
   type StateOf,
@@ -226,17 +227,14 @@ type RawStates = Readonly<Record<string, RawStateEntry | undefined>>
 type DataAt<M, K extends string> = Variant<StateOf<M>, K>["data"]
 type AutoValidated<M, K extends string, T = RowsOf<M>> = K extends keyof T
   ? T[K] extends { readonly "(regions)": Parallel<infer P> }
-    ? [RegionStateKeys<P>] extends [never]
-      ? true
-      : false
+    ? None<RegionStateKeys<P>>
     : T[K] extends StateRow<infer S, infer I>
-      ? [S] extends [I]
-        ? true
-        : false
-      : IsVoid<DataAt<M, K>> extends true
+      ? Fits<K, S, I>
+      : IsVoid<K, DataAt<M, K>> extends true
         ? true
         : false
   : false
+type NeedsStates<M> = None<RequiredStateKeys<M>> extends true ? false : true
 type RegionStateKeys<P> = {
   [N in keyof P]: P[N] extends readonly [infer M, unknown] ? RequiredStateKeys<M> : never
 }[keyof P]
@@ -373,7 +371,7 @@ function compileModelValidator(
 }
 
 type ModelSnapshotOptions<M, C> = Options &
-  ([RequiredStateKeys<M>] extends [never]
+  (NeedsStates<M> extends false
     ? { readonly states?: StatesConfig<M, C> }
     : { readonly states: StatesConfig<M, C> })
 
@@ -384,7 +382,7 @@ export function snapshot<S extends Snapshot, I>(
 ): Codec<S>
 export function snapshot<const M extends ChildModel, const C extends Record<string, unknown> = {}>(
   model: M,
-  ...args: [RequiredStateKeys<NoInfer<M>>] extends [never]
+  ...args: NeedsStates<NoInfer<M>> extends false
     ? [options?: ModelSnapshotOptions<NoInfer<M>, C>]
     : [options: ModelSnapshotOptions<NoInfer<M>, C>]
 ): Codec<StateOf<M>>
@@ -420,8 +418,8 @@ type TreeNodeConfig = {
 
 type HasRequiredTreeConfig<M> =
   M extends Machine<infer _S, infer _E, infer _O, infer _R, infer T, infer _I, infer _P>
-    ? [RequiredStateKeys<M>] extends [never]
-      ? [RequiredTreeChildren<T>] extends [never]
+    ? NeedsStates<M> extends false
+      ? None<RequiredTreeChildren<T>> extends true
         ? false
         : true
       : true
@@ -445,7 +443,7 @@ type ChildConfigs<T, CN extends string = ChildNames<T>> = [CN] extends [never]
 
 type TreeStatePart<M> =
   | { readonly snapshot: Schema<StateOf<M>>; readonly states?: never }
-  | ([RequiredStateKeys<M>] extends [never]
+  | (NeedsStates<M> extends false
       ? { readonly snapshot?: never; readonly states?: SimpleStatesConfig<M> }
       : { readonly snapshot?: never; readonly states: SimpleStatesConfig<M> })
 

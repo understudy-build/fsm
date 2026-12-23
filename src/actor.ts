@@ -17,6 +17,7 @@ import {
   type Entry,
   type Event,
   type Input,
+  type IsNever,
   type Model,
   type Named,
   type Readable,
@@ -47,7 +48,9 @@ interface Origin<S extends Snapshot, T> {
 }
 // Errors print the members in this order and cut off the rest, so what a machine needs comes first.
 export type Options<S extends Snapshot, E extends Event, O, T> = NoInfer<ServiceOptions<S, E, T>> &
-  ([O] extends [never] ? { readonly onOutput?: never } : NoInfer<{ readonly onOutput: Delivery<O> }>) &
+  (IsNever<T, O> extends true
+    ? { readonly onOutput?: never }
+    : NoInfer<{ readonly onOutput: Delivery<O> }>) &
   Settings &
   Origin<S, T>
 

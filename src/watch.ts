@@ -17,7 +17,7 @@ import type { BatchFailure, Item } from "./batch.js"
 import { keyedRunner } from "./family.js"
 import { expand } from "./graph.js"
 import { manage } from "./lifetime.js"
-import { bind, runtime, invalid, message } from "./model.js"
+import { bind, runtime, invalid, message, type IsVoid } from "./model.js"
 import type { Key } from "./actor.js"
 import { schedule, type Launch, type Runner } from "./work.js"
 
@@ -36,7 +36,7 @@ type KeyOf<S, I> = I extends (data: never) => Iterable<infer K extends Key>
 export type WatchSpec<S, V> = {
   readonly when?: (data: S) => boolean
   readonly key?: (data: S) => unknown
-  readonly input?: Field<S>
+  readonly input?: keyof S & string
   readonly fail?: Choice<S, unknown>
 } & (
   | { readonly each?: Choice<S, V>; readonly by?: never; readonly match?: never }
@@ -108,8 +108,8 @@ export type WatchChannel<S, V, HasEach extends boolean, HasFail extends boolean,
 } & ([K] extends [never] ? {} : { readonly id: K }) &
   (HasEach extends true
     ? {
-        readonly push: [V] extends [void] ? () => void : (value: V) => void
-        readonly after: [V] extends [void]
+        readonly push: IsVoid<HasEach, V> extends true ? () => void : (value: V) => void
+        readonly after: IsVoid<HasEach, V> extends true
           ? (ms: number) => () => void
           : (ms: number, value: V) => () => void
       }
