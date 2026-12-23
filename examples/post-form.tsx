@@ -1,5 +1,9 @@
 import * as f from "../src/index.js"
 import { useMachine } from "../src/react.js"
+import { z } from "zod" // Valibot, ArkType, or any Standard Schema v1 library works too
+
+// Standard Schema v1 validator: trims the title and enforces a non-empty string at runtime.
+const validTitle = z.string().trim().min(1)
 
 // Initial state carries starting data as { state, data } because draft declares data.
 export const post = f.machine(
@@ -10,12 +14,13 @@ export const post = f.machine(
       edit: f.stay(),
       // Branches run top to bottom. Return f.skip to fall through to the next branch.
       submit: [
-        f.to("saving", ({ title }) => title || f.skip),
+        f.to("saving", ({ title }) => (title.trim() ? title : f.skip)),
         f.stay(({ title }) => ({ title, error: "Add a title" })),
       ],
     }),
-    // A state's data does not need to be an object: here saving stores just the title string.
-    saving: f.state<string>()({
+    // f.schema(validator) parses and transforms data entering this state (here trimming `title`).
+    // Invalid payloads throw f.ValidationError before the transition commits.
+    saving: f.schema(validTitle)({
       save: f.task({
         done: "saved",
         // Failed save returns to draft with the title intact and an error message.

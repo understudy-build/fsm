@@ -2,7 +2,7 @@
 
 `@local/fsm` manages a screen's states, per-state data, and async work in TypeScript so a late response or stale click can never corrupt a newer screen.
 
-Know XState v5 / v6? Start with the [XState translation guide](docs/from-xstate.md).
+Know XState v5 / v6? Start with [Coming from XState](docs/from-xstate.md) for the translation map plus [type-safety, Standard Schema, and bundle-size comparisons](docs/from-xstate.md#why-localfsm-over-xstate-v5).
 
 ## Install
 
@@ -126,6 +126,10 @@ To restart the current state's work, write `f.to("sameState")` (like `search` ab
 // post-form.tsx
 import * as f from "@local/fsm"
 import { useMachine } from "@local/fsm/react"
+import { z } from "zod" // Valibot, ArkType, or any Standard Schema v1 library works too
+
+// Standard Schema v1 validator: trims the title and enforces a non-empty string at runtime.
+const validTitle = z.string().trim().min(1)
 
 // Initial state carries starting data as { state, data } because draft declares data.
 export const post = f.machine(
@@ -136,12 +140,13 @@ export const post = f.machine(
       edit: f.stay(),
       // Branches run top to bottom. Return f.skip to fall through to the next branch.
       submit: [
-        f.to("saving", ({ title }) => title || f.skip),
+        f.to("saving", ({ title }) => (title.trim() ? title : f.skip)),
         f.stay(({ title }) => ({ title, error: "Add a title" })),
       ],
     }),
-    // A state's data does not need to be an object: here saving stores just the title string.
-    saving: f.state<string>()({
+    // f.schema(validator) parses and transforms data entering this state (here trimming `title`).
+    // Invalid payloads throw f.ValidationError before the transition commits.
+    saving: f.schema(validTitle)({
       save: f.task({
         done: "saved",
         // Failed save returns to draft with the title intact and an error message.
@@ -198,6 +203,37 @@ export function PostStatus({ view }: { view: f.ViewOf<typeof post> }) {
 ```
 
 To keep work alive after a component unmounts, [create a shared actor and read it with `useActor`](docs/frameworks.md#share-an-actor-across-screens). Vue, Svelte, and Solid ship [the same two hooks](docs/frameworks.md).
+
+## Validate state with Standard Schema
+
+`f.state<T>()` checks TypeScript types only. Swap it for `f.schema(validator)` with any synchronous [Standard Schema v1](https://standardschema.dev/schema) library (Zod, Valibot, ArkType, and others) to parse, transform, and reject untrusted data at the state boundary — as `saving` does above:
+
+```ts
+import * as f from "@local/fsm"
+import { z } from "zod" // Valibot, ArkType, or any Standard Schema v1 library works the same way
+
+const form = f.machine("empty", {
+  empty: { submit: "ready" },
+  // Event accepts `{ price: string }`; state stores parsed `{ price: number }`.
+  ready: f.schema(z.strictObject({ price: z.string().regex(/^\d+$/).transform(Number) }))({
+    reset: "empty",
+  }),
+})
+
+const app = f.actor(form)
+app.view.send.submit?.({ price: "25" })
+console.log(app.get()) // { state: "ready", data: { price: 25 } }
+
+app.view.send.reset?.()
+try {
+  // Invalid input throws f.ValidationError and leaves the state unchanged.
+  app.view.send.submit?.({ price: "free" })
+} catch (error) {
+  if (error instanceof f.ValidationError) console.log(error.issues[0]?.path) // ["price"]
+}
+```
+
+Unchanged fields keep their reference across `f.stay` (so selectors and keyed tasks do not restart), and [`@local/fsm/persist`](docs/persistence.md) reuses your `f.schema` validators automatically for versioned JSON snapshots.
 
 ## Ask a machine what it does
 

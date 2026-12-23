@@ -10,6 +10,151 @@ Five design differences explain almost everything else:
 4. **Sends return awaitable task promises.** `await view.send.submit().tasks.save` waits for the task started by that click, with no callback plumbing.
 5. **No `entry` or `exit` action hooks.** Side effects live in scoped work (`f.task`, `watch`, `resource`), next to the `send` call, or in `emit` + `onOutput`.
 
+## Why `@local/fsm` over XState v5?
+
+XState v5 is a full SCXML statechart engine. `@local/fsm` targets everyday TypeScript app and UI workflows with three main advantages: **stricter compile-time guarantees** (catching bugs XState v5 lets through), **built-in Standard Schema v1 validation** (`f.schema`), and a **pay-as-you-go bundle** that starts at **1.3 kB gzip** instead of shipping the whole statechart runtime up front.
+
+### Type safety XState v5 cannot check
+
+| Bug caught at compile time in `@local/fsm`         | What happens in XState v5                                                      |
+| -------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Reading `loading`'s `city` while in `ready`        | Shared `context` keeps every field across all states (usually optional)        |
+| Sending `cancel` while in `ready`                  | `actor.send({ type: "CANCEL" })` compiles in any state and silently ignores it |
+| Forgetting a state when rendering UI               | `state.matches(...)` chains do not flag newly added states                     |
+| Leaving an unreachable / dead state in the machine | Compiles with no warning                                                       |
+| Ambiguous self-transition (`edit: "editing"`)      | Easy to confuse in-place update (`f.stay`) with restarting work (`f.to`)       |
+| Updating state during a task without a restart key | In-flight `invoke` can quietly settle onto newer data                          |
+| Passing an object variable with undeclared fields  | `assign(({ event }) => event)` copies extra keys into `context`                |
+| Forging a task/timer reply from outside            | Internal/reply events live on the same `send` channel                          |
+| Missing or mistyped task implementation at startup | Requires manual `setup({ types, actors })` wiring                              |
+| Generic reusable machines (`createPicker<T>()`)    | `setup({ types })` cannot preserve an open type parameter `T` without casts    |
+
+Every `@ts-expect-error` below is checked by TypeScript 5.9, 6.0, and 7.0 with zero `setup()` or `types: {} as ...` boilerplate:
+
+```ts
+import * as f from "@local/fsm"
+
+const search = f.machine("idle", {
+  idle: { search: "loading" },
+  loading: f.state<{ city: string }>()({
+    cancel: "idle",
+    lookup: f.task({ input: "city", done: "ready", fail: "failed" }),
+  }),
+  ready: f.state<{ place: string }>()({ search: "loading" }),
+  failed: { search: "loading" },
+})
+
+// Compile-time guarantees (kept in an uncalled function so this snippet also runs cleanly):
+function compileTimeChecks(app: f.ActorOf<typeof search>, view: f.ViewOf<typeof search>) {
+  // 1. State-legal events and per-state data (no global nullable context)
+  if (view.state === "ready") {
+    // @ts-expect-error `ready` does not accept `cancel`
+    view.send.cancel()
+    // @ts-expect-error `city` belongs to `loading`, not `ready`
+    void view.data.city
+  }
+
+  // 2. Exhaustive UI matching: forgetting `failed` will not compile
+  // @ts-expect-error MissingCases<"failed">
+  view.match({ idle: () => 0, loading: () => 1, ready: () => 2 })
+
+  // 3. Required task implementations and inferred return types
+  // @ts-expect-error missing required `tasks.lookup`
+  f.actor(search)
+  // @ts-expect-error lookup must return `{ place: string }`, not `{ place: number }`
+  f.actor(search, { tasks: { lookup: async () => ({ place: 123 }) } })
+
+  // 4. Task replies are private: callers cannot forge `lookup.done`
+  // @ts-expect-error private reply event cannot be sent externally
+  app.attempt("lookup.done", { place: "Paris" })
+
+  // 5. Excess-property check even on variables (no extra fields leaking into state)
+  const payload = { city: "Paris", secret: true }
+  // @ts-expect-error Unknown field 'secret'
+  search.next.search(payload)
+
+  // 6. Unreachable states fail to compile
+  // @ts-expect-error No event leads to 'orphan'
+  f.machine("idle", { idle: { go: "done" }, done: {}, orphan: {} })
+
+  // 7. Ambiguous self-transition fails: must pick f.stay() or f.to("editing")
+  // @ts-expect-error Use stay() to update or to('editing') to restart
+  f.machine("editing", { editing: { edit: "editing" } })
+
+  // 8. Tasks in mutable states must declare `input` or `key` so stale replies cannot land
+  f.machine("idle", {
+    idle: { search: "loading" },
+    // @ts-expect-error Declare input or key at loading.lookup
+    loading: f.state<{ city: string }>()({
+      edit: f.stay(),
+      lookup: f.task({ done: "ready", fail: "idle" }),
+    }),
+    ready: f.state<string>(),
+  })
+}
+void compileTimeChecks
+```
+
+### Built-in Standard Schema v1 validation
+
+XState v5 leaves runtime validation to user code inside guards and `assign`. `@local/fsm` accepts any synchronous [Standard Schema v1](https://standardschema.dev/schema) validator (`zod`, `valibot`, `arktype`, etc.) directly on a state via `f.schema(validator)`:
+
+- **Separate input and output types**: events take the schema's raw input type (e.g. `{ count: string }`), while `view.data` and outgoing transitions see the parsed output (`{ count: number }`).
+- **Reject before commit**: invalid data throws `f.ValidationError` with `error.issues` and leaves the actor in its previous state.
+- **Zero validator lock-in or bundle overhead**: `@local/fsm` ships no validator dependency, and `f.schema` tree-shakes completely out of bundles that only use `f.state<T>()`.
+- **Reused by persistence**: `persist.snapshot(machine)` automatically validates and restores snapshots using the same `f.schema` declarations.
+
+```ts
+import * as f from "@local/fsm"
+import * as v from "valibot" // Zod, ArkType, or any Standard Schema v1 library works identically
+
+const orderInput = v.pipe(
+  v.object({
+    units: v.pipe(v.string(), v.regex(/^\d+$/), v.transform(Number)),
+    note: v.optional(v.string(), ""),
+  }),
+)
+
+const cart = f.machine("empty", {
+  empty: { add: "filled" },
+  // Input payload accepts `{ units: string; note?: string }`.
+  // Stored state data is `{ units: number; note: string }`.
+  filled: f.schema(orderInput)({ clear: "empty" }),
+})
+
+const app = f.actor(cart)
+app.view.send.add?.({ units: "3" })
+console.log(app.get()) // { state: "filled", data: { units: 3, note: "" } }
+
+app.view.send.clear?.()
+try {
+  // Invalid input throws f.ValidationError before committing and leaves `app` in `empty`.
+  app.view.send.add?.({ units: "abc" })
+} catch (error) {
+  if (error instanceof f.ValidationError) console.log(error.issues.length) // 1
+}
+console.log(app.get().state) // empty
+```
+
+See [Schemas and persistence](persistence.md) for async wire decoding (`persist.decode`), version migrations, and validating task results.
+
+### Bundle size (pay-as-you-go)
+
+In XState v5, `createMachine` ships the full statechart engine (nested states, history, parallel regions, spawning, tags, SCXML resolution) even for a small screen — roughly **14–15 kB gzipped** for `xstate` core (~11 kB gzipped for `createMachine` alone, plus `@xstate/react`).
+
+In `@local/fsm`, every feature is tree-shaken by subpath and verified in both esbuild and Vite ([full size breakdown](design.md#bundle-costs), ES2022 browser ESM, gzip -9, zero runtime dependencies):
+
+| What you import                                                | Minified |   Gzip | What stays out of your bundle                                        |
+| -------------------------------------------------------------- | -------: | -----: | -------------------------------------------------------------------- |
+| `machine` (pure transitions, no actor)                         |   2.6 kB | 1.3 kB | Actor runtime, task scheduler, schemas, groups, children, parallel   |
+| `machine` + `actor` (sync state + live view)                   |   6.6 kB | 3.1 kB | Async task/timer scheduler, schemas, all subpaths                    |
+| `machine` + `useMachine` (`@local/fsm/react`, sync)            |   7.6 kB | 3.5 kB | Async scheduler (`useActor` alone is **0.3 kB gzip**)                |
+| `machine` + `actor` + `f.task` + `f.after` (full async screen) |  12.0 kB | 5.6 kB | Schemas, `group`/`nest`/`child`/`parallel`, `watch`/`batch`, persist |
+| All `@local/fsm` core exports                                  |  13.8 kB | 6.2 kB | All optional subpaths                                                |
+| `machine` + `actor` + `parallel` (`@local/fsm/compose`)        |  18.0 kB | 8.0 kB | `child`/`join`, `persist`, `inspect`, `visual`                       |
+
+Dev tools (`@local/fsm/inspect` and `@local/fsm/visual`) add **0 B** to production bundles unless imported directly.
+
 ## Quick translation map
 
 | XState v5 / v6                                       | `@local/fsm`                                                        | Notes                                                                          |
