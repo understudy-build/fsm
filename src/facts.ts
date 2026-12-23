@@ -6,6 +6,7 @@ import {
   label,
   readOf,
   scopeOf,
+  teller,
   title,
   type Entry,
   type Model,
@@ -143,9 +144,6 @@ export const waits = ({ over }: Scope) =>
 
 export const inside = (scope: Scope | undefined, above: Scope): boolean =>
   !!scope && (scope === above || inside(scope.above, above))
-/** A region moves in the steps of its parent, so its history is there too. */
-export const teller = (scope: Scope): Scope =>
-  scope.region && scope.above ? teller(scope.above) : scope
 
 export function entriesOf(scope: Scope) {
   const owner = teller(scope)
@@ -758,7 +756,7 @@ export function rewind(root: Scope, entry: Entry): Scope {
       now: () => entry.at,
       running: workOf(scope),
       below: new Set(),
-      visit: { index: 0, state: state.state, since: entered?.at ?? log.segments[0]!.at },
+      visit: { state: state.state, since: entered?.at ?? log.segments[0]!.at },
       over: scope.region ? above!.over : overOf(scope),
     }
     for (const child of new Set([...scope.below, ...sources])) {

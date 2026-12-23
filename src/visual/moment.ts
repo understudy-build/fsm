@@ -8,11 +8,10 @@ import {
   rewind,
   stepsOf,
   tell,
-  teller,
   wrote,
   type Line,
 } from "../facts.js"
-import { label, type Entry, type Scope } from "../journal.js"
+import { label, teller, type Entry, type Scope } from "../journal.js"
 import type { Snapshot } from "../model.js"
 import type { Look, Spot } from "./diagram.js"
 import { h, type Drawn } from "./dom.js"

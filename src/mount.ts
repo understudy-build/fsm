@@ -131,7 +131,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       retain(state, live) {
         if (!exits(state)) return
         const retained: Selection = new Map()
-        for (const [job, visit] of live) if (job.keep?.(state.state)) retained.set(job, visit)
+        for (const [job, activation] of live) if (job.keep?.(state.state)) retained.set(job, activation)
         return retained
       },
       commit(state) {

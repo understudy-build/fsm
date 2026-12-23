@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import * as f from "../src/index.js"
-import { watch } from "../src/activities.js"
+import { resource, watch } from "../src/activities.js"
 import { child, group, parallel } from "../src/compose.js"
 import { explain, record } from "../src/inspect.js"
 import { reproduce, simulate, virtualClock } from "../src/verify.js"
@@ -197,6 +197,30 @@ test("work that does not run gives its reason", () => {
   page.send("go")
   page.watch("prices").push(12)
   expect(explain(page)).toMatch("open → closed (full.when), stops prices")
+})
+
+test("an acquired resource has replied, although its owner still holds it", async () => {
+  const rooms = f.machine(
+    { state: "open", data: { room: "A" } },
+    {
+      open: f.state<{ room: string; receipt?: string }>()({
+        close: "idle",
+        reserve: resource<string>()({
+          input: "room",
+          done: f.stay(({ room }, receipt) => ({ room, receipt })),
+          fail: "idle",
+        }),
+      }),
+      idle: {},
+    },
+  )
+  const app = f.actor(rooms, {
+    tasks: { reserve: async () => "r1", "reserve.release": async () => {} },
+  })
+  expect(explain(app)).toMatch(/Waiting for\n  reserve  task running/)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(explain(app)).not.toContain("Waiting for")
+  expect(explain(app)).toMatch(/Not running\n  reserve  task: it replied since open was entered/)
 })
 
 test("regions and children answer for themselves and in the history of their parent", () => {

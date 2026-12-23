@@ -13,13 +13,16 @@ type Work = Exclude<Plan, { members: unknown }>
 
 /** One stay in a state. It ends when an event enters a state, even the same one. */
 export type Visit = {
-  readonly index: number
   readonly state: string
   readonly since: number
   until?: number | undefined
   /** The event that ended it. */
   by?: Entry
 }
+/**
+ * One activation of a job, as the journal saw it. The scheduler keeps no start time, and does not mark
+ * an acquired resource as spent, so neither fact can be read from there.
+ */
 export type Running = { readonly plan: Work; readonly since: number; settled?: true }
 /** One thing that an actor did, with what it did to the work of the actor. */
 export type Entry = {
@@ -177,7 +180,7 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
     },
     running: new Map(),
     below: new Set(),
-    visit: { index: 1, state: state.state, since: at },
+    visit: { state: state.state, since: at },
     state,
     ending: [],
     closing: [],
@@ -242,7 +245,7 @@ export function region(handles: object, { parent, name, model, get }: RegionSour
     log,
     running: new Map(),
     below: new Set(),
-    visit: { index: 0, state: "", since: now() },
+    visit: { state: "", since: now() },
     state: { state: "" },
     ending: [],
     closing: [],
@@ -281,11 +284,11 @@ function turn(scope: Scope, state: Snapshot, by?: Entry) {
   if (by) scope.visit.by = by
   else if (scope.visit.until === undefined) teller(scope).closing.push(scope.visit)
   scope.visit.until ??= at
-  scope.visit = { index: scope.visit.index + 1, state: state.state, since: at }
+  scope.visit = { state: state.state, since: at }
 }
 
 /** The scope whose steps tell about this one: itself, or the parent of a region. */
-function teller(scope: Scope): Scope {
+export function teller(scope: Scope): Scope {
   return scope.region && scope.above ? teller(scope.above) : scope
 }
 
@@ -406,18 +409,18 @@ export function title(scope: Scope, name: string): string {
   return scope.region && scope.above ? title(scope.above, `${scope.name}.${name}`) : name
 }
 
-export function began(handles: object, plan: Work, visit: object) {
+export function began(handles: object, plan: Work, activation: object) {
   const scope = scopes.get(handles)
   if (!scope) return
-  scope.running.set(visit, { plan, since: scope.now() })
+  scope.running.set(activation, { plan, since: scope.now() })
   teller(scope).last?.starts.push(title(scope, plan.name))
 }
 
-export function ended(handles: object, visit: object, kind: "enter" | "stay" | "pause" | "stop") {
+export function ended(handles: object, activation: object, kind: "enter" | "stay" | "pause" | "stop") {
   const scope = scopes.get(handles)
-  const job = scope?.running.get(visit)
+  const job = scope?.running.get(activation)
   if (!scope || !job) return
-  scope.running.delete(visit)
+  scope.running.delete(activation)
   if (job.settled) return
   const { last, ending } = teller(scope)
   // A pause and a stop are written before their work ends. A step is written after. The step of a
@@ -427,8 +430,8 @@ export function ended(handles: object, visit: object, kind: "enter" | "stay" | "
   stops?.push(title(scope, job.plan.name))
 }
 
-export function settled(handles: object, visit: object) {
-  const job = scopes.get(handles)?.running.get(visit)
+export function settled(handles: object, activation: object) {
+  const job = scopes.get(handles)?.running.get(activation)
   if (job) job.settled = true
 }
 

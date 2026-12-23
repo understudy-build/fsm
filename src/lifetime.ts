@@ -18,28 +18,29 @@ import type { Handles, Node } from "./tree.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
-type Visit = {
+/** One run of a job. A job that a group owns outlasts a visit to one state. */
+type Activation = {
   key: unknown
   controller?: AbortController
   outcome?: ReturnType<typeof deferred> | undefined
   status?: Runner["onUnsubscribe"] | "spent"
 }
-// A visit can start or continue. A null entry means the guard declined it.
+// An activation can start or continue. A null entry means the guard declined it.
 // An absent job has no owner in the committed state, including child exits.
-export type Selection = Map<Runner, Visit | null>
+export type Selection = Map<Runner, Activation | null>
 type Settings = Services & {
   clock?: Clock | undefined
   restore?: Node | undefined
 }
 export type Reply = {
-  outcome?: Visit["outcome"]
+  outcome?: Activation["outcome"]
   event: Event
   accept: () => boolean
   commit?: (accepted: boolean) => void
 }
 export type Owner = {
   terminal: (state: Snapshot) => boolean
-  retain: (state: Snapshot, live: ReadonlyMap<Runner, Visit>) => Selection | undefined
+  retain: (state: Snapshot, live: ReadonlyMap<Runner, Activation>) => Selection | undefined
   commit: (state: Snapshot) => void
   report: Report
 }
@@ -78,7 +79,7 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
   const watches = new Map<string, unknown>(Object.entries(opts?.watch ?? {}))
   if (!production && opts?.children && Object.keys(opts.children).length)
     invalid("Unknown child binding")
-  const live = new Map<Runner, Visit>()
+  const live = new Map<Runner, Activation>()
   const parent = {
     get,
     clock: opts?.clock,
@@ -90,12 +91,12 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
   if (!production && services.size) invalid("Unknown task binding")
   if (!production && watches.size) invalid("Unknown watch binding")
 
-  // Evaluate guards and keys before revoking any visit. Both startup and
+  // Evaluate guards and keys before revoking any activation. Both startup and
   // promise settlement consume this selection, even after automatic edges.
   let selection: Selection | undefined
   function select(state: Snapshot): Selection {
     const next: Selection = new Map()
-    // No work enters a child exit. Shared visits that still own the row
+    // No work enters a child exit. Shared activations that still own the row
     // close with the child after its final output, without reselecting keys.
     const retained = host.owner?.retain(state, live)
     if (retained) return retained
@@ -112,23 +113,23 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
     if (!candidate || !ready()) return
     const { data } = get()
     const name = job.taskName
-    const visit = live.get(job) ?? candidate
-    if (visit.controller) {
+    const activation = live.get(job) ?? candidate
+    if (activation.controller) {
       job.sync?.(data, candidate.key)
       return
     }
-    visit.controller = new AbortController()
-    visit.status = job.onUnsubscribe
-    if (name != null) visit.outcome ??= deferred()
-    live.set(job, visit)
-    if (!production) began(host.handles, plans[jobs.indexOf(job)]!, visit)
-    const current = () => live.get(job) === visit
+    activation.controller = new AbortController()
+    activation.status = job.onUnsubscribe
+    if (name != null) activation.outcome ??= deferred()
+    live.set(job, activation)
+    if (!production) began(host.handles, plans[jobs.indexOf(job)]!, activation)
+    const current = () => live.get(job) === activation
     // Mail can wait behind a key change or cancellation. Only one delivery
     // consumes a task or timer, while streams and progress can send many times.
     try {
       job.run(data, {
-        key: visit.key,
-        signal: visit.controller.signal,
+        key: activation.key,
+        signal: activation.controller.signal,
         parent,
         current,
         ready,
@@ -136,14 +137,14 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
           if (current())
             host.send({
               event,
-              outcome: stream ? undefined : visit.outcome,
+              outcome: stream ? undefined : activation.outcome,
               accept() {
-                if (!current() || visit.status === "spent" || guard?.() === false) return false
+                if (!current() || activation.status === "spent" || guard?.() === false) return false
                 if (!stream) {
-                  if (visit.status) visit.status = "spent"
-                  if (!production) settled(host.handles, visit)
+                  if (activation.status) activation.status = "spent"
+                  if (!production) settled(host.handles, activation)
                   // Completing the service and accepting its transition are independent.
-                  visit.outcome?.complete(
+                  activation.outcome?.complete(
                     event.type === name + ".done"
                       ? { status: "done", value: event.data }
                       : { status: "failed", error: event.data },
@@ -168,10 +169,10 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
       for (const job of index == null ? jobs : [jobs[index]!]) begin(job)
     },
     interrupt() {
-      for (const [job, visit] of live) {
-        if (visit.controller) continue
+      for (const [job, activation] of live) {
+        if (activation.controller) continue
         live.delete(job)
-        visit.outcome?.complete(cancelled)
+        activation.outcome?.complete(cancelled)
       }
     },
     release(next, mail) {
@@ -180,24 +181,24 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
       const selected = event && select(next)
       const aborts: (() => void)[] = []
       // Revoke every scope before firing any abort listener. Listeners can resubscribe.
-      for (const [job, visit] of live) {
+      for (const [job, activation] of live) {
         const { keep } = job
         const candidate = selected?.get(job)
         const leaving =
           kind === "pause"
-            ? !visit.status || visit.status === "cancel"
+            ? !activation.status || activation.status === "cancel"
             : !candidate ||
               (keep ? chain?.path.some(({ from }) => !keep(from)) : kind === "enter") ||
               (job.debounce && event && !internal.has(event.type)) ||
-              !(job.same ?? Object.is)(visit.key, candidate.key)
+              !(job.same ?? Object.is)(activation.key, candidate.key)
         const cleanup = job.reconcile?.(leaving ? undefined : candidate?.key)
         if (cleanup) aborts.push(cleanup)
         if (leaving) {
           live.delete(job)
-          if (!production) ended(host.handles, visit, kind)
+          if (!production) ended(host.handles, activation, kind)
           aborts.push(() => {
-            visit.outcome?.complete(kind === "stop" ? stopped : cancelled)
-            visit.controller?.abort()
+            activation.outcome?.complete(kind === "stop" ? stopped : cancelled)
+            activation.controller?.abort()
           })
         }
       }

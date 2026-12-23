@@ -1,5 +1,14 @@
-import { begin, entriesOf, goals, inside, stepsOf, takes, teller } from "../facts.js"
-import { label, scopeOf, title, type Entry, type Model, type Running, type Scope } from "../journal.js"
+import { begin, entriesOf, goals, inside, stepsOf, takes } from "../facts.js"
+import {
+  label,
+  scopeOf,
+  teller,
+  title,
+  type Entry,
+  type Model,
+  type Running,
+  type Scope,
+} from "../journal.js"
 import { reply, reproduce, type Branch } from "../reproduce.js"
 import { tape } from "../tape.js"
 

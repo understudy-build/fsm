@@ -19,12 +19,20 @@ import {
   site,
   takes,
   tell,
-  teller,
   waits,
   type Line,
   wrote,
 } from "./facts.js"
-import { descend, entryOf, follow, running, type Entry, type Model, type Scope } from "./journal.js"
+import {
+  descend,
+  entryOf,
+  follow,
+  running,
+  teller,
+  type Entry,
+  type Model,
+  type Scope,
+} from "./journal.js"
 import { invalid, runtime, toEvent, type Event, type Snapshot } from "./model.js"
 import { observers, Trail } from "./ref.js"
 import type { Waiter } from "./send.js"
