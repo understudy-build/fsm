@@ -119,6 +119,7 @@ try {
       .replace(/\.\.\/src\/(react|solid|vue|svelte|compose|activities|workflow)\.js/g, "@local/fsm/$1")
       .replaceAll("../src/verify.js", "@local/fsm/verify")
       .replaceAll("../src/persist.js", "@local/fsm/persist")
+      .replaceAll("../src/inspect.js", "@local/fsm/inspect")
       .replaceAll("../examples/", "./")
   write(
     "tsconfig.json",

@@ -176,6 +176,7 @@ Apart from `useMachine`, everything above comes from `@local/fsm`. [The core API
 | Share events and work across states, run child machines or parallel regions | `@local/fsm/compose`                         | [Composition](docs/composition.md)                           |
 | Share an actor or subscribe to one field in React, Vue, Svelte, or Solid    | `@local/fsm/react`, `vue`, `svelte`, `solid` | [UI frameworks](docs/frameworks.md)                          |
 | Validate inputs or persist snapshots                                        | `@local/fsm`, `@local/fsm/persist`           | [Schemas and persistence](docs/persistence.md)               |
+| Find out why a screen is stuck or a click did nothing                       | `@local/fsm/inspect`                         | [Ask an actor why](docs/inspection.md)                       |
 | Reproduce races or check reachability                                       | `@local/fsm/verify`                          | [Testing and verification](docs/testing.md)                  |
 
 Working on the library: [development commands](docs/development.md), [design and bundle costs](docs/design.md), [corpus lessons](docs/corpus.md).

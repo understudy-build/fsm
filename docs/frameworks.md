@@ -73,6 +73,10 @@ export function SaveStatus({ session }: { session: Session }) {
 
 Selected values compare with `Object.is`, so a selector that returns a fresh object re-renders on each commit. In React, an inline selector runs again on every render, because it can capture new props: wrap an expensive one in `useCallback`.
 
+## Find out why a component is stuck
+
+In development, pass what either hook returns to [`explain`](inspection.md) from `@local/fsm/inspect`, when the hook has no selector. `console.log(explain(view))` prints the state, the recent events, the work it waits for and the work that did not start. `explain()` lists every running actor with the line that created it. [Record a component](inspection.md#turn-a-bug-report-into-a-test) to turn a user's bug into a test.
+
 ## Choose what survives unmount
 
 Suppose write A is in flight and the latest edit C is queued when the last reader unmounts. This draft machine sets `onUnsubscribe: "finish"` on its save task.

@@ -49,6 +49,7 @@ Some guides import a local file such as `./quote.js`. Copy [`examples/quote.ts`]
 | `../src/react.js`      | `@local/fsm/react`      |
 | `../src/persist.js`    | `@local/fsm/persist`    |
 | `../src/verify.js`     | `@local/fsm/verify`     |
+| `../src/inspect.js`    | `@local/fsm/inspect`    |
 
 ## Examples in the checkout
 

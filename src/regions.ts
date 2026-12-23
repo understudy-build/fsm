@@ -1,6 +1,7 @@
 import { selectKeys, type Plan, type Services } from "./activity.js"
 import { sent } from "./actor.js"
 import type { Flow } from "./automatic.js"
+import { bound as remember, heed, moved, region as follow } from "./journal.js"
 import type { Host, Reply, Work } from "./lifetime.js"
 import { bind, invalid, rawBrowser, runtime, stopped, type Event, type Snapshot } from "./model.js"
 import type { Data, Member, Move, Moves, Site } from "./parallel.js"
@@ -63,6 +64,8 @@ function region(
   const handles: Handles = Object.create(null)
   const internal = new Set<string>(model.internal)
   let current: ReturnType<typeof visit> | undefined
+  if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
+    follow(handles, { parent: host.handles, name, model, get: () => current!.app.get() })
   const control = host.control?.child(name, {
     edges: model.edges,
     read: () => (current?.app[observers] ? current.ref : undefined),
@@ -104,6 +107,7 @@ function region(
   /** One stay in the parent state. A handle to an earlier one reads its last state and sends nothing. */
   function visit(state: Snapshot) {
     const waiters = new Set<Waiter>()
+    if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") heed(handles, waiters)
     const subscribers = new Set<(state: Snapshot) => void>()
     let open = true
     let actions: object | undefined
@@ -160,6 +164,8 @@ function region(
           return sent(owns() ? deliver(moment, owns) : trace(stale, moment), moment)
         },
       })
+      if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
+        remember(handles, methods)
       return methods
     }
 
@@ -193,6 +199,8 @@ function region(
         const prev = state
         state = next
         if (step.kind === "enter") actions = undefined
+        if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
+          moved(handles, next, step.kind)
         return () => {
           trace(step, waiters === mail?.moment?.waiters ? mail.moment : { event })
           control?.onStep({ prev, event, step })
@@ -203,6 +211,8 @@ function region(
       },
       close() {
         open = false
+        if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
+          moved(handles, state, "close")
         return () => {
           trace(stopped)
           subscribers.clear()
@@ -225,6 +235,8 @@ function region(
     get: () => current!.app.get(),
     open(state: Snapshot) {
       current = visit(state)
+      if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
+        moved(handles, state, "open")
       work?.release({ kind: "enter", ...state })
     },
     check(state: Snapshot) {

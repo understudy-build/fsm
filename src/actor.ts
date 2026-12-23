@@ -32,6 +32,7 @@ import type { AutoTable, Machine, RequiredEvents, Strict } from "./machine.js"
 import type { Clock, ServiceOptions, Control } from "./work.js"
 import type { Deliver, Send, Ways } from "./direct.js"
 import { deliver, type Batch, type Delivery } from "./edge.js"
+import { bound, failed, follow, looped, placed, resumed, threw } from "./journal.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
@@ -240,6 +241,8 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   // A defined counter means the queue is already draining.
   let steps: number | undefined
   const handles: Children<T> & Handles = Object.create(null)
+  if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
+    follow(handles, { model, get, waiters, owner, clock: opts?.clock, origin: !control && !owner })
   // A child declaration installs the tree manager, which delegates only
   // non-child plans to the flat scheduler.
   const manage = (features.mount ?? model.plans[0]?.[runtime]) as
@@ -267,6 +270,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     Object.keys({ ...opts.children, ...opts.tasks, ...opts.watch }).length
   )
     invalid("Unknown binding")
+  if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") placed(handles)
 
   function visit() {
     const from = state.state
@@ -285,6 +289,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
         return sent(current === actions ? drain(mail) : trace(stale, mail), mail)
       },
     })
+    if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") bound(handles, current)
     return current
   }
 
@@ -306,6 +311,9 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   function report(cause: unknown, routed?: true) {
     // Simulation catches faults on the command that caused them.
     if (control && !routed) throw cause
+    if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") {
+      if (!routed) failed(handles, cause)
+    }
     try {
       if (opts?.onError) return opts.onError(cause)
       if (owner) return owner.report(cause, routed)
@@ -388,7 +396,10 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
             // The queue was interrupted before the surviving visit could start work.
             work?.interrupt()
             trace(cancelled)
-            throw new FeedbackLoop(maxSteps)
+            const cause = new FeedbackLoop(maxSteps)
+            if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
+              looped(handles, cause)
+            throw cause
           }
           queue.delete(mail)
           try {
@@ -396,6 +407,8 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
             if (mail === message) first = step
           } catch (cause) {
             trace(cancelled, mail)
+            if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
+              threw(handles, cause)
             // Only a direct caller can catch a reducer error. A nested sender already got "queued".
             if (mail === message && !mail.accept) throw cause
             report(cause)
@@ -432,6 +445,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     // Each subscription to the same callback has an independent lifetime.
     const entry = (state: S) => listener(state)
     listeners.add(entry)
+    if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") resumed(handles)
     function remove() {
       if (listeners.delete(entry) && !listeners.size) {
         trace(cancelled)
@@ -457,6 +471,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     // This listener keeps work active between subscriptions. A failed start leaves nothing behind.
     start() {
       listeners.add(() => {})
+      if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") resumed(handles)
       try {
         drain()
       } catch (error) {

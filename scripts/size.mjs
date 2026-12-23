@@ -39,6 +39,9 @@ function checkRegions(modules, contents) {
 async function measure(name, contents) {
   const result = await bundle(contents)
   checkRegions(result.modules, contents)
+  // Development builds remember events for `explain`. No other bundle pays for it.
+  const inspects = contents.includes("@local/fsm/inspect")
+  assert.equal(result.modules.includes("journal.js"), inspects, "journal.js in " + contents)
   console.log(name.padEnd(27), result.minified, "minified bytes,", result.gzip, "gzipped bytes")
   const budget = budgets.get(name)
   if (budget !== undefined) assert(result.gzip <= budget, name + " exceeds " + budget + " bytes")
@@ -436,7 +439,7 @@ for (const id of ["group.js", "scope.js", "child.js", "position.js", "family.js"
   assert(!core.modules.includes(id), "core pulled in " + id)
 for (const file of Object.values(optional))
   assert(!core.modules.includes(file), "core pulled in " + file)
-for (const name of [...Object.keys(subpaths), "verify", "persist"])
+for (const name of [...Object.keys(subpaths), "verify", "persist", "inspect"])
   await measure(name, 'export * from "@local/fsm/' + name + '"')
 for (const framework of ["react", "vue", "svelte", "solid"]) {
   const adapter = "@local/fsm/" + framework

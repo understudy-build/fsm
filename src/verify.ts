@@ -521,3 +521,4 @@ export function interleave<S extends Snapshot, E extends Event, O, R>(
   return { status: "same", first, schedules, steps }
 }
 export { simulate, explore, type Simulation } from "./simulate.js"
+export { reproduce, type Reproduction } from "./reproduce.js"

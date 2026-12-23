@@ -313,7 +313,7 @@ When the first state needs data, start in `{ state, data }`: `f.machine({ state:
 
 ## Diagnose a missing update
 
-Read the `status` of the step.
+In development, wrap the send: [`explain(view.send.save())`](inspection.md#follow-one-send) from `@local/fsm/inspect` says in words what happened to it and why. `explain(app)` does the same for a state that never ends. In code, read the `status` of the step.
 
 | Status     | Cause                                                                    |
 | ---------- | ------------------------------------------------------------------------ |

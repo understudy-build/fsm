@@ -1,0 +1,462 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest"
+import * as f from "../src/index.js"
+import { watch } from "../src/activities.js"
+import { child, group, parallel } from "../src/compose.js"
+import { explain, record } from "../src/inspect.js"
+import { reproduce, simulate, virtualClock } from "../src/verify.js"
+import { when } from "../src/workflow.js"
+
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.useRealTimers()
+})
+
+type Order = { city: string; note?: string }
+const search = f.machine("idle", {
+  idle: { search: "loading" },
+  loading: f.state<Order>()({
+    search: f.to("loading"),
+    cancel: "idle",
+    note: f.stay((data, note: string) => ({ ...data, note })),
+    lookup: f.task({ input: "city", done: "ready", fail: f.to("failed", ({ city }) => ({ city })) }),
+    slow: f.after(
+      5000,
+      f.to("failed", ({ city }) => ({ city })),
+    ),
+  }),
+  ready: f.state<{ place: string }>()({
+    search: "loading",
+    save: [
+      f.to("saved", ({ place }) => (place ? undefined : f.skip)),
+      f.stay(() => f.refuse("Nothing to save")),
+    ],
+    rename: f.stay((_, name: { value: string }) => ({ place: name.value })),
+  }),
+  failed: f.state<Order>()({ search: "loading", retry: f.to("loading", (data) => data) }),
+  saved: {},
+})
+
+function open() {
+  const replies: Record<string, (place: string) => void> = {}
+  const errors: unknown[] = []
+  const app = f.actor(search, {
+    onError: (cause) => void errors.push(cause),
+    tasks: {
+      lookup: (city) => new Promise((resolve) => (replies[city] = (place) => resolve({ place }))),
+    },
+  })
+  /** The answer to a question about this actor, without the place that created it. */
+  const why = (...args: [event?: string, data?: unknown]) =>
+    (args.length ? explain(app, ...(args as [string])) : explain(app)).replace(/\nCreated at .*/, "")
+  return { app, replies, errors, why }
+}
+
+test("tells where an actor is, how it got there, what it waits for and what it takes", async () => {
+  const { app, replies, why } = open()
+  app.view.send.search?.({ city: "Paris" })
+  await vi.advanceTimersByTimeAsync(200)
+  app.view.send.search?.({ city: "Lyon" })
+  await vi.advanceTimersByTimeAsync(100)
+  replies.Paris!("Eiffel Tower")
+  for (const note of ["c", "ch", "cheap"]) app.view.send.note?.(note)
+  await vi.advanceTimersByTimeAsync(20)
+  expect(why()).toMatchInlineSnapshot(`
+    "loading { city: "Lyon", note: "cheap" } for 120 ms
+
+    History
+      320 ms ago  ·                                     starts in idle
+      320 ms ago  search { city: "Paris" }              idle → loading, starts slow, lookup
+      120 ms ago  search { city: "Lyon" }               enters loading again, restarts slow, lookup
+      20 ms ago   note "cheap" ×3                       stays in loading: note undefined → "cheap"
+      20 ms ago   lookup.done { place: "Eiffel Tower" }  dropped: "search" had stopped lookup 100 ms earlier
+
+    Waiting for
+      slow    timer of 5 s, due in 4.9 s: after → failed
+      lookup  task running for 120 ms: done → ready, fail → failed
+
+    Takes
+      search  → loading
+      cancel  → idle
+      note    → stays"
+  `)
+})
+
+test("a late click explains which event ended the view it came from", async () => {
+  const { app } = open()
+  app.view.send.search?.({ city: "Paris" })
+  const paris = app.view
+  await vi.advanceTimersByTimeAsync(300)
+  app.view.send.search?.({ city: "Lyon" })
+  await vi.advanceTimersByTimeAsync(40)
+  if (paris.state !== "loading") throw new Error("Expected a search")
+  const step = paris.send.cancel()
+  await vi.advanceTimersByTimeAsync(10)
+  expect(explain(step)).toMatchInlineSnapshot(`
+    "cancel, 10 ms ago
+    Dropped: it was sent from an earlier loading, which "search" had ended 40 ms before.
+    The actor was in loading { city: "Lyon" } when it arrived.
+    Read the view again before you send: loading takes search, cancel, note.
+
+    Now loading { city: "Lyon" } for 50 ms"
+  `)
+  expect(explain(paris)).toMatch(
+    'This view is out of date: "search" ended its visit to loading 50 ms ago, so its methods do nothing now.',
+  )
+})
+
+test("an event that the state does not take names the states that do, and the way there", () => {
+  const { app, why } = open()
+  app.view.send.search?.({ city: "Paris" })
+  expect(why("save")).toMatchInlineSnapshot(`
+    "loading { city: "Paris" } for 0 ms
+
+    "save" would be ignored: loading does not take it.
+    ready takes it.
+    Shortest way there: lookup.done → ready."
+  `)
+  expect(why("serach")).toMatch('no state takes it. Did you mean "search"?')
+  expect(why("teleport")).toMatch(/no state takes it\.$/)
+})
+
+test("an ordered choice shows which branch decides", async () => {
+  const { app, replies, why } = open()
+  app.view.send.search?.({ city: "Paris" })
+  replies.Paris!("")
+  await vi.advanceTimersByTimeAsync(0)
+  expect(why("save")).toMatchInlineSnapshot(`
+    "ready { place: "" } for 0 ms
+
+    "save" would be refused: "Nothing to save".
+    Branches of "save" in ready:
+      1. to saved  skipped: its mapper returned f.skip
+      2. stay      chosen: its mapper refuses"
+  `)
+  expect(app.get().state).toBe("ready")
+})
+
+test("an event that would throw says what is missing", async () => {
+  const { app, replies, why } = open()
+  app.view.send.search?.({ city: "Paris" })
+  replies.Paris!("Louvre")
+  await vi.advanceTimersByTimeAsync(0)
+  expect(why("rename")).toMatch(
+    'No data was passed. If the event carries some, add it: explain(app, "rename", data).',
+  )
+  expect(why("rename", { value: "Orsay" })).toMatch(
+    '"rename" { value: "Orsay" } would be accepted: stays in ready: place "Louvre" → "Orsay".',
+  )
+})
+
+test("an accepted send tells what followed", async () => {
+  const { app } = open()
+  const step = app.view.send.search!({ city: "Paris" })
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(explain(step)).toMatchInlineSnapshot(`
+    "search { city: "Paris" }, 5 s ago
+    Accepted: idle → loading, starts slow, lookup.
+
+    Since then
+      just now  slow.after  loading → failed { city: "Paris" }, stops lookup
+
+    Now failed { city: "Paris" } for 0 ms"
+  `)
+})
+
+test("work that does not run gives its reason", () => {
+  const model = f.machine(
+    { state: "open", data: { live: false, count: 0 } },
+    {
+      open: f.state<{ live: boolean; count: number }>()({
+        go: f.stay((data) => ({ ...data, live: true })),
+        prices: watch<number>()({
+          key: ({ live }) => live,
+          when: ({ live }) => live,
+          each: f.stay((data, count: number) => ({ ...data, count })),
+        }),
+        full: when(({ count }) => count > 9, "closed"),
+      }),
+      closed: {},
+    },
+  )
+  const page = simulate(model)
+  expect(explain(page)).toMatchInlineSnapshot(`
+    "open { live: false, count: 0 } for 0 ms
+
+    History
+      just now  ·  starts in open { live: false, count: 0 }
+
+    Not running
+      prices     watch: its when is false: ({ live }) => live
+      full.when  automatic rule: its test is false: ({ count }) => count > 9
+
+    Takes
+      go  → stays"
+  `)
+  expect(explain(page, "go")).toMatch("live false → true, starts prices.")
+  page.send("go")
+  page.watch("prices").push(12)
+  expect(explain(page)).toMatch("open → closed (full.when), stops prices")
+})
+
+test("regions and children answer for themselves and in the history of their parent", () => {
+  const player = f.machine("playing", { playing: { pause: "paused" }, paused: { play: "playing" } })
+  const controls = f.machine("shown", {
+    shown: { move: f.to("shown"), hide: f.after(3000, "hidden") },
+    hidden: { move: "shown" },
+  })
+  const comment = f.machine("writing", {
+    writing: { post: "posted", discard: "gone" },
+    posted: {},
+    gone: {},
+  })
+  const video = f.machine("closed", {
+    closed: { open: "opened" },
+    opened: parallel({ player, controls })({
+      close: "closed",
+      comment: child(comment, { done: { posted: f.stay() as never, gone: "closed" } }),
+    }),
+  })
+  const page = simulate(video)
+  page.send("open")
+  page.advance(1000)
+  page.send("move")
+  page.send("pause")
+  expect(explain(page)).toMatchInlineSnapshot(`
+    "opened (player: paused, controls: shown) for 1 s
+
+    History
+      1 s ago   ·           starts in closed
+      1 s ago   open        closed → opened (player: playing, controls: shown), starts controls.hide
+      1 s ago   comment: ·  starts in writing
+      just now  move        stays in opened: controls shown again, restarts controls.hide
+      just now  pause       stays in opened: player playing → paused
+
+    Waiting for
+      comment        child, in writing
+      controls.hide  timer of 3 s, due in 3 s: after → hidden
+
+    Takes
+      close  → closed
+      play   → player: playing
+      move   → controls: shown"
+  `)
+  expect(explain(page, "pause")).toMatchInlineSnapshot(`
+    "opened (player: paused, controls: shown) for 1 s
+
+    "pause" would be ignored: opened (player: paused, controls: shown) does not take it.
+    In player, playing takes it.
+    Shortest way there: play → playing."
+  `)
+  expect(explain(page.children.controls!, "move")).toMatch(
+    "controls shown again, restarts controls.hide",
+  )
+  expect(explain(page.children.comment!)).toMatch(/^comment: writing for 1 s/)
+  page.children.comment!.send("discard")
+  expect(explain(page)).toMatch(/comment: discard +writing → gone/)
+})
+
+test("a reply that comes after its work ended says what ended it", async () => {
+  const { app, replies, why } = open()
+  app.view.send.search?.({ city: "Paris" })
+  await vi.advanceTimersByTimeAsync(10)
+  app.view.send.search?.({ city: "Lyon" })
+  await vi.advanceTimersByTimeAsync(90)
+  replies.Paris!("Louvre")
+  await vi.advanceTimersByTimeAsync(0)
+  expect(why()).toMatch(
+    'lookup.done { place: "Louvre" }  dropped: "search" had stopped lookup 90 ms earlier',
+  )
+})
+
+test("lists every actor with the line that created it", () => {
+  const { app } = open()
+  expect(explain()).toMatch(/idle for 0 ms +created at .*inspect\.test\.ts:\d+:\d+/)
+  app.stop()
+  expect(explain(app)).toMatch(/^idle, stopped just now\nIt drops every event, because it stopped\./)
+  expect(explain(app, "search")).toMatch('"search" would be dropped, because the actor stopped.')
+})
+
+test("a group keeps its work, and the answer says so", () => {
+  const model = f.machine("write", {
+    open: group(
+      { write: { look: "read" }, read: { edit: "write" } },
+      { save: f.task({ done: "closed", fail: "closed" }), close: "closed" },
+    ),
+    closed: {},
+  })
+  const page = simulate(model)
+  expect(explain(page, "look")).toMatch('"look" would be accepted: write → read.')
+  expect(explain(page, "close")).toMatch('"close" would be accepted: write → closed, stops save.')
+})
+
+test("hostile values are cut short and never run code", () => {
+  const model = f.machine("empty", {
+    empty: { set: "full" },
+    full: f.state<unknown>()({ set: f.stay() }),
+  })
+  const app = f.actor(model)
+  const set = (data: unknown) => app.attempt("set", data)
+  const loop: Record<string, unknown> = { id: 1 }
+  loop.self = loop
+  const { proxy, revoke } = Proxy.revocable({}, {})
+  let reads = 0
+  const trap = {
+    get secret() {
+      return ++reads
+    },
+  }
+  for (const [value, text] of [
+    [loop, "{ id: 1, self: (circular) }"],
+    [trap, "{ secret: (getter) }"],
+    [proxy, "(unreadable)"],
+    ["x".repeat(5_000_000), '…"'],
+    [Array.from({ length: 1e6 }, (_, i) => i), " more]"],
+    [new Map([["a", 1n]]), 'Map(1) { "a" => 1n }'],
+    ["line\nbreak", '"line\\nbreak"'],
+    [new Uint8Array(9), "Uint8Array(9 bytes)"],
+  ] as const) {
+    set(value)
+    if (value === proxy) revoke()
+    const answer = explain(app)
+    expect(answer).toContain(text)
+    expect(answer.length).toBeLessThan(4000)
+  }
+  expect(reads).toBe(0)
+})
+
+test("wrong arguments get an answer, not a crash", () => {
+  expect(explain(undefined as never)).toMatch(
+    "explain needs an actor, a view or the result of a send, and got undefined.",
+  )
+  expect(explain({})).toMatch(
+    "explain needs an actor, a child, a view, its send, or the result of a send.",
+  )
+  expect(explain(open().app, 5 as never)).toBe("The event is its name or { type, data }, and got 5.")
+  expect(explain(open().app.attempt("search", { city: "Oslo" }))).toMatch("The result of attempt")
+  expect(() => record({})).toThrow("Pass record an actor")
+  expect(() => record(open().app, { limit: 0 })).toThrow("Invalid limit: 0")
+  for (const wrong of [
+    null,
+    { steps: 3 },
+    { version: 1, start: { state: "idle" }, steps: [{ at: 0, status: "accepted" }] },
+  ])
+    expect(() => reproduce(search, wrong as never)).toThrow("Expected a recording")
+})
+
+test("production keeps no history until record starts one", async () => {
+  vi.stubEnv("NODE_ENV", "production")
+  const { app, replies, why } = open()
+  const first = app.view.send.search!({ city: "Paris" })
+  expect(why()).toBe(
+    'loading { city: "Paris" }.\nTakes: search, cancel, note.\nProduction builds keep no history: call record(app) to start one.',
+  )
+  expect(why("save")).toMatch('"save" would be ignored, refused or dropped now.')
+  expect(explain(first)).toMatch("call record(app) before it.")
+  const tape = record(app)
+  replies.Paris!("Louvre")
+  await vi.advanceTimersByTimeAsync(0)
+  expect(why()).toMatch('lookup.done { place: "Louvre" }  loading → ready')
+  tape.stop()
+  app.view.send.search?.({ city: "Lyon" })
+  expect(tape.steps.map(({ event, state }) => [event?.type, state])).toEqual([["lookup.done", "ready"]])
+  expect(reproduce(search, tape)).toMatchObject({ status: "same" })
+})
+
+test("a long session keeps its recent past, from a point that can run again", () => {
+  const clock = virtualClock()
+  const model = f.machine(
+    { state: "on", data: 0 },
+    { on: f.state<number>()({ add: f.stay((n) => n + 1) }) },
+  )
+  const app = f.actor(model, { clock })
+  const tape = record(app, { limit: 100 })
+  return (async () => {
+    for (let i = 0; i < 1050; i++) {
+      app.view.send.add()
+      if (i % 10 === 0) await Promise.resolve()
+    }
+    expect(tape.steps.length).toBeGreaterThanOrEqual(100)
+    expect(tape.steps.length).toBeLessThan(400)
+    expect(tape.dropped + tape.steps.length).toBeGreaterThanOrEqual(1050)
+    const again = reproduce(model, tape)
+    expect(again.status).toBe("same")
+    expect(again.sim.get().data).toBe(1050)
+    expect(explain(app)).toMatch(/History, last \d+, after \d+ steps that it forgot/)
+  })()
+})
+
+test("a fixed machine names the first step that changed", async () => {
+  const { app, replies } = open()
+  app.view.send.search?.({ city: "Paris" })
+  replies.Paris!("")
+  await vi.advanceTimersByTimeAsync(0)
+  if (app.view.state === "ready") app.view.send.save()
+  const report = JSON.stringify(record(app))
+  const fixed = f.machine("idle", {
+    idle: { search: "loading" },
+    loading: f.state<Order>()({
+      search: f.to("loading"),
+      lookup: f.task<{ place: string }>()({
+        input: "city",
+        done: [f.to("ready", (_, found) => (found.place ? found : f.skip)), "idle"],
+        fail: "idle",
+      }),
+    }),
+    ready: f.state<{ place: string }>()({ search: "loading" }),
+  })
+  const result = reproduce(fixed, JSON.parse(report))
+  expect(result).toMatchObject({
+    status: "different",
+    step: 1,
+    why: '"lookup.done" led to ready then, and leads to idle now',
+  })
+  expect(explain(result.sim)).toMatch('lookup.done { place: "" }  loading → idle')
+})
+
+test("a loop of events reads as one line, with the limit that stopped it", () => {
+  const model = f.machine("on", { on: { again: f.to("on") } })
+  const errors: unknown[] = []
+  const app = f.actor(model, { maxSteps: 50, onError: (cause) => errors.push(cause) })
+  app.subscribe(() => app.view.send.again())
+  expect(() => app.view.send.again()).toThrow("Actor exceeded 50 synchronous steps")
+  const answer = explain(app)
+  expect(answer).toMatch(/^on for/)
+  expect(answer).toMatch(/again ×50 +enters on again/)
+  expect(answer).toMatch("reports FeedbackLoop: Actor exceeded 50 synchronous steps")
+})
+
+test("thousands of children take one line of history", () => {
+  const model = f.machine(
+    { state: "all", data: Array.from({ length: 3000 }, (_, i) => i) },
+    {
+      all: f.state<readonly number[]>()({
+        rows: child(f.machine("on", { on: {} })).each((ids: readonly number[]) => ids, {}),
+      }),
+    },
+  )
+  const answer = explain(simulate(model))
+  expect(answer).toMatch(/rows ×3000 +starts in on/)
+  expect(answer.length).toBeLessThan(2000)
+})
+
+test("answers from inside a listener and for a send that was queued there", () => {
+  const model = f.machine("a", { a: { go: "b" }, b: { back: "a" } })
+  const app = f.actor(model)
+  const answers: string[] = []
+  let queued: object | undefined
+  app.subscribe(({ state }) => {
+    if (state !== "b" || app.view.state !== "b") return
+    queued = app.view.send.back()
+    answers.push(explain(app))
+  })
+  app.attempt("go")
+  expect(answers).toEqual([expect.stringMatching(/^b for 0 ms/)])
+  expect(explain(queued!)).toMatch("Accepted: b → a.")
+})
+
+test("finds the actor in the ref, store or accessor of a framework", () => {
+  const { app } = open()
+  for (const held of [{ value: app.view }, { current: app.view }, () => app.view])
+    expect(explain(held)).toMatch(/^idle for 0 ms/)
+})

@@ -19,6 +19,10 @@
       "types": "./dist/verify.d.ts",
       "default": "./dist/verify.js"
     },
+    "./inspect": {
+      "types": "./dist/inspect.d.ts",
+      "default": "./dist/inspect.js"
+    },
     "./persist": {
       "types": "./dist/persist.d.ts",
       "default": "./dist/persist.js"

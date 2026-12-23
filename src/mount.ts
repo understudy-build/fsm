@@ -5,7 +5,8 @@ import { expose } from "./ref.js"
 import { complete, select, start, terminal, type Branches, type Slot } from "./branches.js"
 import type { Machine } from "./machine.js"
 import { invalid, runtime, rawBrowser, type Event, type Snapshot } from "./model.js"
-import type { Host, Selection, Work } from "./lifetime.js"
+import { adopt } from "./journal.js"
+import type { Host, Owner, Selection, Work } from "./lifetime.js"
 import { capture, tree } from "./tree.js"
 import { render, views, descendants } from "./view.js"
 
@@ -124,37 +125,36 @@ export function mount(plans: readonly Plan[], host: Host): Work {
     const current = () => slot.child.active?.ref === ref
     if (!retained() || !listeners.size) return
     const exits = (state: Snapshot) => terminal(member, state)
-    const session = host.session(model, {
-      opts: settings,
-      control: childControl,
-      owner: {
-        report: host.report,
-        terminal: exits,
-        retain(state, live) {
-          if (!exits(state)) return
-          const retained: Selection = new Map()
-          for (const [job, visit] of live) if (job.keep?.(state.state)) retained.set(job, visit)
-          return retained
-        },
-        commit(state) {
-          if (!current()) return
-          if (!exits(state)) return show(true)
-          const event = complete(slot, { family: branches!.get(plan)!, plan, state })
-          const result = slot.child.saved!
-          if (event) slot.child = { saved: { ...result, completion: "pending" } }
-          detach(true)?.()
-          if (event && retained())
-            host.send({
-              event,
-              accept: retained,
-              commit: (accepted) => {
-                slot.child = { saved: accepted ? result : { ...result, completion: "refused" } }
-                if (!accepted) ping()
-              },
-            })
-        },
+    const owner: Owner = {
+      report: host.report,
+      terminal: exits,
+      retain(state, live) {
+        if (!exits(state)) return
+        const retained: Selection = new Map()
+        for (const [job, visit] of live) if (job.keep?.(state.state)) retained.set(job, visit)
+        return retained
       },
-    })
+      commit(state) {
+        if (!current()) return
+        if (!exits(state)) return show(true)
+        const event = complete(slot, { family: branches!.get(plan)!, plan, state })
+        const result = slot.child.saved!
+        if (event) slot.child = { saved: { ...result, completion: "pending" } }
+        detach(true)?.()
+        if (event && retained())
+          host.send({
+            event,
+            accept: retained,
+            commit: (accepted) => {
+              slot.child = { saved: accepted ? result : { ...result, completion: "refused" } }
+              if (!accepted) ping()
+            },
+          })
+      },
+    }
+    if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
+      adopt(owner, { handles: host.handles, name, id })
+    const session = host.session(model, { opts: settings, control: childControl, owner })
     const ref = expose(model, session)
     const nested = descendants(ref)
     function show(visible: boolean, notify = true) {

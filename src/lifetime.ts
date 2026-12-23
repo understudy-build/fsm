@@ -13,6 +13,7 @@ import {
   type Event,
   type Snapshot,
 } from "./model.js"
+import { began, ended, late, settled } from "./journal.js"
 import type { Handles, Node } from "./tree.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -120,6 +121,7 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
     visit.status = job.onUnsubscribe
     if (name != null) visit.outcome ??= deferred()
     live.set(job, visit)
+    if (!production) began(host.handles, plans[jobs.indexOf(job)]!, visit)
     const current = () => live.get(job) === visit
     // Mail can wait behind a key change or cancellation. Only one delivery
     // consumes a task or timer, while streams and progress can send many times.
@@ -139,6 +141,7 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
                 if (!current() || visit.status === "spent" || guard?.() === false) return false
                 if (!stream) {
                   if (visit.status) visit.status = "spent"
+                  if (!production) settled(host.handles, visit)
                   // Completing the service and accepting its transition are independent.
                   visit.outcome?.complete(
                     event.type === name + ".done"
@@ -151,6 +154,7 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
                 return true
               },
             })
+          else if (!production && !stream) late(host.handles, event)
         },
       })
     } catch (cause) {
@@ -190,6 +194,7 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
         if (cleanup) aborts.push(cleanup)
         if (leaving) {
           live.delete(job)
+          if (!production) ended(host.handles, visit, kind)
           aborts.push(() => {
             visit.outcome?.complete(kind === "stop" ? stopped : cancelled)
             visit.controller?.abort()

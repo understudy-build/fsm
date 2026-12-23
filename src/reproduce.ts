@@ -1,0 +1,301 @@
+import type { Plan, Services } from "./activity.js"
+import type { Recorded, Recording } from "./inspect.js"
+import type { Machine } from "./machine.js"
+import { plain, snapshot, type Event, type Snapshot, type Transition } from "./model.js"
+import { play, type Path, type Simulation } from "./simulate.js"
+import { encodeKey } from "./tree.js"
+import type { Tasks, Watches } from "./work.js"
+
+type Answer = { status: string; state: string; data?: unknown; reason?: unknown; error?: string }
+type Made = Answer & { readonly event: Event; readonly in: Path }
+type Model = Machine<Snapshot, Event, unknown, unknown, {}, unknown, never>
+/** How a recording ran on this machine. `sim` stands where it ended, or where it first differed. */
+export type Reproduction<Sim> = { readonly sim: Sim } & (
+  | { readonly status: "same" }
+  | {
+      readonly status: "different"
+      /** The index in `recording.steps`. */
+      readonly step: number
+      readonly why: string
+    }
+)
+
+/**
+ * Run a recording again on a virtual clock, with the replies it holds and no services. An unchanged
+ * machine takes the same steps. A fixed one stops at the first step that differs.
+ */
+export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
+  model: Machine<S, E, O, R, T, I, P>,
+  recording: Recording,
+): Reproduction<Simulation<S, E, O, R, P, Tasks<S, E, T>, Watches<S, T>, T>> {
+  const { start, steps } = parse(recording)
+  const plans = (model as unknown as Model).plans
+  const made: Made[] = []
+  const births = steps.filter(({ status }) => status === "started")
+  const idle = steps.find(({ in: path, status }) => !path && /^(paus|resum|stopp)ed$/.test(status))
+  const runtime = play(model, {
+    history: [],
+    from: {
+      restore: start,
+      cold: idle?.status === "resumed",
+      children: seeds(plans, { births, path: [] }),
+    },
+    onStep({ event, step }, path) {
+      if (!regional(plans, path)) made.push({ ...answer(step), event, in: path })
+    },
+  })
+  const { view, clock } = runtime
+  let cursor = 0
+
+  /** Let time pass as it did. A timer that was a little late then still lets the event go first. */
+  function wait(until: number) {
+    const { next, now } = clock
+    if (until <= now) return
+    const early = next !== undefined && next <= until && until - next <= jitter
+    view.advance((early ? Math.max(now, next - 0.001) : until) - now)
+  }
+  /** Undefined when the machine made the step, or why it could not. */
+  function drive({ at, event, in: path = [] }: Recorded): string | undefined {
+    const { type, data } = event!
+    let model = plans
+    for (const [name] of path) model = childOf(model, name) ?? []
+    const plan = source(model, type)
+    if (plan?.kind !== "timer") wait(at)
+    if (cursor < made.length) return
+    const node = descend(view as unknown as Branch, path)
+    if (!node) return `${titled(path)} is not running`
+    if (!plan) return void node.send(event!)
+    if (plan.kind === "timer") {
+      if (clock.next === undefined) return `no timer is armed for "${type}"`
+      while (cursor === made.length && clock.next !== undefined) view.advance(clock.next - clock.now)
+      return
+    }
+    return reply(owner(node, model, type), { plan, type, data })
+  }
+
+  for (const [index, step] of steps.entries()) {
+    const { status, in: path, at } = step
+    const differs = (why: string) =>
+      ({ status: "different", step: index, why, sim: view as never }) as const
+    if (status === "paused" || status === "resumed" || status === "stopped") {
+      // A child stops and starts with its parent. A send to a stopped actor has an event.
+      if (path || step.event) continue
+      wait(at)
+      if (status === "paused") view.pause()
+      else if (status === "resumed") view.resume()
+      // A component that unmounted still takes a send, and can mount again. A stopped actor does not.
+      else if (steps.slice(index).some((later) => lives.includes(later.status))) runtime.unmount()
+      else view.stop()
+      continue
+    }
+    const threw = status === "cancelled" && step.error !== undefined
+    if (!threw && status !== "accepted" && status !== "refused" && status !== "ignored") continue
+    let why: string | undefined
+    if (cursor === made.length) {
+      try {
+        why = drive(step)
+        if (threw) why ??= `"${step.event!.type}" threw ${step.error} then, and does not throw now`
+      } catch (cause) {
+        if (threw) continue
+        why = `"${step.event!.type}" throws ${String(cause)}`
+      }
+    }
+    if (why) return differs(why)
+    const now = made[cursor++]
+    if (!now) return differs(`"${step.event!.type}" did nothing`)
+    const other = compare(step, now)
+    if (other) return differs(other)
+  }
+  const extra = made[cursor]
+  if (extra)
+    return {
+      status: "different",
+      step: steps.length,
+      why: `"${extra.event.type}" followed`,
+      sim: view as never,
+    }
+  return { status: "same", sim: view as never }
+}
+
+const lives: readonly Recorded["status"][] = ["resumed", "accepted", "refused", "ignored", "cancelled"]
+// A browser can deliver a timer late, and an event that came before it was first all the same.
+const jitter = 100
+
+/** A recording can come from a file or a log, so check its shape before running it. */
+function parse(input: unknown): Recording {
+  const { version, start, steps } = (plain(input) ? input : {}) as Partial<Recording>
+  const whole = (step: Recorded | null) =>
+    Number.isFinite(step?.at) &&
+    (/^(started|paused|resumed|stopped|failed)$/.test(step!.status) ||
+      typeof step!.event?.type === "string")
+  if (version !== 1 || typeof start?.state !== "string" || !Array.isArray(steps) || !steps.every(whole))
+    throw new TypeError("Expected a recording from record(app), or its JSON")
+  return { version, start: { ...start, children: start.children ?? {} }, steps, dropped: 0 }
+}
+
+const answer = (step: Transition<Snapshot, Event, unknown, unknown>["step"]): Answer =>
+  step.status === "accepted" ? { status: step.status, ...snapshot<Snapshot>(step) } : (step as Answer)
+
+type Members = { readonly name: string; readonly model: { readonly plans: readonly Plan[] } }
+const members = (plans: readonly Plan[], kind: "child" | "parallel") =>
+  plans.flatMap((plan) => (plan.kind === kind ? (plan.members as readonly Members[]) : []))
+const childOf = (plans: readonly Plan[], name: string) =>
+  members(plans, "child").find((member) => member.name === name)?.model.plans
+
+/** Regions move in the steps of their parent, which the recording already holds. */
+function regional(plans: readonly Plan[], path: Path) {
+  let at: readonly Plan[] | undefined = plans
+  for (const [name] of path) {
+    at = at && childOf(at, name)
+    if (!at) return true
+  }
+  return false
+}
+
+/** Start each child where it started then, since the recording lacks the `initial` options. */
+function seeds(
+  plans: readonly Plan[],
+  { births, path }: { births: Recorded[]; path: readonly string[] },
+): NonNullable<Services["children"]> {
+  return Object.fromEntries(
+    members(plans, "child").map(({ name, model }) => {
+      const own = [...path, name]
+      function initial(id: unknown) {
+        const index = births.findIndex(
+          ({ in: at = [] }) =>
+            at.length === own.length &&
+            at.every(([part], i) => part === own[i]) &&
+            (at.at(-1)![1] === undefined || at.at(-1)![1] === encodeKey(id as string)),
+        )
+        const [found] = index < 0 ? [] : births.splice(index, 1)
+        return found && { state: found.state, ...(found.data !== undefined && { data: found.data }) }
+      }
+      return [name, { initial, children: seeds(model.plans, { births, path: own }) }]
+    }),
+  )
+}
+
+type Operation = {
+  readonly name: string
+  readonly item?: unknown
+  readonly resolve: (value: unknown) => boolean
+  readonly reject: (error: unknown) => boolean
+  readonly push?: (value: unknown) => boolean
+  readonly fail?: (error: unknown) => boolean
+}
+type Branch = {
+  readonly children: Record<string, Branch | ReadonlyMap<unknown, Branch> | undefined>
+  readonly pending: readonly Operation[]
+  readonly streams: readonly Operation[]
+  readonly send: (event: Event) => void
+}
+type Site = {
+  readonly plan: Exclude<Plan, { members: unknown }>
+  readonly type: string
+  readonly data: unknown
+}
+
+/** The declaration that sends this reply, in the machine or in one of its regions. */
+function source(plans: readonly Plan[], type: string): Site["plan"] | undefined {
+  for (const plan of plans) {
+    if (plan.kind === "timer" && plan.event === type) return plan
+    if (plan.kind === "task" && [plan.done, plan.fail, plan.each].includes(type)) return plan
+    if (plan.kind === "watch" && [plan.each, plan.fail].includes(type)) return plan
+    if (plan.kind !== "parallel") continue
+    for (const { name, model } of plan.members) {
+      const found = type.startsWith(name + ".") && source(model.plans, type.slice(name.length + 1))
+      if (found) return found
+    }
+  }
+  return undefined
+}
+
+/** The simulation of the region that a reply belongs to. */
+function owner(node: Branch, plans: readonly Plan[], type: string): Branch {
+  for (const { name, model } of members(plans, "parallel")) {
+    const rest = type.slice(name.length + 1)
+    if (!type.startsWith(name + ".") || !source(model.plans, rest)) continue
+    const inner = node.children[name] as Branch | undefined
+    if (inner) return owner(inner, model.plans, rest)
+  }
+  return node
+}
+
+function descend(view: Branch, path: Path): Branch | undefined {
+  let node: Branch | undefined = view
+  for (const [name, key] of path) {
+    const child: Branch | ReadonlyMap<unknown, Branch> | undefined = node?.children[name]
+    node =
+      child instanceof Map
+        ? [...child].find(([id]) => encodeKey(id) === key)?.[1]
+        : (child as Branch | undefined)
+  }
+  return node
+}
+const titled = (path: Path) =>
+  path.map(([name, key]) => (key ? `${name}[${key.slice(2)}]` : name)).join(" › ")
+
+function reply(node: Branch, { plan, type, data }: Site): string | undefined {
+  const { name } = plan
+  const jobs = (plan.kind === "watch" ? node.streams : node.pending).filter((job) => job.name === name)
+  const missing = `${name} is not running, so "${type}" cannot arrive`
+  const keyed = jobs.some(({ item }) => item !== undefined)
+  type Part = { readonly id: unknown; readonly value?: unknown; readonly cause?: unknown }
+  const pick = (id: unknown) => jobs.find(({ item }) => item === id)
+  if (type.endsWith(".fail")) {
+    const job = keyed ? pick((data as Part).id) : jobs.at(-1)
+    if (!job) return missing
+    ;(plan.kind === "watch" ? job.fail! : job.reject)(keyed ? (data as Part).cause : data)
+  } else if (type.endsWith(".each")) {
+    const job = keyed ? pick((data as Part).id) : jobs.at(-1)
+    if (!job) return missing
+    job.push!(keyed ? (data as Part).value : data)
+  } else if (keyed) {
+    // A batch replies once, with the results of all its items.
+    for (const { id, value } of data as readonly Part[]) {
+      const job = pick(id)
+      if (!job) return missing
+      job.resolve(value)
+    }
+  } else {
+    if (!jobs.length) return missing
+    jobs.at(-1)!.resolve(data)
+  }
+  return undefined
+}
+
+function compare(then: Recorded, now: Made): string | undefined {
+  const event = then.event!.type
+  const place = titled(now.in)
+  if (event !== now.event.type || titled(then.in ?? []) !== place)
+    return `"${event}" came next then, and "${now.event.type}"${place && ` in ${place}`} comes next now`
+  if (then.status !== now.status) return `"${event}" was ${then.status} then, and is ${now.status} now`
+  if (then.status === "accepted" && then.state !== now.state)
+    return `"${event}" led to ${then.state} then, and leads to ${now.state} now`
+  const field = then.status === "refused" ? "reason" : "data"
+  const at = then.status === "ignored" ? undefined : differ(then[field], now[field], field)
+  return at && `"${event}" gives another ${at}`
+}
+
+/**
+ * The path to the first difference. A recording may have been through JSON, which drops undefined
+ * fields and the class of an error, so neither counts.
+ */
+function differ(then: unknown, now: unknown, path: string, above: unknown[] = []): string | undefined {
+  if (Object.is(then, now) || typeof now === "function" || above.includes(now)) return undefined
+  if (now instanceof Date) return +now === +new Date(then as string) ? undefined : path
+  if (now instanceof Error)
+    return (then as Error | undefined)?.message === now.message ? undefined : path
+  if (now instanceof Map && then instanceof Map)
+    return differ([...then], [...now], path, [...above, now])
+  if (now instanceof Set && then instanceof Set)
+    return differ([...then], [...now], path, [...above, now])
+  if (!then || !now || typeof then !== "object" || typeof now !== "object") return path
+  if (Array.isArray(then) !== Array.isArray(now)) return path
+  for (const key of new Set([...Object.keys(then), ...Object.keys(now)])) {
+    const [a, b] = [then, now].map((value) => (value as Record<string, unknown>)[key])
+    const found = differ(a, b, `${path}.${key}`, [...above, now])
+    if (found) return found
+  }
+  return undefined
+}

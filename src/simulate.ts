@@ -1,11 +1,24 @@
 import type { ChildKey, ChildKeyed, ChildNames, Member } from "./child.js"
 import { expose } from "./ref.js"
 import { session as createSession, type Key, type Options } from "./actor.js"
+import type { Services } from "./activity.js"
+import { encodeKey, type Node } from "./tree.js"
 import { virtualClock } from "./clock.js"
 import type { Deliver, Ways } from "./direct.js"
 import type { Machine } from "./machine.js"
-import { invalid, toEvent, type Event, type Input, type Snapshot, type Transition } from "./model.js"
+import { alias, mute } from "./journal.js"
+import {
+  rawBrowser,
+  invalid,
+  toEvent,
+  type Event,
+  type Input,
+  type Snapshot,
+  type Transition,
+} from "./model.js"
 import type { Control, Task, Tasks, Watches } from "./work.js"
+
+declare const process: { env: { NODE_ENV?: string } }
 
 type Jobs = Record<string, (...args: never[]) => PromiseLike<unknown>>
 type Streams = Record<string, (...args: never[]) => unknown>
@@ -238,6 +251,14 @@ type RuntimeStream = {
   readonly fail?: (error: unknown) => boolean
 }
 
+// Let `explain` recognize the simulation of a child.
+function named({ view, read }: ReturnType<typeof branch>): unknown {
+  const live = read() as { children?: object } | undefined
+  if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production" && live?.children)
+    alias(view, live.children)
+  return view
+}
+
 // Each child activation owns its pending jobs and streams. Wrap commands at every boundary
 // so replay cannot deliver them to another sibling or a replacement visit.
 function branch(
@@ -245,7 +266,7 @@ function branch(
   session: {
     record: (action: Action) => void
     serial: () => number
-    step: () => void
+    step: (step: Transition<Snapshot, Event, unknown, unknown>, path?: Path) => void
   },
 ) {
   const pending = new Map<number, RuntimeOp>()
@@ -256,7 +277,7 @@ function branch(
   const steps: Transition<Snapshot, Event, unknown, unknown>[] = []
   const control: Control = {
     onStep(step) {
-      session.step()
+      session.step(step)
       steps.push(step)
     },
     onOutput(output) {
@@ -275,6 +296,7 @@ function branch(
           {
             ...session,
             record: (command) => session.record({ kind: "child", name, item, id, command }),
+            step: (step, path = []) => session.step(step, [[name, encodeKey(item)], ...path]),
           },
         )
         map.set(item, { id, node })
@@ -285,6 +307,7 @@ function branch(
         {
           ...session,
           record: (command) => session.record({ kind: "child", name, id, command }),
+          step: (step, path = []) => session.step(step, [[name], ...path]),
         },
       )
       children.set(name, { id, node })
@@ -446,10 +469,10 @@ function branch(
     outputs,
     get children(): Record<string, unknown> {
       const active: Record<string, unknown> = Object.create(null)
-      for (const [name, { node }] of children) if (node.read()) active[name] = node.view
+      for (const [name, { node }] of children) if (node.read()) active[name] = named(node)
       for (const [name, map] of keyedChildren) {
         const entries = new Map<Key, unknown>()
-        for (const [item, { node }] of map) if (node.read()) entries.set(item, node.view)
+        for (const [item, { node }] of map) if (node.read()) entries.set(item, named(node))
         if (entries.size) active[name] = entries
       }
       return active
@@ -495,15 +518,21 @@ export function simulate<S extends Snapshot, E extends Event, O, R, T, I, P exte
   >
 }
 
+/** The child that made a step, from the root down. */
+export type Path = readonly (readonly [name: string, key?: string])[]
 type StepCommand = Action | Advance | { kind: Lifecycle }
-function play<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
+export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
   model: Machine<S, E, O, R, T, I, P>,
   {
     history,
     until,
+    from,
+    onStep,
   }: {
     history: readonly StepCommand[]
     until?: (view: Runtime, cut: Advance) => boolean
+    from?: Pick<Services, "children"> & { readonly restore: Node; readonly cold: boolean }
+    onStep?: (step: Transition<Snapshot, Event, unknown, unknown>, path: Path) => void
   },
 ) {
   const trace: StepCommand[] = []
@@ -517,20 +546,26 @@ function play<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type
     },
     {
       serial: () => ++serial,
-      step: () => count++,
+      step(step, path = []) {
+        count++
+        onStep?.(step, path)
+      },
       record: (action) => trace.push(action),
     },
   )
   const opts = {
     clock,
     onOutput: root.control.onOutput,
+    ...(from && { restore: from.restore, children: from.children }),
   }
   const session = createSession(model, {
     control: root.control,
     opts: opts as unknown as Options<S, E, O, T>,
   })
   const app = expose(model, session)
-  let leave: (() => void) | undefined = app.subscribe(() => {})
+  if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
+    alias(root.view, session.children)
+  let leave = from?.cold ? undefined : app.subscribe(() => {})
   function run(action: StepCommand, inspect?: (cut: Advance) => boolean) {
     if (action.kind === "advance") {
       const { through } = action
@@ -592,6 +627,11 @@ function play<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type
       return count
     },
     clock,
+    /** What a component does when it unmounts. It can subscribe again. */
+    unmount() {
+      session.detach()?.()
+      leave = undefined
+    },
   }
   for (const action of history) {
     // Earlier prefixes were checked by the breadth-first search.
@@ -712,7 +752,9 @@ export function explore<S extends Snapshot, E extends Event, O, R, T, I, P exten
         for (const kind of options.lifecycle ?? []) add({ kind })
         return false
       }
-      const view = play(model, { history: trace as readonly StepCommand[], until: visit })
+      const run = () => play(model, { history: trace as readonly StepCommand[], until: visit })
+      const view =
+        (rawBrowser ? "production" : process.env.NODE_ENV) === "production" ? run() : mute(run)
       if (failure === undefined) visit(view)
       if (failure !== undefined)
         return {

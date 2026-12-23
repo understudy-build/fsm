@@ -5,6 +5,7 @@
 | Question                                                    | Tool                                                        |
 | ----------------------------------------------------------- | ----------------------------------------------------------- |
 | Can a late reply affect a new request?                      | [`simulate`](#reproduce-a-race)                             |
+| Does this bug report from production still happen?          | [`reproduce`](inspection.md#turn-a-bug-report-into-a-test)  |
 | Which timings and replies can break a rule?                 | [`explore`](#simulate-timing-and-child-trees)               |
 | Can a sequence of events break a rule or get stuck?         | [`verify`, `replay`](#verify-reachability-and-invariants)   |
 | Does the order of independent callbacks change the outcome? | [`interleave`](#compare-callback-orders)                    |
