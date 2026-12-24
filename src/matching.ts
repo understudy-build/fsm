@@ -1,30 +1,43 @@
-import { invalid, type Status } from "./model.js"
+import { invalid, type CheckNames, type Problem, type Status } from "./model.js"
 
-type MissingCases<K extends PropertyKey> = { readonly [S in K]: object }
-type Returns<A> = ReturnType<Extract<A[keyof A], (...args: never[]) => unknown>>
+type Handler = (...args: never[]) => unknown
+type Returns<A> = ReturnType<Extract<A[keyof A], Handler>>
 
 // Callback parameters come from the receiver. They never widen its variants.
 type Choices<V> = {
-  [K in keyof V]?: K extends "otherwise" ? unknown : (value: NoInfer<V[K]>) => unknown
-} & { otherwise?: unknown }
+  [K in keyof V]?: K extends "otherwise" ? Handler : (value: NoInfer<V[K]>) => unknown
+} & { otherwise?: Handler }
 
 type Cases<T extends Status> = { [V in T as V["status"]]: V }
 type Otherwise<T, D extends string, K extends string> = {
   otherwise: (rest: Exclude<T, Record<D, Exclude<K, "otherwise">>>) => unknown
 }
-type Known<V, K extends string, A> = A &
-  Record<K, object> &
-  Record<Exclude<K, keyof V | "otherwise">, never>
-
+// An incomplete match prints the handler parameters. List the sends there so
+// the diagnostic doesn't expand the machine that supplied them.
+type Listed<V> = {
+  [K in keyof V]: {
+    [P in keyof V[K]]: P extends "send"
+      ? V[K][P] extends infer M
+        ? { [J in keyof M]: M[J] }
+        : never
+      : V[K][P]
+  }
+}
 // Infer the written keys before checking callback bodies. The fallback handles
 // every omitted variant, including a real state named "otherwise".
 type Match<T extends Record<D, string>, V, D extends string, K extends string, A> = [A] extends [never]
-  ? Choices<V> & ("otherwise" extends K ? Otherwise<T, D, K> : unknown)
-  : "otherwise" extends K
-    ? Known<V, K, A> & Otherwise<T, D, K>
-    : [Exclude<T[D], K>] extends [never]
-      ? Known<V, K, A>
-      : MissingCases<Exclude<T[D], K>>
+  ? "otherwise" extends K
+    ? Choices<V> & Otherwise<T, D, K>
+    : [T[D]] extends [K]
+      ? Choices<V>
+      : Choices<D extends "state" ? Listed<V> : V>
+  : Record<K, object> &
+      CheckNames<A & Record<K, object>, D, (keyof V & string) | "otherwise"> &
+      ("otherwise" extends K
+        ? A & Otherwise<T, D, K>
+        : [T[D]] extends [K]
+          ? A
+          : Problem<`Handle ${D} '${Exclude<T[D], K>}' or add 'otherwise'`>)
 
 /** Match a live send or a task outcome by status. */
 export interface Matched {

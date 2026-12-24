@@ -56,7 +56,7 @@ function compileTimeChecks(app: f.ActorOf<typeof search>, view: f.ViewOf<typeof 
   }
 
   // 2. Exhaustive UI matching: forgetting `failed` will not compile
-  // @ts-expect-error MissingCases<"failed">
+  // @ts-expect-error Handle state 'failed' or add 'otherwise'
   view.match({ idle: () => 0, loading: () => 1, ready: () => 2 })
 
   // 3. Required task implementations and inferred return types

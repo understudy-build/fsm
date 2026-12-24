@@ -265,7 +265,7 @@ export type Checked<
 > = [Needed] extends [keyof C]
   ? [C] extends [never]
     ? Opts
-    : Opts & C & NoInfer<CheckOptions<C, S, T, Extra>>
+    : C & NoInfer<CheckOptions<C, S, T, Extra, Opts>>
   : { readonly [K in Needed]: Opts[K & keyof Opts] } & Given<keyof C & (OptionKeys | Extra)>
 type Given<K extends PropertyKey> = [K] extends [never] ? unknown : { readonly [N in K]: unknown }
 // T is unknown for a machine typed as any, and at first for one made in the call by a helper with an
@@ -276,13 +276,12 @@ type NeedsOptions<T, O> = unknown extends T
     ? false
     : true
 /**
- * The rest parameter of a call without options. Its length makes a machine that needs services
- * report the missing argument. A call with options infers them as A and leaves no room for them
- * here, so the compiler explains the other overload alone.
+ * Check the empty argument list against the required options so the error names
+ * the missing services. Calls with options use the other overload alone.
  */
 export type Omitted<A, T, O, Opts> = [A] extends [readonly []]
   ? NeedsOptions<T, O> extends true
-    ? [options: Opts]
+    ? [] & { readonly [K in NeededNames<T, O>]: Opts[K & keyof Opts] }
     : []
   : A extends never
     ? A

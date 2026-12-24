@@ -51,9 +51,11 @@ type Results<C> = C extends { kind: "task"; result?: (source: never) => infer V;
 // Distribute over the selected rows, so a job missing in a possible state can be skipped.
 type Outcome<Row, J> = Row extends unknown ? (J extends keyof Row ? Results<Row[J]> : Skipped) : never
 type Names<Row> = Row extends unknown ? Keys<Row, "task"> : never
-type Tasks<Row, Other> = {
-  readonly [J in Names<Row>]: Matched & (Outcome<Row, J> | Other)
-}
+type Tasks<Row, Other> = [Names<Row>] extends [never]
+  ? {}
+  : {
+      readonly [J in Names<Row>]: Matched & (Outcome<Row, J> | Other)
+    }
 type Pending<R> = {
   /** One promise per task that the event can start. None of them reject. */
   readonly tasks: { readonly [N in keyof R]: Promise<R[N]> }

@@ -111,11 +111,21 @@ export type CheckMessage<Names, E extends Event, M, F = Fault<Names, E, M>> = [F
 export type Send<T, C, E extends Event, A, F> =
   true extends Stores<T, C, F> ? <Data>(...args: Payload<E, Data>) => A : (...args: Args<E>) => A
 
+type EventName = "Name one public event"
+// A single string reaches the message overload when the name is wrong or
+// the event needs data. Keep the error about the call the user wrote.
+type Message<E extends Event, Names, M> =
+  Fits<E, M, string> extends true
+    ? [M] extends [Single<E["type"] & M>]
+      ? string & Problem<`Pass the data for '${M & string}' as the second argument`>
+      : E["type"] & Problem<EventName>
+    : E & CheckMessage<Names, E, M>
+
 /** Name one event and pass its data, or pass a whole message whose type is known only at run time. */
 export type Deliver<E extends Event, in out W, out A> = {
   <const K extends E["type"], Data>(
-    event: K & Single<K>,
+    event: K & ([Single<K>] extends [never] ? Problem<EventName> : unknown),
     ...data: K extends W[keyof W] ? Payload<Named<E, K>, Data> : Args<Named<E, K>>
   ): A
-  <const M>(message: Capture<E & CheckMessage<W[keyof W], E, M>, M>): A
+  <const M>(message: Capture<Message<E, W[keyof W], M>, M>): A
 }

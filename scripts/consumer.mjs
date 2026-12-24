@@ -17,11 +17,18 @@ const read = (file) => readFileSync(file, "utf8")
 const write = (name, body) => writeFileSync(join(dir, name), body)
 // Instantiation limits for benchmarks/types.ts. docs/design.md lists the measured counts.
 const budgets = { ts5: 15600, ts6: 15700, typescript: 15400 }
-const noOptions = ["Expected 2 arguments, but got 1."]
 const noTasks = [
   "Property 'tasks' is missing",
   "required in type '{ readonly tasks: { readonly lookup: Task<string, string, never>; }; }'",
 ]
+const missingData = { only: "Declare the state with f.on(f.data<T>, { ... })" }
+const calledData = { only: "Use f.data<T> without parentheses" }
+const noSuccess = { only: "Property 'done' is missing" }
+const twoRoutes = { only: "Choose 'done' for one destination or 'match' to route by result" }
+const noProgress = {
+  only: "For 'each', use f.task({ result: f.data<Result>, progress: f.data<Progress> }, { ... })",
+}
+const unknownTask = ["Unknown task 'lokup'", 'expected: "lookup"']
 const busy =
   'f.machine({ state: "busy", data: "" }, { busy: f.on(f.data<string>, { lookup: f.task({ done: "ready", fail: "ready" }) }), ready: f.data<string> })'
 const city = "f.data<{ city: string }>"
@@ -31,13 +38,28 @@ const unknownField = `Type '"cty"' is not assignable to type '"city"'.`
 // Common mistakes and the facts their errors must state. An empty list only expects an error, and
 // `only` is the single error there.
 const mistakes = {
-  "f.actor(search)": noOptions,
-  "react.useMachine(search)": noOptions,
-  "vue.useMachine(search)": noOptions,
-  "solid.useMachine(search)": noOptions,
-  "svelte.useMachine(search)": noOptions,
-  "f.actor(parent)": noOptions,
+  "f.actor(search)": noTasks,
+  "react.useMachine(search)": noTasks,
+  "vue.useMachine(search)": noTasks,
+  "solid.useMachine(search)": noTasks,
+  "svelte.useMachine(search)": noTasks,
+  "f.actor(parent)": ["Property 'children' is missing", "readonly box:", "readonly lookup:"],
+  "f.actor(watched)": ["Property 'watch' is missing", "readonly feed:"],
+  "f.actor(output)": ["Property 'onOutput' is missing"],
   "f.actor(search, {})": noTasks,
+  "f.actor(bound, { maxStep: 2 })": ["Unknown option 'maxStep'", '"maxSteps"'],
+  "react.useMachine(bound, { onErr: () => {} })": ["Unknown option 'onErr'", '"onError"'],
+  "f.actor(parent, { children: { box: { tasks: { lookup }, onErr: () => {} } } })": [
+    "Unknown option 'onErr'",
+    '"onError"',
+  ],
+  'if (restored.status === "ok") f.actor(bound, { initial: "idle", restore: restored.value })': {
+    only: "Choose either 'initial' for a fresh start or 'restore' for a saved position",
+  },
+  "f.data<City>()": calledData,
+  'f.on(f.data<City>(), { close: "idle" })': calledData,
+  'f.machine("idle", { idle: { enter: "city" }, city: f.data<City>() })': calledData,
+  'f.task(f.data<City>(), { done: "ready", fail: "idle" })': calledData,
   'f.on("name", { close: "shut" })': ["DataType"],
   'f.machine("busy", { busy: { load: f.run(async () => 1, { done: "ready", fail: "ready" }) }, ready: {} })':
     ["'ready' stores data that busy.load does not have."],
@@ -166,6 +188,15 @@ const mistakes = {
   "f.actor(search, { task: { lookup: count } })": ["Did you mean to write 'tasks'?"],
   "f.actor(both, { tasks: { load } })": ["Property 'children' is missing"],
   "f.actor(search, { tasks: {} })": ["Property 'lookup' is missing"],
+  "f.actor(search, { tasks: { lokup: lookup } })": unknownTask,
+  "react.useMachine(search, { tasks: { lookup, lokup: lookup } })": unknownTask,
+  "f.actor(search, overrides)": unknownTask,
+  "f.actor(search, { tasks: { lookup, lokup: untyped } })": { only: "Unknown task 'lokup'" },
+  "f.actor(bound, { tasks: { lokup: undefined } })": { only: "Unknown task 'lokup'" },
+  "f.actor(parent, { children: { box: { tasks: { lokup: lookup } } } })": unknownTask,
+  "f.actor(parent, { children: { bxo: {} } })": ["Unknown child 'bxo'", 'expected: "box"'],
+  "f.actor(watched, { watch: { fed: () => {} } })": ["Unknown watch 'fed'", 'expected: "feed"'],
+  "f.actor(bound, { tasks: { lokup: lookup } })": ["Unknown task 'lokup'", '"lookup"', '"refresh"'],
   "f.actor(search, { tasks: { lookup: count } })": [
     "'Promise<number>' is not assignable to type 'Promise<string>'",
     "Type 'number' is not assignable to type 'string'.",
@@ -177,7 +208,7 @@ const mistakes = {
     "'Promise<number>' is not assignable to type 'Promise<string>'",
   ],
   // A machine written in the call reports the same mistakes.
-  [`f.actor(${busy})`]: noOptions,
+  [`f.actor(${busy})`]: noTasks,
   [`f.actor(${busy}, {})`]: noTasks,
   [`react.useMachine(${busy}, {})`]: noTasks,
   [`f.actor(${busy}, { tasks: { lookup: count } })`]: [
@@ -202,11 +233,33 @@ const mistakes = {
   'f.machine("loading", { loading: { lookup: f.run(count, { done: "ready", fail: "failed" }) }, ready: {}, failed: {} })':
     { only: "'loading' needs its starting data" },
   'f.machine("idle", { idle: { submit: f.to("loaded", () => ({ id: 42 })) }, loaded: { cancel: f.to("other", ({ id }) => id) }, other: {} })':
-    { only: "Declare the state with f.on(f.data<T>, { ... })" },
+    missingData,
+  'f.machine("idle", { idle: { submit: f.to("loaded", () => ({ id: 42 })) }, loaded: { edit: f.stay(order => ({ id: order.id })) } })':
+    missingData,
+  'f.machine("idle", { idle: { submit: f.to("loaded", () => ({ id: 42 })) }, loaded: { cancel: f.to("other", order => order.id) }, other: {} })':
+    missingData,
+  'f.run(count, { input: "city", done: f.to("ready", (order, n) => order.city), fail: "idle" })':
+    missingData,
+  'f.run(count, { input: "city", done: "ready", fail: f.to("failed", (order, e) => order.id) })':
+    missingData,
   'f.run(count, { done: "ready", fail: f.to("failed", (city, error) => city.missing) })': {
     only: "Property 'missing' does not exist on type 'string'",
   },
   'f.run(count, { done: "ready" })': { only: "Property 'fail' is missing" },
+  'f.run(count, { fail: "idle" })': noSuccess,
+  'f.task(f.data<City>, { fail: "idle" })': noSuccess,
+  'f.run(count, { done: "ready", match: { ok: "ready" }, fail: "idle" })': twoRoutes,
+  'f.task(f.data<"yes" | "no">, { done: "ready", match: { yes: "ready", no: "idle" }, fail: "idle" })':
+    twoRoutes,
+  'f.task(f.data<"yes" | "no">, { match: { yes: "ready" }, fail: "idle" })': {
+    only: "Property 'no' is missing",
+  },
+  'f.task({ each: "loading", done: "ready", fail: "idle" })': noProgress,
+  'f.task(f.data<City>, { each: "loading", done: "ready", fail: "idle" })': noProgress,
+  'f.run(count, { each: "loading", done: "ready", fail: "idle" })': noProgress,
+  'f.task({ result: f.data<City>, progress: f.data<number> }, { done: "ready", fail: "idle" })': {
+    only: "Handle progress with 'each' or pass only f.data<Result>",
+  },
   'f.run(count, { done: f.to("ready", (city, length) => ({ city, length })) })': {
     only: "Property 'fail' is missing",
   },
@@ -225,7 +278,10 @@ const mistakes = {
   'void (<T,>() => f.machine("idle", { idle: { go: "full" }, full: f.data<T>, lost: {} }))': [
     "No event leads to 'lost'",
   ],
-  "void (<T,>() => f.actor(open<T>()))": noOptions,
+  "void (<T,>() => f.actor(open<T>()))": [
+    "Property 'tasks' is missing",
+    "readonly lookup: Task<string, T, never>",
+  ],
   "void (<T,>() => f.actor(open<T>(), {}))": [
     "Property 'tasks' is missing",
     "readonly lookup: Task<string, T, never>",
@@ -233,11 +289,24 @@ const mistakes = {
   'void (<T,>() => f.actor(open<T>(), { tasks: { lookup: async () => "a" } }))': [
     "Type 'string' is not assignable to type 'T'.",
   ],
-  "view.match({ idle: () => 1, loading: () => 2, ready: () => 3 })": ['MissingCases<"failed">'],
-  "view.match({ idle: () => 1, loading: ({ data }) => data, ready: () => 3 })": [
-    'MissingCases<"failed">',
+  "view.match({ idle: () => 1, loading: () => 2, ready: () => 3 })": {
+    only: "Handle state 'failed' or add 'otherwise'",
+  },
+  "view.match({ idle: () => 1, loading: ({ data }) => data, ready: () => 3 })": {
+    only: "Handle state 'failed' or add 'otherwise'",
+  },
+  "view.match({ idle: () => 1, loading: () => 2, redy: () => 3, failed: () => 4 })": [
+    "Unknown state 'redy'",
+    '"ready"',
   ],
+  "outcome.match({ done: ({ value }) => value })": {
+    only: "Handle status 'failed' or add 'otherwise'",
+  },
+  "outcome.match({ success: () => 1, otherwise: () => 2 })": ["Unknown status 'success'", '"done"'],
   'view.is("redy")': [`'"redy"'`, '"idle"', '"loading"', '"ready"', '"failed"'],
+  'app.attempt("search")': { only: "Pass the data for 'search' as the second argument" },
+  'app.can("serach")': ["Name one public event", '"search"', '"cancel"'],
+  'app.attempt("lookup.done", "Paris")': ["Name one public event", '"search"', '"cancel"'],
   'if (view.state === "idle") view.send.search(1)': [
     "Argument of type 'number' is not assignable to parameter of type 'string'.",
   ],
@@ -681,6 +750,14 @@ try {
   write("optional/data-contracts.ts", consumerSource("tests/data-contracts.ts"))
   write("optional/parallel-contracts.ts", consumerSource("tests/parallel-contracts.ts"))
   write("optional/overlay.ts", consumerSource("examples/overlay.ts"))
+  write(
+    "optional/tasks.ts",
+    `
+    import * as f from "@local/fsm"
+    f.run(async () => 1, { done: "ready", fail: "idle", each: undefined, match: undefined })
+    f.task(f.data<"yes" | "no">, { done: undefined, match: { yes: "ready", no: "idle" }, fail: "idle" })
+  `,
+  )
   mkdirSync(join(dir, "types"))
   write("types/tsconfig.json", read(join(dir, "downstream/tsconfig.json")))
   write("types/search.ts", read("benchmarks/types.ts"))
@@ -722,7 +799,7 @@ try {
     import * as f from "@local/fsm"
     import { child, group, history, parallel } from "@local/fsm/compose"
     import { resource, watch } from "@local/fsm/activities"
-    import { when } from "@local/fsm/workflow"
+    import { emit, when } from "@local/fsm/workflow"
     import * as react from "@local/fsm/react"
     import * as vue from "@local/fsm/vue"
     import * as solid from "@local/fsm/solid"
@@ -744,7 +821,25 @@ try {
     })
     const load = async () => {}
     const count = async (city: string) => city.length
+    type City = { name: string }
+    const lookup = async (city: string) => city.trim()
+    const overrides = { tasks: { lookup, lokup: lookup } }
+    declare const untyped: any
+    const watched = f.machine("open", { open: { feed: watch({}) } })
+    const output = f.machine("open", { open: { save: f.stay(() => emit(undefined, "saved")) } })
+    const bound = f.machine("idle", {
+      idle: { find: "loading" },
+      loading: {
+        lookup: f.run(lookup, { done: "ready", fail: "idle" }),
+        refresh: f.run(lookup, { done: "ready", fail: "idle" }),
+      },
+      ready: {},
+    })
     declare const view: f.ViewOf<typeof search>
+    declare const app: f.ActorOf<typeof search>
+    declare const store: import("@local/fsm/persist").Tree<typeof bound>
+    const restored = store.restore("{}")
+    const outcome = await view.send.search!("Paris").tasks.lookup
     // A mistyped event prints the type of send, so only its suggestion is checked.
     view.send.serach("x")
   `

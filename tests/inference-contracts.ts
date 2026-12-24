@@ -49,7 +49,15 @@ failed.next.search("Paris")
 failed.next.search()
 
 const app = f.actor(direct)
+declare const overrides: Record<string, any>
+// @ts-expect-error a map with arbitrary keys cannot guarantee valid task names
+f.actor(direct, { tasks: overrides })
 same<f.EventOf<typeof app>, { readonly type: "search"; readonly data: string }>(true)
+// A generic event can be forwarded intact, including its data.
+function relay<E extends f.EventOf<typeof app>>(event: E) {
+  if (app.can(event)) app.attempt(event)
+}
+relay({ type: "search", data: "Lyon" })
 const sent = app.view.send.search("Lyon")
 type Reply = Awaited<typeof sent.tasks.lookup>
 same<Extract<Reply, { status: "done" }>["value"], Place>(true)
@@ -92,6 +100,14 @@ checkout.next.submit({ id: "42" })
 
 // Selecting one field changes the service input. The mapper still sees the entire order.
 f.on(f.data<Order>, {
+  edit: f.stay((order, total: number) => {
+    same<typeof order, Order>(true)
+    return { ...order, total }
+  }),
+  cancel: f.to("cancelled", (order) => {
+    same<typeof order, Order>(true)
+    return order.id
+  }),
   lookup: f.run(async (id: string) => id.trim(), {
     input: "id",
     done: "paid",
@@ -102,6 +118,16 @@ f.on(f.data<Order>, {
     }),
   }),
 })
+
+// A mapper can forward unknown data or narrow it before reading it.
+// The diagnostic for an untyped read must stay out of the route's public type.
+const forward = f.to("copy", (value) => value)
+same<Parameters<typeof forward.map>, [unknown, unknown]>(true)
+same<ReturnType<typeof forward.map>, unknown>(true)
+const trim = f.stay((value) => (typeof value === "string" ? value.trim() : ""))
+same<ReturnType<typeof trim.map>, string>(true)
+const present = f.to("copy", (value) => value ?? null)
+same<ReturnType<typeof present.map>, NonNullable<unknown> | null>(true)
 
 // Inline selectors read the parameter without erasing the other options.
 same<f.TaskOf<typeof guardedLookup, "read">, f.Task<number, { id: number }>>(true)

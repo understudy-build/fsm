@@ -939,8 +939,12 @@ function restoreSocket(text: string) {
   const result = store.restore(text)
   if (result.status !== "ok") return
   actor(socket, { restore: result.value })
+  actor(socket, { restore: result.value, initial: undefined })
+  actor(socket, { initial: "connected", restore: undefined })
   // @ts-expect-error select exactly one starting position
   actor(socket, { restore: result.value, initial: "connected" })
+  // @ts-expect-error even an untyped initial value conflicts with a restored position
+  actor(socket, { restore: result.value, initial: JSON.parse(text) })
   // @ts-expect-error positions cannot be transferred between different trees
   actor(checkout, { restore: result.value })
 }

@@ -18,6 +18,7 @@ import {
   type shape,
   type Direct,
   type ChoiceOk,
+  type Keys as UnionKeys,
   type One,
   type Route,
   type Quiet,
@@ -39,6 +40,7 @@ import {
   type IsAny,
   type Surely,
   type Named,
+  type Problem,
   type Say,
   type Snapshot,
   type Variant,
@@ -85,13 +87,24 @@ type RequiredArms<V, B> = [V] extends [string]
     ? never
     : { readonly by?: never; readonly match: Record<V, unknown> }
   : { readonly by: B & Discriminant<V>; readonly match: Record<Label<V, B>, unknown> }
+// Keep both forms available for contextual typing. Once we know the spec,
+// a missing success route should ask for done, even for a tagged result.
+type Finish<V, B, R> = [R] extends [{ done: {}; match: {} }]
+  ? Problem<"Choose 'done' for one destination or 'match' to route by result">
+  : | { readonly done: unknown; readonly by?: never; readonly match?: never }
+    | ("match" extends (unknown extends R ? string : UnionKeys<R>)
+        ? { readonly done?: never } & RequiredArms<V, B>
+        : never)
 type Options<S> = {
   readonly when?: (data: S) => boolean
   readonly key?: (data: S) => unknown
   readonly fail: Choice<S, unknown>
   readonly onUnsubscribe?: Lifetime
 }
-type Operation<S, V, R, Progress = { readonly each?: never }, M = never, B = never> = Options<S> & {
+type MissingProgress =
+  "For 'each', use f.task({ result: f.data<Result>, progress: f.data<Progress> }, { ... })"
+type NoProgress<R> = [R] extends [{ each: {} }] ? Problem<MissingProgress> : { readonly each?: never }
+type Operation<S, V, R, M = never, B = never, Progress = NoProgress<R>> = Options<S> & {
   readonly input?: keyof S & string
   readonly done?: Choice<S, V>
   readonly by?: B & Discriminant<V>
@@ -104,11 +117,7 @@ type Operation<S, V, R, Progress = { readonly each?: never }, M = never, B = nev
 } & Progress &
   // Capture the caller's whole spec before checking the two ways to finish.
   // Distributing over them first can erase a guard present in just one member.
-  Capture<
-    | { readonly done: unknown; readonly by?: never; readonly match?: never }
-    | ({ readonly done?: never } & RequiredArms<V, B>),
-    R
-  >
+  Capture<Finish<V, B, R>, R>
 /**
  * A spec that is checked against D and keeps its own type R. If D were the constraint of R, a typo in
  * `input` would replace R by D, and the table around it could no longer tell where the work leads.
@@ -612,14 +621,18 @@ type Settings<S, R> = Capture<
   R
 >
 
+type WithProgress<V, P> = { readonly result: DataType<V>; readonly progress: DataType<P> }
+type MissingEach = "Handle progress with 'each' or pass only f.data<Result>"
+
 /** With a mapper or match, name the service result. A direct success infers it. */
 export function task<S, const R>(
   spec: Settings<S, R> & Operation<NoInfer<S>, void, R>,
 ): Request<S, never, R & Provider<{ infer: true }>>
 export function task<V, S, P, const R, const M, const B extends string = never>(
-  types: (DataType<V> | { readonly result: DataType<V>; readonly progress: DataType<P> }) &
-    (NoInfer<R> extends { each: unknown } ? { readonly progress: unknown } : DataType<unknown>),
-  spec: Settings<S, R> & Operation<NoInfer<S>, V, R, { readonly each?: Choice<NoInfer<S>, P> }, M, B>,
+  types:
+    | (DataType<V> & (NoInfer<R> extends { each: unknown } ? Problem<MissingProgress> : unknown))
+    | (WithProgress<V, P> & (NoInfer<R> extends { each: unknown } ? unknown : Problem<MissingEach>)),
+  spec: Settings<S, R> & Operation<NoInfer<S>, V, R, M, B, { readonly each?: Choice<NoInfer<S>, P> }>,
 ): Request<S, V, R, R extends { each: unknown } ? P : never>
 export function task(source: unknown, options?: unknown): unknown {
   const spec = options ?? source
@@ -682,14 +695,7 @@ export function run<
 >(
   run: Task<ServiceInput<S, I, K>, V>,
   spec: Settings<S, R> &
-    Operation<
-      NoInfer<unknown extends S ? Parameter<K, I> : S>,
-      V,
-      R,
-      { readonly each?: never },
-      M,
-      B
-    > & {
+    Operation<NoInfer<unknown extends S ? Parameter<K, I> : S>, V, R, M, B> & {
       readonly input?: K
     },
 ): Request<S & (unknown extends S ? Parameter<K, I> : unknown), V, RunSpec<R>>
@@ -703,14 +709,7 @@ export function run<I, V, const K extends string, const R, const M, const B exte
   run: Task<I, V>,
   // TypeScript reports the last overload on failure. Check fail before input
   // and keep a whole-state mapper valid when no key was supplied.
-  spec: Operation<
-    NoInfer<string extends K ? Parameter<K, I> : SelectedInput<K, I>>,
-    V,
-    R,
-    { readonly each?: never },
-    M,
-    B
-  > &
+  spec: Operation<NoInfer<string extends K ? Parameter<K, I> : SelectedInput<K, I>>, V, R, M, B> &
     Selection<K, I, R>,
 ): Request<SelectedInput<K, I>, V, RunSpec<R>>
 export function run(source: unknown, spec: unknown): unknown {

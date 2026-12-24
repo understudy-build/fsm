@@ -199,7 +199,7 @@ app.stop()
 ```
 
 - For a synchronous mapper, `f.returns` excludes `f.skip` and `f.refuse` and takes the data from `emit(data, ...outputs)`. For an async service it keeps the whole resolved value, even if that value happens to be a refusal.
-- Use `f.data<T>` to fix the type for every entry. The [account example](../examples/account.ts) declares `Loading` because it also tracks partial results and whether the request is slow. TypeScript infers the completed account and all three failure reasons from the transitions.
+- Pass `f.data<T>` without parentheses to fix the type for every entry. With `f.on(f.data<Order>, { ... })`, TypeScript knows the order in every `f.stay` and `f.to` mapper. The [account example](../examples/account.ts) declares `Loading` because it also tracks partial results and whether the request is slow.
 - Use [`f.schema`](persistence.md#validate-state-fields) to parse untrusted values.
 - If `done: "idle"` sends a result back to the start state, write `idle: f.on(f.discard, { submit: "saving" })` to keep it empty. The caller still gets the result through `step.tasks`.
 
@@ -207,7 +207,9 @@ app.stop()
 
 A send returns immediately with `status` and one promise per task it can start. Task promises **never reject**, so you can ignore them when rendering from `view.state` is enough.
 
-Use `f.task` to require an implementation when the actor starts. A direct `done` target tells TypeScript which result the caller must return. If a mapper reads the result or `match` branches on it, supply the type with `f.task(f.data<Result>, options)`.
+Use `f.task` to require an implementation when the actor starts. Pass `{ tasks: { lookup } }` as the second argument to `f.actor` or `useMachine`. The key `lookup` must match the name in the state.
+
+A direct `done` target tells TypeScript which result the caller must return. If a mapper reads the result or `match` branches on it, supply the type with `f.task(f.data<Result>, options)`.
 
 ```ts
 import * as f from "@local/fsm"

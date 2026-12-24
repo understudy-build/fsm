@@ -98,16 +98,23 @@ export type Marker<I = never> = { readonly [shape]: { readonly accepts?: readonl
 export type DataType<S, I = never> = ((value: never) => S) & Marker<I>
 export type State<S, I = never> = StateRow<S, I> | DataType<S, I>
 
+// The first signature diagnoses data<T>() and lets the surrounding row keep T.
+// The last signature carries T for inference from the valid data<T> expression.
+type DataDeclaration = {
+  <S>(...args: [] & { readonly "Use f.data<T> without parentheses": never }): DataType<S>
+  <S>(value: never): S
+} & Marker
+
 // Keep the computed symbol keys inside the pure calls so each declaration can tree-shake.
 /** Use data<T> alone for a terminal state or with on(data<T>, events). */
-export const data: (<S>(value: never) => S) & Marker = /* @__PURE__ */ (() =>
-  Object.freeze(Object.assign(<S>(value: S) => value, { [shape]: {} })))()
+export const data: DataDeclaration = /* @__PURE__ */ (() =>
+  Object.freeze(Object.assign(<S>(value?: S) => value, { [shape]: {} })))()
 
 // Only synchronous mappers make decisions. Services deliver their resolved value as data.
 type Produced<V> = V extends PromiseLike<unknown> ? Awaited<V> : StoredValue<V>
 
 /** Infer the stored data of a mapper or async service without calling it. */
-export function returns<V>(_producer: (...args: never[]) => V) {
+export function returns<V>(_producer: (...args: never[]) => V): DataType<Produced<V>> {
   return data<Produced<V>>
 }
 

@@ -7,6 +7,7 @@ import type {
   IsNever,
   IsUnknown,
   IsVoid,
+  Problem,
   Proved,
   Snapshot,
   Surely,
@@ -78,11 +79,23 @@ export type Route<S, E, K extends string | null, D> = {
 /** A route without a mapper stores the event's payload, so the event takes its type from the state. */
 export type Direct<K extends string | null> = { readonly to: K; readonly map?: undefined }
 
+// TypeScript prints this union's name on both property reads and destructuring.
+// Extract keeps the hint inside State, so a mapper that forwards or narrows
+// unknown data never adds a diagnostic type to its result.
+type Undeclared<State, Hint extends string> = State | Extract<State, Problem<Hint>>
+type Mapper<S, E, D> = <State>(
+  data: S &
+    (unknown extends S
+      ? Undeclared<State, "Declare the state with f.on(f.data<T>, { ... })">
+      : unknown),
+  payload: E,
+) => D
+
 /** Enter a state, which starts a new visit even from the same state. A mapper computes its data. */
 export function to<const K extends string>(target: K): Direct<K>
 export function to<const K extends string, S, E, const D>(
   target: K,
-  map: (data: S, payload: E) => D,
+  map: Mapper<S, E, D>,
 ): Route<S, E, K, D>
 export function to(target: string, map?: unknown): unknown {
   return { to: target, map }
@@ -90,7 +103,7 @@ export function to(target: string, map?: unknown): unknown {
 
 /** Replace the current state's data without leaving its visit. */
 export function stay(): Direct<null>
-export function stay<S, E, const D>(map: (data: S, payload: E) => D): Route<S, E, null, D>
+export function stay<S, E, const D>(map: Mapper<S, E, D>): Route<S, E, null, D>
 export function stay(map?: unknown): unknown {
   return { to: null, map }
 }

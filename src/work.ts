@@ -13,7 +13,18 @@ import type {
 import type { CheckFields, Known, StartFault, Stores } from "./direct.js"
 import type { Bindings, ChildNames, Member, RawChildNames } from "./child.js"
 import type { WatchRunner } from "./watch.js"
-import type { Edge, Event, IsKnown, IsVoid, Named, Snapshot, Transition, Variant } from "./model.js"
+import type {
+  CheckNames,
+  Edge,
+  Event,
+  IsKnown,
+  IsVoid,
+  Named,
+  Problem,
+  Snapshot,
+  Transition,
+  Variant,
+} from "./model.js"
 
 // Keep ownership and inherited services private to the session and its children.
 export const host = Symbol("host")
@@ -109,9 +120,6 @@ export type WatchesOf<M> =
     : never
 
 // Reject misspelled keys across nested options while preserving contextual typing.
-type UnknownKeys<C, Allowed extends PropertyKey> = [Exclude<keyof C, Allowed>] extends [never]
-  ? unknown
-  : Record<Exclude<keyof C, Allowed>, never>
 export type OptionKeys =
   | "clock"
   | "maxSteps"
@@ -126,12 +134,9 @@ type ChildOptionKeys = "tasks" | "watch" | "onOutput" | "children" | "initial" |
 type TaskKeyNames<T, N extends string = Names<T>> = [N] extends [never]
   ? never
   : N | `${ReleaseNames<T, N>}.release`
-type CheckKeyProp<C, K extends keyof C, Allowed extends PropertyKey> =
-  Exclude<keyof NonNullable<C[K]>, Allowed> extends infer Bad extends PropertyKey
-    ? [Bad] extends [never]
-      ? unknown
-      : { readonly [P in K]?: Record<Bad, never> }
-    : unknown
+type CheckKeyProp<C, K extends keyof C, Allowed extends string> = {
+  readonly [P in K]?: CheckNames<NonNullable<C[P]>, P extends "tasks" ? "task" : "watch", Allowed>
+}
 type CheckChildEntry<CC, M> =
   M extends Machine<infer CS, infer _CE, infer _CO, infer _CR, infer CT, infer _CI, infer _CP>
     ? CheckNested<CC, CS, CT, ChildOptionKeys>
@@ -141,7 +146,7 @@ type CheckChildrenProp<C, T> = "children" extends keyof C
     ? unknown
     : NonNullable<C["children"]> extends infer CC
       ? ChildNames<T> extends infer CN extends string
-        ? UnknownKeys<CC, CN> & {
+        ? CheckNames<CC, "child", CN> & {
             readonly [N in keyof CC & CN]: CheckChildEntry<NonNullable<CC[N]>, Member<T, N>>
           } extends infer Checked
           ? { readonly children?: Checked }
@@ -151,7 +156,7 @@ type CheckChildrenProp<C, T> = "children" extends keyof C
   : unknown
 type CheckNested<C, S extends Snapshot, T, Allowed extends string> = [keyof C] extends [never]
   ? unknown
-  : UnknownKeys<C, Allowed> &
+  : CheckNames<C, "option", Allowed> &
       ("tasks" extends keyof C
         ? CheckKeyProp<C, "tasks", TaskKeyNames<T>> & CheckResults<NonNullable<C["tasks"]>, T>
         : unknown) &
@@ -179,19 +184,19 @@ type CheckResults<C, T, N extends string = StoredTasks<T>> = [N] extends [never]
     }
 type ResultCheck<Fault> = [Fault] extends [never] ? unknown : Fault
 type CheckInitial<Fault> = { readonly initial?: ResultCheck<Fault> }
-type MutualInit<C> = "initial" extends keyof C
-  ? "restore" extends keyof C
-    ? [Exclude<C["initial"], undefined>] extends [never]
-      ? unknown
-      : [Exclude<C["restore"], undefined>] extends [never]
-        ? unknown
-        : { readonly restore?: never }
-    : unknown
-  : unknown
-export type CheckOptions<C, S extends Snapshot, T, Extra extends string = never> = C extends unknown
-  ? [keyof C] extends [never]
-    ? unknown
-    : MutualInit<C> & CheckNested<C, S, T, OptionKeys | Extra>
+type Supplied<C, K extends string> = Exclude<C[K & keyof C], undefined>
+type StartConflict = "Choose either 'initial' for a fresh start or 'restore' for a saved position"
+// Point at initial so the error doesn't print the saved tree. An untyped
+// initial would absorb the error, so check the options themselves in that case.
+type StartOptions<C, Opts> = [Supplied<C, "initial">] extends [never]
+  ? Opts
+  : [Supplied<C, "restore">] extends [never]
+    ? Opts
+    : unknown extends Supplied<C, "initial">
+      ? Problem<StartConflict>
+      : Omit<Opts, "initial"> & { readonly initial: Problem<StartConflict> }
+export type CheckOptions<C, S extends Snapshot, T, Extra extends string, Opts> = C extends unknown
+  ? StartOptions<C, Opts> & CheckNested<C, S, T, OptionKeys | Extra>
   : never
 
 // A machine without tasks takes an empty record, like one whose last task was just removed.

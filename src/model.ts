@@ -41,6 +41,23 @@ export function plain(value: unknown): value is Record<PropertyKey, unknown> {
 export type Problem<M extends string> = { readonly [K in M]: never }
 /** One problem for each message, so that an error prints them apart. */
 export type Say<M extends string> = M extends string ? Problem<M> : never
+// Expand the allowed names to literal strings without printing the machine.
+type ExpectedNames<Allowed extends string> = [Allowed] extends [never]
+  ? unknown
+  : { readonly expected: { [N in Allowed]: N }[Allowed] }
+type UnknownName<Kind extends string, K> = K extends string
+  ? `Unknown ${Kind} '${K}'`
+  : `Expected a string name for the ${Kind}`
+// Point at the value when possible. An any value would accept the
+// diagnostic and undefined would reduce the intersection to never. Report
+// those keys on the surrounding object instead.
+export type CheckNames<C, Kind extends string, Allowed extends string> = [keyof C] extends [Allowed]
+  ? unknown
+  : {
+      readonly [
+        K in Exclude<keyof C, Allowed> as undefined extends C[K] ? UnknownName<Kind, K> : K
+      ]: undefined extends C[K] ? never : Problem<UnknownName<Kind, K>> & ExpectedNames<Allowed>
+    }
 /** One committed state: its name, and the data stored for it. */
 export type Snapshot = {
   readonly state: string
