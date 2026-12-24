@@ -9,12 +9,12 @@ For a complete self-contained React component, start with [the post form in the 
 
 Install your framework separately. All four adapters return the exact same [`view`](api.md#narrow-a-live-view):
 
-| Import                                 | Read view                                     | Send an event                         | Work starts on                                             |
-| -------------------------------------- | --------------------------------------------- | ------------------------------------- | ---------------------------------------------------------- |
-| `@local/fsm/react` (React 18 or later) | `editor`                                      | `editor.send.edit({ draft })`         | First committed subscription                               |
-| `@local/fsm/vue` (Vue 3.5)             | `editor.value` in setup, `editor` in template | `editor.value.send.edit({ draft })`   | `onMounted` (or immediately in standalone `effectScope()`) |
-| `@local/fsm/svelte` (Svelte 5)         | `editor.current`                              | `editor.current.send.edit({ draft })` | `onMount`                                                  |
-| `@local/fsm/solid` (Solid 2)           | `editor()`                                    | `editor().send.edit({ draft })`       | `onSettled`                                                |
+| Import                                            | Read view                                     | Send an event                         | Work starts on                                             |
+| ------------------------------------------------- | --------------------------------------------- | ------------------------------------- | ---------------------------------------------------------- |
+| `@understudy-build/fsm/react` (React 18 or later) | `editor`                                      | `editor.send.edit({ draft })`         | First committed subscription                               |
+| `@understudy-build/fsm/vue` (Vue 3.5)             | `editor.value` in setup, `editor` in template | `editor.value.send.edit({ draft })`   | `onMounted` (or immediately in standalone `effectScope()`) |
+| `@understudy-build/fsm/svelte` (Svelte 5)         | `editor.current`                              | `editor.current.send.edit({ draft })` | `onMount`                                                  |
+| `@understudy-build/fsm/solid` (Solid 2)           | `editor()`                                    | `editor().send.edit({ draft })`       | `onSettled`                                                |
 
 Server-side rendering starts no tasks, timers, or watches in any framework.
 
@@ -25,9 +25,10 @@ The React examples below use [the two auto-save modules](timing.md#auto-save-whi
 Always define the `f.machine(...)` outside the component — passing a new machine reference resets the actor. Pass `key` in React when a prop change should start a fresh session:
 
 ```tsx
-import { useMachine } from "@local/fsm/react"
-import { drafts } from "./auto-save.js"
+import { useMachine } from "@understudy-build/fsm/react"
+
 import { draftWork } from "./auto-save-http.js"
+import { drafts } from "./auto-save.js"
 
 export function DraftEditor({ id }: { id: string }) {
   // Changing `key` stops the previous document's actor and starts a new one.
@@ -61,10 +62,11 @@ export function DraftEditor({ id }: { id: string }) {
 When state or in-flight work must outlive a component (or be read by several components), create the actor with `f.actor` and call `session.stop()` when the session ends. Pass the **actor** (not its `view`) via props or context, and subscribe with `useActor`:
 
 ```tsx
-import * as f from "@local/fsm"
-import { useActor } from "@local/fsm/react"
-import { drafts } from "./auto-save.js"
+import * as f from "@understudy-build/fsm"
+import { useActor } from "@understudy-build/fsm/react"
+
 import { draftWork } from "./auto-save-http.js"
+import { drafts } from "./auto-save.js"
 
 type Session = f.ActorOf<typeof drafts>
 
@@ -83,7 +85,7 @@ Selectors compare by `Object.is`, so avoid returning a fresh object literal on e
 
 ## Find out why a component is stuck
 
-In development, pass any un-selected `view` straight to [`explain(view)`](inspection.md) from `@local/fsm/inspect` to see the current state, recent events, running work, and why a task or timer did not start. Call `explain()` with no arguments to list every live actor and the file/line that created it. [Add one line](visual.md) to overlay interactive diagrams over your app, or [record a component](inspection.md#turn-a-bug-report-into-a-test) to turn a user bug report into a test.
+In development, pass any un-selected `view` straight to [`explain(view)`](inspection.md) from `@understudy-build/fsm/inspect` to see the current state, recent events, running work, and why a task or timer did not start. Call `explain()` with no arguments to list every live actor and the file/line that created it. [Add one line](visual.md) to overlay interactive diagrams over your app, or [record a component](inspection.md#turn-a-bug-report-into-a-test) to turn a user bug report into a test.
 
 ## Choose what survives unmount
 
@@ -104,7 +106,8 @@ Suppose write `A` is in flight and a newer edit `C` is queued when the last UI c
 Save the [shared editor machine](composition.md#share-a-child-across-states) in `editor.ts` alongside `auto-save.ts` and `auto-save-http.ts` (copy imports and `export const editor = ...`). Child and parallel region views live on `view.children.<name>` (and keyed children are a `ReadonlyMap` of views):
 
 ```tsx
-import { useMachine } from "@local/fsm/react"
+import { useMachine } from "@understudy-build/fsm/react"
+
 import { draftWork } from "./auto-save-http.js"
 import { editor } from "./editor.js"
 

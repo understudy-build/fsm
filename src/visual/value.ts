@@ -63,7 +63,11 @@ function line({ name, read, lazy }: Part, path: string, folds: Folds): Drawn {
   const ask = (word: string, title: string) =>
     h("li", { "data-key": path }, [
       label,
-      h("button", { type: "button", class: "ask", title, onclick: () => folds.toggle(reveal) }, word),
+      h(
+        "button",
+        { type: "button", class: "ask", title, onclick: () => folds.toggle(reveal) },
+        word,
+      ),
     ])
   if (!folds.has(reveal)) {
     if (secret.test(name)) return ask("show hidden value", `${name} looks secret`)
@@ -76,7 +80,8 @@ function line({ name, read, lazy }: Part, path: string, folds: Folds): Drawn {
     value = cause
   }
   const size = sizeOf(value)
-  if (!size) return h("li", { "data-key": path }, [label, h("span", { class: "value" }, text(value))])
+  if (!size)
+    return h("li", { "data-key": path }, [label, h("span", { class: "value" }, text(value))])
   return h("li", { "data-key": path }, [
     h(
       "button",
@@ -92,7 +97,8 @@ function line({ name, read, lazy }: Part, path: string, folds: Folds): Drawn {
   ])
 }
 
-const text = (value: unknown) => (typeof value === "string" ? JSON.stringify(cut(value)) : show(value))
+const text = (value: unknown) =>
+  typeof value === "string" ? JSON.stringify(cut(value)) : show(value)
 const cut = (value: string) =>
   value.length > 500 ? `${value.slice(0, 500)}… (${value.length} characters)` : value
 
@@ -107,7 +113,12 @@ function brief(value: unknown, size: number) {
 
 /** How many parts a value has. Dates, bytes and a revoked proxy have none to show. */
 function sizeOf(value: unknown): number {
-  if (typeof value !== "object" || value === null || value instanceof Date || ArrayBuffer.isView(value))
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    value instanceof Date ||
+    ArrayBuffer.isView(value)
+  )
     return 0
   try {
     if (value instanceof Map || value instanceof Set) return value.size

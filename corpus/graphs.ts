@@ -24,7 +24,8 @@ cases("original/graphs/automation", {
         s.complete = true
         return
       }
-      const target = step === "prepare" ? "review" : comments && !s.defaultFirst ? "prepare" : "publish"
+      const target =
+        step === "prepare" ? "review" : comments && !s.defaultFirst ? "prepare" : "publish"
       s.tasks.push(target)
       return { _tag: "task", target, comments: s.comments }
     },
@@ -299,7 +300,9 @@ example("original/graphs/pipeline", pipeline).runs(() => {
       [compile, both, { started: ["package", "A", "B"] }],
       [failure, { started: ["package", "A", "B"], $outputs: report }],
     ],
-    Reversed: [[compile, { type: "discover", data: { tests, expandFirst: true } }, { started: tests }]],
+    Reversed: [
+      [compile, { type: "discover", data: { tests, expandFirst: true } }, { started: tests }],
+    ],
     Empty: [[{ type: "discover", data: { tests: [] } }, compile, { started: ["package"] }]],
     Excluded: [
       [

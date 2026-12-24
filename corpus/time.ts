@@ -41,7 +41,10 @@ cases("original/time/auction", {
     ],
   ],
   Edge: [
-    [bid({ at: 60, price: 110, by: "A" }), { enabled: true, $outputs: [{ _tag: "reject", by: "A" }] }],
+    [
+      bid({ at: 60, price: 110, by: "A" }),
+      { enabled: true, $outputs: [{ _tag: "reject", by: "A" }] },
+    ],
   ],
 }))
 

@@ -1,5 +1,5 @@
-import * as f from "@local/fsm"
-import { useMachine } from "@local/fsm/react"
+import * as f from "@understudy-build/fsm"
+import { useMachine } from "@understudy-build/fsm/react"
 import { useState } from "react"
 
 type Account = { user: string; team: string }

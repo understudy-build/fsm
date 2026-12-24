@@ -1,6 +1,7 @@
 "use client"
 
 import { useInsertionEffect, useMemo, useSyncExternalStore } from "react"
+
 import type { Key } from "./actor.js"
 import {
   observe,
@@ -13,9 +14,9 @@ import {
   type MachineView,
   type OwnOptions,
 } from "./binding.js"
+import { callbacks } from "./follow.js"
 import type { Machine } from "./machine.js"
 import type { Event, Readable, Snapshot } from "./model.js"
-import { callbacks } from "./follow.js"
 
 /** Follow an existing actor. The caller retains ownership. */
 export function useActor<V>(app: Viewed<V>): V
@@ -65,7 +66,10 @@ export function useMachine<S extends Snapshot, E extends Event, O, R, T, I, P ex
 ): MachineView<S, Exclude<E, { type: P }>, T> {
   const owner = useMemo(() => {
     let current = options
-    const source = own<S, E, O, R, T, I, P>(model, callbacks(() => current) as OwnOptions<S, E, O, T>)
+    const source = own<S, E, O, R, T, I, P>(
+      model,
+      callbacks(() => current) as OwnOptions<S, E, O, T>,
+    )
     let listener: (() => void) | undefined
     let dispose: (() => void) | undefined
     let mounted = false

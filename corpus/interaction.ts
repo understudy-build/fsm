@@ -45,7 +45,12 @@ cases("original/interaction/composition", {
 }).runs(({ begin, type, end, advance, key }) => ({
   Confirm: [
     [begin(), type("B"), key("Enter"), { highlight: "A", open: true, $outputs: [] }],
-    [end("B"), advance(120), key("Enter"), { open: false, $outputs: [{ _tag: "run", command: "B" }] }],
+    [
+      end("B"),
+      advance(120),
+      key("Enter"),
+      { open: false, $outputs: [{ _tag: "run", command: "B" }] },
+    ],
   ],
   Reverse: [
     [
@@ -112,7 +117,9 @@ cases("original/interaction/edit-history", {
         { cursor: 0, snapshots: ["", "abc"] },
       ],
     ],
-    Saved: [[a, save(), advance(100), b, { cursor: 1, saved: 1, stored: "a", snapshots: ["", "ab"] }]],
+    Saved: [
+      [a, save(), advance(100), b, { cursor: 1, saved: 1, stored: "a", snapshots: ["", "ab"] }],
+    ],
     Branch: [
       [
         input({ text: "A", paste: true }),
@@ -340,12 +347,16 @@ cases("original/interaction/gesture", {
   const press = down(point(0)),
     drag = move(point(8))
   return {
-    Tap: [[press, move(point(7)), advance(490), up(), { pin: point(0), $outputs: [{ _tag: "open" }] }]],
+    Tap: [
+      [press, move(point(7)), advance(490), up(), { pin: point(0), $outputs: [{ _tag: "open" }] }],
+    ],
     Drag: [[press, advance(490), drag, move(point(2)), up(), { pin: point(2), $outputs: [] }]],
     Boundary: [
       [press, advance(500), timer(), drag, up(), { pin: point(0), $outputs: [{ _tag: "menu" }] }],
     ],
-    "Boundary reversed": [[press, advance(500), drag, timer(), up(), { pin: point(8), $outputs: [] }]],
+    "Boundary reversed": [
+      [press, advance(500), drag, timer(), up(), { pin: point(8), $outputs: [] }],
+    ],
     Lost: [
       [
         press,

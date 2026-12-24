@@ -1,15 +1,16 @@
 import type {
   CallExpression as Call,
-  ObjectLiteralExpression as Object,
+  ObjectLiteralExpression as ObjectLiteral,
   StringLiteral as Literal,
-} from "typescript/unstable/ast"
+} from "typescript/ast"
+
 import type { Compiler, Node, SourceFile, Syntax } from "./compiler.js"
 
 // This file and write.ts are the only code that knows how a machine is written. Everything it says
 // is compared with a compiled machine before it is used, so a form it does not know stays read-only.
 
-export type Property = Object["properties"][number]
-export type { Object }
+export type Property = ObjectLiteral["properties"][number]
+export type { ObjectLiteral }
 
 /** A string that names a state, with the state or group it means. */
 export type Mention = {
@@ -43,9 +44,9 @@ export type Row = {
   /** The name that the machine reports. */
   readonly path: string
   readonly property: Property
-  readonly table: Object
+  readonly table: ObjectLiteral
   /** The events of the row, when they are written in place. */
-  readonly body?: Object
+  readonly body?: ObjectLiteral
   /** A declaration without events, such as `f.discard`, `f.data<T>` or a shared schema. */
   readonly bare?: { readonly value: Node; readonly shorthand: boolean; readonly on: string }
   readonly cells: readonly Cell[]
@@ -107,7 +108,9 @@ function calleeOf(is: Syntax, { expression }: Call): string | undefined {
 }
 
 function strip(is: Syntax, node: Node): Node {
-  return is.isAsExpression(node) || is.isSatisfiesExpression(node) || is.isParenthesizedExpression(node)
+  return is.isAsExpression(node) ||
+    is.isSatisfiesExpression(node) ||
+    is.isParenthesizedExpression(node)
     ? strip(is, node.expression)
     : node
 }
@@ -148,10 +151,10 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
   }
   const unknown = (node: Node) =>
     `The diagram cannot read \`${node.getText(source).replace(/\s+/g, " ").slice(0, 40)}\``
-  const spread = (object: Object) =>
+  const spread = (object: ObjectLiteral) =>
     object.properties.some((item) => keyOf(is, item) === undefined) ? unknown(object) : undefined
 
-  function propertyOf(object: Object, name: string) {
+  function propertyOf(object: ObjectLiteral, name: string) {
     const property = object.properties.find((item) => keyOf(is, item) === name)
     return property && valueOf(is, property)
   }
@@ -210,7 +213,8 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
     { name, scope, from }: { name: string; scope: Scope; from: Origin },
   ): Pick<Cell, "arrows" | "partial" | "members"> | undefined {
     const factory = is.isIdentifier(node.expression) ? follow(node.expression)?.node : undefined
-    const callee = factory && is.isCallExpression(factory) ? calleeOf(is, factory) : calleeOf(is, node)
+    const callee =
+      factory && is.isCallExpression(factory) ? calleeOf(is, factory) : calleeOf(is, node)
     const args = node.arguments
     const reply = (suffix: string, value: Node | undefined) =>
       value ? [choice(value, { event: `${name}.${suffix}`, scope, from })] : []
@@ -219,6 +223,7 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
       return { arrows: parts.flatMap(({ arrows }) => arrows), ...(partial && { partial }) }
     }
     const [first, second] = args
+    if (callee === undefined) return undefined
     switch (callee) {
       case "after":
       case "deadline":
@@ -260,7 +265,8 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
       case "watch": {
         const last = args.at(-1)
         const spec = last && strip(is, last)
-        if (!spec || !is.isObjectLiteralExpression(spec)) return { arrows: [], partial: unknown(node) }
+        if (!spec || !is.isObjectLiteralExpression(spec))
+          return { arrows: [], partial: unknown(node) }
         const match = propertyOf(spec, "match")
         const cases = match && strip(is, match)
         const suffix = callee === "watch" ? "each" : "done"
@@ -295,7 +301,7 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
     return { name, property, ...read }
   }
 
-  function cells(body: Object, scope: Scope, from: Origin): Pick<Row, "cells" | "partial"> {
+  function cells(body: ObjectLiteral, scope: Scope, from: Origin): Pick<Row, "cells" | "partial"> {
     const list: Cell[] = []
     let partial: string | undefined
     for (const property of body.properties) {
@@ -325,7 +331,8 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
         ["schema", "returns"].includes(calleeOf(is, node) ?? "") &&
         node.arguments.length === 1)
     ) {
-      if (!on) return { ...base, cells: [], fixed: "Import `on` alongside `machine` to add an event" }
+      if (!on)
+        return { ...base, cells: [], fixed: "Import `on` alongside `machine` to add an event" }
       // Wrap only this occurrence. The declaration itself can serve any number of rows.
       return {
         ...base,
@@ -362,7 +369,8 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
         prefix: path + ".",
         resolve: (name) => (names.has(name) ? `${path}.${name}` : scope.resolve(name)),
       }
-      if (entry && is.isStringLiteral(entry)) entries.set(path, mention(entry, inner, origin.via).path)
+      if (entry && is.isStringLiteral(entry))
+        entries.set(path, mention(entry, inner, origin.via).path)
       const common = first && strip(is, first)
       return {
         ...base,
@@ -376,7 +384,8 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
     }
     if (callee === "parallel")
       return { ...base, cells: [], ...locked("Its events belong to the machines of its regions") }
-    const regions = is.isCallExpression(node.expression) && calleeOf(is, node.expression) === "parallel"
+    const regions =
+      is.isCallExpression(node.expression) && calleeOf(is, node.expression) === "parallel"
     const events = callee === "on" ? second : regions ? first : undefined
     const body = events && strip(is, events)
     if (!body || !is.isObjectLiteralExpression(body))
@@ -462,7 +471,7 @@ type Origin = {
   readonly via: readonly string[]
 }
 type Followed = Origin & { readonly node: Node }
-type Container = { readonly table: Object; readonly scope: Scope; readonly from: Origin }
+type Container = { readonly table: ObjectLiteral; readonly scope: Scope; readonly from: Origin }
 
 const through = (from: Origin, { shared, via }: Followed): Origin => ({
   via: [...from.via, ...via],
@@ -474,7 +483,8 @@ const root: Scope = { prefix: "", resolve: (name) => name }
 function namedHelper(is: Syntax, source: SourceFile) {
   const modules = new Map<string, string>()
   for (const statement of source.statements) {
-    if (!is.isImportDeclaration(statement) || !is.isStringLiteral(statement.moduleSpecifier)) continue
+    if (!is.isImportDeclaration(statement) || !is.isStringLiteral(statement.moduleSpecifier))
+      continue
     const clause = statement.importClause
     const names = clause?.namedBindings
     if (!names || clause.phaseModifier || !is.isNamedImports(names)) continue

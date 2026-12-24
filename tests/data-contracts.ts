@@ -1,9 +1,10 @@
-import * as f from "../src/index.js"
+import { object, pipe, string, transform } from "valibot"
+
 import { child, position } from "../src/compose.js"
-import { emit, type OutputOf } from "../src/workflow.js"
+import * as f from "../src/index.js"
 import * as persist from "../src/persist.js"
 import { simulate } from "../src/verify.js"
-import { object, pipe, string, transform } from "valibot"
+import { emit, type OutputOf } from "../src/workflow.js"
 
 // A state of unknown data hides neither the outputs nor the refusals of the other edges.
 const inbox = f.machine("idle", {
@@ -52,7 +53,11 @@ f.machine("idle", {
   ready: f.data<unknown>,
 })
 f.machine("idle", {
-  idle: { load: f.to("ready", parse), count: f.to("ready", () => 1), clear: f.to("ready", () => {}) },
+  idle: {
+    load: f.to("ready", parse),
+    count: f.to("ready", () => 1),
+    clear: f.to("ready", () => {}),
+  },
   ready: f.data<any>,
 })
 f.machine("idle", {

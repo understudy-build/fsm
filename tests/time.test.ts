@@ -1,8 +1,9 @@
-import { record } from "./record.js"
 import { expect, test } from "vitest"
-import * as f from "../src/index.js"
+
 import { deadline, debounce, watch } from "../src/activities.js"
+import * as f from "../src/index.js"
 import { simulate, virtualClock } from "../src/verify.js"
+import { record } from "./record.js"
 
 const offer = f.machine("idle", {
   idle: { open: "live" },

@@ -1,11 +1,12 @@
+import { insert, render as renderSolid } from "@solidjs/web"
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
-import { insert, render as renderSolid } from "@solidjs/web"
 import { Activity, StrictMode } from "react"
 import { flush as flushSolid } from "solid-js"
 import { mount as mountSvelte, tick, unmount } from "svelte"
 import { afterEach, expect, it } from "vitest"
 import { createApp, h, nextTick } from "vue"
+
 import { player } from "../examples/overlay.js"
 import { actor, type ViewOf } from "../src/index.js"
 import * as react from "../src/react.js"

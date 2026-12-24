@@ -1,9 +1,11 @@
-import * as v from "valibot"
 import assert from "node:assert/strict"
 import { basename, resolve } from "node:path"
 import { runInNewContext } from "node:vm"
+
 import { version } from "esbuild"
+import * as v from "valibot"
 import { build as vite, rolldownVersion } from "vite"
+
 import { bundle, target } from "./bundle.mjs"
 
 // Gzip bytes, about 3% above the measured sizes with an actor. Every actor carries its view and
@@ -32,7 +34,7 @@ const budgets = new Map(
 
 // Only a bundle that names parallel, or takes all of compose, may contain regions.
 function checkRegions(modules, contents) {
-  const expected = /\bparallel\b|\* from "@local\/fsm\/compose"/.test(contents)
+  const expected = /\bparallel\b|\* from "@understudy-build\/fsm\/compose"/.test(contents)
   for (const id of ["parallel.js", "regions.js"])
     assert.equal(modules.includes(id), expected, id + " in " + contents)
 }
@@ -41,10 +43,10 @@ async function measure(name, contents) {
   const result = await bundle(contents)
   checkRegions(result.modules, contents)
   // Development builds remember events for `explain`. No other bundle pays for it.
-  const inspects = /@local\/fsm\/(inspect|visual)/.test(contents)
+  const inspects = /@understudy-build\/fsm\/(inspect|visual)/.test(contents)
   for (const id of ["journal.js", "facts.js"])
     assert.equal(result.modules.includes(id), inspects, id + " in " + contents)
-  const visual = contents.includes("@local/fsm/visual")
+  const visual = contents.includes("@understudy-build/fsm/visual")
   assert.equal(result.modules.includes("visual/index.js"), visual, "visual in " + contents)
   console.log(name.padEnd(27), result.minified, "minified bytes,", result.gzip, "gzipped bytes")
   const budget = budgets.get(name)
@@ -119,7 +121,7 @@ async function exercise(code, names) {
 }
 
 // Browser builds can replace NODE_ENV without installing a Node process global.
-const malformed = 'import {machine} from "@local/fsm"; machine("a",{a:{x:["a","a"]}})'
+const malformed = 'import {machine} from "@understudy-build/fsm"; machine("a",{a:{x:["a","a"]}})'
 const development = await bundle(malformed, { mode: "development" })
 assert.throws(() => runInNewContext(development.code), /Early fallback at a.x/)
 const production = await bundle(malformed)
@@ -128,7 +130,7 @@ runInNewContext(production.code)
 
 console.log("esbuild", version, "browser ESM, ES2022, gzip -9, framework peers external")
 for (const names of ["machine", "machine,after", "machine,task", "machine,task,after"]) {
-  const contents = "export {" + names + '} from "@local/fsm"'
+  const contents = "export {" + names + '} from "@understudy-build/fsm"'
   const { code, modules } = await measure(names, contents)
   assert(
     !modules.includes("group.js") &&
@@ -158,7 +160,7 @@ function exportsFor(names) {
     .split(",")
     .map((name) => {
       const path = Object.keys(subpaths).find((path) => subpaths[path].includes(name))
-      return `export {${name}} from "@local/fsm${path ? "/" + path : ""}"`
+      return `export {${name}} from "@understudy-build/fsm${path ? "/" + path : ""}"`
     })
     .join("\n")
 }
@@ -180,7 +182,7 @@ for (const [feature, file] of Object.entries(optional)) {
 
 // Exercise the compiled public package with direct and mapped trusted transitions.
 const trusted = `
-  import * as f from "@local/fsm"
+  import * as f from "@understudy-build/fsm"
   const selection = f.data<{ id: string }>
   export const model = f.machine("idle", {
     idle: { select: "selected" },
@@ -204,7 +206,7 @@ for (const source of [plain.code, await roll(trusted)]) {
 
 // A bound service resolves separately in every production session.
 const withService = `
-  import { machine, actor, run } from "@local/fsm"
+  import { machine, actor, run } from "@understudy-build/fsm"
   const search = machine("idle", {
     idle: { find: "loading" },
     loading: { lookup: run(async () => "default", { done: "ready", fail: "idle" }) },
@@ -357,8 +359,8 @@ for (const names of ["machine,group", "machine,actor,child", "machine,actor,grou
   assert.equal(modules.includes("actor.js"), names.includes("actor"), names)
 }
 const parent = `
-  import * as f from "@local/fsm"
-  import { child, position } from "@local/fsm/compose"
+  import * as f from "@understudy-build/fsm"
+  import { child, position } from "@understudy-build/fsm/compose"
   const review = f.machine("open", { open: { finish: "done" }, done: {} })
   const m = f.machine("checking", {
     checking: { review: child(review, { done: { done: "accepted" } }) },
@@ -387,7 +389,9 @@ for (const [name, entry] of [
   for (const source of [code, await roll(contents)]) {
     assert.equal(source.includes("Invalid maxSteps"), entry.includes(live), name)
     assert.doesNotMatch(source, /\bAbortController\b|Unknown (task|watch|child) binding/)
-    const api = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"))
+    const api = await import(
+      "data:text/javascript;base64," + Buffer.from(source).toString("base64")
+    )
     if (entry.includes(pure)) {
       assert.equal(api.advance(api.initial).state, "accepted")
       assert.equal(api.initial.children.review.state, "open")
@@ -403,8 +407,8 @@ for (const [name, entry] of [
 // Regions need no child sessions, and a pure machine with regions needs no actor.
 await measure("machine,parallel", exportsFor("machine,parallel"))
 const overlay = `
-  import * as f from "@local/fsm"
-  import { parallel } from "@local/fsm/compose"
+  import * as f from "@understudy-build/fsm"
+  import { parallel } from "@understudy-build/fsm/compose"
   const playback = f.machine("paused", {
     paused: { play: "playing" },
     playing: { pause: "paused", stall: "buffering" },
@@ -436,8 +440,8 @@ for (const source of [regions.code, await roll(overlay)]) {
 const flat = await measure(
   "flat player",
   `
-  import * as f from "@local/fsm"
-  import { group } from "@local/fsm/compose"
+  import * as f from "@understudy-build/fsm"
+  import { group } from "@understudy-build/fsm/compose"
   export const player=f.machine("paused", {
     paused: {play:"active.buffering"},
     active: group({
@@ -458,32 +462,37 @@ const nested = await measure("nested player", 'export { player } from "./example
 assert(nested.modules.includes("scope.js"))
 assert(!nested.modules.includes("actor.js") && !nested.modules.includes("child.js"))
 for (const code of [nested.code, await roll('export { player } from "./examples/player.ts"')]) {
-  const { player } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"))
+  const { player } = await import(
+    "data:text/javascript;base64," + Buffer.from(code).toString("base64")
+  )
   assert.deepEqual(player.edges, reference.edges)
   const current = player.next.play().next.ready()
   assert.equal(current.state, "active.playing")
   assert.equal(current.next.pause().state, "paused")
 }
-const core = await measure("core", 'export * from "@local/fsm"')
+const core = await measure("core", 'export * from "@understudy-build/fsm"')
 for (const id of ["group.js", "scope.js", "child.js", "position.js", "family.js", "wait.js"])
   assert(!core.modules.includes(id), "core pulled in " + id)
 for (const file of Object.values(optional))
   assert(!core.modules.includes(file), "core pulled in " + file)
 for (const name of [...Object.keys(subpaths), "verify", "persist", "inspect"])
-  await measure(name, 'export * from "@local/fsm/' + name + '"')
+  await measure(name, 'export * from "@understudy-build/fsm/' + name + '"')
 // The inspector counts everything that it needs, with the parts it shares with the app.
-await measure("visual", 'export * from "@local/fsm/visual"')
+await measure("visual", 'export * from "@understudy-build/fsm/visual"')
 for (const framework of ["react", "vue", "svelte", "solid"]) {
-  const adapter = "@local/fsm/" + framework
+  const adapter = "@understudy-build/fsm/" + framework
   const { code, modules: included } = await measure(
     framework + " machine + useMachine",
-    'export {machine} from "@local/fsm"; export {useMachine} from "' + adapter + '"',
+    'export {machine} from "@understudy-build/fsm"; export {useMachine} from "' + adapter + '"',
   )
   assert.doesNotMatch(code, /\bwaitFor\b|Internal event/)
   assert.equal(included.includes("follow.js"), framework === "react", adapter)
   for (const id of ["group.js", "scope.js", "child.js", "lifetime.js", "position.js", "family.js"])
     assert(!included.includes(id), adapter + " pulled in " + id)
-  const { modules } = await measure(framework + " useActor", 'export {useActor} from "' + adapter + '"')
+  const { modules } = await measure(
+    framework + " useActor",
+    'export {useActor} from "' + adapter + '"',
+  )
   assert(
     !modules.includes("actor.js") && !modules.includes("work.js"),
     adapter + " pulled in actor creation",
@@ -494,7 +503,10 @@ for (const name of ["payment", "auto-save", "search", "scoreboards", "editor", "
 const socket = await measure("joined children", 'export {socket} from "./examples/socket.ts"')
 assert(!socket.modules.includes("persist.js") && !socket.modules.includes("simulate.js"))
 await measure("joined children + storage", 'export {store} from "./examples/socket-store.ts"')
-await measure("React autosave editor", 'export { DraftEditor } from "./examples/auto-save-react.tsx"')
+await measure(
+  "React autosave editor",
+  'export { DraftEditor } from "./examples/auto-save-react.tsx"',
+)
 const editor = await measure(
   "React editor with child",
   'export { Editor } from "./examples/editor-react.tsx"',

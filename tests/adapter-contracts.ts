@@ -1,16 +1,16 @@
-import * as f from "../src/index.js"
-import { child, type ChildOf, group, join, type Membership, nest } from "../src/compose.js"
-import { watch, type WatchOf } from "../src/activities.js"
-import { player } from "../examples/player.js"
-import { editor } from "../examples/editor.js"
 import { drafts } from "../examples/auto-save.js"
+import { editor } from "../examples/editor.js"
 import { paymentMachine } from "../examples/payment.js"
+import { player } from "../examples/player.js"
 import { search } from "../examples/search.js"
+import { watch, type WatchOf } from "../src/activities.js"
+import { child, type ChildOf, group, join, type Membership, nest } from "../src/compose.js"
+import * as f from "../src/index.js"
 import { actor, machine, type TasksOf } from "../src/index.js"
 import * as react from "../src/react.js"
-import * as vue from "../src/vue.js"
-import * as svelte from "../src/svelte.js"
 import * as solid from "../src/solid.js"
+import * as svelte from "../src/svelte.js"
+import * as vue from "../src/vue.js"
 
 const light = machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
 const tasks: TasksOf<typeof drafts> = { save: async () => {} }
@@ -142,7 +142,12 @@ export function useDocument() {
 const file = f.data<{ file: string }>
 export const upload = f.machine("idle", {
   idle: { start: "uploading" },
-  uploading: f.on(file, { cancel: "idle", sent: "confirming", fail: "failed", dialog: child(door) }),
+  uploading: f.on(file, {
+    cancel: "idle",
+    sent: "confirming",
+    fail: "failed",
+    dialog: child(door),
+  }),
   confirming: f.on(file, { cancel: "idle", accept: "success" }),
   failed: { retry: "uploading" },
   success: {},
@@ -237,9 +242,13 @@ export function usePlayer() {
 }
 
 const possible: { stop?: "ended" } = {}
-const dynamic = machine<{ state: { running: { file: string }; ended: void }; event: { stop: void } }>()(
-  { initial: { state: "running", data: { file: "log" } }, states: { running: possible, ended: {} } },
-)
+const dynamic = machine<{
+  state: { running: { file: string }; ended: void }
+  event: { stop: void }
+}>()({
+  initial: { state: "running", data: { file: "log" } },
+  states: { running: possible, ended: {} },
+})
 
 export function useOptionalRow() {
   const view = react.useMachine(dynamic)

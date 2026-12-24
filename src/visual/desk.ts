@@ -134,7 +134,10 @@ async function post(url: string, request: Request): Promise<Response | undefined
   } catch {
     // Something else listens on this port.
   }
-  return { status: "failed", why: `${url} answered, but it is not the editor of @local/fsm/visual.` }
+  return {
+    status: "failed",
+    why: `${url} answered, but it is not the editor of @understudy-build/fsm/visual.`,
+  }
 }
 const statuses: readonly string[] = [
   "open",

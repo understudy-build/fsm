@@ -1,7 +1,7 @@
 import type * as f from "../src/index.js"
 import { useActor, useMachine } from "../src/react.js"
-import { drafts } from "./auto-save.js"
 import { draftWork } from "./auto-save-http.js"
+import { drafts } from "./auto-save.js"
 
 // Closing this editor cancels the request and discards queued edits.
 export function DraftEditor({ id, initialText }: { id: string; initialText: string }) {

@@ -1,4 +1,5 @@
 import { createMemo, createSignal, onSettled, type Accessor } from "solid-js"
+
 import {
   connect,
   observe,
@@ -16,7 +17,10 @@ import type { Event, Readable, Snapshot } from "./model.js"
 
 /** Follow an existing actor. The caller retains ownership. */
 export function useActor<V>(app: Viewed<V>): Accessor<V>
-export function useActor<S extends Snapshot, A>(app: Readable<S>, select: (state: S) => A): Accessor<A>
+export function useActor<S extends Snapshot, A>(
+  app: Readable<S>,
+  select: (state: S) => A,
+): Accessor<A>
 export function useActor<V, S extends Snapshot, A>(...args: ActorArgs<V, S, A>) {
   if (args.length === 1) return mounted(observe(args[0]))
   const [app, select] = args

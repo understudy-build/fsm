@@ -30,7 +30,12 @@ export type Edit =
     }
   | { readonly kind: "rename state"; readonly state: string; readonly name: string }
   | { readonly kind: "remove state"; readonly state: string }
-  | { readonly kind: "add event"; readonly from: string; readonly event: string; readonly to: string }
+  | {
+      readonly kind: "add event"
+      readonly from: string
+      readonly event: string
+      readonly to: string
+    }
   | {
       readonly kind: "retarget event"
       readonly from: string

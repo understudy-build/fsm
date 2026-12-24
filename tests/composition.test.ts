@@ -1,12 +1,13 @@
-import { expect, expectTypeOf, test } from "vitest"
 import * as v from "valibot"
-import * as f from "../src/index.js"
-import { child, group, nest, observe, position } from "../src/compose.js"
-import { watch } from "../src/activities.js"
-import { emit, Stopped, waitFor } from "../src/workflow.js"
-import { simulate, virtualClock } from "../src/verify.js"
+import { expect, expectTypeOf, test } from "vitest"
+
 import { checkout, openCheckout } from "../examples/checkout.js"
 import { editor } from "../examples/editor.js"
+import { watch } from "../src/activities.js"
+import { child, group, nest, observe, position } from "../src/compose.js"
+import * as f from "../src/index.js"
+import { simulate, virtualClock } from "../src/verify.js"
+import { emit, Stopped, waitFor } from "../src/workflow.js"
 
 test("a parent exit never publishes a sibling from the previous visit", () => {
   const lamp = f.machine("off", { off: { light: "on" }, on: {} })
@@ -374,7 +375,9 @@ test("an explicit parent routes the child's task result and cancels its sibling 
     initial: "review",
     states: {
       review: {
-        check: child(approve, { done: { approved: f.to("paid", (_, { amount }) => ({ amount })) } }),
+        check: child(approve, {
+          done: { approved: f.to("paid", (_, { amount }) => ({ amount })) },
+        }),
         upload: child(upload, { done: { saved: "closed" } }),
         timeout: f.after(100, "closed"),
         cancel: "closed",
@@ -401,7 +404,10 @@ test("an explicit parent routes the child's task result and cancels its sibling 
 
 test("an initial completion aborts running siblings and skips later work", () => {
   const clock = virtualClock()
-  const running = f.machine("busy", { busy: { load: f.task({ done: "end", fail: "end" }) }, end: {} })
+  const running = f.machine("busy", {
+    busy: { load: f.task({ done: "end", fail: "end" }) },
+    end: {},
+  })
   const flow = f.machine("opening", {
     opening: {
       first: child(running),

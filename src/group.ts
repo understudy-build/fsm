@@ -1,9 +1,9 @@
-import type { Definition, InvalidRows } from "./author.js"
 import type { Context, Row } from "./activity.js"
-import type { Group, Common } from "./hierarchy.js"
-import { membership, invalid } from "./model.js"
+import type { Definition, InvalidRows } from "./author.js"
 import { shape } from "./edge.js"
 import { checkRow, compile, compound, expand, type Definition as Table } from "./graph.js"
+import type { Group, Common } from "./hierarchy.js"
+import { membership, invalid } from "./model.js"
 
 // Every row has to be a table that is always there.
 type Sound<T> = Required<T> & InvalidRows<T>

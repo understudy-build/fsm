@@ -1,6 +1,6 @@
-import * as f from "../src/index.js"
-import { child, group } from "../src/compose.js"
 import { watch, type WatchOf } from "../src/activities.js"
+import { child, group } from "../src/compose.js"
+import * as f from "../src/index.js"
 
 export const controls = f.machine("visible", {
   visible: { wake: f.to("visible"), focus: "pinned", hide: f.after(2_500, "hidden") },

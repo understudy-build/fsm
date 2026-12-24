@@ -1,6 +1,6 @@
 # Composition
 
-`@local/fsm/compose` scales a single flat machine to shared state groups, nested sub-states, child machines, and parallel regions. Reach for the simplest option that fits:
+`@understudy-build/fsm/compose` scales a single flat machine to shared state groups, nested sub-states, child machines, and parallel regions. Reach for the simplest option that fits:
 
 | What you need                                                               | Helper                                                 | XState v5 equivalent                 |
 | --------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------ |
@@ -15,8 +15,8 @@
 `nest(initialSubState, subStates)(sharedEventsAndWork)` works like an XState compound state. Moving between sub-states (`buffering` -> `playing`) keeps the group's shared tasks, timers, and children alive; leaving the group stops them.
 
 ```ts
-import * as f from "@local/fsm"
-import { history, nest } from "@local/fsm/compose"
+import * as f from "@understudy-build/fsm"
+import { history, nest } from "@understudy-build/fsm/compose"
 
 const player = f.machine("paused", {
   paused: {
@@ -65,8 +65,9 @@ Unlike XState compound states (which force dotted names), `group(states, shared)
 Here the editor keeps its auto-save draft child alive while toggling between `writing` and `preview`, and closes it on `close`. Save [the draft machine](timing.md#auto-save-while-the-user-keeps-typing) as `auto-save.ts` next to this file:
 
 ```ts
-import * as f from "@local/fsm"
-import { child, group } from "@local/fsm/compose"
+import * as f from "@understudy-build/fsm"
+import { child, group } from "@understudy-build/fsm/compose"
+
 import { drafts } from "./auto-save.js"
 
 export const editor = f.machine("writing", {
@@ -111,9 +112,9 @@ Only the parent controls a child's lifetime (child handles have no `stop()`). De
 Pass `done` to `child(machine, { done })` to map specific child states to parent transitions (like XState's `invoke` + `onDone`, except any child state can finish the child — no special `type: "final"` flag needed on the child machine):
 
 ```ts
-import * as f from "@local/fsm"
-import { child } from "@local/fsm/compose"
-import { waitFor } from "@local/fsm/workflow"
+import * as f from "@understudy-build/fsm"
+import { child } from "@understudy-build/fsm/compose"
+import { waitFor } from "@understudy-build/fsm/workflow"
 
 const approval = f.machine("asking", {
   asking: { approve: "approved", reject: "denied" },
@@ -158,8 +159,8 @@ order.stop()
 `join` runs a fixed set of child machines concurrently and transitions the parent once **every** member reaches its named target state, collecting all results under their member names:
 
 ```ts
-import * as f from "@local/fsm"
-import { join } from "@local/fsm/compose"
+import * as f from "@understudy-build/fsm"
+import { join } from "@understudy-build/fsm/compose"
 
 const side = f.machine("open", {
   open: { finish: "closed" },
@@ -202,8 +203,8 @@ Choose `parallel` only when two workflows genuinely share events and must move a
 Here `playback` and `controls` both react to `play`, `pause`, and `seek` in one commit:
 
 ```ts
-import * as f from "@local/fsm"
-import { parallel } from "@local/fsm/compose"
+import * as f from "@understudy-build/fsm"
+import { parallel } from "@understudy-build/fsm/compose"
 
 type Clip = { at: number }
 const clip = f.data<Clip>
@@ -244,9 +245,9 @@ app.stop()
 To leave a `parallel` state once every region reaches a condition, add a [`when`](workflows.md#skip-a-state-that-has-nothing-to-do) rule on the parent state (unlike `join`, regions do not close on their own):
 
 ```ts
-import * as f from "@local/fsm"
-import { parallel } from "@local/fsm/compose"
-import { when } from "@local/fsm/workflow"
+import * as f from "@understudy-build/fsm"
+import { parallel } from "@understudy-build/fsm/compose"
+import { when } from "@understudy-build/fsm/workflow"
 
 const reader = f.machine("open", { open: { end: "closed", drop: "closed" }, closed: {} })
 const writer = f.machine("open", { open: { finish: "closed", drop: "closed" }, closed: {} })
@@ -287,8 +288,8 @@ app.stop()
 Pass `when: (data) => boolean` to start a child only while a condition holds, or call `.each(...)` to maintain one child machine per key in a collection (such as one upload actor per file):
 
 ```ts
-import * as f from "@local/fsm"
-import { child } from "@local/fsm/compose"
+import * as f from "@understudy-build/fsm"
+import { child } from "@understudy-build/fsm/compose"
 
 const upload = f.machine("sending", {
   sending: { finish: "sent" },
@@ -334,8 +335,8 @@ app.stop()
 `position(model)` is the pure, immutable equivalent of `machine.step` for machines with children — useful for unit tests and [stateless database handlers](persistence.md#persist-to-a-database-on-the-backend):
 
 ```ts
-import * as f from "@local/fsm"
-import { child, position } from "@local/fsm/compose"
+import * as f from "@understudy-build/fsm"
+import { child, position } from "@understudy-build/fsm/compose"
 
 const toggle = f.machine("off", { off: { on: "on" }, on: { off: "off" } })
 const panel = f.machine("open", {

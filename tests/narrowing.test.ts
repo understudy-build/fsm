@@ -1,11 +1,22 @@
-import { at } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
-import { actor, machine, refuse, on, data, stay, to, type StateOf, type ViewOf } from "../src/index.js"
-import { child, group, nest, observe, position, type TreeOf } from "../src/compose.js"
-import { emit, when } from "../src/workflow.js"
-import { player } from "../examples/player.js"
+
 import { checkout } from "../examples/checkout.js"
+import { player } from "../examples/player.js"
 import { socket } from "../examples/socket.js"
+import { child, group, nest, observe, position, type TreeOf } from "../src/compose.js"
+import {
+  actor,
+  machine,
+  refuse,
+  on,
+  data,
+  stay,
+  to,
+  type StateOf,
+  type ViewOf,
+} from "../src/index.js"
+import { emit, when } from "../src/workflow.js"
+import { at } from "./record.js"
 
 test("GroupCheck.matches narrows single groups soundly and refuses unsound narrowing on union groups", () => {
   const model = machine({
@@ -52,7 +63,9 @@ test("view.is narrows dot-delimited nested group paths and refuses union narrowi
   expect(active.is("active.buffering")).toBe(true)
 
   if (active.is("active")) {
-    expectTypeOf(active.state).toEqualTypeOf<"active.buffering" | "active.playing" | "active.seeking">()
+    expectTypeOf(active.state).toEqualTypeOf<
+      "active.buffering" | "active.playing" | "active.seeking"
+    >()
     active.send.pause()
   } else {
     expectTypeOf(active.state).toEqualTypeOf<"paused" | "ended" | "failed">()
@@ -325,7 +338,12 @@ test("live boundary enforces state-scoped sends that end with their visit", () =
 
   const v1 = source.get()
   if (v1.is("opened")) {
-    expect(v1.send.lock()).toEqual({ status: "accepted", kind: "enter", state: "locked", outputs: [] })
+    expect(v1.send.lock()).toEqual({
+      status: "accepted",
+      kind: "enter",
+      state: "locked",
+      outputs: [],
+    })
     // Visit-bound: stale send from the old opened visit cannot fire again
     expect(v1.send.close()).toEqual({ status: "stale" })
   }

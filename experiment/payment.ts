@@ -1,5 +1,5 @@
+import * as f from "@understudy-build/fsm"
 import * as v from "valibot"
-import * as f from "@local/fsm"
 
 const charge = f.data<"paid" | "challenged">
 const confirm = f.data<{ type: "paid" } | { type: "redirect"; url: string }>

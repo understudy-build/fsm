@@ -1,10 +1,11 @@
-import { at } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
-import * as f from "../src/index.js"
-import * as compose from "../src/compose.js"
+
 import { resource } from "../src/activities.js"
-import { waitFor } from "../src/workflow.js"
+import * as compose from "../src/compose.js"
+import * as f from "../src/index.js"
 import { simulate, replay } from "../src/verify.js"
+import { waitFor } from "../src/workflow.js"
+import { at } from "./record.js"
 
 const search = f.machine("idle", {
   idle: { search: "loading" },
@@ -125,7 +126,10 @@ test("a service result is data, even when it looks like a step or is a refusal",
     reading: { load: f.task({ done: "loaded", fail: "idle" }) },
     loaded: f.on(f.data<unknown>, { read: "reading" }),
   })
-  const replies: unknown[] = [{ status: "refused", reason: "busy", state: "idle" }, f.refuse("busy")]
+  const replies: unknown[] = [
+    { status: "refused", reason: "busy", state: "idle" },
+    f.refuse("busy"),
+  ]
   for (const reply of replies) {
     const app = f.actor(inbox, { tasks: { load: async () => reply } })
     expect(await app.view.send.read!().tasks.load).toEqual({ status: "done", value: reply })
@@ -176,7 +180,12 @@ test("a getter that throws takes the fail route", async () => {
       throw Error("no prices")
     }
   }
-  const work = { input: "total", key: () => 0, done: f.stay(() => new Cart()), fail: "open" } as const
+  const work = {
+    input: "total",
+    key: () => 0,
+    done: f.stay(() => new Cart()),
+    fail: "open",
+  } as const
   const cart = f.machine("open", {
     open: { pay: f.to("paying", () => new Cart()), book: f.to("booking", () => new Cart()) },
     paying: f.on(f.data<Cart>, { charge: f.task(work) }),

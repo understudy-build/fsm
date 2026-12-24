@@ -1,8 +1,9 @@
-import { at } from "./record.js"
 import { expect, expectTypeOf, it } from "vitest"
+
 import { machine, refuse, skip, stay, to } from "../src/index.js"
-import { emit } from "../src/workflow.js"
 import { analyze, mermaid, replay, verify } from "../src/verify.js"
+import { emit } from "../src/workflow.js"
+import { at } from "./record.js"
 
 const light = machine({
   initial: "off",
@@ -92,7 +93,12 @@ it("finds the shortest sampled counterexample and can replay it through the real
   expect(replay(wallet, report.trace).at(-1)).toEqual({
     prev: { state: "open", data: { balance: 2 } },
     event: spend(2),
-    step: { status: "accepted", kind: "enter", ...at(report), outputs: [{ type: "paid", amount: 2 }] },
+    step: {
+      status: "accepted",
+      kind: "enter",
+      ...at(report),
+      outputs: [{ type: "paid", amount: 2 }],
+    },
   })
 })
 
@@ -103,7 +109,9 @@ it("counts a guarded choice by destination, and keeps tags distinct with a custo
   }>()({
     initial: "closed",
     states: {
-      closed: { push: [to("open", (_, payload) => (payload.authorized ? undefined : skip)), "denied"] },
+      closed: {
+        push: [to("open", (_, payload) => (payload.authorized ? undefined : skip)), "denied"],
+      },
       denied: { reset: "closed" },
       open: {},
     },
@@ -349,7 +357,13 @@ it("requests a custom key for unsupported state without executing state accessor
 
 it("treats a terminal model as a single reachable state", () => {
   const done = machine({ initial: "", states: { "": {} } })
-  expect(verify(done)).toEqual({ status: "checked", states: 1, steps: 0, covered: [], uncovered: [] })
+  expect(verify(done)).toEqual({
+    status: "checked",
+    states: 1,
+    steps: 0,
+    covered: [],
+    uncovered: [],
+  })
   expect(mermaid(done)).toContain('state "∅" as s0')
 })
 
@@ -401,7 +415,9 @@ it("distinguishes a declared exit, a missing sample and a guard that strands a v
     starts: ["offline"],
     states: {
       outside: { enter: "inside" },
-      inside: { exit: to("outside", (_, payload) => (payload.locked ? refuse("locked") : undefined)) },
+      inside: {
+        exit: to("outside", (_, payload) => (payload.locked ? refuse("locked") : undefined)),
+      },
       offline: {},
     },
   })
@@ -443,7 +459,10 @@ it("keeps an update and a restart with equal target data distinct in coverage", 
 
 it("preserves the error and the shortest event sequence to a crashing handler", () => {
   const bug = new Error("bad receipt")
-  const checkout = machine<{ state: { open: void; paid: void }; event: { pay: void; print: void } }>()({
+  const checkout = machine<{
+    state: { open: void; paid: void }
+    event: { pay: void; print: void }
+  }>()({
     initial: "open",
     states: {
       open: { pay: "paid" },

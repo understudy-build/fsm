@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs"
+
 import { expect, test } from "vitest"
+
 import { corpus } from "../corpus/index.js"
 
 const index: Record<string, { runs: Record<string, number> }> = JSON.parse(

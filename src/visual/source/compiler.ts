@@ -1,13 +1,14 @@
 import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { basename, dirname, join, resolve } from "node:path"
-import type { Node, SourceFile } from "typescript/unstable/ast"
-import type { API, Diagnostic, Project, Snapshot } from "typescript/unstable/sync"
+
+import type { Node, SourceFile } from "typescript/ast"
+import type { API, Diagnostic, ProjectId, Snapshot } from "typescript/sync"
 
 export type { Node, SourceFile }
 /** The node tests that TypeScript 5, 6 and 7 all have. */
 export type Syntax = Pick<
-  typeof import("typescript/unstable/ast/is"),
+  typeof import("typescript/ast/is"),
   | "isArrayLiteralExpression"
   | "isAsExpression"
   | "isCallExpression"
@@ -78,77 +79,108 @@ function importers(files: ReadonlyMap<string, { readonly text: string }>, file: 
 
 async function native(require: NodeJS.Require, root: string): Promise<Compiler> {
   const [{ API }, is] = (await Promise.all(
-    ["sync", "ast/is"].map((path) => import(require.resolve("typescript/unstable/" + path))),
-  )) as [typeof import("typescript/unstable/sync"), Syntax]
-  let held: { file: string; text: string } | undefined
-  const api: API = new API({
-    cwd: root,
-    fs: { readFile: (file) => (file === held?.file ? held.text : undefined) },
-  })
-  const homes = new Map<string, string>()
-  let snapshot: Snapshot | undefined
-  function update(input: Parameters<API["updateSnapshot"]>[0]) {
-    const last = snapshot
-    snapshot = api.updateSnapshot(input)
+    ["sync", "ast/is"].map((path) => import(require.resolve("typescript/" + path))),
+  )) as [typeof import("typescript/sync"), Syntax]
+  const api: API = new API({ cwd: root })
+  type Home =
+    | { readonly kind: "configured"; readonly config: string }
+    | { readonly kind: "synthetic"; readonly id: ProjectId }
+  const homes = new Map<string, Home>()
+  let base: Snapshot | undefined
+  function updateBase(input: Parameters<Snapshot["update"]>[0]): Snapshot {
+    const last = base
+    base = last ? last.update(input) : api.createSnapshot(input)
     last?.dispose()
-    return snapshot
+    return base
   }
-  function open(file: string, text: string): Project {
-    const changed = [file, ...(held ? [held.file] : [])]
-    held = { file, text }
+  function findConfig(file: string): string | undefined {
+    let dir = dirname(file)
+    while (true) {
+      const candidate = join(dir, "tsconfig.json")
+      if (existsSync(candidate)) return candidate
+      const parent = dirname(dir)
+      if (parent === dir) return undefined
+      dir = parent
+    }
+  }
+  function ensureBase(file: string): { readonly snapshot: Snapshot; readonly home: Home } {
     let home = homes.get(file)
     if (home === undefined) {
-      const path = update({ openFiles: [file] }).getDefaultProjectForFile(file)?.configFileName ?? ""
-      // The compiler makes up a project for a file that no configuration lists.
-      home = existsSync(path) ? path : ""
+      const near = findConfig(file)
+      const above = near ? api.parseConfigFile(near) : undefined
+      const refs = (above?.projectReferences ?? []).map(({ path }) =>
+        path.endsWith(".json") ? path : join(path, "tsconfig.json"),
+      )
+      const owner = near
+        ? [near, ...refs].find((path) =>
+            api.parseConfigFile(path).fileNames.some((name) => name === file),
+          )
+        : undefined
+      if (owner) {
+        home = { kind: "configured", config: owner }
+        updateBase({ openProjects: [owner] })
+      } else {
+        const created = updateBase({
+          createPrograms: [{ rootFiles: [file], compilerOptions: above?.options ?? {} }],
+        })
+        const program = created.operation.createdPrograms?.[0]
+        if (!program) throw new Error(`No TypeScript project holds ${file}.`)
+        home = { kind: "synthetic", id: program.id }
+      }
       homes.set(file, home)
-      // An open file keeps its first text, and an open project reads it again.
-      update({ closeFiles: [file], ...(home && { openProjects: [home] }) })
     }
-    const next = update({ fileChanges: { changed } })
-    let project = home ? next.getProject(home) : undefined
-    if (!project) {
-      // Without a configuration, only an open file has a project.
-      update({ closeFiles: [file] })
-      project = update({ openFiles: [file] }).getDefaultProjectForFile(file)
-    }
-    if (!project) throw new Error(`No TypeScript project holds ${file}.`)
-    return project
+    return { snapshot: base ?? updateBase({}), home }
   }
   const write = ({ text, messageChain = [] }: Diagnostic): string =>
     [text, ...messageChain.map(write)].join("\n")
   return {
     is,
     refresh(changes) {
-      if (changes === "all") homes.clear()
-      const fileChanges =
-        changes === "all"
-          ? { invalidateAll: true as const }
-          : {
-              changed: [...changes.changed],
-              created: [...changes.created],
-              deleted: [...changes.deleted],
-            }
-      update({ fileChanges })
+      if (changes === "all") {
+        homes.clear()
+        base?.dispose()
+        base = undefined
+        return
+      }
+      updateBase({
+        fileNotifications: {
+          changed: [...changes.changed],
+          created: [...changes.created],
+          deleted: [...changes.deleted],
+        },
+      })
     },
     parse(file, text) {
-      const source = open(file, text).program.getSourceFile(file)
-      if (!source) throw new Error(`TypeScript does not read ${file}.`)
-      return source
+      const retained = api.createSourceFile(file, text)
+      const { sourceFile } = retained
+      retained.dispose()
+      return sourceFile
     },
     check(file, text) {
-      const { program } = open(file, text)
-      const files = new Map<string, SourceFile>()
-      for (const name of program.getSourceFileNames())
-        if (!name.includes("/node_modules/") && !name.startsWith("bundled:"))
-          files.set(name, program.getSourceFile(name)!)
-      return importers(files, file).flatMap((name) =>
-        [...program.getSyntacticDiagnostics(name), ...program.getSemanticDiagnostics(name)].map(
-          (item) => ({ file: name, start: item.pos, message: write(item) }),
-        ),
-      )
+      const { snapshot, home } = ensureBase(file)
+      let complaints: Complaint[] = []
+      api.runWithTemporaryFileUpdate(snapshot, file, text, (view) => {
+        const program =
+          home.kind === "configured"
+            ? view.getConfiguredProject(home.config)?.program
+            : view.getProgram(home.id)
+        if (!program) throw new Error(`No TypeScript project holds ${file}.`)
+        const files = new Map<string, SourceFile>()
+        for (const name of program.getSourceFileNames())
+          if (!name.includes("/node_modules/") && !name.startsWith("bundled:"))
+            files.set(name, program.getSourceFile(name)!)
+        complaints = importers(files, file).flatMap((name) =>
+          [...program.getSyntacticDiagnostics(name), ...program.getSemanticDiagnostics(name)].map(
+            (item) => ({ file: name, start: item.pos, message: write(item) }),
+          ),
+        )
+      })
+      return complaints
     },
-    close: () => api.close(),
+    close() {
+      base?.dispose()
+      api.close()
+    },
   }
 }
 
@@ -170,7 +202,10 @@ type Classic = Syntax & {
     host: object,
   ) => Config | undefined
   readonly getDefaultLibFilePath: (options: object) => string
-  readonly createLanguageService: (host: object) => { getProgram: () => Program; dispose: () => void }
+  readonly createLanguageService: (host: object) => {
+    getProgram: () => Program
+    dispose: () => void
+  }
   readonly flattenDiagnosticMessageText: (message: unknown, newLine: string) => string
 }
 type Config = {

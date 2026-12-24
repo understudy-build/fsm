@@ -209,7 +209,10 @@ cases("transactions/refund", {
         $outputs: [{ _tag: "refund", id: "A", amounts: [60, 40] }],
       },
     ],
-    [settle(false), { refreshing: true, cache: { A: "refunded" }, $outputs: [{ _tag: "invalidate" }] }],
+    [
+      settle(false),
+      { refreshing: true, cache: { A: "refunded" }, $outputs: [{ _tag: "invalidate" }] },
+    ],
     [refresh({ A: "paid" }), { cache: { A: "paid" } }],
   ],
   Partial: [
@@ -294,7 +297,11 @@ cases("transactions/restart", {
       [...start, { activations: 2, $outputs: actions }],
     ],
     Decline: [
-      [...start, activated("declined"), { $outputs: [...actions, { _tag: "declined" }, ...finish] }],
+      [
+        ...start,
+        activated("declined"),
+        { $outputs: [...actions, { _tag: "declined" }, ...finish] },
+      ],
     ],
     Reject: [
       [...start, activated("failure"), { $outputs: [...actions, { _tag: "failure" }, ...finish] }],
@@ -313,7 +320,11 @@ cases("transactions/restart", {
       [
         submit(),
         saved("conflict"),
-        { error: "conflict", activations: 0, $outputs: [save, { _tag: "error", reason: "conflict" }] },
+        {
+          error: "conflict",
+          activations: 0,
+          $outputs: [save, { _tag: "error", reason: "conflict" }],
+        },
       ],
     ],
   }

@@ -218,7 +218,9 @@ export const trail = Symbol()
 export const bind = Symbol()
 export const runtime = Symbol()
 export const startup = Symbol()
-export type Path = { [trail]?: { path: Edge<Snapshot, Event>[]; kind: Edge<Snapshot, Event>["kind"] } }
+export type Path = {
+  [trail]?: { path: Edge<Snapshot, Event>[]; kind: Edge<Snapshot, Event>["kind"] }
+}
 export type Entry<S> = S & Path
 
 /** Reject union arguments where a single literal name is required for sound narrowing. */
@@ -301,7 +303,11 @@ export type Discriminant<V> = [V] extends [object]
     : Tag<V>
   : never
 type Tag<V> = {
-  [K in keyof V & string]: [V[K]] extends [string] ? ({} extends Record<V[K], 1> ? never : K) : never
+  [K in keyof V & string]: [V[K]] extends [string]
+    ? {} extends Record<V[K], 1>
+      ? never
+      : K
+    : never
 }[keyof V & string]
 export type Case<V, By, K> = V extends unknown
   ? By extends keyof V

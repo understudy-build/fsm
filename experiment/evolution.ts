@@ -1,4 +1,4 @@
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const loading = {
   lookup: f.task({ done: "ready", fail: "failed" }),

@@ -132,7 +132,11 @@ cases("original/compensation/enrollment", {
   })
   return {
     Fresh: [
-      [...access("B"), reject("B"), { membership: false, registrations: new Set(), $outputs: revoke }],
+      [
+        ...access("B"),
+        reject("B"),
+        { membership: false, registrations: new Set(), $outputs: revoke },
+      ],
     ],
     Existing: [[...completed("A"), ...access("B"), reject("B"), read("A"), lost("A")]],
     Earlier: [
@@ -302,7 +306,9 @@ cases("original/compensation/itinerary", {
   const hotel = result({ provider: "hotel", reference: "H" })
   const done = { _tag: "cancelled" as const }
   return {
-    Early: [[cancel(), train, view(), { booked: { train: "T" }, cancelling: [], $outputs: [done] }]],
+    Early: [
+      [cancel(), train, view(), { booked: { train: "T" }, cancelling: [], $outputs: [done] }],
+    ],
     Mixed: [
       [
         train,

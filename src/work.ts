@@ -1,5 +1,3 @@
-import type { Machine } from "./machine.js"
-import type { Key } from "./actor.js"
 import type {
   CellValues,
   Names,
@@ -10,9 +8,10 @@ import type {
   ProviderOf,
   Service,
 } from "./activity.js"
-import type { CheckFields, Known, StartFault, Stores } from "./direct.js"
+import type { Key } from "./actor.js"
 import type { Bindings, ChildNames, Member, RawChildNames } from "./child.js"
-import type { WatchRunner } from "./watch.js"
+import type { CheckFields, Known, StartFault, Stores } from "./direct.js"
+import type { Machine } from "./machine.js"
 import type {
   CheckNames,
   Edge,
@@ -25,13 +24,16 @@ import type {
   Transition,
   Variant,
 } from "./model.js"
+import type { WatchRunner } from "./watch.js"
 
 // Keep ownership and inherited services private to the session and its children.
 export const host = Symbol("host")
 export type Notify = <A>(listener: (value: A) => void, value: A) => void
 export type TaskScope<P = never> = {
   readonly signal: AbortSignal
-} & ([P] extends [never] ? {} : { readonly push: [P] extends [void] ? () => void : (value: P) => void })
+} & ([P] extends [never]
+  ? {}
+  : { readonly push: [P] extends [void] ? () => void : (value: P) => void })
 
 // Naming Promise lets an error compare the two results instead of the two `then` methods.
 export type Task<I, V, P = never> = (input: I, scope: TaskScope<P>) => Promise<V> | PromiseLike<V>
@@ -47,19 +49,26 @@ type Value<E extends Event, K extends string, V = Named<E, `${K}.done`>["data"]>
   IsVoid<K, V> extends true ? void : V
 /** What a service receives: the field that `input` names, or all the data. */
 type Arg<J, D> = J extends { spec: { input: infer F extends keyof D } } ? D[F] : D
-type TaskFn<S extends Snapshot, T, N extends string, F extends string = Source<T, N, "task">> = T[F &
-  keyof T][N & keyof T[F & keyof T]] extends infer J
+type TaskFn<
+  S extends Snapshot,
+  T,
+  N extends string,
+  F extends string = Source<T, N, "task">,
+> = T[F & keyof T][N & keyof T[F & keyof T]] extends infer J
   ? ProviderOf<J> extends { item: infer K; result: infer R }
-    ? (item: K, scope: { readonly id: K; readonly signal: AbortSignal }) => Promise<R> | PromiseLike<R>
+    ? (
+        item: K,
+        scope: { readonly id: K; readonly signal: AbortSignal },
+      ) => Promise<R> | PromiseLike<R>
     : J extends Request<infer _S, infer V, infer C, infer P>
       ? C extends { each: unknown }
         ? Reporter<N, Arg<J, Variant<S, F>["data"]>, V, P>
         : Task<Arg<J, Variant<S, F>["data"]>, V>
       : never
   : never
-type Provided<T, N extends string, P> = [Extract<CellValues<T>, { spec: Provider<unknown> }>] extends [
-  never,
-]
+type Provided<T, N extends string, P> = [
+  Extract<CellValues<T>, { spec: Provider<unknown> }>,
+] extends [never]
   ? never
   : { [K in N]: Service<T, K> extends { spec: Provider<P> } ? K : never }[N]
 type ReleaseNames<T, N extends string> = Provided<T, N, { release: unknown }>
@@ -91,8 +100,12 @@ export type TasksOf<M> =
     ? Tasks<S, E, T>
     : never
 
-type WatchFn<S extends Snapshot, T, N extends string, F extends string = Source<T, N, "watch">> = T[F &
-  keyof T][N & keyof T[F & keyof T]] extends infer J
+type WatchFn<
+  S extends Snapshot,
+  T,
+  N extends string,
+  F extends string = Source<T, N, "watch">,
+> = T[F & keyof T][N & keyof T[F & keyof T]] extends infer J
   ? ProviderOf<J> extends {
       watch: true
       value: infer V
@@ -297,7 +310,11 @@ const system: Clock = {
 
 export function schedule(
   ms: number,
-  { signal, fire, clock = system }: { signal: AbortSignal; fire: () => void; clock: Clock | undefined },
+  {
+    signal,
+    fire,
+    clock = system,
+  }: { signal: AbortSignal; fire: () => void; clock: Clock | undefined },
 ) {
   if (Number.isNaN(ms) || ms < 0) throw new RangeError(`Invalid delay: ${ms} ms`)
   if (signal.aborted || ms === Infinity) return () => {}

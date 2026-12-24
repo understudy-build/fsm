@@ -233,7 +233,9 @@ cases("original/distributed/election", {
   const b = { _tag: "leader" as const, id: "B" as const, term: 5 }
   const request = { _tag: "solicit" as const, id: "B" as const, term: 5 }
   return {
-    Failover: [[stop("A"), ...elect, blue, leaders(), { commands: ["blue"], $outputs: [request, b] }]],
+    Failover: [
+      [stop("A"), ...elect, blue, leaders(), { commands: ["blue"], $outputs: [request, b] }],
+    ],
     Split: [
       [
         ...elect,
@@ -269,8 +271,20 @@ cases("original/distributed/election", {
         publish({ id: "C", color: "red" }),
         {
           commands: [],
-          B: { ...controller("candidate"), term: 5, voted: "B", votes: new Set(["B"]), deadline: 6 },
-          C: { ...controller("candidate"), term: 5, voted: "C", votes: new Set(["C"]), deadline: 6 },
+          B: {
+            ...controller("candidate"),
+            term: 5,
+            voted: "B",
+            votes: new Set(["B"]),
+            deadline: 6,
+          },
+          C: {
+            ...controller("candidate"),
+            term: 5,
+            voted: "C",
+            votes: new Set(["C"]),
+            deadline: 6,
+          },
         },
       ],
     ],
@@ -330,7 +344,10 @@ cases("original/distributed/failover", {
   }
 })
 
-type Edit = { position: number } & ({ kind: "insert" | "replace"; text: string } | { kind: "delete" })
+type Edit = { position: number } & (
+  | { kind: "insert" | "replace"; text: string }
+  | { kind: "delete" }
+)
 type Side = "left" | "right"
 function document() {
   return { paragraphs: ["A", "B", "C"], version: 7 }
@@ -559,7 +576,9 @@ cases("original/distributed/tombstone", {
         { A: recreated },
       ],
     ],
-    "Read only": [[drop(), advance(8), clean(), reconnect(), { server: null, B: null, $outputs: [] }]],
+    "Read only": [
+      [drop(), advance(8), clean(), reconnect(), { server: null, B: null, $outputs: [] }],
+    ],
     Boundary: [[drop(), edit("edited"), advance(7), reconnect(), deleted]],
   }
 })

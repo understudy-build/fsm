@@ -1,11 +1,12 @@
-import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
-import { actor, after, machine, on, data, stay, task, to } from "../src/index.js"
-import { child, type ChildOf } from "../src/compose.js"
-import { watch } from "../src/activities.js"
-import { emit } from "../src/workflow.js"
-import { virtualClock } from "../src/verify.js"
+
 import { openEditor } from "../examples/editor.js"
+import { watch } from "../src/activities.js"
+import { child, type ChildOf } from "../src/compose.js"
+import { actor, after, machine, on, data, stay, task, to } from "../src/index.js"
+import { virtualClock } from "../src/verify.js"
+import { emit } from "../src/workflow.js"
+import { record } from "./record.js"
 
 test("the draft survives preview, uses the editor clock and is revoked when the editor closes", async () => {
   const clock = virtualClock()

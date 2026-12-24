@@ -1,5 +1,5 @@
-import * as f from "../src/index.js"
 import { parallel } from "../src/compose.js"
+import * as f from "../src/index.js"
 
 type Clip = { at: number }
 const clip = f.data<Clip>

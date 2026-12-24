@@ -181,7 +181,9 @@ cases("original/events/lanes", {
   Independent: [
     [submit("A1"), submit("A2"), submit("B1"), { running: ["A1", "B1"], next: { A1: "A2" } }],
   ],
-  Failure: [[submit("A1"), submit("A2"), settle({ id: "A1", result: "reject" }), { running: ["A2"] }]],
+  Failure: [
+    [submit("A1"), submit("A2"), settle({ id: "A1", result: "reject" }), { running: ["A2"] }],
+  ],
   Evict: [
     [
       submit("A1"),
@@ -279,6 +281,8 @@ cases("original/events/subscribers", {
         { $outputs: [a, b, a2, b2, { ...a2, _tag: "C" }] },
       ],
     ],
-    Throw: [[publish({ value: 1, action: "throw" }), { value: 1, $outputs: [a, { _tag: "error" }] }]],
+    Throw: [
+      [publish({ value: 1, action: "throw" }), { value: 1, $outputs: [a, { _tag: "error" }] }],
+    ],
   }
 })

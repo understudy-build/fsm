@@ -1,8 +1,9 @@
 import { test, expect } from "vitest"
-import { actor, machine, on, data, stay } from "../src/index.js"
-import { watch } from "../src/activities.js"
-import { virtualClock } from "../src/verify.js"
+
 import { dashboard, liveScores } from "../examples/scoreboards.js"
+import { watch } from "../src/activities.js"
+import { actor, machine, on, data, stay } from "../src/index.js"
+import { virtualClock } from "../src/verify.js"
 
 // Baseline using a single watch with manual fan-out vs declarative keyed watch.
 function manualScores(follow: Parameters<typeof liveScores>[0]) {
@@ -16,7 +17,10 @@ function manualScores(follow: Parameters<typeof liveScores>[0]) {
       live: on(data<Board>, {
         show: stay(({ scores }, { games }: { games: string[] }) => {
           const keep = new Set(games)
-          return { games: [...games], scores: new Map([...scores].filter(([game]) => keep.has(game))) }
+          return {
+            games: [...games],
+            scores: new Map([...scores].filter(([game]) => keep.has(game))),
+          }
         }),
         feed: watch<{ game: string; points: number }>()({
           key: () => 0,

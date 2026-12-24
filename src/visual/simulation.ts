@@ -12,7 +12,11 @@ import {
 import { reply, reproduce, type Branch } from "../reproduce.js"
 import { tape } from "../tape.js"
 
-type Clock = { readonly now: number; readonly next?: number; readonly advance: (ms: number) => void }
+type Clock = {
+  readonly now: number
+  readonly next?: number
+  readonly advance: (ms: number) => void
+}
 /** A copy of an actor on a clock that stands still, whose services answer when the reader says. */
 export type Copy = {
   readonly root: Scope
@@ -83,7 +87,8 @@ export function make({ root, view }: Copy, { scope, type, job }: Move, data?: un
       return void branchOf(view, teller(at))!.send({ type, ...(data !== undefined && { data }) })
     const { plan } = job
     if (plan.kind === "timer") {
-      const live = () => [...at.running.values()].some((other) => other.plan === plan && !other.settled)
+      const live = () =>
+        [...at.running.values()].some((other) => other.plan === plan && !other.settled)
       const before = stepsOf(root).length
       // Timers that are due earlier fire on the way.
       while (live() && view.next !== undefined && !fired(root, { before, type: title(at, type) }))

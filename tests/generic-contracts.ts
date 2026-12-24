@@ -1,12 +1,12 @@
-import * as f from "../src/index.js"
-import { child, group, history, join, nest, parallel, position } from "../src/compose.js"
-import { batch, resource, watch } from "../src/activities.js"
-import { emit, type OutputOf, waitFor, when } from "../src/workflow.js"
-import { persister, snapshot, tree } from "../src/persist.js"
-import { mermaid, replay, simulate, verify } from "../src/verify.js"
 import { createPicker } from "../examples/picker.js"
+import { batch, resource, watch } from "../src/activities.js"
+import { child, group, history, join, nest, parallel, position } from "../src/compose.js"
+import * as f from "../src/index.js"
+import { persister, snapshot, tree } from "../src/persist.js"
 import { useMachine as useReact } from "../src/react.js"
+import { mermaid, replay, simulate, verify } from "../src/verify.js"
 import { useMachine as useVue } from "../src/vue.js"
+import { emit, type OutputOf, waitFor, when } from "../src/workflow.js"
 
 // The part of a Standard Schema that the library reads.
 type Schema<Out, In> = {
@@ -77,7 +77,8 @@ export function remote<T extends { a: string }>(load: (id: string) => Promise<T>
   return f.actor(m, { tasks: { load: async (id) => ({ value: await load(id) }) } })
 }
 const loaded = remote(async (id) => ({ a: id, b: 1 }))
-if (loaded.view.is("ready")) same<typeof loaded.view.data, { value: { a: string; b: number } }>(true)
+if (loaded.view.is("ready"))
+  same<typeof loaded.view.data, { value: { a: string; b: number } }>(true)
 
 // An event that carries a bare T, stored through a mapper.
 export function pick<T>(first: T) {
@@ -123,7 +124,10 @@ export function contract<T>() {
       loading: f.on(f.data<string>, {
         load: f.task(f.data<{ value: T }>, { done: "ready", fail: "failed" }),
       }),
-      ready: f.on(f.data<{ value: T }>, { open: "loading", keep: f.to("last", ({ value }) => value) }),
+      ready: f.on(f.data<{ value: T }>, {
+        open: "loading",
+        keep: f.to("last", ({ value }) => value),
+      }),
       last: { open: "loading" },
       failed: { open: "loading" },
     },
@@ -256,7 +260,10 @@ export function useEverything<Item extends { id: string }, Reason>(
     named: ({ data }) => data.id,
     failed: ({ data }) => String(data),
   })
-  const shown: Item | undefined = view.match({ ready: ({ data }) => data, otherwise: () => undefined })
+  const shown: Item | undefined = view.match({
+    ready: ({ data }) => data,
+    otherwise: () => undefined,
+  })
   // @ts-expect-error a state is missing
   view.match({ idle: () => 1 })
   app.attempt("open", "1")
@@ -340,8 +347,11 @@ export function faults<T, U extends { id: string }>(value: T) {
     // @ts-expect-error the destination of a task is misspelled
     empty: { load: f.task(f.data<T>, { done: "ful", fail: "empty" }) },
   })
-  // @ts-expect-error a string is not a T
-  f.machine("empty", { empty: { load: f.task(f.data<string>, { done: "full", fail: "empty" }) }, full })
+  f.machine("empty", {
+    // @ts-expect-error a string is not a T
+    empty: { load: f.task(f.data<string>, { done: "full", fail: "empty" }) },
+    full,
+  })
   // @ts-expect-error a string is not a T
   f.machine("empty", { empty: { fill: f.to("full", () => "a") }, full })
   f.machine("empty", {
@@ -409,7 +419,10 @@ export function decide<T>(accept: (value: T) => boolean) {
     empty: {
       fill: f.to("full", (_, value: T) => (accept(value) ? value : f.refuse("rejected"))),
       ring: f.to("full", (_, value: T) => emit(value, { type: "rang", value })),
-      try: [f.to("full", (_, value: T) => (accept(value) ? value : f.skip)), f.to("empty", () => {})],
+      try: [
+        f.to("full", (_, value: T) => (accept(value) ? value : f.skip)),
+        f.to("empty", () => {}),
+      ],
     },
     full: f.on(f.data<T>, { check: when(accept, "empty"), wait: f.after(10, "empty") }),
   })
@@ -442,7 +455,9 @@ export function usePicker<Item extends { id: string }>(
   if (view.is("picked")) onPick(view.data)
   return view
 }
-export function useVuePicker<Item extends { id: string }>(search: (query: string) => Promise<Item[]>) {
+export function useVuePicker<Item extends { id: string }>(
+  search: (query: string) => Promise<Item[]>,
+) {
   const picker = pickerOf<Item>()
   // @ts-expect-error the composable needs the task
   useVue(picker)
@@ -473,7 +488,10 @@ export function editor<T extends { id: string }>(value: T, save: (value: T) => P
   const flat = f.machine("closed", {
     closed: { open: "viewing" },
     page: group(
-      { viewing: f.on(f.data<T>, { edit: "editing" }), editing: f.on(f.data<T>, { change: f.stay() }) },
+      {
+        viewing: f.on(f.data<T>, { edit: "editing" }),
+        editing: f.on(f.data<T>, { change: f.stay() }),
+      },
       {
         close: "closed",
         feed: watch<T>()({ key: () => 0, each: f.to("viewing", (_: T, next: T) => next) }),
@@ -606,7 +624,10 @@ export function family<T>(value: T, load: () => Promise<T>) {
 }
 
 // A field of what T extends can name an input.
-export function select<Item extends { id: string }>(first: Item, load: (id: string) => Promise<Item>) {
+export function select<Item extends { id: string }>(
+  first: Item,
+  load: (id: string) => Promise<Item>,
+) {
   const m = f.machine(
     { state: "loading", data: first },
     {
@@ -669,7 +690,10 @@ export function parsed<T, Raw>(validator: Schema<T, Raw>, raw: Raw) {
 }
 
 export function tools<T>(value: T, codec: Schema<T, T>, storage: Storage) {
-  const m = f.machine("empty", { empty: { fill: "full" }, full: f.on(f.data<T>, { clear: "empty" }) })
+  const m = f.machine("empty", {
+    empty: { fill: "full" },
+    full: f.on(f.data<T>, { clear: "empty" }),
+  })
   verify(m, { events: () => [{ type: "fill", data: value }, "clear"] })
   const [last] = replay(m, [{ type: "fill", data: value }, "clear"])
   if (last?.prev.state === "full") last.prev.data satisfies T

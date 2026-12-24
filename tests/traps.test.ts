@@ -1,9 +1,13 @@
 import { expect, test } from "vitest"
-import * as f from "../src/index.js"
+
 import * as compose from "../src/compose.js"
+import * as f from "../src/index.js"
 const m = f.machine("idle", {
   idle: { go: "loading" },
-  loading: f.on(f.data<string>, { stop: "idle", lookup: f.task({ done: "ready", fail: "failed" }) }),
+  loading: f.on(f.data<string>, {
+    stop: "idle",
+    lookup: f.task({ done: "ready", fail: "failed" }),
+  }),
   ready: f.data<string>,
   failed: {},
 })

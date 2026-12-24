@@ -62,7 +62,12 @@ cases("replication/batch", {
   steps: {
     sync(s, { documents, targets }: { documents: string[]; targets: string[] }) {
       if (s.cached) return { _tag: "result", outcome: s.cached }
-      if (s.locked || !documents.length || !targets.length || targets.some((t) => !t || t === s.source))
+      if (
+        s.locked ||
+        !documents.length ||
+        !targets.length ||
+        targets.some((t) => !t || t === s.source)
+      )
         return
       s.locked = true
       s.documents = [...new Set(documents)]
@@ -266,7 +271,11 @@ cases("replication/delete", {
       const uncertain = attempt.selected.some(
         (id) => id !== "A" && (peers[id] === "error" || !peers[id]),
       )
-      s.warning = uncertain ? "unknown" : removed.length < attempt.selected.length ? "retained" : null
+      s.warning = uncertain
+        ? "unknown"
+        : removed.length < attempt.selected.length
+          ? "retained"
+          : null
       const refresh = !uncertain && !removed.includes("A")
       s.lock = refresh ? "refresh" : "idle"
       if (attempt.document === s.document) s.confirmed = removed

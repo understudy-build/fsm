@@ -1,6 +1,6 @@
 # Specialized work
 
-Use `@local/fsm/activities` for batches, resources, subscriptions and timers that depend on state data.
+Use `@understudy-build/fsm/activities` for batches, resources, subscriptions and timers that depend on state data.
 
 - [`f.run` and `f.task`](work.md#await-a-subset-of-tasks) cover a fixed set of independent promises in the core package.
 - **[`batch`](#batches)** — run the same async function across a dynamic list of IDs.
@@ -13,9 +13,9 @@ Use `@local/fsm/activities` for batches, resources, subscriptions and timers tha
 Run one async function for a list of IDs. A send that enters the state gets a single promise for the whole batch (`send.retry().tasks.check`).
 
 ```ts
-import * as f from "@local/fsm"
-import { batch } from "@local/fsm/activities"
-import * as check from "@local/fsm/verify"
+import * as f from "@understudy-build/fsm"
+import { batch } from "@understudy-build/fsm/activities"
+import * as check from "@understudy-build/fsm/verify"
 
 const build = f.machine("testing", {
   testing: {
@@ -23,7 +23,9 @@ const build = f.machine("testing", {
     check: batch<number>()(["unit", "api"], {
       done: [
         // Each item is `{ id, value }`. Skip to `review` if any check reported failures (!== 0).
-        f.to("passed", (_, counts) => (counts.some(({ value }) => value !== 0) ? f.skip : undefined)),
+        f.to("passed", (_, counts) =>
+          counts.some(({ value }) => value !== 0) ? f.skip : undefined,
+        ),
         "review",
       ],
       // First rejection aborts sibling jobs and passes `{ id, cause }` to `fail`.
@@ -53,8 +55,8 @@ console.log(run.get().state) // passed
 When deriving IDs with a function, wrap the routes in a callback `({ to }) => ({ ... })` so TypeScript infers the narrowed ID union before checking your `done` and `fail` functions:
 
 ```ts
-import * as f from "@local/fsm"
-import { batch } from "@local/fsm/activities"
+import * as f from "@understudy-build/fsm"
+import { batch } from "@understudy-build/fsm/activities"
 
 type Job = { id: "unit" | "api"; enabled: boolean }
 
@@ -80,9 +82,9 @@ export const checks = f.machine("idle", {
 With a plain `f.task`, leaving a state aborts the `AbortSignal`, but if the remote server already committed a reservation before seeing the abort, that receipt is lost. `resource<Receipt>()` pairs acquisition with a guaranteed release — even when the acquisition resolves **after** the user left:
 
 ```ts
-import * as f from "@local/fsm"
-import { resource } from "@local/fsm/activities"
-import * as check from "@local/fsm/verify"
+import * as f from "@understudy-build/fsm"
+import { resource } from "@understudy-build/fsm/activities"
+import * as check from "@understudy-build/fsm/verify"
 
 const booking = f.machine("idle", {
   idle: { book: "open" },
@@ -120,8 +122,8 @@ release.resolve()
 Use `watch<Value>()` for sources that push multiple values over time, such as WebSockets, media events and store subscriptions. It serves the same role as XState's `fromCallback` actor. For a single request that reports progress and then finishes, declare [a task with progress](work.md#choose-when-work-restarts) using `f.task({ result: f.data<Result>, progress: f.data<Progress> }, { each, done, fail })`.
 
 ```ts
-import * as f from "@local/fsm"
-import { watch } from "@local/fsm/activities"
+import * as f from "@understudy-build/fsm"
+import { watch } from "@understudy-build/fsm/activities"
 
 const scores = f.machine(
   { state: "live", data: { games: ["A", "B"], points: {} } },

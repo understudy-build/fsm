@@ -1,9 +1,10 @@
-import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
+
 import { account, loadAccount, type Permissions } from "../examples/account.js"
 import { type EventOf, actor, after, to, machine, on, data, stay, task } from "../src/index.js"
-import { waitFor } from "../src/workflow.js"
 import { explore, simulate, virtualClock } from "../src/verify.js"
+import { waitFor } from "../src/workflow.js"
+import { record } from "./record.js"
 
 const load = { type: "load", data: { user: "Ada", team: "A" } } as const
 const change = { type: "switchTeam", data: { team: "B" } } as const
@@ -258,7 +259,9 @@ test("selected inputs restart independently, including a missing field, unless a
     { state: "open", data: {} },
     {
       open: on(data<{ team?: string }>, {
-        change: stay((_, fields: { team?: string }) => ({ ...(fields.team && { team: fields.team }) })),
+        change: stay((_, fields: { team?: string }) => ({
+          ...(fields.team && { team: fields.team }),
+        })),
         read: task({ input: "team", done: "closed", fail: "closed" }),
         write: task({ input: "team", key: () => 0, done: "closed", fail: "closed" }),
         stream: task({ key: () => 0, done: "closed", fail: "closed" }),

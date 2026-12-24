@@ -1,11 +1,23 @@
-import { at } from "./record.js"
-import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
-import { after, actor, machine, refuse, on, data, stay, task, to, type StateOf } from "../src/index.js"
+
 import { group, history, join, nest } from "../src/compose.js"
 import { callbacks } from "../src/follow.js"
+import {
+  after,
+  actor,
+  machine,
+  refuse,
+  on,
+  data,
+  stay,
+  task,
+  to,
+  type StateOf,
+} from "../src/index.js"
 import { analyze, replay, virtualClock } from "../src/verify.js"
 import { waitFor } from "../src/workflow.js"
+import { at } from "./record.js"
+import { record } from "./record.js"
 
 test("Escape unwinds the nearest handler. A refusal consumes the event", () => {
   const cell = machine("editing", {
@@ -145,7 +157,10 @@ test("grouped rows share a typed event", () => {
 test("two groups in one machine keep their own events and membership", () => {
   const wizard = machine("name", {
     form: group({ name: { next: "email" }, email: { next: "sending" } }, { cancel: "closed" }),
-    delivery: group({ sending: { fail: "failed" }, failed: { retry: "sending" } }, { drop: "closed" }),
+    delivery: group(
+      { sending: { fail: "failed" }, failed: { retry: "sending" } },
+      { drop: "closed" },
+    ),
     closed: {},
   })
   const { form, delivery } = wizard.groups
@@ -303,7 +318,9 @@ test("group, join and follow preserve __proto__ as an own property", () => {
     }),
     {},
   )
-  const childRef = (app.children as Record<string, { attempt: (e: string) => unknown }>)["__proto__"]
+  const childRef = (app.children as Record<string, { attempt: (e: string) => unknown }>)[
+    "__proto__"
+  ]
   childRef!.attempt("finish")
   expect(app.get()).toEqual({ state: "done", data: { ["__proto__"]: undefined } })
   expect(seen).toHaveLength(1)

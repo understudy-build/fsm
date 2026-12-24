@@ -1,15 +1,16 @@
-import { at } from "./record.js"
-// @vitest-environment happy-dom
-import { openEditor } from "../examples/editor.js"
 import { fireEvent, within } from "@testing-library/dom"
+import { expect, it } from "vitest"
 import { createApp, createSSRApp, effectScope, h, nextTick } from "vue"
 import { renderToString } from "vue/server-renderer"
-import { expect, it } from "vitest"
-import { useActor, useMachine } from "../src/vue.js"
-import { makeLamp } from "./lamp.js"
-import { checkEditor, documentWork } from "./editor.js"
+
 import { drafts } from "../examples/auto-save.js"
+// @vitest-environment happy-dom
+import { openEditor } from "../examples/editor.js"
 import { editor as screen } from "../examples/editor.js"
+import { useActor, useMachine } from "../src/vue.js"
+import { checkEditor, documentWork } from "./editor.js"
+import { makeLamp } from "./lamp.js"
+import { at } from "./record.js"
 
 it("connects a store and an owned machine for the lifetime of a standalone effect scope", () => {
   const { lamp, active } = makeLamp()

@@ -1,24 +1,28 @@
-# @local/fsm
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img alt="" src="docs/images/logo.svg" width="88">
+  </picture>
+  <br>
+  fsm
+</h1>
 
-`@local/fsm` is a TypeScript state machine that keeps late replies from overwriting the current screen.
+`@understudy-build/fsm` is a TypeScript state machine that keeps late replies from overwriting the current screen.
 
 ## Install
 
-This package is private. Run these commands in the repository root with Node 24 and pnpm 12.
-
 ```sh
-pnpm install --frozen-lockfile
-pnpm run build
+pnpm add @understudy-build/fsm
 ```
 
-For a separate app, [install the local archive](docs/development.md#install-in-another-app).
+To build from a checkout or test a local archive, see [development and checks](docs/development.md#install-in-another-app).
 
 ## Run a search
 
 Save this offline example as `search.mts` in the repository root and run `node search.mts`. Start two searches in a row to see which reply reaches the screen.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const places = new Map([
   ["Paris", "Eiffel Tower"],
@@ -92,8 +96,8 @@ stateDiagram-v2
 
 ```tsx
 // post-form.tsx
-import * as f from "@local/fsm"
-import { useMachine } from "@local/fsm/react"
+import * as f from "@understudy-build/fsm"
+import { useMachine } from "@understudy-build/fsm/react"
 import type { SyntheticEvent } from "react"
 import { z } from "zod"
 
@@ -140,7 +144,7 @@ export function PostForm({ save, onSaved }: Props) {
     })
   }
   return (
-    <form onSubmit={submit}>
+    <form onSubmit={(event) => void submit(event)}>
       <input
         aria-label="Title"
         value={data.title}
@@ -160,7 +164,8 @@ Once validation succeeds, `save` receives the trimmed title. A rejected save tak
 Use `view.match` to render by state. Omit `otherwise` when you want TypeScript to flag a missing handler each time you add a state. Include it to handle [all remaining states](docs/api.md#narrow-a-live-view) together.
 
 ```tsx
-import type * as f from "@local/fsm"
+import type * as f from "@understudy-build/fsm"
+
 import type { post } from "./post-form.js"
 
 export function PostStatus({ view }: { view: f.ViewOf<typeof post> }) {
@@ -179,7 +184,7 @@ To keep work alive after a component unmounts, [create a shared actor and read i
 Inferred types and explicit `f.data<T>` declarations only check code at compile time. Use `f.schema(validator)` to parse untrusted data on entry. Any synchronous [Standard Schema v1](https://standardschema.dev/schema) validator works.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 import { z } from "zod"
 
 const form = f.machine("empty", {
@@ -214,8 +219,8 @@ On `f.stay`, unchanged plain objects keep their references so keyed tasks can ke
 `explain` prints a plain-English summary of any machine without running it, or diagnoses why a running screen ignored a click:
 
 ```ts
-import * as f from "@local/fsm"
-import { explain } from "@local/fsm/inspect"
+import * as f from "@understudy-build/fsm"
+import { explain } from "@understudy-build/fsm/inspect"
 
 const translator = f.machine("empty", {
   empty: { write: "translating" },
@@ -269,22 +274,26 @@ See [awaiting parallel tasks](docs/work.md#await-a-subset-of-tasks) or [waiting 
 
 ## Beyond the core
 
-Everything above except `useMachine` and `explain` comes from `@local/fsm` (covered in [the Core API](docs/api.md)). Pull in a subpath only when you need it:
+Everything above except `useMachine` and `explain` comes from `@understudy-build/fsm` (covered in [the Core API](docs/api.md)). Pull in a subpath only when you need it:
 
-| I want to                                                                     | Import from                                  | Guide                                                        |
-| ----------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------ |
-| Translate XState v5 / v6 patterns to `@local/fsm`                             | `@local/fsm`                                 | [Coming from XState v5 / v6](docs/from-xstate.md)            |
-| Understand every core export (`refuse`, `skip`, `stay`, `to`, pure stepping)  | `@local/fsm`                                 | [Core API](docs/api.md)                                      |
-| Handle task outcomes, cancellation, `onError`, and restart keys               | `@local/fsm`                                 | [Tasks, results, and cancellation](docs/work.md)             |
-| Set timeouts, absolute deadlines, debounce edits, or queue auto-saves         | `@local/fsm`, `@local/fsm/activities`        | [Timers and auto-save](docs/timing.md)                       |
-| Subscribe to streams (`watch`), run dynamic `batch`es, or release `resource`s | `@local/fsm/activities`                      | [Specialized work](docs/activities.md)                       |
-| Write one generic machine for any data type                                   | `@local/fsm`                                 | [Generic machines](docs/api.md#reuse-a-machine-for-any-type) |
-| Follow multi-state flows (`waitFor`), skip states (`when`), or `emit` outputs | `@local/fsm/workflow`                        | [Workflows and observers](docs/workflows.md)                 |
-| Share events/work (`group`, `nest`, `history`), run `child`ren or `parallel`  | `@local/fsm/compose`                         | [Composition](docs/composition.md)                           |
-| Use React, Vue, Svelte, or Solid hooks and share actors across components     | `@local/fsm/react`, `vue`, `svelte`, `solid` | [UI frameworks](docs/frameworks.md)                          |
-| Validate untrusted input (`f.schema`) or persist snapshots and child trees    | `@local/fsm`, `@local/fsm/persist`           | [Schemas and persistence](docs/persistence.md)               |
-| Ask why a screen is stuck or turn a bug report into a replayable test         | `@local/fsm/inspect`                         | [Ask a machine or an actor](docs/inspection.md)              |
-| Inspect live diagrams, try events on a copy, and edit TypeScript visually     | `@local/fsm/visual`                          | [See, try and edit a machine](docs/visual.md)                |
-| Reproduce race conditions, explore schedules, or check reachability           | `@local/fsm/verify`                          | [Testing and verification](docs/testing.md)                  |
+| I want to                                                                     | Import from                                                 | Guide                                                        |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------ |
+| Translate XState v5 / v6 patterns to `@understudy-build/fsm`                  | `@understudy-build/fsm`                                     | [Coming from XState v5 / v6](docs/from-xstate.md)            |
+| Understand every core export (`refuse`, `skip`, `stay`, `to`, pure stepping)  | `@understudy-build/fsm`                                     | [Core API](docs/api.md)                                      |
+| Handle task outcomes, cancellation, `onError`, and restart keys               | `@understudy-build/fsm`                                     | [Tasks, results, and cancellation](docs/work.md)             |
+| Set timeouts, absolute deadlines, debounce edits, or queue auto-saves         | `@understudy-build/fsm`, `@understudy-build/fsm/activities` | [Timers and auto-save](docs/timing.md)                       |
+| Subscribe to streams (`watch`), run dynamic `batch`es, or release `resource`s | `@understudy-build/fsm/activities`                          | [Specialized work](docs/activities.md)                       |
+| Write one generic machine for any data type                                   | `@understudy-build/fsm`                                     | [Generic machines](docs/api.md#reuse-a-machine-for-any-type) |
+| Follow multi-state flows (`waitFor`), skip states (`when`), or `emit` outputs | `@understudy-build/fsm/workflow`                            | [Workflows and observers](docs/workflows.md)                 |
+| Share events/work (`group`, `nest`, `history`), run `child`ren or `parallel`  | `@understudy-build/fsm/compose`                             | [Composition](docs/composition.md)                           |
+| Use React, Vue, Svelte, or Solid hooks and share actors across components     | `@understudy-build/fsm/react`, `vue`, `svelte`, `solid`     | [UI frameworks](docs/frameworks.md)                          |
+| Validate untrusted input (`f.schema`) or persist snapshots and child trees    | `@understudy-build/fsm`, `@understudy-build/fsm/persist`    | [Schemas and persistence](docs/persistence.md)               |
+| Ask why a screen is stuck or turn a bug report into a replayable test         | `@understudy-build/fsm/inspect`                             | [Ask a machine or an actor](docs/inspection.md)              |
+| Inspect live diagrams, try events on a copy, and edit TypeScript visually     | `@understudy-build/fsm/visual`                              | [See, try and edit a machine](docs/visual.md)                |
+| Reproduce race conditions, explore schedules, or check reachability           | `@understudy-build/fsm/verify`                              | [Testing and verification](docs/testing.md)                  |
 
 For library development, see the [commands](docs/development.md), [design and bundle costs](docs/design.md) and [corpus lessons](docs/corpus.md).
+
+## License
+
+MIT

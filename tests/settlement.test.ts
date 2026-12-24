@@ -1,9 +1,10 @@
-import { at } from "./record.js"
 import { expect, test } from "vitest"
-import * as f from "../src/index.js"
-import * as compose from "../src/compose.js"
+
 import { watch } from "../src/activities.js"
+import * as compose from "../src/compose.js"
+import * as f from "../src/index.js"
 import { emit, type OutputOf, when } from "../src/workflow.js"
+import { at } from "./record.js"
 
 const instant = f.machine("done", { done: {} })
 const noisy = f.machine("boot", {
@@ -203,7 +204,10 @@ test("a same-tag completion may start a fresh visit after a stay", () => {
 
 test("a terminal position has no descendants, even when its row declares a child", () => {
   const leaf = f.machine("on", { on: {} })
-  const inner = f.machine("ready", { ready: { finish: "done" }, done: { desc: compose.child(leaf) } })
+  const inner = f.machine("ready", {
+    ready: { finish: "done" },
+    done: { desc: compose.child(leaf) },
+  })
   const outer = f.machine("open", {
     open: { sub: compose.child(inner, { done: { done: "closed" } }) },
     closed: {},

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { resolve } from "node:path"
+
 import { bundle } from "./bundle.mjs"
 // Compare the same consumer against two compiled packages on the same host.
 // Run separately from the suite so concurrent test workers cannot bias timing.
@@ -24,7 +25,8 @@ const fixtures = {
 for (const [name, source] of Object.entries(fixtures)) {
   const versions = await Promise.all(
     [baseline, "dist"].map(async (path) => {
-      const load = (name, file) => `import * as ${name} from ${JSON.stringify(resolve(path, file))};`
+      const load = (name, file) =>
+        `import * as ${name} from ${JSON.stringify(resolve(path, file))};`
       const intro = load("f", "index.js") + load("c", "compose.js")
       const { code } = await bundle(intro + source)
       const { run } = await import(

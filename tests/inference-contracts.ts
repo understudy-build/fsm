@@ -1,12 +1,13 @@
 import { check, pipe, string, unknown } from "valibot"
-import * as f from "../src/index.js"
-import { watch } from "../src/activities.js"
-import { child, join } from "../src/compose.js"
-import { simulate } from "../src/verify.js"
-import { emit, waitFor, type OutputOf } from "../src/workflow.js"
+
 import { account, type Permissions } from "../examples/account.js"
 import { search as city } from "../examples/city.js"
 import { search } from "../examples/search.js"
+import { watch } from "../src/activities.js"
+import { child, join } from "../src/compose.js"
+import * as f from "../src/index.js"
+import { simulate } from "../src/verify.js"
+import { emit, waitFor, type OutputOf } from "../src/workflow.js"
 import { report } from "./data-contracts.js"
 import {
   combined,
@@ -291,7 +292,7 @@ const matched = submitted.match({
   },
 })
 same<typeof matched, string | number | undefined>(true)
-submitted.match({
+void submitted.match({
   accepted: async (step) => {
     const finished = waitFor(step, "sent")
     same<Awaited<typeof finished>["status"], "done" | "cancelled" | "stopped">(true)
@@ -412,7 +413,9 @@ const contract = f.machine<{
 }>()({
   initial: "draft",
   states: {
-    draft: { submit: f.to("saving", (_, title) => (title === "locked" ? f.refuse("locked") : title)) },
+    draft: {
+      submit: f.to("saving", (_, title) => (title === "locked" ? f.refuse("locked") : title)),
+    },
     saving: f.schema(string()),
   },
 })
@@ -490,7 +493,10 @@ directory.next.resume({ id: "1", email: "ada@example.org" })
 found.next["profile.done"]("Ada")
 
 // A type parameter is still open when the factory's declarations are emitted.
-const contacts = searchBy(async (contact: Contact) => ({ id: String(contact.id), name: contact.email }))
+const contacts = searchBy(async (contact: Contact) => ({
+  id: String(contact.id),
+  name: contact.email,
+}))
 same<f.DataOf<typeof contacts, "loading">, Contact>(true)
 same<f.InputOf<typeof contacts, "ready">, { id: string; name: string }>(true)
 // @ts-expect-error a generic service still requires the caller's full input
@@ -508,9 +514,10 @@ addresses.next.open({ key: "other" })
 
 // Mappers keep data, refusals and outputs separate, even when several routes converge.
 same<f.DataOf<typeof search, "loading">, { query: string; received: number }>(true)
-same<f.DataOf<typeof search, "ready">, { readonly query: string; readonly hits: readonly string[] }>(
-  true,
-)
+same<
+  f.DataOf<typeof search, "ready">,
+  { readonly query: string; readonly hits: readonly string[] }
+>(true)
 same<f.DataOf<typeof search, "failed">["error"], "offline" | "timeout">(true)
 same<f.ReasonOf<typeof search>, "empty" | "pending">(true)
 same<OutputOf<typeof search>, { readonly type: "record"; readonly query: string }>(true)

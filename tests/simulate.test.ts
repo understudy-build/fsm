@@ -1,14 +1,15 @@
 import { expect, expectTypeOf, test } from "vitest"
-import { checkout } from "../examples/quote.js"
+
 import { drafts } from "../examples/auto-save.js"
 import { paymentMachine } from "../examples/payment.js"
-import { actor, after, machine, on, data, stay, task } from "../src/index.js"
-import { child } from "../src/compose.js"
-import { watch } from "../src/activities.js"
-import { emit, waitFor } from "../src/workflow.js"
-import { search } from "../examples/search.js"
+import { checkout } from "../examples/quote.js"
 import { dashboard } from "../examples/scoreboards.js"
+import { search } from "../examples/search.js"
+import { watch } from "../src/activities.js"
+import { child } from "../src/compose.js"
+import { actor, after, machine, on, data, stay, task } from "../src/index.js"
 import { simulate, explore, virtualClock, replay } from "../src/verify.js"
+import { emit, waitFor } from "../src/workflow.js"
 
 test("explore reports a child startup fault on the trace that entered its owner", () => {
   const leaf = machine("active", { active: { feed: watch(() => [NaN], {}) } })
@@ -44,7 +45,10 @@ test("pure edges accept synthetic replies, a scheduled quote can only settle onc
   expect(desk.get()).toEqual({ state: "priced", data: { price: 12 } })
   expect(simulate(checkout, desk.trace).steps).toEqual(desk.steps)
   expect(() =>
-    simulate(checkout, [...desk.trace, { kind: "settle", name: "quote", id: carrier.id, value: 0 }]),
+    simulate(checkout, [
+      ...desk.trace,
+      { kind: "settle", name: "quote", id: carrier.id, value: 0 },
+    ]),
   ).toThrow(/No pending/)
 })
 
@@ -119,7 +123,10 @@ class FailedQuote {
 
 test.each([
   { sample: "inherited error", answer: new FailedQuote() },
-  { sample: "undefined error", answer: { kind: "stop", name: "failure", id: 42, error: undefined } },
+  {
+    sample: "undefined error",
+    answer: { kind: "stop", name: "failure", id: 42, error: undefined },
+  },
   {
     sample: "unrelated getter",
     answer: {
@@ -139,7 +146,9 @@ test.each([
   })
   expect(report).toMatchObject({ status: "broken", invariant: "noFailure" })
   if (report.status !== "broken") throw Error("missed the rejection")
-  expect(report.trace).toStrictEqual([{ kind: "settle", name: "quote", id: 1, error: answer.error }])
+  expect(report.trace).toStrictEqual([
+    { kind: "settle", name: "quote", id: 1, error: answer.error },
+  ])
   const direct = simulate(checkout)
   direct.job("quote").reject(answer.error)
   const replayed = simulate(checkout, report.trace)
@@ -406,7 +415,13 @@ test.each([5, 8])(
         },
       },
     })
-    expect(report).toMatchObject({ status: "broken", invariant: "safe", schedules: 2, step: 1, now: 5 })
+    expect(report).toMatchObject({
+      status: "broken",
+      invariant: "safe",
+      schedules: 2,
+      step: 1,
+      now: 5,
+    })
     if (report.status !== "broken") throw Error("missing the transient state")
     expect(report.trace).toHaveLength(1)
     const replayed = simulate(deadlines, report.trace)
@@ -518,7 +533,10 @@ test("explore skips passive watches even when their names are inherited by the s
     watch: { feed: [{ value: 1 }] },
     invariants: { open: ({ get }) => get().state === "open" },
   })
-  expect(result).toMatchObject({ status: "broken", trace: [{ kind: "watch", name: "feed", value: 1 }] })
+  expect(result).toMatchObject({
+    status: "broken",
+    trace: [{ kind: "watch", name: "feed", value: 1 }],
+  })
 })
 
 test("an inherited sample cannot stand in for an interactive watch", () => {

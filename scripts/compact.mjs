@@ -1,4 +1,5 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs"
+
 import { transformSync } from "esbuild"
 
 // These keys belong exclusively to internal compiler and session objects. Never

@@ -1,6 +1,3 @@
-import type { Invalid, Schema } from "./schema.js"
-import type { Rule } from "./automatic.js"
-import type { Scope, Shared } from "./hierarchy.js"
 import type {
   AllBranches,
   Branches,
@@ -24,8 +21,18 @@ import type {
   Names,
   ChildModel,
 } from "./activity.js"
-import type { History } from "./scope.js"
-import type { Stream } from "./watch.js"
+import type { Rule } from "./automatic.js"
+import type {
+  Child,
+  ChildNames,
+  DeclarationOf,
+  Exit,
+  Join,
+  Parallel,
+  Results,
+  RowChildNames,
+  RowTreeNames,
+} from "./child.js"
 import {
   shape,
   type skip,
@@ -43,18 +50,8 @@ import {
   type Reasons,
   type Route,
 } from "./edge.js"
-import type {
-  Child,
-  ChildNames,
-  DeclarationOf,
-  Exit,
-  Join,
-  Parallel,
-  Results,
-  RowChildNames,
-  RowTreeNames,
-} from "./child.js"
 import type { Result } from "./graph.js"
+import type { Scope, Shared } from "./hierarchy.js"
 import type { Machine } from "./machine.js"
 import {
   invalid,
@@ -74,6 +71,9 @@ import {
   type StateAt,
   type Variant,
 } from "./model.js"
+import type { Invalid, Schema } from "./schema.js"
+import type { History } from "./scope.js"
+import type { Stream } from "./watch.js"
 
 // Only the fresh proposal is mutable. Its source snapshot belongs to the caller.
 type Proposal = Accepted<Snapshot, unknown> & { data?: unknown }
@@ -171,7 +171,9 @@ type InputBranch<B> = B extends History
       ? never
       : B
     : B
-type ForTarget<Keys, F extends string, C> = InvalidStep<Extract<Target<InputBranch<One<C>>, F>, Keys>>
+type ForTarget<Keys, F extends string, C> = InvalidStep<
+  Extract<Target<InputBranch<One<C>>, F>, Keys>
+>
 type InvalidStep<K> = K extends string
   ? { readonly status: "refused"; readonly reason: Invalid<K> }
   : never
@@ -294,9 +296,9 @@ type Normal<T> = [Extract<CellValues<T>, { spec: Provider<{ infer: true }> }>] e
   : { [F in keyof T]: NormalRow<T, F, T[F]> }
 // Keep the named state declaration for downstream declaration emit. A mapped
 // symbol key would force consumers to import the private shape symbol.
-type NormalRow<T, F, R> = [Extract<R[keyof R & string], { spec: Provider<{ infer: true }> }>] extends [
-  never,
-]
+type NormalRow<T, F, R> = [
+  Extract<R[keyof R & string], { spec: Provider<{ infer: true }> }>,
+] extends [never]
   ? R
   : { [J in keyof R & string]: Complete<T, F, R[J]> } & (R extends StateRow<infer S, infer I>
       ? StateRow<S, I>
@@ -355,7 +357,11 @@ type ChildOk<T, Map, F extends string, From, N, C, O, R> =
 // A name has one owner. Reusing the same join across group rows is valid.
 type JoinOk<T, Map, N, C> =
   C extends Join<infer P, infer D>
-    ? [keyof P & ChildNames<T, N>, N & Names<T>, DeclarationOf<T, N, Join>] extends [never, never, C]
+    ? [keyof P & ChildNames<T, N>, N & Names<T>, DeclarationOf<T, N, Join>] extends [
+        never,
+        never,
+        C,
+      ]
       ? D extends keyof Map
         ? Accepts<Map[D], Results<P>, D>
         : false
@@ -764,11 +770,15 @@ type NotRow = (((...args: never[]) => unknown) & { readonly [shape]?: never }) |
 export type InvalidRows<T> = {
   [F in keyof T as T[F] extends undefined | NotRow ? F : never]: Problem<"Expected an event table">
 }
-type ValidWith<T, I, Map, N, Pub, Rep extends string, Invalid = TableInvalid<T, Map, N, Pub, Rep>> = [
-  Invalid,
-] extends [never]
-  ? CheckReach<T, I>
-  : Diagnose<T, Map, N, Pub, Rep>
+type ValidWith<
+  T,
+  I,
+  Map,
+  N,
+  Pub,
+  Rep extends string,
+  Invalid = TableInvalid<T, Map, N, Pub, Rep>,
+> = [Invalid] extends [never] ? CheckReach<T, I> : Diagnose<T, Map, N, Pub, Rep>
 // A cell of a wide type can name any state.
 type Leads<R> = R extends unknown
   ? Branches<R[keyof R & string], true> extends infer B
@@ -882,10 +892,16 @@ export type Exact<
       : ExactRow<T, E, O, R, N, Map, F, Variant<S, F>["data"]>
     : never
 }
-type ExactRow<T, E extends Event, O, R, N, Map, F extends keyof T & keyof N & string, From> = Matches<
-  T[F],
-  From
-> & {
+type ExactRow<
+  T,
+  E extends Event,
+  O,
+  R,
+  N,
+  Map,
+  F extends keyof T & keyof N & string,
+  From,
+> = Matches<T[F], From> & {
   [J in keyof N[F] & string]?: SelfNamed<F, T[F][J & keyof T[F]]> extends true
     ? Problem<SelfAdvice<F, J>>
     : N[F][J] extends infer C

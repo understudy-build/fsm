@@ -61,7 +61,8 @@ cases("operations/activity-log", {
     advance(s, now: number) {
       const outputs = []
       while (s.heartbeat <= now) {
-        if (s.focused && s.visible && s.tracking) outputs.push({ _tag: "activity", at: s.heartbeat })
+        if (s.focused && s.visible && s.tracking)
+          outputs.push({ _tag: "activity", at: s.heartbeat })
         s.heartbeat += 300000
       }
       if (now >= s.deadline) s.ending = "returned"
@@ -155,7 +156,9 @@ cases("operations/column-mapping", {
     render(s) {
       return {
         _tag:
-          !s.address || !s.columns.length || !s.languages.length || s.submitting ? "loader" : "mapper",
+          !s.address || !s.columns.length || !s.languages.length || s.submitting
+            ? "loader"
+            : "mapper",
       }
     },
     submit(s, mappings: Record<string, string>) {
@@ -182,7 +185,15 @@ cases("operations/column-mapping", {
     mapper = { _tag: "mapper" as const }
   return {
     Languages: [
-      [a, columns, { columns: ["name"] }, render(), locales, render(), { $outputs: [loader, mapper] }],
+      [
+        a,
+        columns,
+        { columns: ["name"] },
+        render(),
+        locales,
+        render(),
+        { $outputs: [loader, mapper] },
+      ],
       [send, created({ session: "one" }), { route: "list", session: "one" }],
     ],
     Timeout: [
@@ -301,7 +312,12 @@ cases("operations/documents", {
       [
         accept,
         settle(false),
-        { open: false, library: [], errors: ["type", "size A", "failed B"], $outputs: [process("B")] },
+        {
+          open: false,
+          library: [],
+          errors: ["type", "size A", "failed B"],
+          $outputs: [process("B")],
+        },
       ],
     ],
     Quota: [
@@ -312,7 +328,11 @@ cases("operations/documents", {
       ],
     ],
     Replace: [
-      [drop([a, b]), drop([c]), { selection: [c], queue: [a, b], $outputs: [announce, start("A")] }],
+      [
+        drop([a, b]),
+        drop([c]),
+        { selection: [c], queue: [a, b], $outputs: [announce, start("A")] },
+      ],
       [
         accept,
         accept,
@@ -562,7 +582,8 @@ cases("operations/maintenance", {
       s.banner = null
       const event = events.find(
         (e) =>
-          e.status !== "complete" && (e.status === "started" || Math.floor(e.minutes) <= 7 * 24 * 60),
+          e.status !== "complete" &&
+          (e.status === "started" || Math.floor(e.minutes) <= 7 * 24 * 60),
       )
       if (!event) return
       s.dismissed = s.dismissed.filter((id) => id === event.id && event.status !== "started")
@@ -851,7 +872,9 @@ cases("operations/report-archive", {
         },
       ],
     ],
-    Chart: [[chart({ status: "failed", series: [] }), download(), { notice: "failure", $outputs: [] }]],
+    Chart: [
+      [chart({ status: "failed", series: [] }), download(), { notice: "failure", $outputs: [] }],
+    ],
   }
 })
 
@@ -1018,7 +1041,9 @@ cases("operations/selection", {
       ],
       [success("stop"), { selection: {} }],
     ],
-    Sort: [[next({ A: "idle" }), a, query({ sort: "date" }), render(), { cursor: 1, $outputs: [run] }]],
+    Sort: [
+      [next({ A: "idle" }), a, query({ sort: "date" }), render(), { cursor: 1, $outputs: [run] }],
+    ],
     Filter: [
       [
         page,
@@ -1081,7 +1106,11 @@ cases("operations/session-change", {
       [cleaned(), { page: "reload" }],
     ],
     Overlap: [
-      [signOut, change, { dialog: "user-change", timers: [first, { kind: "user-change", due: 7 }] }],
+      [
+        signOut,
+        change,
+        { dialog: "user-change", timers: [first, { kind: "user-change", due: 7 }] },
+      ],
       [advance(5), cleaned(), { page: "sign-out" }],
     ],
     Unmount: [
@@ -1111,7 +1140,8 @@ cases("operations/visible-links", {
   steps: {
     mutate(s, items: Element[]) {
       s.document = items
-      for (const key of s.observed.keys()) if (!items.some((x) => x.key === key)) s.observed.delete(key)
+      for (const key of s.observed.keys())
+        if (!items.some((x) => x.key === key)) s.observed.delete(key)
       for (const { key, id } of items)
         if (id && !s.observed.has(key)) s.observed.set(key, { id, visible: false })
       return frame(s)

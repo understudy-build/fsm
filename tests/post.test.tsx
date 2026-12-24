@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs"
+
 import { fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
+
 import { PostForm } from "../examples/post-form.js"
 
 function open(save: (title: string) => Promise<void>) {
@@ -55,7 +57,17 @@ it("is the form that the README shows", () => {
     readFileSync("README.md", "utf8"),
   )!
   const source = readFileSync("examples/post-form.tsx", "utf8")
-    .replace("../src/index.js", "@local/fsm")
-    .replace("../src/react.js", "@local/fsm/react")
-  expect(shown).toBe(source)
+    .replace("../src/index.js", "@understudy-build/fsm")
+    .replace("../src/react.js", "@understudy-build/fsm/react")
+  const split = (text: string) => {
+    const [imports, ...rest] = text.split("\n\nconst ")
+    return {
+      imports: imports!
+        .split("\n")
+        .filter(Boolean)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      body: rest.join("\n\nconst "),
+    }
+  }
+  expect(split(shown!)).toEqual(split(source))
 })

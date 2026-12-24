@@ -1,10 +1,11 @@
-import { at } from "./record.js"
-import { checkout, desk } from "../examples/quote.js"
 import { test, expect } from "vitest"
-import { on, data, machine, refuse, stay, to } from "../src/index.js"
-import { emit } from "../src/workflow.js"
-import { interleave, replay } from "../src/verify.js"
+
+import { checkout, desk } from "../examples/quote.js"
 import { pipeline } from "../examples/release.js"
+import { on, data, machine, refuse, stay, to } from "../src/index.js"
+import { interleave, replay } from "../src/verify.js"
+import { emit } from "../src/workflow.js"
+import { at } from "./record.js"
 
 test("discovery and compile can race. Both results replay, and expanding dependencies first fixes it", () => {
   const trials = (expandFirst: boolean) =>

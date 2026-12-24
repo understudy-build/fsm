@@ -1,5 +1,5 @@
-import * as f from "@local/fsm"
-import { observe } from "@local/fsm/compose"
+import * as f from "@understudy-build/fsm"
+import { observe } from "@understudy-build/fsm/compose"
 
 export const search = f.machine("idle", {
   idle: { search: "loading" },

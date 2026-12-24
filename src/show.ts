@@ -43,11 +43,13 @@ export function show(value: unknown, room = 80): string {
     const name = (Object.getPrototypeOf(value) as object | null)?.constructor?.name
     const label = plain(value) || !name ? "" : name + " "
     if (value instanceof Error) return spend(`${value.name}: ${value.message.slice(0, 200)}`)
-    if (value instanceof Date) return spend(Number.isNaN(+value) ? "Invalid Date" : value.toISOString())
+    if (value instanceof Date)
+      return spend(Number.isNaN(+value) ? "Invalid Date" : value.toISOString())
     if (value instanceof RegExp || value instanceof URL) return spend(String(value))
     if (value instanceof Map)
       return `Map(${value.size}) { ${list(value, value.size, ([key, item]: [unknown, unknown]) => `${write(key)} => ${write(item)}`)} }`
-    if (value instanceof Set) return `Set(${value.size}) { ${list(value, value.size, write as never)} }`
+    if (value instanceof Set)
+      return `Set(${value.size}) { ${list(value, value.size, write as never)} }`
     if (ArrayBuffer.isView(value)) return spend(`${name}(${value.byteLength} bytes)`)
     if (Array.isArray(value))
       return value.length
@@ -105,7 +107,9 @@ function distance(a: string, b: string) {
   for (let i = 1; i <= a.length; i++) {
     const next = [i]
     for (let j = 1; j <= b.length; j++)
-      next.push(Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)))
+      next.push(
+        Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)),
+      )
     row = next
   }
   return row.at(-1)!

@@ -33,7 +33,10 @@ export function callbacks(read: () => Settings | undefined): Settings {
     children:
       options?.children &&
       Object.fromEntries(
-        Object.keys(options.children).map((name) => [name, callbacks(() => read()?.children?.[name])]),
+        Object.keys(options.children).map((name) => [
+          name,
+          callbacks(() => read()?.children?.[name]),
+        ]),
       ),
     tasks: table(options?.tasks, () => read()?.tasks),
     watch: table(options?.watch, () => read()?.watch),

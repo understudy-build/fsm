@@ -142,7 +142,12 @@ cases("original/supervision/downloads", {
       ],
     ],
     Overlap: [
-      [first, pause("A"), resume("A"), { A: { ...file(), bytes: 40, requests: [0, 40], handle: 2 } }],
+      [
+        first,
+        pause("A"),
+        resume("A"),
+        { A: { ...file(), bytes: 40, requests: [0, 40], handle: 2 } },
+      ],
       [
         aborted("A"),
         pauseAll(),
@@ -364,7 +369,12 @@ cases("original/supervision/handoff", {
     ],
   ],
   Overlap: [
-    [detach(), reply(true), output("x"), { views: { A: true, B: true }, output: { A: "", B: "x" } }],
+    [
+      detach(),
+      reply(true),
+      output("x"),
+      { views: { A: true, B: true }, output: { A: "", B: "x" } },
+    ],
     [
       close("A"),
       output("y"),
@@ -607,7 +617,10 @@ cases("original/supervision/printing", {
       reopen(),
       { window: "printing", remembered: 1, jobs: {} },
     ],
-    [cancel(), { window: "printing", remembered: 1, jobs: {}, $outputs: [{ _tag: "cancel", id: 1 }] }],
+    [
+      cancel(),
+      { window: "printing", remembered: 1, jobs: {}, $outputs: [{ _tag: "cancel", id: 1 }] },
+    ],
   ],
 }))
 
@@ -742,6 +755,11 @@ cases("original/supervision/watchers", {
     ],
   ],
   Late: [
-    [cards(["A"]), cards(["A", "B"]), score({ game: "B", handle: 2, score: 7 }), { scores: { B: 7 } }],
+    [
+      cards(["A"]),
+      cards(["A", "B"]),
+      score({ game: "B", handle: 2, score: 7 }),
+      { scores: { B: 7 } },
+    ],
   ],
 }))

@@ -1,8 +1,10 @@
+import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
+
 import { version } from "esbuild"
+
 import { baselines, bundle } from "./bundle.mjs"
-import assert from "node:assert/strict"
 
 console.log("esbuild", version, "browser ESM, ES2022, gzip -9")
 const flows = ["payment", "auto-save"]
@@ -39,7 +41,7 @@ for (const [style, prefix] of Object.entries({
 }
 
 const { gzip, modules } = await bundle(`
-  import { machine } from "@local/fsm"
+  import { machine } from "@understudy-build/fsm"
   export const door = machine("locked", {
     locked: { unlock: "closed" },
     closed: { open: "open", lock: "locked" },

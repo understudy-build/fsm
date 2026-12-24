@@ -1,10 +1,19 @@
-import { expect, expectTypeOf, it } from "vitest"
 import * as v from "valibot"
+import { expect, expectTypeOf, it } from "vitest"
+
 import { player } from "../examples/overlay.js"
-import * as f from "../src/index.js"
 import { child, history, nest, parallel } from "../src/compose.js"
+import * as f from "../src/index.js"
 import * as persist from "../src/persist.js"
-import { analyze, explore, interleave, mermaid, simulate, verify, virtualClock } from "../src/verify.js"
+import {
+  analyze,
+  explore,
+  interleave,
+  mermaid,
+  simulate,
+  verify,
+  virtualClock,
+} from "../src/verify.js"
 
 const upload = f.machine("idle", {
   idle: { start: "sending" },
@@ -15,7 +24,10 @@ const upload = f.machine("idle", {
   sent: f.schema(v.string()),
 })
 const lock = f.machine("open", { open: { start: "shut" }, shut: { cancel: "open" } })
-const desk = f.machine("on", { on: parallel({ upload, lock })({ close: "off" }), off: { open: "on" } })
+const desk = f.machine("on", {
+  on: parallel({ upload, lock })({ close: "off" }),
+  off: { open: "on" },
+})
 
 it("finds a combination of regions that breaks a rule, and the events that lead to it", () => {
   const rules = {
@@ -39,7 +51,9 @@ it("finds a combination of regions that breaks a rule, and the events that lead 
   })
   expect(
     verify(loose, {
-      invariants: { both: ({ data }) => data.lock.state === "open" || data.upload.state === "busy" },
+      invariants: {
+        both: ({ data }) => data.lock.state === "open" || data.upload.state === "busy",
+      },
     }),
   ).toMatchObject({
     status: "broken",
@@ -121,7 +135,11 @@ it("saves both regions as one snapshot, and rejects a snapshot that no region ac
     const result = codec.restore(file(data))
     return result.status === "invalid" ? result.issues[0]?.path : result.status
   }
-  expect(issue({ upload: { state: "sent", data: 4 }, lock: shut })).toEqual(["data", "upload", "data"])
+  expect(issue({ upload: { state: "sent", data: 4 }, lock: shut })).toEqual([
+    "data",
+    "upload",
+    "data",
+  ])
   expect(issue({ upload: { state: "gone" }, lock: shut })).toEqual(["data", "upload", "state"])
   expect(issue({ lock: shut })).toEqual(["data", "upload", "state"])
   expect(issue({ upload: { state: "idle" }, lock: shut, door: shut })).toEqual(["data", "door"])
@@ -193,7 +211,10 @@ it("writes each commit of a region through a persister", () => {
   }
   const store = persist.persister(storage, persist.snapshot(desk))
   const clock = virtualClock()
-  const app = f.actor(desk, { clock, children: { upload: { tasks: { send: async () => "file" } } } })
+  const app = f.actor(desk, {
+    clock,
+    children: { upload: { tasks: { send: async () => "file" } } },
+  })
   const leave = store.attach(app, "desk")
   app.children.lock!.view.send.start?.()
   expect(store.load("desk")).toEqual({ status: "ok", value: app.get() })

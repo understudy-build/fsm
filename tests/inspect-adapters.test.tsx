@@ -2,8 +2,9 @@
 import { cleanup, render } from "@testing-library/react"
 import { createRoot, flush } from "solid-js"
 import { mount, unmount } from "svelte"
-import { effectScope } from "vue"
 import { afterEach, expect, test } from "vitest"
+import { effectScope } from "vue"
+
 import * as f from "../src/index.js"
 import { explain } from "../src/inspect.js"
 import * as react from "../src/react.js"

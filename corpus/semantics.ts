@@ -225,7 +225,9 @@ cases("original/semantics/exhibit", {
       [tick(60), { video: "" }],
     ],
     Replace: [[start, replace, { video: "B" }, tick(60), { video: "" }]],
-    Exit: [[start, back(), replace, tick(60), { video: "B", deadline: 115 }, tick(115), { video: "" }]],
+    Exit: [
+      [start, back(), replace, tick(60), { video: "B", deadline: 115 }, tick(115), { video: "" }],
+    ],
   }
 })
 
@@ -351,7 +353,13 @@ cases("original/semantics/layout", {
 }))
 
 cases("original/semantics/portrait", {
-  initial: { person: "A", worker: true, queued: "", saved: {} as Record<string, string>, preview: "" },
+  initial: {
+    person: "A",
+    worker: true,
+    queued: "",
+    saved: {} as Record<string, string>,
+    preview: "",
+  },
   steps: {
     finish(s, image: string) {
       if (s.worker) s.queued = image
@@ -376,7 +384,9 @@ cases("original/semantics/portrait", {
 }).runs(({ finish, close, open, deliver }) => ({
   Confirm: [[finish("crop"), deliver(), { saved: { A: "crop" }, preview: "crop" }]],
   Exit: [[finish("crop"), close(), deliver(), { saved: {} }]],
-  Replace: [[finish("crop"), close(), open("B"), deliver(), { saved: { B: "crop" }, preview: "crop" }]],
+  Replace: [
+    [finish("crop"), close(), open("B"), deliver(), { saved: { B: "crop" }, preview: "crop" }],
+  ],
   Cancel: [[close(), open("B"), { worker: false, queued: "", saved: {} }]],
 }))
 
@@ -385,7 +395,8 @@ cases("original/semantics/returns", {
   initial: { proposal: "", reserved: false },
   steps: {
     scan(s, { days, damaged, stock, gift }: Return) {
-      s.proposal = days > 30 ? "credit" : damaged && stock ? "exchange" : gift ? "voucher" : "refund"
+      s.proposal =
+        days > 30 ? "credit" : damaged && stock ? "exchange" : gift ? "voucher" : "refund"
       s.reserved = s.proposal === "exchange"
     },
     decline(s) {
@@ -402,7 +413,9 @@ cases("original/semantics/returns", {
       [decline(), { proposal: "", reserved: false }],
     ],
     Stock: [[scan({ ...gift, stock: false }), { proposal: "voucher", reserved: false }]],
-    Ordinary: [[scan({ days: 10, damaged: false, gift: false, stock: true }), { proposal: "refund" }]],
+    Ordinary: [
+      [scan({ days: 10, damaged: false, gift: false, stock: true }), { proposal: "refund" }],
+    ],
   }
 })
 
@@ -442,7 +455,13 @@ cases("original/semantics/scanner", {
 }))
 
 cases("original/semantics/scoreboard", {
-  initial: { score: 9, board: 9, stopped: false, snapshot: [] as string[], archive: [] as number[] },
+  initial: {
+    score: 9,
+    board: 9,
+    stopped: false,
+    snapshot: [] as string[],
+    archive: [] as number[],
+  },
   steps: {
     score(s, n: number) {
       if (!s.stopped) {

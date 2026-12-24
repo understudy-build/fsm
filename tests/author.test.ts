@@ -1,6 +1,12 @@
-import { accepted, at, record } from "./record.js"
 import * as v from "valibot"
 import { expect, expectTypeOf, test } from "vitest"
+
+import { drafts as previousDrafts } from "../benchmarks/table-auto-save.js"
+import { paymentMachine as previousPayment } from "../benchmarks/table-payment.js"
+import { drafts } from "../examples/auto-save.js"
+import { paymentMachine } from "../examples/payment.js"
+import { watch } from "../src/activities.js"
+import { group, nest } from "../src/compose.js"
 import {
   actor,
   after,
@@ -17,14 +23,9 @@ import {
   type EventOf,
   type StateOf,
 } from "../src/index.js"
-import { watch } from "../src/activities.js"
-import { group, nest } from "../src/compose.js"
-import { emit, waitFor } from "../src/workflow.js"
 import { virtualClock } from "../src/verify.js"
-import { paymentMachine } from "../examples/payment.js"
-import { drafts } from "../examples/auto-save.js"
-import { paymentMachine as previousPayment } from "../benchmarks/table-payment.js"
-import { drafts as previousDrafts } from "../benchmarks/table-auto-save.js"
+import { emit, waitFor } from "../src/workflow.js"
+import { accepted, at, record } from "./record.js"
 
 test("the two authoring forms produce the same graph, effects and decisions", () => {
   function compare(model: typeof paymentMachine | typeof previousPayment) {
@@ -74,7 +75,10 @@ test("a schema selects customer fields and a deadline mapper keeps only the id",
   })
   const input = { id: 0, vip: false, contacts: ["email"], secret: "should not leak" }
   const selected = accepted(m.next.choose(input))
-  expect(at(selected)).toEqual({ state: "selected", data: { id: 0, vip: false, contacts: ["email"] } })
+  expect(at(selected)).toEqual({
+    state: "selected",
+    data: { id: 0, vip: false, contacts: ["email"] },
+  })
   const next = accepted(selected.next.choose({ id: 1, contacts: [] }))
   expect(at(next)).toEqual({ state: "selected", data: { id: 1, contacts: [] } })
   expect(at(next.next["expiry.after"]())).toEqual({ state: "expired", data: { id: 1 } })
@@ -151,7 +155,9 @@ test("reducer annotations define an input and preserve branch-specific domain er
 test("ordered choices can fall through to a field-bearing destination", () => {
   const waiting = data<{ id: number }>
   const m = machine("idle", {
-    idle: { start: [to("idle", (_, e: { id: number }) => (e.id < 0 ? undefined : skip)), "waiting"] },
+    idle: {
+      start: [to("idle", (_, e: { id: number }) => (e.id < 0 ? undefined : skip)), "waiting"],
+    },
     waiting,
   })
   expect(at(m.next.start({ id: 42 }))).toEqual({ state: "waiting", data: { id: 42 } })
@@ -169,7 +175,10 @@ test("a state that only declares its data is final and still takes the work its 
   )
   const parsed = schema(v.object({ title: v.pipe(v.string(), v.trim()) }))
   const trimmed = machine("idle", { idle: read, page: parsed })
-  expect(at(accepted(trimmed.next.read({ title: " Pier " })))).toEqual({ state: "page", data: input })
+  expect(at(accepted(trimmed.next.read({ title: " Pier " })))).toEqual({
+    state: "page",
+    data: input,
+  })
   expect(trimmed.next.read({ title: 1 } as never).status).toBe("refused")
 
   const flat = machine("idle", { idle: read, open: group({ page }, { close: "idle" }) })
@@ -180,7 +189,10 @@ test("a state that only declares its data is final and still takes the work its 
   })
   expect(at(nested.next.read(input))).toEqual({ state: "open.page", data: input })
   expect(at(nested.next.read(input).next.close())).toEqual({ state: "idle" })
-  type Contract = { state: { idle: void; page: { title: string } }; event: { read: { title: string } } }
+  type Contract = {
+    state: { idle: void; page: { title: string } }
+    event: { read: { title: string } }
+  }
   const declared = machine<Contract>()({ initial: "idle", states: { idle: read, page } })
   expect(at(declared.next.read(input))).toEqual({ state: "page", data: input })
   // @ts-expect-error the contract stores a title, not an id
@@ -321,7 +333,9 @@ test("progress and watch values reach their own destinations, and starting data 
 
   // Starting data has to match one member of its union.
   type Split = {
-    open: { readonly mode: "one"; readonly a: number } | { readonly mode: "two"; readonly b: number }
+    open:
+      | { readonly mode: "one"; readonly a: number }
+      | { readonly mode: "two"; readonly b: number }
   }
   machine<{ state: Split; event: { noop: void } }>()({
     // @ts-expect-error the data belongs to neither mode

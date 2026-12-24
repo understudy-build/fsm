@@ -1,10 +1,11 @@
+import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
 // @vitest-environment happy-dom
 import * as React from "react"
-import * as f from "../src/index.js"
-import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
 import { afterEach, expect, expectTypeOf, it, vi } from "vitest"
+
 import { VideoPlayer } from "../examples/video-react.js"
 import { player } from "../examples/video.js"
+import * as f from "../src/index.js"
 
 afterEach(() => {
   cleanup()
@@ -32,7 +33,9 @@ function mount() {
 
 it("keeps browser notifications out of the public controls", () => {
   const app = f.actor(player, { watch: { playback: () => {} } })
-  expectTypeOf<f.EventOf<typeof app>["type"]>().toEqualTypeOf<"play" | "pause" | "replay" | "retry">()
+  expectTypeOf<f.EventOf<typeof app>["type"]>().toEqualTypeOf<
+    "play" | "pause" | "replay" | "retry"
+  >()
   expect(Object.keys(app.view.send)).toEqual(["play"])
   app.attempt("play")
   expect(Object.keys(app.view.send)).toEqual(["pause"])
@@ -65,7 +68,9 @@ it("keeps one play request across stalls and respects a pause during a seek", ()
   fireEvent.playing(video)
   expect(status()).toBe("Playing")
   expect(play).toHaveBeenCalledTimes(1)
-  fireEvent.change(getByRole("slider", { name: "Position in seconds" }), { target: { value: "42" } })
+  fireEvent.change(getByRole("slider", { name: "Position in seconds" }), {
+    target: { value: "42" },
+  })
   expect(video.currentTime).toBe(42)
   fireEvent.waiting(video)
   click("Pause")

@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
+
 import type { Request, Response } from "../graph.js"
 import { decode } from "./decode.js"
 
@@ -45,7 +46,10 @@ export function serve(
         try {
           send(200, respond(asked))
         } catch (cause) {
-          send(200, { status: "failed", why: cause instanceof Error ? cause.message : String(cause) })
+          send(200, {
+            status: "failed",
+            why: cause instanceof Error ? cause.message : String(cause),
+          })
         }
       },
       () => request.destroy(),
@@ -70,7 +74,9 @@ const close = (server: Server) =>
 function local(address: string | undefined) {
   if (!address || !URL.canParse(address)) return false
   const { hostname, protocol } = new URL(address)
-  return /^https?:$/.test(protocol) && /^(localhost|.+\.localhost|127\.0\.0\.1|\[::1\])$/.test(hostname)
+  return (
+    /^https?:$/.test(protocol) && /^(localhost|.+\.localhost|127\.0\.0\.1|\[::1\])$/.test(hostname)
+  )
 }
 
 async function body(request: IncomingMessage): Promise<string | undefined> {

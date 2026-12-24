@@ -1,6 +1,7 @@
 import { expect, it } from "vitest"
-import * as f from "../src/index.js"
+
 import { parallel } from "../src/compose.js"
+import * as f from "../src/index.js"
 import { waitFor } from "../src/workflow.js"
 
 it("keeps the last committed visit when the error handler stops a failed task", async () => {

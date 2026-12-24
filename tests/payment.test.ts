@@ -1,10 +1,15 @@
-import { accepted, at } from "./record.js"
-import {} from "../src/index.js"
-import { waitFor } from "../src/workflow.js"
 import { expect, expectTypeOf, it } from "vitest"
-import { createPayment, paymentMachine, isPaymentBusy, type PaymentDeps } from "../examples/payment.js"
-import { virtualClock } from "../src/verify.js"
+
+import {
+  createPayment,
+  paymentMachine,
+  isPaymentBusy,
+  type PaymentDeps,
+} from "../examples/payment.js"
 import type { EventOf } from "../src/index.js"
+import { virtualClock } from "../src/verify.js"
+import { waitFor } from "../src/workflow.js"
+import { accepted, at } from "./record.js"
 
 const url = "https://bank.example/verify"
 
@@ -18,7 +23,11 @@ function checkout(overrides: Partial<PaymentDeps> = {}) {
       confirm: async () => ({ type: "redirect", url }),
       ...overrides,
     },
-    { clock, redirect: (value) => redirects.push(value), payFailed: (error) => failures.push(error) },
+    {
+      clock,
+      redirect: (value) => redirects.push(value),
+      payFailed: (error) => failures.push(error),
+    },
   )
   payment.subscribe(() => {})
   payment.view.send.pay!({ invoice: "inv-42" })

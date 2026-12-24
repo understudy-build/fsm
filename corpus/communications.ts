@@ -106,7 +106,9 @@ cases("communications/adjacent", {
         { prefetched: ["B"], following: second },
       ],
     ],
-    Cursor: [[prepare(0), done, sort(2), key, { route: "B", requests: [{ ...first, result: "B" }] }]],
+    Cursor: [
+      [prepare(0), done, sort(2), key, { route: "B", requests: [{ ...first, result: "B" }] }],
+    ],
   }
 })
 
@@ -209,7 +211,10 @@ cases("communications/attachments", {
       ],
       [
         a,
-        { entries: [{ ...entry("A", "ready"), location: "url" }, entry("B", "queued")], $outputs: [] },
+        {
+          entries: [{ ...entry("A", "ready"), location: "url" }, entry("B", "queued")],
+          $outputs: [],
+        },
       ],
       [remove("A"), { $outputs: [started("B")] }],
     ],
@@ -265,7 +270,10 @@ cases("communications/bulk-job", {
     result: "idle",
   },
   steps: {
-    start(s, { scope, change }: { scope: "X" | string[]; change: "remove" | { priority: number } }) {
+    start(
+      s,
+      { scope, change }: { scope: "X" | string[]; change: "remove" | { priority: number } },
+    ) {
       const views: (keyof Cache)[] = scope === "X" ? ["X"] : ["X", "Y"]
       for (const view of views) {
         s.snapshot[view] = s.views[view]
@@ -300,7 +308,10 @@ cases("communications/bulk-job", {
     Whole: [
       [
         start({ scope: "X", change: "remove" }),
-        { views: { X: [], Y: [a, b] }, $outputs: [{ _tag: "create", scope: "X", change: "remove" }] },
+        {
+          views: { X: [], Y: [a, b] },
+          $outputs: [{ _tag: "create", scope: "X", change: "remove" }],
+        },
       ],
       [edit, finish(false), { views: { X: [a], Y: [a, { ...b, owner: "new" }] } }],
     ],
@@ -315,7 +326,14 @@ cases("communications/bulk-job", {
 })
 
 cases("communications/close", {
-  initial: { reply: "held", detail: "open", list: "open", error: "", refresh: "idle", advanced: false },
+  initial: {
+    reply: "held",
+    detail: "open",
+    list: "open",
+    error: "",
+    refresh: "idle",
+    advanced: false,
+  },
   steps: {
     close(s, valid: boolean) {
       if (!valid) {
@@ -350,13 +368,21 @@ cases("communications/close", {
   Invalid: [[close(false), { error: "field", reply: "held", $outputs: [] }]],
   Post: [
     [close(true), { reply: "posting", $outputs: [{ _tag: "post" }] }],
-    [posted(false), { reply: "restore", detail: "open", list: "open", error: "close", $outputs: [] }],
+    [
+      posted(false),
+      { reply: "restore", detail: "open", list: "open", error: "close", $outputs: [] },
+    ],
   ],
   Status: [
     [close(true), posted(true), status(false), { error: "close", detail: "closed", list: "open" }],
   ],
   Success: [
-    [close(true), posted(true), status(true), { list: "closed", advanced: true, refresh: "pending" }],
+    [
+      close(true),
+      posted(true),
+      status(true),
+      { list: "closed", advanced: true, refresh: "pending" },
+    ],
   ],
 }))
 
@@ -459,7 +485,9 @@ cases("communications/outbound", {
         { activity: ["A"], A: detail, B: detail, $outputs: [...refresh("A"), ...refresh("B")] },
       ],
     ],
-    Moved: [[current("/other"), standard, { A: "/other", activity: ["A"], $outputs: refresh("A") }]],
+    Moved: [
+      [current("/other"), standard, { A: "/other", activity: ["A"], $outputs: refresh("A") }],
+    ],
     Query: [[current("/inbox?search=test"), standard, { A: detail }]],
     Prefix: [
       [
@@ -593,7 +621,13 @@ cases("communications/outbox", {
 })
 
 type Recording = "A" | "B"
-const player = () => ({ playing: false, paused: true, time: 0, loaded: false, seeks: [] as number[] })
+const player = () => ({
+  playing: false,
+  paused: true,
+  time: 0,
+  loaded: false,
+  seeks: [] as number[],
+})
 const playback = { A: player(), B: player(), owner: null as Recording | null, claim: 0 }
 function start(s: typeof playback, id: Recording) {
   const outputs = []
@@ -884,7 +918,12 @@ cases("communications/suggested-reply", {
         { poll: 2 },
         advance(2),
         reply,
-        { preview: "hello", phase: "collapsed", editor: "", $outputs: [{ _tag: "poll", version: 1 }] },
+        {
+          preview: "hello",
+          phase: "collapsed",
+          editor: "",
+          $outputs: [{ _tag: "poll", version: 1 }],
+        },
       ],
       [insert(false), { preview: "hello" }, insert(true), { editor: "hello", preview: "" }],
     ],
@@ -963,7 +1002,8 @@ cases("communications/translation", {
         row = s.rows[key]
       if (!row || row.id !== event.id) return
       const time = row.completed ?? row.failed
-      if (time !== null && Number.isFinite(time) && Number.isFinite(event.at) && event.at < time) return
+      if (time !== null && Number.isFinite(time) && Number.isFinite(event.at) && event.at < time)
+        return
       if ("text" in event) {
         row.text = event.text
         row.completed = event.at
@@ -1068,7 +1108,12 @@ cases("communications/typing", {
       [advance(5), { $outputs: [end] }],
     ],
     Restore: [
-      [programmatic("draft"), programmatic("saved"), programmatic(""), { typing: false, $outputs: [] }],
+      [
+        programmatic("draft"),
+        programmatic("saved"),
+        programmatic(""),
+        { typing: false, $outputs: [] },
+      ],
     ],
   }
 })

@@ -46,7 +46,8 @@ export function around({ groups }: Graph, states: readonly string[], self?: stri
   let best: string | undefined
   for (const [name, members] of Object.entries(groups)) {
     if (name === self || !states.every((state) => members.includes(state))) continue
-    if (self !== undefined && members.length <= states.length && !self.startsWith(name + ".")) continue
+    if (self !== undefined && members.length <= states.length && !self.startsWith(name + "."))
+      continue
     if (best === undefined || members.length < groups[best]!.length) best = name
   }
   return best
@@ -70,11 +71,13 @@ function owners(graph: Graph, source: Source | undefined) {
   }
   return (state: string, name: string, same: (other: string) => boolean): string => {
     const above = chains.get(state) ?? []
-    if (source) return holds(state, name) ? state : (above.find((group) => holds(group, name)) ?? state)
+    if (source)
+      return holds(state, name) ? state : (above.find((group) => holds(group, name)) ?? state)
     return (
       [...above]
         .reverse()
-        .find((group) => graph.groups[group]!.length > 1 && graph.groups[group]!.every(same)) ?? state
+        .find((group) => graph.groups[group]!.length > 1 && graph.groups[group]!.every(same)) ??
+      state
     )
   }
 }
@@ -149,7 +152,13 @@ export function cards(graph: Graph, source?: Source): Card[] {
     const group = around(graph, [state])
     const title =
       group !== undefined && state.startsWith(group + ".") ? state.slice(group.length + 1) : state
-    return { id: state, title, shared: false, group, items: [...(items.get(state)?.values() ?? [])] }
+    return {
+      id: state,
+      title,
+      shared: false,
+      group,
+      items: [...(items.get(state)?.values() ?? [])],
+    }
   })
   // Members read better in the group after its shared events, so a group comes first.
   const shared = Object.keys(graph.groups).flatMap((group): Card[] => {

@@ -1,5 +1,5 @@
-import * as f from "../src/index.js"
 import { child, group } from "../src/compose.js"
+import * as f from "../src/index.js"
 import { drafts } from "./auto-save.js"
 
 export const pages = {

@@ -76,7 +76,8 @@ export type StartFault<S extends Snapshot, T, M> = M extends (...args: never[]) 
   : M extends { readonly state: infer K extends string; readonly data: infer V }
     ? Known<K extends keyof T ? CheckStart<T[K], Variant<S, K>["data"], V> : unknown>
     : never
-type CheckStart<Row, D, V> = IsNever<Row, Parsed<Row>> extends true ? CheckFields<Row, D, V> : unknown
+type CheckStart<Row, D, V> =
+  IsNever<Row, Parsed<Row>> extends true ? CheckFields<Row, D, V> : unknown
 export type Known<X> = unknown extends X ? never : X
 /**
  * The events that store their data directly, by the state that takes them. A message needs only

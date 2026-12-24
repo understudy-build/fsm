@@ -1,4 +1,5 @@
 import { test, expect } from "vitest"
+
 import { documents, type Write } from "../examples/documents.js"
 import { virtualClock } from "../src/verify.js"
 

@@ -65,15 +65,17 @@ export const documentQueue = f.machine(
         if (!editor.draft.text.trim()) return f.refuse("empty")
         return flush(editor)
       }),
-      reconcile: f.stay((editor, { confirmed }: { confirmed: { id: string; saved: Draft } | null }) => {
-        if (editor.sync.type !== "failed" || editor.sync.reason !== "uncertain") return editor
-        return {
-          ...editor,
-          id: confirmed?.id ?? editor.id,
-          saved: confirmed ? { ...confirmed.saved } : editor.saved,
-          sync: { type: "idle" as const },
-        }
-      }),
+      reconcile: f.stay(
+        (editor, { confirmed }: { confirmed: { id: string; saved: Draft } | null }) => {
+          if (editor.sync.type !== "failed" || editor.sync.reason !== "uncertain") return editor
+          return {
+            ...editor,
+            id: confirmed?.id ?? editor.id,
+            saved: confirmed ? { ...confirmed.saved } : editor.saved,
+            sync: { type: "idle" as const },
+          }
+        },
+      ),
       due: f.after(2000, {
         when: ({ pending }) => pending !== null,
         key: ({ pending }) => pending!.revision,
@@ -97,7 +99,9 @@ export const documentQueue = f.machine(
             id: result.id,
             saved: { text: current.text, visibility: current.visibility },
             sync:
-              editor.sync.type === "waiting" && !queue.length ? { type: "done" as const } : editor.sync,
+              editor.sync.type === "waiting" && !queue.length
+                ? { type: "done" as const }
+                : editor.sync,
           }
         }),
         fail: f.stay((editor) => ({

@@ -10,7 +10,9 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
+
 import { onTestFinished } from "vitest"
+
 import { outline } from "../src/facts.js"
 import type { Model } from "../src/journal.js"
 import type { Request, Response } from "../src/visual/graph.js"
@@ -49,10 +51,13 @@ export async function workshop(
   link("node_modules/valibot", "node_modules/valibot")
   if (Array.isArray(files))
     for (const name of files as string[]) cpSync(join("examples", name), path("examples/" + name))
-  else for (const [name, text] of Object.entries(files)) writeFileSync(path("examples/" + name), text)
+  else
+    for (const [name, text] of Object.entries(files)) writeFileSync(path("examples/" + name), text)
 
   const tool = await compiler(root)
-  const server = await serve(project(tool, { root, editor: "vscode://file{file}:{line}" }), { port: 0 })
+  const server = await serve(project(tool, { root, editor: "vscode://file{file}:{line}" }), {
+    port: 0,
+  })
   onTestFinished(async () => {
     await server.close()
     tool.close()
@@ -66,13 +71,20 @@ export async function workshop(
     write: (name: string, text: string) => writeFileSync(path("examples/" + name), text),
     /** The machine as the app would run it now. */
     async load(name: string, machine: string) {
-      const module = (await import(`${path("examples/" + name)}?${++loads}`)) as Record<string, Model>
+      const module = (await import(`${path("examples/" + name)}?${++loads}`)) as Record<
+        string,
+        Model
+      >
       return outline(module[machine]!)
     },
     async post(body: string, headers: Record<string, string> = {}) {
       const reply = await fetch(`http://127.0.0.1:${server.port}/`, {
         method: "POST",
-        headers: { "content-type": "application/json", origin: "http://localhost:5173", ...headers },
+        headers: {
+          "content-type": "application/json",
+          origin: "http://localhost:5173",
+          ...headers,
+        },
         body,
       })
       return { status: reply.status, text: await reply.text() }

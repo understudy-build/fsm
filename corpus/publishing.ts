@@ -200,7 +200,10 @@ cases("publishing/schedule", {
         return
       }
       s.commits++
-      return [...(s.result ? [{ _tag: "log", ...s.result, override: errors }] : []), { _tag: "send" }]
+      return [
+        ...(s.result ? [{ _tag: "log", ...s.result, override: errors }] : []),
+        { _tag: "send" },
+      ]
     },
   },
 }).runs(({ open, checked, send }) => {
@@ -284,7 +287,10 @@ cases("publishing/template", {
       [
         refresh(),
         finish({ id: 1, headline: null }),
-        { loading: true, $outputs: [{ _tag: "build", id: 1 }, { _tag: "report" }, { _tag: "notice" }] },
+        {
+          loading: true,
+          $outputs: [{ _tag: "build", id: 1 }, { _tag: "report" }, { _tag: "notice" }],
+        },
       ],
     ],
   }
@@ -371,7 +377,11 @@ cases("publishing/workflow", {
       [
         start("save"),
         settle({ kind: "save", result: "invalid" }),
-        { writes: [], links: [], $outputs: [upsert("save"), { _tag: "notify", reason: "invalid" }] },
+        {
+          writes: [],
+          links: [],
+          $outputs: [upsert("save"), { _tag: "notify", reason: "invalid" }],
+        },
       ],
     ],
   }

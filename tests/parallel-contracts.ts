@@ -1,8 +1,8 @@
-import * as f from "../src/index.js"
-import { child, parallel, type ChildOf } from "../src/compose.js"
 import { controls, playback, player } from "../examples/overlay.js"
-import { waitFor, type OutputOf } from "../src/workflow.js"
+import { child, parallel, type ChildOf } from "../src/compose.js"
+import * as f from "../src/index.js"
 import { simulate } from "../src/verify.js"
+import { waitFor, type OutputOf } from "../src/workflow.js"
 
 type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
 declare function same<A, B>(yes: Same<A, B>): void
@@ -119,7 +119,10 @@ const filter = f.machine("all", {
 })
 const hint = f.machine("shown", { shown: { search: "hidden" }, hidden: {} })
 const log = f.machine("empty", { empty: { search: "full" }, full: f.data<string> })
-export function search(loose: f.ViewOf<typeof loosely, "on">, strict: f.ViewOf<typeof strictly, "on">) {
+export function search(
+  loose: f.ViewOf<typeof loosely, "on">,
+  strict: f.ViewOf<typeof strictly, "on">,
+) {
   loose.send.search()
   loose.send.search("a")
   // @ts-expect-error a query is a string

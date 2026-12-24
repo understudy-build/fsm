@@ -1,7 +1,3 @@
-import { choices, expand } from "./graph.js"
-import { mount } from "./mount.js"
-import type { Node } from "./tree.js"
-import type { Observable, ActorRef, Key } from "./actor.js"
 import {
   select,
   reply,
@@ -15,8 +11,10 @@ import {
   type Keys,
   type Names,
 } from "./activity.js"
+import type { Observable, ActorRef, Key } from "./actor.js"
 import type { Item } from "./batch.js"
 import type { Delivery, Emission, Refusal } from "./edge.js"
+import { choices, expand } from "./graph.js"
 import type { Machine } from "./machine.js"
 import {
   invalid,
@@ -29,6 +27,8 @@ import {
   type StateOf,
   type Variant,
 } from "./model.js"
+import { mount } from "./mount.js"
+import type { Node } from "./tree.js"
 import type { CheckOptions, OptionKeys, TaskOptions, RequiredTasks, Watches } from "./work.js"
 
 /** Borrowed handles expose declared children at every depth. */
@@ -118,7 +118,9 @@ export type DeclarationOf<T, N, Kind = Child> = {
 type RowJoins<Row, Except> =
   "join" extends KindOf<Row>
     ? {
-        [K in Exclude<keyof Row & string, Except>]: Row[K] extends Join<infer P, infer _D> ? P : never
+        [K in Exclude<keyof Row & string, Except>]: Row[K] extends Join<infer P, infer _D>
+          ? P
+          : never
       }[Exclude<keyof Row & string, Except>]
     : never
 type RowRegions<Row> =
@@ -145,7 +147,9 @@ export type RowChildNames<Row> = [KindOf<Row> & ("child" | "join" | "parallel")]
 export type RawChildNames<T, Except = never> =
   | Names<T, "child">
   | JoinedNames<Joins<T, Except> | Regions<T>>
-export type ChildNames<T, Except = never> = [Kinds<T> & ("child" | "join" | "parallel")] extends [never]
+export type ChildNames<T, Except = never> = [Kinds<T> & ("child" | "join" | "parallel")] extends [
+  never,
+]
   ? never
   : RawChildNames<T, Except>
 type JoinedModel<P, N> = P extends Members ? (N extends keyof P ? P[N][0] : never) : never
@@ -207,7 +211,9 @@ type ChildSettings<M, Source> =
       ? ([K] extends [never]
           ? { readonly tasks?: never; readonly watch?: never; readonly children?: never }
           : ("task" extends K ? TaskOptions<CS, CE, CT> : { readonly tasks?: never }) &
-              ("watch" extends K ? { readonly watch: Watches<CS, CT> } : { readonly watch?: never }) &
+              ("watch" extends K
+                ? { readonly watch: Watches<CS, CT> }
+                : { readonly watch?: never }) &
               ([Extract<K, "child" | "join" | "parallel">] extends [never]
                 ? { readonly children?: never }
                 : Bindings<CT, CS, RawChildNames<CT>>)) &
@@ -232,12 +238,16 @@ export type None<K> = [K] extends [never] ? true : false
 type RequiredChildNames<T, CN extends string = ChildNames<T>> = [CN] extends [never]
   ? never
   : {
-      [N in CN]: HasRequiredServices<Member<T, N>, N extends RegionNames<T> ? true : false> extends true
+      [N in CN]: HasRequiredServices<
+        Member<T, N>,
+        N extends RegionNames<T> ? true : false
+      > extends true
         ? N
         : never
     }[CN]
 // An alias of its own spares machines without children the lookup.
-type ChildrenName<T> = None<RequiredChildNames<T, RawChildNames<T>>> extends true ? never : "children"
+type ChildrenName<T> =
+  None<RequiredChildNames<T, RawChildNames<T>>> extends true ? never : "children"
 type ServiceNames<T> = {
   task: None<RequiredTasks<T>> extends true ? never : "tasks"
   watch: "watch"
@@ -432,7 +442,9 @@ function buildChild(
   const done = Object.freeze({ ...options?.done })
   const rawKeys = options?.keys
   const keys =
-    typeof rawKeys === "string" ? (data: unknown) => select(data, rawKeys) as Iterable<Key> : rawKeys
+    typeof rawKeys === "string"
+      ? (data: unknown) => select(data, rawKeys) as Iterable<Key>
+      : rawKeys
   const when = options?.when
   const register = declare((name) => {
     const prefix = name + ".done."
@@ -520,7 +532,10 @@ export function join<const P extends Members, const D extends string>(
   members: P & CheckMembers<NoInfer<P>> & (keyof P extends never ? never : unknown),
   done: D,
 ): Join<P, D>
-export function join(members: Record<string, readonly [RuntimeModel, string]>, done: string): unknown {
+export function join(
+  members: Record<string, readonly [RuntimeModel, string]>,
+  done: string,
+): unknown {
   const items = Object.entries(members).map(([name, [model, exit]]) => ({
     name,
     model,
@@ -533,7 +548,10 @@ export function join(members: Record<string, readonly [RuntimeModel, string]>, d
       members: items,
       targets: { [event]: done },
       finish(results) {
-        return message(event, Object.fromEntries(items.map(({ name }) => [name, results[name]!.data])))
+        return message(
+          event,
+          Object.fromEntries(items.map(({ name }) => [name, results[name]!.data])),
+        )
       },
     }
   })

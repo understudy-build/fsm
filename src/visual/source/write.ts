@@ -6,7 +6,7 @@ import {
   type Cell,
   type Found,
   type Mention,
-  type Object,
+  type ObjectLiteral,
   type Property,
   type Row,
 } from "./read.js"
@@ -127,7 +127,8 @@ function draw(found: Found, known: Graph): Graph {
     if (row.rows) {
       const inside = new Set(flat(row.rows.list).map(({ path }) => path))
       groups[row.path] = states.filter(
-        (state) => inside.has(state) || (row.rows!.partial && known.groups[row.path]?.includes(state)),
+        (state) =>
+          inside.has(state) || (row.rows!.partial && known.groups[row.path]?.includes(state)),
       )
     }
   const runs = (leaf: Leaf | undefined, name: string) =>
@@ -200,7 +201,7 @@ export function sourceOf(found: Found, graph: Graph): Source {
           else if (fixed ?? cell.partial) pinned[to] = (fixed ?? cell.partial)!
         }
         for (const { edge, why } of blind) if (edge.event === event) pinned[edge.to] = why
-        const [first] = arrows.filter(({ mention }) => mention)
+        const first = arrows.find(({ mention }) => mention)
         events[event] = {
           name: cell.name,
           line: line(arrows.length === 1 && first ? first.mention!.literal : cell.property),
@@ -251,7 +252,9 @@ export function change({ found, graph, edit, parse }: ChangeInput): {
     return a.length === b.length && a.every((edge) => keys.has(plain(edge)))
   }
   if (!same(before, after) || !reached(found, edit, result))
-    refuse("The edit would change more than it should, so nothing changed. Edit the source instead.")
+    refuse(
+      "The edit would change more than it should, so nothing changed. Edit the source instead.",
+    )
   return { text, found: next!, graph: result }
 }
 export type ChangeInput = {
@@ -294,7 +297,9 @@ function expected(found: Found, graph: Graph, edit: Edit) {
         to === path || (to === edit.state && !graph.states.includes(edit.state))
       return { touched: (edge: Edge) => edge.from === path || waits(edge) || own(edge) }
     }
-    default:
+    case "add event":
+    case "remove event":
+    case "retarget event":
       return { touched: about(edit.from, cellOf(found, edit.from, edit.event)?.name ?? edit.event) }
   }
 }
@@ -320,7 +325,8 @@ function reached(found: Found, edit: Edit, { states, edges }: Graph) {
       return leads(edit.from, edit.event, found.land(edit.to))
     case "retarget event":
       return (
-        leads(edit.from, edit.event, found.land(edit.next)) && !leads(edit.from, edit.event, edit.to)
+        leads(edit.from, edit.event, found.land(edit.next)) &&
+        !leads(edit.from, edit.event, edit.to)
       )
   }
 }
@@ -348,7 +354,9 @@ function write(found: Found, graph: Graph, edit: Edit): Splice[] {
   const quote = /["']/.exec(source.text.slice(found.call.pos, found.call.end))?.[0] ?? '"'
   const string = (text: string) => {
     const inside = JSON.stringify(text).slice(1, -1)
-    return quote === '"' ? `"${inside}"` : `'${inside.replaceAll('\\"', '"').replaceAll("'", "\\'")}'`
+    return quote === '"'
+      ? `"${inside}"`
+      : `'${inside.replaceAll('\\"', '"').replaceAll("'", "\\'")}'`
   }
   const key = (name: string) => (named.test(name) ? name : string(name))
   const fresh = (name: string, what: "state" | "event") => {
@@ -359,7 +367,8 @@ function write(found: Found, graph: Graph, edit: Edit): Splice[] {
     return name
   }
   const free = (path: string) => {
-    if (graph.states.includes(path) || path in graph.groups) refuse(`There is already a state ${path}.`)
+    if (graph.states.includes(path) || path in graph.groups)
+      refuse(`There is already a state ${path}.`)
   }
   if (contract && /state|add/.test(edit.kind))
     refuse(sourceOf(found, graph).rows[flat(found.rows.list)[0]!.path]!.fixed! + ".")
@@ -396,7 +405,8 @@ function write(found: Found, graph: Graph, edit: Edit): Splice[] {
   }
   function append(row: Row, event: string, value: string): Splice[] {
     if (row.fixed) refuse(row.fixed + ".")
-    if (row.cells.some((cell) => cell.name === event)) refuse(`${row.path} already declares ${event}.`)
+    if (row.cells.some((cell) => cell.name === event))
+      refuse(`${row.path} already declares ${event}.`)
     const property = `${key(event)}: ${value}`
     if (row.body) return insert(source, row.body, property)
     if (!row.bare) return refuse((row.partial ?? "Its events cannot be read") + ".")
@@ -438,9 +448,12 @@ function write(found: Found, graph: Graph, edit: Edit): Splice[] {
       const blind = unread(found, graph).find(
         ({ edge }) => edge.kind === "enter" && edge.to === row.path,
       )
-      if (blind) refuse(`${blind.why}, and it leads to ${row.path}. Rename the state in the source.`)
+      if (blind)
+        refuse(`${blind.why}, and it leads to ${row.path}. Rename the state in the source.`)
       if (graph.initial === row.path && !found.initial)
-        refuse(`The diagram cannot read where the machine starts. Rename ${row.path} in the source.`)
+        refuse(
+          `The diagram cannot read where the machine starts. Rename ${row.path} in the source.`,
+        )
       const { name: label } = row.property as unknown as { readonly name: Node }
       const start = label.getStart(source)
       const short = !(row.property as unknown as { readonly initializer?: Node }).initializer
@@ -491,7 +504,9 @@ function write(found: Found, graph: Graph, edit: Edit): Splice[] {
       )
       if (!arrows?.length)
         return refuse(
-          cell?.partial ? cell.partial + "." : `${edit.from} does not declare ${edit.event} itself.`,
+          cell?.partial
+            ? cell.partial + "."
+            : `${edit.from} does not declare ${edit.event} itself.`,
         )
       inherited(row, edit.event, { own: false })
       const [{ mention, fixed, bare }] = arrows as [Arrow]
@@ -511,10 +526,15 @@ function write(found: Found, graph: Graph, edit: Edit): Splice[] {
 function guard({ source, call }: Found, { via, literal }: Mention) {
   for (const name of via) {
     const uses = [
-      ...source.text.matchAll(new RegExp(`(?<![\\w$.])${name.replaceAll("$", "\\$")}(?![\\w$])`, "g")),
+      ...source.text.matchAll(
+        new RegExp(`(?<![\\w$.])${name.replaceAll("$", "\\$")}(?![\\w$])`, "g"),
+      ),
     ]
     const shared = uses.filter(({ index }) => index < call.pos || index >= call.end).length > 1
-    if (shared || new RegExp(`export\\s+const\\s+${name.replaceAll("$", "\\$")}\\b`).test(source.text))
+    if (
+      shared ||
+      new RegExp(`export\\s+const\\s+${name.replaceAll("$", "\\$")}\\b`).test(source.text)
+    )
       refuse(
         `\`${name}\` names this state too, on line ${lineOf(source, literal.getStart(source))}, and other code can read it.`,
       )
@@ -548,7 +568,7 @@ function rest(text: string, at: number): number | undefined {
   return tail ? at + tail[0].length : undefined
 }
 
-function insert(source: SourceFile, object: Object, property: string): Splice[] {
+function insert(source: SourceFile, object: ObjectLiteral, property: string): Splice[] {
   const { text } = source
   const breaks = text.includes("\r\n") ? "\r\n" : "\n"
   const last = object.properties.at(-1)
@@ -585,7 +605,7 @@ function insert(source: SourceFile, object: Object, property: string): Splice[] 
 }
 
 /** Remove a property with the comments written right above it and on its last line. */
-function remove(source: SourceFile, object: Object, property: Property): Splice[] {
+function remove(source: SourceFile, object: ObjectLiteral, property: Property): Splice[] {
   const { text } = source
   const index = object.properties.indexOf(property)
   const before = object.properties[index - 1]
@@ -614,7 +634,9 @@ function remove(source: SourceFile, object: Object, property: Property): Splice[
   if (!before && isLast) {
     const open = object.getStart(source) + 1
     const inside = text.slice(open, property.getStart(source)) + text.slice(end, object.end - 1)
-    return inside.trim() ? [{ start, end, text: "" }] : [{ start: open, end: object.end - 1, text: "" }]
+    return inside.trim()
+      ? [{ start, end, text: "" }]
+      : [{ start: open, end: object.end - 1, text: "" }]
   }
   if (isLast) return [{ start: before!.end, end: property.end, text: "" }]
   const gap = /^[^\S\n]*/.exec(text.slice(end))![0].length
@@ -632,7 +654,8 @@ export function locate(found: Found, at: number): { state?: string; event?: stri
     for (const cell of row.cells) {
       const arrow = cell.arrows.find(({ mention }) => mention && holds(mention.literal))
       // A message about a whole task or child is about the reply that leads nowhere, if one does.
-      const lost = !missing(found) && cell.arrows.find(({ to }) => to !== undefined && !states.has(to))
+      const lost =
+        !missing(found) && cell.arrows.find(({ to }) => to !== undefined && !states.has(to))
       if (arrow || holds(cell.property))
         return {
           state: row.path,

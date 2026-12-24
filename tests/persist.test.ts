@@ -1,7 +1,10 @@
-import { accepted, at } from "./record.js"
-import { expect, expectTypeOf, it } from "vitest"
 import * as v from "valibot"
+import { expect, expectTypeOf, it } from "vitest"
 import { z } from "zod"
+
+import { watch } from "../src/activities.js"
+import * as compose from "../src/compose.js"
+import * as f from "../src/index.js"
 import {
   asyncPersister,
   decode,
@@ -12,9 +15,7 @@ import {
   type Saved,
   type SyncStorage,
 } from "../src/persist.js"
-import * as f from "../src/index.js"
-import * as compose from "../src/compose.js"
-import { watch } from "../src/activities.js"
+import { accepted, at } from "./record.js"
 
 const Draft = z.strictObject({
   state: z.literal("editing"),
@@ -134,7 +135,11 @@ it("decodes a supported old shape before migrating and validates the new state a
   expect(codec.restore(file({ draft: "" }))).toMatchObject({ status: "invalid" })
   expect(codec.restore(file(draft(), 3))).toEqual({ status: "ok", value: draft() })
   for (const found of [2, 4]) {
-    expect(codec.restore(file(draft(), found))).toEqual({ status: "wrongVersion", expected: 3, found })
+    expect(codec.restore(file(draft(), found))).toEqual({
+      status: "wrongVersion",
+      expected: 3,
+      found,
+    })
   }
 })
 
@@ -416,14 +421,23 @@ it("sync persister loads, saves, removes, handles storage errors, and attaches p
   // Attaching must not start or pin background work.
   app.view.send.start!({ query: "paris" })
   expect(runs).toBe(0)
-  expect(store.load("q")).toEqual({ status: "ok", value: { state: "busy", data: { query: "paris" } } })
+  expect(store.load("q")).toEqual({
+    status: "ok",
+    value: { state: "busy", data: { query: "paris" } },
+  })
 
   app.view.send.edit!({ query: "lyon" })
-  expect(store.load("q")).toEqual({ status: "ok", value: { state: "busy", data: { query: "lyon" } } })
+  expect(store.load("q")).toEqual({
+    status: "ok",
+    value: { state: "busy", data: { query: "lyon" } },
+  })
 
   stop()
   app.view.send.edit!({ query: "nice" })
-  expect(store.load("q")).toEqual({ status: "ok", value: { state: "busy", data: { query: "lyon" } } })
+  expect(store.load("q")).toEqual({
+    status: "ok",
+    value: { state: "busy", data: { query: "lyon" } },
+  })
 
   // Restore into a new actor using initial: undefined | State without spread ceremony.
   const loaded = store.load("q")

@@ -1,10 +1,11 @@
-import { at } from "./record.js"
 import { expect, expectTypeOf, it } from "vitest"
 import { reactive } from "vue"
-import * as f from "../src/index.js"
+
 import { observe } from "../src/compose.js"
-import { emit, waitFor, when } from "../src/workflow.js"
+import * as f from "../src/index.js"
 import { simulate, virtualClock } from "../src/verify.js"
+import { emit, waitFor, when } from "../src/workflow.js"
+import { at } from "./record.js"
 
 const post = f.machine("draft", {
   draft: {
@@ -405,7 +406,11 @@ it("ends a wait on entry even when nobody observes the actor", async () => {
 
 const toast = f.machine("hidden", {
   hidden: { show: "shown" },
-  shown: f.on(f.data<string>, { show: f.to("shown"), next: "leaving", hide: f.after(100, "hidden") }),
+  shown: f.on(f.data<string>, {
+    show: f.to("shown"),
+    next: "leaving",
+    hide: f.after(100, "hidden"),
+  }),
   leaving: { slide: "hidden", slid: f.after(50, "hidden") },
 })
 

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { join, relative, sep } from "node:path"
+
 import type { Draft, Fault, Graph, Request, Response } from "../graph.js"
 import type { Compiler, Complaint } from "./compiler.js"
 import { diff } from "./diff.js"
@@ -73,7 +74,9 @@ export function project(compiler: Compiler, { root: given, editor }: Options) {
   }
 
   /** What was wrong before any edit, until a file changes. */
-  let prior: { readonly text: string; readonly file: string; readonly list: Complaint[] } | undefined
+  let prior:
+    | { readonly text: string; readonly file: string; readonly list: Complaint[] }
+    | undefined
   /** The faults that an edit adds to those the project already has. */
   function faults(
     file: string,
@@ -112,7 +115,9 @@ export function project(compiler: Compiler, { root: given, editor }: Options) {
   }
 
   return function respond({ graph, pick, edits, write }: Request): Response {
-    const matches = candidates(graph, refresh()).filter(({ id }) => pick === undefined || id === pick)
+    const matches = candidates(graph, refresh()).filter(
+      ({ id }) => pick === undefined || id === pick,
+    )
     if (!matches.length)
       return {
         status: "missing",

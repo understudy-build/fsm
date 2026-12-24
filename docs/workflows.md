@@ -1,6 +1,6 @@
 # Workflows and observers
 
-To wait for a single task, await [`send.<event>().tasks.<name>`](work.md). Import from `@local/fsm/workflow` when a flow spans multiple states, skips states automatically, or notifies observers outside the caller:
+To wait for a single task, await [`send.<event>().tasks.<name>`](work.md). Import from `@understudy-build/fsm/workflow` when a flow spans multiple states, skips states automatically, or notifies observers outside the caller:
 
 | What you need                                                     | Helper                                                            | XState v5 equivalent  |
 | ----------------------------------------------------------------- | ----------------------------------------------------------------- | --------------------- |
@@ -15,8 +15,8 @@ To wait for a single task, await [`send.<event>().tasks.<name>`](work.md). Impor
 A single user click (`pay`) might finish in `paying` OR pass through a second `confirming` step (such as 3DS verification). Pass the send to `waitFor` along with **every state that can end the flow** — including failure, cancellation, and timeout so the caller never hangs if the flow exits early:
 
 ```ts
-import * as f from "@local/fsm"
-import { waitFor } from "@local/fsm/workflow"
+import * as f from "@understudy-build/fsm"
+import { waitFor } from "@understudy-build/fsm/workflow"
 
 const paymentMachine = f.machine("idle", {
   idle: { pay: "paying" },
@@ -78,8 +78,8 @@ The resolved object carries `state` and `data`. Every listed state resolves with
 Pass the actor itself (like XState's `waitFor`) when you did not trigger the send. Resolves immediately if the actor is already in that state; otherwise waits for the next entry:
 
 ```ts
-import * as f from "@local/fsm"
-import { waitFor } from "@local/fsm/workflow"
+import * as f from "@understudy-build/fsm"
+import { waitFor } from "@understudy-build/fsm/workflow"
 
 const connection = f.machine("opening", {
   opening: { connect: f.task({ done: "online", fail: "offline" }) },
@@ -103,11 +103,11 @@ try {
 
 ## Skip a state that has nothing to do
 
-`when` is the `@local/fsm` equivalent of XState's `always` (eventless) transition: as soon as the state is entered, if the predicate returns `true`, the machine leaves immediately before any subscribers see the state or any tasks start.
+`when` is the `@understudy-build/fsm` equivalent of XState's `always` (eventless) transition: as soon as the state is entered, if the predicate returns `true`, the machine leaves immediately before any subscribers see the state or any tasks start.
 
 ```ts
-import * as f from "@local/fsm"
-import { when } from "@local/fsm/workflow"
+import * as f from "@understudy-build/fsm"
+import { when } from "@understudy-build/fsm/workflow"
 
 const signup = f.machine("form", {
   form: { submit: "terms" },
@@ -133,9 +133,9 @@ console.log(signup.next.submit({ accepted: true }).state) // ready
 When a click triggers work, react right next to `await send.submit().tasks.save` ([example](../README.md#build-a-form-in-react)). Use `emit` (like XState's `emit`) when the **machine itself** originates something the app must hear — such as a timer expiring or a background stream pushing an alert:
 
 ```ts
-import * as f from "@local/fsm"
-import { emit } from "@local/fsm/workflow"
-import { virtualClock } from "@local/fsm/verify"
+import * as f from "@understudy-build/fsm"
+import { virtualClock } from "@understudy-build/fsm/verify"
+import { emit } from "@understudy-build/fsm/workflow"
 
 const reservation = f.machine("held", {
   held: {
@@ -165,7 +165,7 @@ app.stop()
 `match` is an exhaustive switch for any tagged union (such as outputs in `onOutput` or plain `{ state, data }` snapshots). `by` names the discriminant field; TypeScript errors if any variant is missing:
 
 ```ts
-import { match } from "@local/fsm/workflow"
+import { match } from "@understudy-build/fsm/workflow"
 
 type Payment = { type: "paid"; receipt: string } | { type: "redirect"; url: string }
 

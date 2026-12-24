@@ -236,7 +236,12 @@ cases("live/summary", {
       [record({ text: "B", version: 8 }), { plain: delivered, timed: delivered }],
     ],
     Replay: [
-      [request(), settle(202), record({ text: "B", version: 7 }), { plain: waiting, timed: waiting }],
+      [
+        request(),
+        settle(202),
+        record({ text: "B", version: 7 }),
+        { plain: waiting, timed: waiting },
+      ],
       [advance(60000), { plain: waiting, timed: waiting }],
     ],
     Denied: [

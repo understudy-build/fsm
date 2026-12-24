@@ -1,5 +1,5 @@
-import * as f from "../src/index.js"
 import { child, parallel, group, nest } from "../src/compose.js"
+import * as f from "../src/index.js"
 import { useMachine } from "../src/react.js"
 
 const lookup = async (city: string) => ({ place: city })

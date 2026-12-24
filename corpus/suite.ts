@@ -13,7 +13,10 @@ type Samples<H> = {
 type Sample<H> = ReturnType<Samples<H>[keyof H & string]>
 type Effect<R> = R extends readonly Output[] ? R[number] : Extract<R, Output>
 
-type Expected<D, O> = { [K in keyof D]?: Readonly<D[K]> } & { type?: never; $outputs?: readonly O[] }
+type Expected<D, O> = { [K in keyof D]?: Readonly<D[K]> } & {
+  type?: never
+  $outputs?: readonly O[]
+}
 type Rows<D, E, O> = Record<string, [E, ...(E | Expected<D, O>)[], Expected<D, O>][]>
 export type Frame = {
   row: number
@@ -67,7 +70,10 @@ export function suite() {
     }
   }
 
-  function example<S extends Snapshot, E extends Event, O, R>(path: string, model: Model<S, E, O, R>) {
+  function example<S extends Snapshot, E extends Event, O, R>(
+    path: string,
+    model: Model<S, E, O, R>,
+  ) {
     return record(path, { model, events: undefined })
   }
 
@@ -104,7 +110,12 @@ export function suite() {
                   })
                 } else {
                   const frame = frames.at(-1)
-                  if (!frame || frame.row !== row || frame.checks.length || !Object.keys(item).length)
+                  if (
+                    !frame ||
+                    frame.row !== row ||
+                    frame.checks.length ||
+                    !Object.keys(item).length
+                  )
                     throw new Error(label + ": each checkpoint needs inputs and observations")
                   for (const [field, expected] of Object.entries(item)) {
                     const actual =
@@ -114,7 +125,8 @@ export function suite() {
                   outputs.length = 0
                 }
               }
-              if (!frames.at(-1)?.checks.length) throw new Error(label + ": missing final checkpoint")
+              if (!frames.at(-1)?.checks.length)
+                throw new Error(label + ": missing final checkpoint")
             }
             return frames
           },

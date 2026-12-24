@@ -2,11 +2,12 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import { StrictMode } from "react"
 import { afterEach, expect, it, vi } from "vitest"
-import { DraftEditor, SharedDraftEditor } from "../examples/auto-save-react.js"
-import { Editor, useRecovery } from "../examples/editor-react.js"
-import { drafts } from "../examples/auto-save.js"
-import { actor } from "../src/index.js"
+
 import { draftWork } from "../examples/auto-save-http.js"
+import { DraftEditor, SharedDraftEditor } from "../examples/auto-save-react.js"
+import { drafts } from "../examples/auto-save.js"
+import { Editor, useRecovery } from "../examples/editor-react.js"
+import { actor } from "../src/index.js"
 import { useMachine } from "../src/react.js"
 
 afterEach(() => {
@@ -218,7 +219,8 @@ it.each(["pause", "continue"] as const)(
     const open = () => render(<SharedDraftEditor session={session} initialText="original" />)
 
     const first = open()
-    const edit = (value: string) => fireEvent.change(first.getByRole("textbox"), { target: { value } })
+    const edit = (value: string) =>
+      fireEvent.change(first.getByRole("textbox"), { target: { value } })
     edit("A")
     await advance(1500)
     edit("B")

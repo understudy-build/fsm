@@ -172,7 +172,9 @@ cases("navigation/language", {
     "Failed exit": [
       [back(), save(), settle(false), { $outputs: [write, { _tag: "error" }, { _tag: "back" }] }],
     ],
-    Cancel: [[select("B"), cancel(), { choice: null, draft: "edited", language: "A", $outputs: [] }]],
+    Cancel: [
+      [select("B"), cancel(), { choice: null, draft: "edited", language: "A", $outputs: [] }],
+    ],
   }
 })
 
@@ -183,7 +185,13 @@ type Dialog = {
   saving: boolean
   dirty: boolean
 }
-const dialog: Dialog = { visible: false, destination: null, callback: null, saving: false, dirty: true }
+const dialog: Dialog = {
+  visible: false,
+  destination: null,
+  callback: null,
+  saving: false,
+  dirty: true,
+}
 function resolve(
   s: Dialog,
   { kind, redirect }: { kind: "cancel" | "discard" | "save"; redirect: boolean },

@@ -1,9 +1,10 @@
-import { socket } from "../examples/socket.js"
 import { expect, test } from "vitest"
-import * as f from "../src/index.js"
-import { child, type ChildOf, join } from "../src/compose.js"
-import { explore, simulate, virtualClock } from "../src/verify.js"
+
 import { editor } from "../examples/editor.js"
+import { socket } from "../examples/socket.js"
+import { child, type ChildOf, join } from "../src/compose.js"
+import * as f from "../src/index.js"
+import { explore, simulate, virtualClock } from "../src/verify.js"
 
 const workspace = f.machine("open", {
   open: { document: child(editor), close: "closed" },

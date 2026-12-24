@@ -1,11 +1,11 @@
-import { expand, checkRow, compile, compound, type Definition, type Result } from "./graph.js"
+import type { Context, Outcome, Row } from "./activity.js"
 import type { Definition as Rows, InvalidRows } from "./author.js"
-import type { Compound, Locals, Common } from "./hierarchy.js"
+import { deliver, shape, type Batch } from "./edge.js"
+import { expand, checkRow, compile, compound, type Definition, type Result } from "./graph.js"
 import { claim, declared, inherit, share } from "./group.js"
+import type { Compound, Locals, Common } from "./hierarchy.js"
 import { historyModels } from "./history.js"
 import { membership, invalid, snapshot, type Snapshot } from "./model.js"
-import { deliver, shape, type Batch } from "./edge.js"
-import type { Context, Outcome, Row } from "./activity.js"
 
 type Layout = Record<string, Group | Row>
 type Group = { [compound]: unknown; initial?: string; states: Layout; common: Row }
@@ -102,15 +102,17 @@ export function hierarchy(definition: Definition): ReturnType<typeof compile> {
   const remembered = new Set<string>()
   function record(from: Snapshot, step: Result): Result {
     if (step.status !== "accepted") return step
-    let saved = from.history
+    let saved: Record<string, Snapshot | undefined> | undefined
     for (const path of remembered) {
       const group = groups[path]!
       if (group.matches(from) && !group.matches(step)) {
-        saved = { ...saved, [path]: snapshot({ state: from.state, data: from.data }) }
+        const next = (saved ??= { ...from.history })
+        next[path] = snapshot({ state: from.state, data: from.data })
       }
     }
-    if (!saved) return step
-    const updated: Result = { ...step, history: saved }
+    const history = saved ?? from.history
+    if (!history) return step
+    const updated: Result = { ...step, history }
     const send = (step as Batch<unknown>)[deliver]
     if (send) Object.defineProperty(updated, deliver, { value: send })
     return updated

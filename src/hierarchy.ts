@@ -1,4 +1,4 @@
-import type { Rule } from "./automatic.js"
+import type { Bound, Declaration, Local, Request, Timer } from "./activity.js"
 import type {
   CheckReach,
   Data,
@@ -12,13 +12,13 @@ import type {
   Inferred,
   Valid,
 } from "./author.js"
+import type { Rule } from "./automatic.js"
 import type { Child, Join, DeclarationOf } from "./child.js"
-import type { Bound, Declaration, Local, Request, Timer } from "./activity.js"
-import type { Stream } from "./watch.js"
 import type { Direct, Route } from "./edge.js"
+import type { compound } from "./graph.js"
 import type { Single, Snapshot, StateAt, Variant } from "./model.js"
 import type { History } from "./scope.js"
-import type { compound } from "./graph.js"
+import type { Stream } from "./watch.js"
 
 /** A table entry whose states share events and work. */
 export type Group<T = Definition, C = object> = {
@@ -241,7 +241,9 @@ type Claims<T, K extends keyof T = keyof T> = {
 type RepeatsAt<T, K extends keyof T> =
   T[K] extends Group<infer Children, unknown>
     ? | { [J in keyof Children]: RepeatsAt<Children, J> }[keyof Children]
-      | (T[K] extends Compound ? never : Extract<Claims<Children>, K | Claims<T, Exclude<keyof T, K>>>)
+      | (T[K] extends Compound
+          ? never
+          : Extract<Claims<Children>, K | Claims<T, Exclude<keyof T, K>>>)
     : never
 // Dots only separate the names of nested groups.
 type DottedAt<T, K extends keyof T> =
@@ -307,9 +309,9 @@ type HistoryNames<R> = { [K in keyof R]: Saved<R[K][keyof R[K]]> }[keyof R]
 // Declared here, not imported: an exported alias would appear in the declarations an app emits,
 // and drag every flattened row with it.
 type States<T> = { [K in keyof T & string]: StateAt<K, Data<T[K]>> }[keyof T & string]
-type Remembered<R, S extends Snapshot = States<R>, N extends string = HistoryNames<R>> = [N] extends [
-  never,
-]
+type Remembered<R, S extends Snapshot = States<R>, N extends string = HistoryNames<R>> = [
+  N,
+] extends [never]
   ? S
   : S & {
       readonly history?: { readonly [G in N]?: Variant<S, `${G}.${string}`> }

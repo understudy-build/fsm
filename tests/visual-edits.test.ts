@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
+
 import { transformSync } from "esbuild"
 import { afterAll, expect, test } from "vitest"
+
 import { outline } from "../src/facts.js"
 import type { Model } from "../src/journal.js"
 import { runtime } from "../src/model.js"
@@ -44,7 +46,10 @@ const plain = ({ initial, states, groups, edges, work }: Graph) => {
 }
 
 /** Every edit that a click could ask for, sensible or not. */
-function editsOf({ states, groups, edges }: Graph, rows: ReturnType<typeof sourceOf>["rows"]): Edit[] {
+function editsOf(
+  { states, groups, edges }: Graph,
+  rows: ReturnType<typeof sourceOf>["rows"],
+): Edit[] {
   return Object.entries(rows).flatMap(([row, { events }]): Edit[] => [
     { kind: "rename state", state: row, name: "renamed" },
     { kind: "remove state", state: row },

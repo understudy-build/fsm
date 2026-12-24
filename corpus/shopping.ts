@@ -196,7 +196,8 @@ cases("shopping/code", {
         s.announcement = ""
       }
       s.offer = offer
-      for (const [id, entry] of Object.entries(s.stored)) if (entry.expires <= hour) delete s.stored[id]
+      for (const [id, entry] of Object.entries(s.stored))
+        if (entry.expires <= hour) delete s.stored[id]
       s.code = s.stored[offer]?.code ?? s.code
     },
     reveal(s) {
@@ -278,7 +279,11 @@ cases("shopping/display", {
   steps: {
     launch(
       s,
-      { id, hidden, requiresProducts }: { id: string; hidden?: boolean; requiresProducts?: boolean },
+      {
+        id,
+        hidden,
+        requiresProducts,
+      }: { id: string; hidden?: boolean; requiresProducts?: boolean },
     ) {
       s.history.push(id)
       s.queue = s.queue.filter((q) => q !== id)
@@ -308,7 +313,10 @@ cases("shopping/display", {
   const lookup = launch({ id: "A", requiresProducts: true })
   return {
     Hidden: [
-      [launch({ id: "A", hidden: true }), { seen: ["A"], history: ["A"], active: "", $outputs: [] }],
+      [
+        launch({ id: "A", hidden: true }),
+        { seen: ["A"], history: ["A"], active: "", $outputs: [] },
+      ],
     ],
     Empty: [
       [lookup, { history: ["A"], queue: [], active: "", $outputs: [{ _tag: "lookup", id: "A" }] }],
@@ -635,7 +643,9 @@ cases("shopping/scan", {
         { grid: fresh, swap: null },
       ],
     ],
-    Reduced: [[reduce(), advance(5000), { grid: [..."ABCDEF"], focus: 0, swap: null, $outputs: [] }]],
+    Reduced: [
+      [reduce(), advance(5000), { grid: [..."ABCDEF"], focus: 0, swap: null, $outputs: [] }],
+    ],
     Fade: [
       [
         advance(950),

@@ -1,10 +1,11 @@
+import { expect, expectTypeOf, test } from "vitest"
+
+import * as compose from "../src/compose.js"
+import * as f from "../src/index.js"
+import { analyze, verify, simulate, replay } from "../src/verify.js"
+import { emit, type OutputOf, when } from "../src/workflow.js"
 import { at } from "./record.js"
 import { record } from "./record.js"
-import { expect, expectTypeOf, test } from "vitest"
-import * as f from "../src/index.js"
-import * as compose from "../src/compose.js"
-import { emit, type OutputOf, when } from "../src/workflow.js"
-import { analyze, verify, simulate, replay } from "../src/verify.js"
 
 const model = f.machine("idle", {
   idle: { start: "checking" },
@@ -44,9 +45,11 @@ test("one event settles an ordered chain before observers, work, replay and simu
   expect(sim.get()).toEqual(at(step))
   expect(sim.pending).toEqual([])
   expect(replay(model, [event])[0]?.step).toEqual(model.step("idle", event))
-  expect(verify(model, { events: [event, { type: "start", data: { amount: -1 } }] })).toMatchObject({
-    status: "checked",
-  })
+  expect(verify(model, { events: [event, { type: "start", data: { amount: -1 } }] })).toMatchObject(
+    {
+      status: "checked",
+    },
+  )
   expect(model.next.start({ amount: -1 }).state).toBe("failed")
   app.stop()
 })
@@ -86,7 +89,10 @@ test("initial rules settle before the first read and cycles cannot commit", () =
   const boot = f.machine("start", { start: { init: when(() => true, "idle") }, idle: {} })
   expect(boot.initial.state).toBe("idle")
   expect(analyze(boot).unreachable).toEqual([])
-  expect(verify(boot)).toMatchObject({ covered: [{ event: "init.when", trace: [] }], uncovered: [] })
+  expect(verify(boot)).toMatchObject({
+    covered: [{ event: "init.when", trace: [] }],
+    uncovered: [],
+  })
   const cycle = f.machine("idle", {
     idle: { go: "a" },
     a: { again: when(() => true, "b") },

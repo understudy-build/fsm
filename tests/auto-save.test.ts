@@ -1,7 +1,8 @@
-import { waitFor } from "../src/workflow.js"
 import { expect, it, vi } from "vitest"
+
 import { autoSave } from "../examples/auto-save.js"
 import { virtualClock } from "../src/clock.js"
+import { waitFor } from "../src/workflow.js"
 
 function editor() {
   const clock = virtualClock()

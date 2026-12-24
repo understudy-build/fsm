@@ -1,5 +1,6 @@
 import { basename, resolve } from "node:path"
 import { gzipSync } from "node:zlib"
+
 import { build } from "esbuild"
 
 const peers = ["react", "vue", "solid-js", "svelte", "@solidjs/web"]

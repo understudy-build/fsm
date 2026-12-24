@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
+
 import { build } from "esbuild"
 import ts from "ts6"
 
@@ -11,7 +12,9 @@ const read = (path) => readFileSync(path, "utf8")
 const recorded = JSON.parse(read(index))
 const notes = Object.create(null)
 const fresh = {}
-for (const name of readdirSync(source, { recursive: true }).sort()) {
+for (const name of readdirSync(source, { recursive: true }).toSorted((a, b) =>
+  a < b ? -1 : a > b ? 1 : 0,
+)) {
   if (name === "README.md" || !name.endsWith(".md")) continue
   const raw = read(join(source, name))
   const rows = raw
@@ -96,7 +99,8 @@ const result = await build({
 })
 const html = read("demo/corpus.html").replace(
   "<!-- bundle -->",
-  () => "<script>" + result.outputFiles[0].text.replaceAll(/<\/script/gi, "<\\/script") + "</script>",
+  () =>
+    "<script>" + result.outputFiles[0].text.replaceAll(/<\/script/gi, "<\\/script") + "</script>",
 )
 mkdirSync("artifacts", { recursive: true })
 writeFileSync("artifacts/corpus.html", html)

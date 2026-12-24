@@ -43,7 +43,9 @@ export const draw = (mark: Mark): Drawn => mark(render)
  * half-written fields survive every redraw.
  */
 export function fill(parent: Element, children: readonly Drawn[]) {
-  const keys = new Set(children.map((child) => typeof child !== "string" && child.attrs["data-key"]))
+  const keys = new Set(
+    children.map((child) => typeof child !== "string" && child.attrs["data-key"]),
+  )
   const kept = new Map<string, Element>()
   for (const node of Array.from(parent.children)) {
     const key = node.getAttribute("data-key")

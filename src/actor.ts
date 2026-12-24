@@ -1,10 +1,10 @@
 import type { MachineView } from "./binding.js"
-import type { Cursor, Inbox, Moment, Sent, Turn, Waiter } from "./send.js"
-import { expose, observers, receipt, sent } from "./ref.js"
-import { tree } from "./tree.js"
-import { render } from "./view.js"
+import type { ChildRef, Children, Checked, Omitted } from "./child.js"
+import type { Deliver, Send, Ways } from "./direct.js"
+import { deliver, type Batch, type Delivery } from "./edge.js"
+import { bound, failed, follow, looped, placed, resumed, threw } from "./journal.js"
 import type { Owner, Reply } from "./lifetime.js"
-import type { Handles, Position } from "./tree.js"
+import type { Machine, RequiredEvents, Strict } from "./machine.js"
 import {
   bind,
   cancelled,
@@ -27,12 +27,12 @@ import {
   type Step,
   type VetoOf,
 } from "./model.js"
-import type { ChildRef, Children, Checked, Omitted } from "./child.js"
-import type { Machine, RequiredEvents, Strict } from "./machine.js"
+import { expose, observers, receipt, sent } from "./ref.js"
+import type { Cursor, Inbox, Moment, Sent, Turn, Waiter } from "./send.js"
+import { tree } from "./tree.js"
+import type { Handles, Position } from "./tree.js"
+import { render } from "./view.js"
 import type { Clock, ServiceOptions, Control } from "./work.js"
-import type { Deliver, Send, Ways } from "./direct.js"
-import { deliver, type Batch, type Delivery } from "./edge.js"
-import { bound, failed, follow, looped, placed, resumed, threw } from "./journal.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
@@ -84,7 +84,13 @@ export type Actions<
     T,
     Row[J],
     Named<E, J>,
-    Sent<S, T, K, Row[J], Strict<S, K, Row[J], T> | VetoOf<Named<E, J>> | typeof queued | typeof stale>,
+    Sent<
+      S,
+      T,
+      K,
+      Row[J],
+      Strict<S, K, Row[J], T> | VetoOf<Named<E, J>> | typeof queued | typeof stale
+    >,
     K
   >
 }
@@ -318,7 +324,11 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   function dispatch(mail: Mail<E>) {
     // A callback can stop and restart synchronously. An old batch must never resume.
     const batch = lifetime
-    if ((mail.actions && mail.actions !== actions) || mail.accept?.() === false || batch !== lifetime)
+    if (
+      (mail.actions && mail.actions !== actions) ||
+      mail.accept?.() === false ||
+      batch !== lifetime
+    )
       return trace(stale, mail)
     const prev = state
     const step = (model as Model<S, E, O, R>).attempt(prev, mail.event)
@@ -342,7 +352,8 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     control?.onStep({ prev, event: mail.event, step })
     if (accepted) {
       // New subscriptions start with the next commit.
-      for (const listener of Array.from(listeners)) if (listeners.has(listener)) notify(listener, state)
+      for (const listener of Array.from(listeners))
+        if (listeners.has(listener)) notify(listener, state)
       output(step, batch)
     }
     return step

@@ -1,6 +1,7 @@
 import { expect, test } from "vitest"
-import * as f from "../src/index.js"
+
 import { ReleaseFailed, resource } from "../src/activities.js"
+import * as f from "../src/index.js"
 import { simulate } from "../src/verify.js"
 
 const rooms = f.machine("idle", {

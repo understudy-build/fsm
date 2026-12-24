@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+
 import { build } from "esbuild"
 
 const result = await build({

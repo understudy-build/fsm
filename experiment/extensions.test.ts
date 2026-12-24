@@ -1,8 +1,9 @@
-import * as f from "@local/fsm"
-import { batch } from "@local/fsm/activities"
-import { emit, waitFor } from "@local/fsm/workflow"
-import { simulate } from "@local/fsm/verify"
+import * as f from "@understudy-build/fsm"
+import { batch } from "@understudy-build/fsm/activities"
+import { simulate } from "@understudy-build/fsm/verify"
+import { emit, waitFor } from "@understudy-build/fsm/workflow"
 import { it, expect, expectTypeOf } from "vitest"
+
 import { run } from "./extensions.js"
 it("observes batch completion and termination through the public subpaths", run)
 it("keeps timer and service events in simulation without application callbacks", () => {
@@ -18,7 +19,8 @@ it("keeps timer and service events in simulation without application callbacks",
   expect(trace.steps.map((s) => s.event.type)).toEqual(["go", "lookup.done", "finish.after"])
   expect(trace.get().state).toBe("idle")
 })
-import { virtualClock } from "@local/fsm/verify"
+import { virtualClock } from "@understudy-build/fsm/verify"
+
 import { timed } from "./output.js"
 it("delivers startup and timer outputs without a public send", () => {
   const clock = virtualClock()
@@ -53,16 +55,18 @@ it("preserves the batch item ID on failed sends", async () => {
 })
 
 it("infers workflow outputs and refusals from an explicit state and event contract", async () => {
-  const model = f.machine<{ state: { idle: void; busy: void }; event: { go: void; deny: void } }>()({
-    initial: "idle",
-    states: {
-      idle: {
-        go: f.to("busy", () => emit(undefined, { type: "report" })),
-        deny: f.to("busy", () => f.refuse("no")),
+  const model = f.machine<{ state: { idle: void; busy: void }; event: { go: void; deny: void } }>()(
+    {
+      initial: "idle",
+      states: {
+        idle: {
+          go: f.to("busy", () => emit(undefined, { type: "report" })),
+          deny: f.to("busy", () => f.refuse("no")),
+        },
+        busy: {},
       },
-      busy: {},
     },
-  })
+  )
   expectTypeOf<f.ReasonOf<typeof model>>().toEqualTypeOf<"no">()
   // @ts-expect-error the workflow emits a report and requires a handler
   f.actor(model)

@@ -55,7 +55,10 @@ cases("original/durability/history", {
         upgrade,
         {
           reused: ["render#0"],
-          $outputs: (["report", "approve", "publish"] as const).map((op) => ({ _tag: "invoke", op })),
+          $outputs: (["report", "approve", "publish"] as const).map((op) => ({
+            _tag: "invoke",
+            op,
+          })),
         },
       ],
     ],
@@ -97,7 +100,11 @@ cases("original/durability/long-task", {
   },
 }).runs(({ watch, beat, complete }) => ({
   Renew: [
-    [beat({ attempt: 1, at: 25, percent: 50 }), watch(30), { attempt: 1, heartbeat: 25, $outputs: [] }],
+    [
+      beat({ attempt: 1, at: 25, percent: 50 }),
+      watch(30),
+      { attempt: 1, heartbeat: 25, $outputs: [] },
+    ],
   ],
   Overlap: [
     [
@@ -126,7 +133,10 @@ cases("original/durability/long-task", {
 }))
 
 type Reminder = "outstanding" | "sent" | "cancelled"
-const reminders = { 2: "outstanding", 5: "outstanding", 7: "outstanding" } as Record<number, Reminder>
+const reminders = { 2: "outstanding", 5: "outstanding", 7: "outstanding" } as Record<
+  number,
+  Reminder
+>
 cases("original/durability/overdue", {
   initial: {
     day: 1,
@@ -166,12 +176,22 @@ cases("original/durability/overdue", {
   }
   return {
     Short: [
-      [scan(3), send(), { rows: { ...reminders, 2: "sent" }, $outputs: [{ _tag: "remind", due: 2 }] }],
+      [
+        scan(3),
+        send(),
+        { rows: { ...reminders, 2: "sent" }, $outputs: [{ _tag: "remind", due: 2 }] },
+      ],
     ],
     Long: [[scan(8), send(), all, scan(8), send(), { $outputs: [] }]],
     Earlier: [[renew(6), scan(8), send(), { rows: reminders, renewed: true, $outputs: [] }]],
     Race: [
-      [scan(8), renew(8), { rows: { 2: "cancelled", 5: "cancelled", 7: "cancelled" } }, send(), all],
+      [
+        scan(8),
+        renew(8),
+        { rows: { 2: "cancelled", 5: "cancelled", 7: "cancelled" } },
+        send(),
+        all,
+      ],
     ],
   }
 })
@@ -229,7 +249,11 @@ cases("original/durability/poison", {
           ],
         },
       ],
-      [next(), report(), { destination: ["A", "C"], $outputs: [{ _tag: "status", next: "finished" }] }],
+      [
+        next(),
+        report(),
+        { destination: ["A", "C"], $outputs: [{ _tag: "status", next: "finished" }] },
+      ],
     ],
     Repair: [
       [
@@ -290,7 +314,12 @@ cases("original/durability/receipt", {
   const request = { _tag: "request" as const, key: "job" }
   return {
     Quick: [
-      [...lost, submit(3), accept(), { reference: 1, labels: [first], $outputs: [request, request] }],
+      [
+        ...lost,
+        submit(3),
+        accept(),
+        { reference: 1, labels: [first], $outputs: [request, request] },
+      ],
     ],
     Late: [
       [

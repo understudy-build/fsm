@@ -52,7 +52,11 @@ cases("widget/alerts", {
     [view({ atBottom: true }), { unread: 0, scrolls: 1 }],
   ],
   Signal: [
-    [view({ hidden: true, open: false }), receive({ at: 0, control: true }), { unread: 1, sounds: [] }],
+    [
+      view({ hidden: true, open: false }),
+      receive({ at: 0, control: true }),
+      { unread: 1, sounds: [] },
+    ],
   ],
   Burst: [
     [
@@ -267,14 +271,21 @@ cases("widget/history", {
       ],
     ],
     Refresh: [
-      [older, recent, reply({ page: "recent", records: [201] }), { latest: 201, loader: "pending" }],
+      [
+        older,
+        recent,
+        reply({ page: "recent", records: [201] }),
+        { latest: 201, loader: "pending" },
+      ],
       [reply({ page: "older", records: [] }), { loader: "success", complete: true, latest: 201 }],
     ],
     Failure: [
       [older, recent, reject("recent"), { loader: "pending" }],
       [reject("older"), { loader: "failed" }],
     ],
-    Closed: [[request({ page: "older", now: 300, closed: true }), { loader: "pending", requests: [] }]],
+    Closed: [
+      [request({ page: "older", now: 300, closed: true }), { loader: "pending", requests: [] }],
+    ],
   }
 })
 
@@ -322,7 +333,9 @@ cases("widget/keyboard", {
   Child: [[focus({ id: "B", child: true }), key({ key: "down" }), { stop: "B", prevented: false }]],
   Removal: [[focus({ id: "B" }), list(["A", "C"]), { stop: "C", focus: "", scrolls: [] }]],
   Boundary: [[focus({ id: "A" }), key({ key: "up" }), { focus: "A", prevented: false }]],
-  Missing: [[focus({ id: "B" }), key({ key: "down", missing: "C" }), { focus: "B", prevented: false }]],
+  Missing: [
+    [focus({ id: "B" }), key({ key: "down", missing: "C" }), { focus: "B", prevented: false }],
+  ],
 }))
 
 const panel = {
@@ -390,7 +403,13 @@ cases("widget/minimize", {
   ],
   Manual: [[manual(), scroll({ y: -1, at: 0 }), { mode: "manual" }]],
   Draft: [
-    [type(" "), scroll({ y: 1, at: 0 }), { minimize: Infinity }, advance(2000), { mode: "default" }],
+    [
+      type(" "),
+      scroll({ y: 1, at: 0 }),
+      { minimize: Infinity },
+      advance(2000),
+      { mode: "default" },
+    ],
   ],
 }))
 
@@ -404,7 +423,12 @@ cases("widget/opening-focus", {
         size,
         disabled,
         preview,
-      }: { at: number; size: "mobile" | "standard" | "large"; disabled?: boolean; preview?: boolean },
+      }: {
+        at: number
+        size: "mobile" | "standard" | "large"
+        disabled?: boolean
+        preview?: boolean
+      },
     ) {
       if (preview) {
         s.cycle = "complete"
@@ -783,7 +807,10 @@ cases("widget/revisions", {
       [
         persist({ ...phone, at: 36000 }),
         {
-          frames: [...[0, 5000, 15000, 35000].map(sent), { at: 36000, revision: 36000, patch: both }],
+          frames: [
+            ...[0, 5000, 15000, 35000].map(sent),
+            { at: 36000, revision: 36000, patch: both },
+          ],
           delay: 5000,
           due: 41000,
         },
@@ -839,13 +866,22 @@ cases("widget/session", {
     denied = respond("unauthorized")
   return {
     Resume: [
-      [prior, next, { stored: "new", newVisitor: false, historyComplete: false, actions: ["socket"] }],
+      [
+        prior,
+        next,
+        { stored: "new", newVisitor: false, historyComplete: false, actions: ["socket"] },
+      ],
     ],
     Rotate: [
       [
         prior,
         respond({ credential: "new", conversation: "B" }),
-        { conversation: "B", newVisitor: true, historyComplete: true, actions: ["merge", "socket"] },
+        {
+          conversation: "B",
+          newVisitor: true,
+          historyComplete: true,
+          actions: ["merge", "socket"],
+        },
       ],
     ],
     Retired: [
@@ -1046,7 +1082,10 @@ cases("widget/verification", {
     Submit: [
       [edit("12345"), submit(), { requests: [] }],
       [full, ok, { busy: true, session: "", requests: ["123456"] }],
-      [lookup(["A", "B"]), { session: "token", records: ["A", "B"], details: false, page: "records" }],
+      [
+        lookup(["A", "B"]),
+        { session: "token", records: ["A", "B"], details: false, page: "records" },
+      ],
     ],
     Empty: [
       [full, ok, lookup([]), { lookupError: true, details: true, session: "" }],

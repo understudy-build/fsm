@@ -1,4 +1,4 @@
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 export const search = f.machine("idle", {
   idle: { search: "loading" },

@@ -1,12 +1,10 @@
-import type { ChildKey, ChildKeyed, ChildNames, Member } from "./child.js"
-import { expose } from "./ref.js"
-import { session as createSession, type Key, type Options } from "./actor.js"
 import type { Services } from "./activity.js"
-import { encodeKey, type Node } from "./tree.js"
+import { session as createSession, type Key, type Options } from "./actor.js"
+import type { ChildKey, ChildKeyed, ChildNames, Member } from "./child.js"
 import { virtualClock } from "./clock.js"
 import type { Deliver, Ways } from "./direct.js"
-import type { Machine } from "./machine.js"
 import { alias, mute } from "./journal.js"
+import type { Machine } from "./machine.js"
 import {
   rawBrowser,
   invalid,
@@ -16,6 +14,8 @@ import {
   type Snapshot,
   type Transition,
 } from "./model.js"
+import { expose } from "./ref.js"
+import { encodeKey, type Node } from "./tree.js"
 import type { Control, Task, Tasks, Watches } from "./work.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -387,7 +387,9 @@ function branch(
       if (action.item !== undefined) {
         const entry = keyedChildren.get(action.name)?.get(action.item)
         if (!entry || entry.id !== action.id || !entry.node.read())
-          throw new RangeError(`No active child ${action.name}[${String(action.item)}] #${action.id}`)
+          throw new RangeError(
+            `No active child ${action.name}[${String(action.item)}] #${action.id}`,
+          )
         return entry.node.run(action.command)
       }
       const child = children.get(action.name)
@@ -496,7 +498,8 @@ function branch(
       if (!found) throw new RangeError(`No active watch "${name}"`)
       return found
     },
-    send: (input: Event | string, data?: unknown) => run({ kind: "send", event: toEvent(input, data) }),
+    send: (input: Event | string, data?: unknown) =>
+      run({ kind: "send", event: toEvent(input, data) }),
   }
   return { control, view, read: source.read, run, choices }
 }
@@ -635,7 +638,10 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
   }
   for (const action of history) {
     // Earlier prefixes were checked by the breadth-first search.
-    run(action, until && trace.length + 1 === history.length ? (cut) => until(runtime, cut) : undefined)
+    run(
+      action,
+      until && trace.length + 1 === history.length ? (cut) => until(runtime, cut) : undefined,
+    )
   }
   return runtime
 }
@@ -658,7 +664,10 @@ type Samples<J extends Jobs> = {
   [K in Name<J>]: readonly [Answer<Value<J, K>>, ...Answer<Value<J, K>>[]]
 }
 type ProgressTasks<J extends Jobs> = {
-  [K in Name<J> as HasPush<J[K]> extends true ? K : never]: readonly [PushArg<J[K]>, ...PushArg<J[K]>[]]
+  [K in Name<J> as HasPush<J[K]> extends true ? K : never]: readonly [
+    PushArg<J[K]>,
+    ...PushArg<J[K]>[],
+  ]
 }
 type InteractiveWatches<W extends Streams> = {
   [K in Name<W> as StreamAnswer<W[K]> extends never ? never : K]: readonly [

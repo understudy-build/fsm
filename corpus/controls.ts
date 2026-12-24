@@ -30,7 +30,9 @@ cases("controls/approval", {
     [answer("approve"), answer("approve"), { $outputs: [{ _tag: "answer", decision: "approve" }] }],
     [settle("success"), { reviewing: false, pending: "approve" }],
   ],
-  Refusal: [[answer("reject"), settle("failure"), { notice: "failure", dialog: false, pending: null }]],
+  Refusal: [
+    [answer("reject"), settle("failure"), { notice: "failure", dialog: false, pending: null }],
+  ],
   Throw: [
     [
       answer("reject"),
@@ -71,10 +73,19 @@ cases("controls/archive", {
     },
   },
 }).runs(({ open, loadArchived, request, done }) => ({
-  Success: [[open(), request("archive"), done(true), { dialog: false, busy: false, archived: true }]],
-  Archive: [[open(), request("archive"), done(false), { dialog: true, busy: true, archived: false }]],
+  Success: [
+    [open(), request("archive"), done(true), { dialog: false, busy: false, archived: true }],
+  ],
+  Archive: [
+    [open(), request("archive"), done(false), { dialog: true, busy: true, archived: false }],
+  ],
   Restore: [
-    [loadArchived(), request("restore"), done(false), { busy: true, dialog: false, archived: true }],
+    [
+      loadArchived(),
+      request("restore"),
+      done(false),
+      { busy: true, dialog: false, archived: true },
+    ],
   ],
   Save: [[request("save"), done(false), { busy: false }]],
 }))
@@ -270,6 +281,9 @@ cases("controls/enrollment", {
         case "codes":
           s.enabled = true
           s.screen = "recovery"
+          break
+        case "image":
+        case null:
           break
       }
     },

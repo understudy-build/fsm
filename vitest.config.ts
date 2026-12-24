@@ -1,4 +1,5 @@
 import { resolve } from "node:path"
+
 import { svelte } from "@sveltejs/vite-plugin-svelte"
 import { defineConfig, type Plugin } from "vitest/config"
 

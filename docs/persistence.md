@@ -1,6 +1,6 @@
 # Schemas and persistence
 
-TypeScript checks inferred state data at compile time. Use `f.schema` to parse untrusted values on entry and `@local/fsm/persist` to validate versioned JSON on restore.
+TypeScript checks inferred state data at compile time. Use `f.schema` to parse untrusted values on entry and `@understudy-build/fsm/persist` to validate versioned JSON on restore.
 
 | I want to                                     | Use                                                                    |
 | --------------------------------------------- | ---------------------------------------------------------------------- |
@@ -16,7 +16,7 @@ TypeScript checks inferred state data at compile time. Use `f.schema` to parse u
 Pass any synchronous [Standard Schema v1](https://standardschema.dev/schema) validator (Zod, Valibot, ArkType, etc.). Here Zod 4 (`pnpm add zod@4`) parses strings into numbers, applies defaults, and rejects unknown keys at runtime:
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 import { z } from "zod"
 
 const quantity = z.strictObject({
@@ -57,8 +57,8 @@ basket.stop()
 `persist.snapshot(machine)` creates a serializer/validator (`codec`) that turns states into versioned JSON strings and back. It requires zero extra configuration when every state either has no data or uses a non-transforming `f.schema`:
 
 ```ts
-import * as f from "@local/fsm"
-import * as persist from "@local/fsm/persist"
+import * as f from "@understudy-build/fsm"
+import * as persist from "@understudy-build/fsm/persist"
 
 const door = f.machine("locked", { locked: { unlock: "open" }, open: { lock: "locked" } })
 const codec = persist.snapshot(door)
@@ -96,8 +96,8 @@ Bad JSON, failed validation, and storage errors **never throw** — check `resul
 ### Sync storage (localStorage, sessionStorage)
 
 ```ts
-import * as f from "@local/fsm"
-import * as persist from "@local/fsm/persist"
+import * as f from "@understudy-build/fsm"
+import * as persist from "@understudy-build/fsm/persist"
 import { z } from "zod"
 
 const wizard = f.machine(
@@ -143,9 +143,9 @@ console.log(openWizard().get()) // { state: "name", data: "Ada" }
 Pass `persist: store.bind(key)` to `useMachine` in [React, Vue, Svelte, or Solid](frameworks.md):
 
 ```tsx
-import * as f from "@local/fsm"
-import * as persist from "@local/fsm/persist"
-import { useMachine } from "@local/fsm/react"
+import * as f from "@understudy-build/fsm"
+import * as persist from "@understudy-build/fsm/persist"
+import { useMachine } from "@understudy-build/fsm/react"
 import { z } from "zod"
 
 const step = z.strictObject({ name: z.string() })
@@ -187,8 +187,8 @@ export function Wizard({ id }: { id: string }) {
 `asyncPersister` keeps at most one write in flight at a time, coalescing intermediate states that were superseded before the write starts. Use `throttleMs` (default `0`) to space out rapid writes:
 
 ```ts
-import * as f from "@local/fsm"
-import * as persist from "@local/fsm/persist"
+import * as f from "@understudy-build/fsm"
+import * as persist from "@understudy-build/fsm/persist"
 import { z } from "zod"
 
 const notes = f.machine(
@@ -229,9 +229,9 @@ console.log(reloaded.value) // { state: "editing", data: "Final" }
 In an HTTP route or queue worker, skip `f.actor`: restore the saved snapshot, compute one pure transition with `machine.attempt`, and commit the new snapshot + `outputs` (outbox) in one optimistic-concurrency DB transaction:
 
 ```ts
-import * as f from "@local/fsm"
-import { emit, type OutputOf } from "@local/fsm/workflow"
-import * as persist from "@local/fsm/persist"
+import * as f from "@understudy-build/fsm"
+import * as persist from "@understudy-build/fsm/persist"
+import { emit, type OutputOf } from "@understudy-build/fsm/workflow"
 import { z } from "zod"
 
 const total = z.strictObject({ cents: z.number().int().nonnegative() })
@@ -272,7 +272,9 @@ export async function handle(orders: Orders, { id, body }: { id: string; body: u
 
   // 2. Restore the saved snapshot (do NOT fall back to initial on corruption — that overwrites live data).
   const row = await orders.load(id)
-  const current = row ? codec.restore(row.snapshot) : { status: "ok" as const, value: order.initial }
+  const current = row
+    ? codec.restore(row.snapshot)
+    : { status: "ok" as const, value: order.initial }
   if (current.status !== "ok") return { status: "corrupt" as const, error: current }
 
   // 3. Run a pure transition (no actor needed).
@@ -302,8 +304,8 @@ Passing `{ initial: restored.value, tasks }` to `f.actor` restarts any tasks and
 - **Non-JSON values** (`Date`, `Map`, `Set`, `bigint`, `undefined`, `-0`, `NaN`/`Infinity`): provide `{ schema, encode }` on that state — `encode` converts runtime values to JSON, and `schema` parses them back:
 
 ```ts
-import * as f from "@local/fsm"
-import * as persist from "@local/fsm/persist"
+import * as f from "@understudy-build/fsm"
+import * as persist from "@understudy-build/fsm/persist"
 import { z } from "zod"
 
 const reminder = f.machine("idle", {
@@ -346,9 +348,10 @@ TypeScript requires `encode` whenever a schema's output type is not valid input 
 This example uses [`socket.ts`](../examples/socket.ts) and [`socket-store.ts`](../examples/socket-store.ts) (requires Valibot: `pnpm add valibot`; in a separate app, [copy both files first](development.md#run-guide-examples-in-a-sibling-app)):
 
 ```ts
-import * as f from "@local/fsm"
-import { socket } from "./socket.js"
+import * as f from "@understudy-build/fsm"
+
 import { store } from "./socket-store.js"
+import { socket } from "./socket.js"
 
 const app = f.actor(socket)
 app.children.reader?.view.send.finish?.({ bytes: 3 }) // 1 of 2 join members finishes

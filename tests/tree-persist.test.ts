@@ -1,14 +1,15 @@
-import { at } from "./record.js"
-import { record } from "./record.js"
-import { expect, expectTypeOf, test } from "vitest"
 import * as v from "valibot"
-import * as f from "../src/index.js"
+import { expect, expectTypeOf, test } from "vitest"
+
+import { store } from "../examples/socket-store.js"
+import { socket } from "../examples/socket.js"
 import { child, group, join, position } from "../src/compose.js"
-import { emit, when } from "../src/workflow.js"
+import * as f from "../src/index.js"
 import * as persist from "../src/persist.js"
 import { virtualClock } from "../src/verify.js"
-import { socket } from "../examples/socket.js"
-import { store } from "../examples/socket-store.js"
+import { emit, when } from "../src/workflow.js"
+import { at } from "./record.js"
+import { record } from "./record.js"
 
 test("a restored join waits only for unfinished members and never reuses a saved visit", async () => {
   const app = f.actor(socket)
@@ -69,42 +70,48 @@ const text = v.strictObject({ text: v.string() })
 const codec = persist.tree(root, {
   children: { page: { children: { upload: { states: { typing: text, saving: text } } } } },
 })
-test.each(["typing", "saving"])("a %s grandchild restarts work with restored fields", async (phase) => {
-  const clock = virtualClock()
-  const writes: { text: string; signal: AbortSignal }[] = []
-  const children = {
-    page: {
-      children: {
-        upload: {
-          tasks: {
-            write: ({ text }, { signal }) => {
-              writes.push({ text, signal })
-              return new Promise<void>(() => {})
+test.each(["typing", "saving"])(
+  "a %s grandchild restarts work with restored fields",
+  async (phase) => {
+    const clock = virtualClock()
+    const writes: { text: string; signal: AbortSignal }[] = []
+    const children = {
+      page: {
+        children: {
+          upload: {
+            tasks: {
+              write: ({ text }, { signal }) => {
+                writes.push({ text, signal })
+                return new Promise<void>(() => {})
+              },
             },
           },
         },
       },
-    },
-  } satisfies { page: { children: { upload: { tasks: f.TasksOf<typeof upload> } } } }
-  const app = f.actor(root, { clock, children })
-  app.children.page!.children.upload!.attempt("edit", { text: "saved" })
-  clock.advance(phase === "typing" ? 3 : 5)
-  const result = codec.save(app)
-  app.stop()
-  const saved = await result
-  if (saved.status !== "ok") throw Error(saved.status)
-  const restored = await codec.restore(saved.value)
-  if (restored.status !== "ok") throw Error(restored.status)
-  const next = f.actor(root, { restore: restored.value, clock, children })
-  expect(next.children.page?.children.upload?.get()).toEqual({ state: phase, data: { text: "saved" } })
-  if (phase === "typing") {
-    clock.advance(4)
-    expect(writes).toHaveLength(0)
-    clock.advance(1)
-  } else expect(writes[0]!.signal.aborted).toBe(true)
-  expect(writes.filter((w) => !w.signal.aborted).map((w) => w.text)).toEqual(["saved"])
-  next.stop()
-})
+    } satisfies { page: { children: { upload: { tasks: f.TasksOf<typeof upload> } } } }
+    const app = f.actor(root, { clock, children })
+    app.children.page!.children.upload!.attempt("edit", { text: "saved" })
+    clock.advance(phase === "typing" ? 3 : 5)
+    const result = codec.save(app)
+    app.stop()
+    const saved = await result
+    if (saved.status !== "ok") throw Error(saved.status)
+    const restored = await codec.restore(saved.value)
+    if (restored.status !== "ok") throw Error(restored.status)
+    const next = f.actor(root, { restore: restored.value, clock, children })
+    expect(next.children.page?.children.upload?.get()).toEqual({
+      state: phase,
+      data: { text: "saved" },
+    })
+    if (phase === "typing") {
+      clock.advance(4)
+      expect(writes).toHaveLength(0)
+      clock.advance(1)
+    } else expect(writes[0]!.signal.aborted).toBe(true)
+    expect(writes.filter((w) => !w.signal.aborted).map((w) => w.text)).toEqual(["saved"])
+    next.stop()
+  },
+)
 
 test("a completed child in a group remains absent across restore until the next visit", async () => {
   const choice = f.machine("asking", { asking: { finish: "done" }, done: {} })
@@ -136,7 +143,10 @@ test("a completed child in a group remains absent across restore until the next 
   next.stop()
 })
 
-const side = f.machine("open", { open: { finish: "closed", delay: f.after(1, "closed") }, closed: {} })
+const side = f.machine("open", {
+  open: { finish: "closed", delay: f.after(1, "closed") },
+  closed: {},
+})
 const pair = join({ reader: [side, "closed"], writer: [side, "closed"] }, "released")
 const grouped = f.machine("connected", {
   linked: group(
@@ -477,7 +487,10 @@ test("pausing a restored parent keeps the latest child state, including edits si
   expect(clock.pending).toBe(0)
   next.subscribe(() => {})
   expect(first.attempt("edit", { text: "late" })).toEqual({ status: "stale" })
-  expect(next.children.page?.children.upload?.get()).toEqual({ state: "typing", data: { text: "new" } })
+  expect(next.children.page?.children.upload?.get()).toEqual({
+    state: "typing",
+    data: { text: "new" },
+  })
   expect(clock.pending).toBe(1)
   next.stop()
 })

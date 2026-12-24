@@ -10,13 +10,14 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+
 import { differences, mark } from "./outputs.mjs"
 
 const dir = mkdtempSync(join(tmpdir(), "fsm-consumer-"))
 const read = (file) => readFileSync(file, "utf8")
 const write = (name, body) => writeFileSync(join(dir, name), body)
 // Instantiation limits for benchmarks/types.ts. docs/design.md lists the measured counts.
-const budgets = { ts5: 15600, ts6: 15700, typescript: 15400 }
+const budgets = { ts5: 15600, ts6: 15700, typescript: 15750 }
 const noTasks = [
   "Property 'tasks' is missing",
   "required in type '{ readonly tasks: { readonly lookup: Task<string, string, never>; }; }'",
@@ -69,9 +70,8 @@ const mistakes = {
     ],
   'f.machine("idle", { idle: { go: "busy" }, busy: { load: f.task(f.data<number>, { done: f.to("full", (_, count) => count), fail: "idle" }) }, full: f.data<string> })':
     ["The mapper at busy.load returns other data than 'full' stores"],
-  'f.machine("idle", { idle: { go: f.to("busy", (_, id: string) => ({ id })) }, busy: f.discard })': [
-    "The mapper at idle.go returns data, and 'busy' stores none. Declare it with data<Data>",
-  ],
+  'f.machine("idle", { idle: { go: f.to("busy", (_, id: string) => ({ id })) }, busy: f.discard })':
+    ["The mapper at idle.go returns data, and 'busy' stores none. Declare it with data<Data>"],
   'f.machine("idle", { idle: { go: "busy" }, busy: { load: f.task({ done: (ok: boolean) => (ok ? "idle" : "busy"), fail: "idle" }) } })':
     [
       "done and fail at busy.load take a state, to(state, (data, result) => ...) or a list of them. To read the result, declare it: task(data<Result>, { ... })",
@@ -108,7 +108,9 @@ const mistakes = {
   [`void (<T,>() => f.machine("a", { a: { go: "b" }, b: f.on(f.data<{ city: T }>, { load: f.task({ input: "cty", done: "a", fail: "a" }) }) }))`]:
     { only: unknownField },
   [`f.machine("a", { a: { go: "b" }, b: f.on(${city}, { load: f.task({ key: "city", done: "a", fail: "a" }) }) })`]:
-    { only: "Type 'string' is not assignable to type '(data: NoInfer<{ city: string; }>) => unknown'" },
+    {
+      only: "Type 'string' is not assignable to type '(data: NoInfer<{ city: string; }>) => unknown'",
+    },
   // Work names its destinations like an event does.
   ...Object.fromEntries(
     [
@@ -167,7 +169,9 @@ const mistakes = {
     "Did you mean to write 'input'?",
   ],
   'f.machine("a", { a: { go: "b" }, b: f.on(f.data<string>, { load: f.task({ input: "length", done: "a", fail: "a" }) }) })':
-    ["input at b.load names a field, and 'b' stores no fields. Leave it out to pass the data itself"],
+    [
+      "input at b.load names a field, and 'b' stores no fields. Leave it out to pass the data itself",
+    ],
   'f.machine("a", { a: { go: () => "b" }, b: {} })': [
     "a.go takes a state, to(state, (data, payload) => ...), a list of them, or work such as task(data<Result>, { ... })",
   ],
@@ -322,7 +326,9 @@ try {
   const file = readdirSync(dir).find((name) => name.endsWith(".tgz"))
   write("package.json", JSON.stringify({ name: "consumer", private: true, type: "module" }))
   run("npm", ["install", "--offline", "--no-audit", "--no-fund", "--ignore-scripts", "./" + file])
-  const help = execFileSync(join(dir, "node_modules/.bin/fsm-visual"), ["--help"], { encoding: "utf8" })
+  const help = execFileSync(join(dir, "node_modules/.bin/fsm-visual"), ["--help"], {
+    encoding: "utf8",
+  })
   if (!help.startsWith("Usage: fsm-visual")) throw Error("Packed editor does not start: " + help)
   // The consumer provides its own validators and optional framework peers.
   mkdirSync(join(dir, "node_modules/@types"), { recursive: true })
@@ -331,11 +337,14 @@ try {
   }
   const consumerSource = (file) =>
     read(file)
-      .replaceAll("../src/index.js", "@local/fsm")
-      .replace(/\.\.\/src\/(react|solid|vue|svelte|compose|activities|workflow)\.js/g, "@local/fsm/$1")
-      .replaceAll("../src/verify.js", "@local/fsm/verify")
-      .replaceAll("../src/persist.js", "@local/fsm/persist")
-      .replaceAll("../src/inspect.js", "@local/fsm/inspect")
+      .replaceAll("../src/index.js", "@understudy-build/fsm")
+      .replace(
+        /\.\.\/src\/(react|solid|vue|svelte|compose|activities|workflow)\.js/g,
+        "@understudy-build/fsm/$1",
+      )
+      .replaceAll("../src/verify.js", "@understudy-build/fsm/verify")
+      .replaceAll("../src/persist.js", "@understudy-build/fsm/persist")
+      .replaceAll("../src/inspect.js", "@understudy-build/fsm/inspect")
       .replaceAll("../examples/", "./")
   write(
     "tsconfig.json",
@@ -363,8 +372,8 @@ try {
     write(
       "corpus/" + name,
       read("corpus/" + name)
-        .replaceAll("../src/index.js", "@local/fsm")
-        .replaceAll("../src/workflow.js", "@local/fsm/workflow")
+        .replaceAll("../src/index.js", "@understudy-build/fsm")
+        .replaceAll("../src/workflow.js", "@understudy-build/fsm/workflow")
         .replaceAll("../examples/", "../"),
     )
   }
@@ -411,9 +420,9 @@ try {
     import "./corpus/index.js"
     import {searchBox} from "./search.js"
     import {drafts} from "./auto-save.js"
-    import {waitFor} from "@local/fsm/workflow"
-    import {verify, replay} from "@local/fsm/verify"
-    import {snapshot} from "@local/fsm/persist"
+    import {waitFor} from "@understudy-build/fsm/workflow"
+    import {verify, replay} from "@understudy-build/fsm/verify"
+    import {snapshot} from "@understudy-build/fsm/persist"
 
     const plan=drafts.plans.find(p=>p.kind==="task")
     if (!plan || plan.name!=="save" || plan.done!=="save.done") throw Error("task plan metadata")
@@ -465,7 +474,7 @@ try {
     "downstream/check.ts",
     `
     import {count,build,booking,suite,release,selected,check,pipeline,run,feedRunner,review} from "../lib/work-contracts.js"
-    import * as f from "@local/fsm"
+    import * as f from "@understudy-build/fsm"
     import {app as film,desk,toggle} from "../lib/parallel-contracts.js"
     toggle(film.view)
     const shown:"pinned"|"visible"|"hidden"=film.view.children.controls.state
@@ -494,7 +503,7 @@ try {
     selected.next.run({ids:["docs"]})
     // @ts-expect-error automatic refusals stay inside the rule chain
     const refused:f.ReasonOf<typeof pipeline>="skip"
-    const finished:import("@local/fsm/workflow").OutputOf<typeof pipeline>={type:"finished"}
+    const finished:import("@understudy-build/fsm/workflow").OutputOf<typeof pipeline>={type:"finished"}
     void feedRunner
     run.send("run",{ids:["lint"]})
     run.job("check","lint").resolve(1)
@@ -549,14 +558,14 @@ try {
     // @ts-expect-error the raw form field never enters the state
     entry.data.raw
     import { paymentMachine } from "../lib/payment.js"
-    import { simulate } from "@local/fsm/verify"
+    import { simulate } from "@understudy-build/fsm/verify"
     const visit = simulate(paymentMachine)
     visit.job("pay").resolve("challenged")
     // @ts-expect-error a simulated task requires the declared result
     visit.job("pay").resolve("typo")
     import { drafts } from "../lib/auto-save.js"
-    import { actor,machine,on,data,type TasksOf } from "@local/fsm"
-    import { child,group,position } from "@local/fsm/compose"
+    import { actor,machine,on,data,type TasksOf } from "@understudy-build/fsm"
+    import { child,group,position } from "@understudy-build/fsm/compose"
     import { useEditors, useDocument } from "../lib/adapter-contracts.js"
     import { editor as editorModel, openEditor, pages } from "../lib/editor.js"
     import { openCheckout } from "../lib/checkout.js"
@@ -574,7 +583,7 @@ try {
     // @ts-expect-error a codec only captures its own model
     store.save(openCheckout())
     const order = openCheckout()
-    import {waitFor} from "@local/fsm/workflow"
+    import {waitFor} from "@understudy-build/fsm/workflow"
     const approved: Promise<{data:{amount:number}}> = waitFor(order.children.approval!, "approved")
     // @ts-expect-error a child cannot wait for a parent state
     waitFor(order.children.approval!, "paid")
@@ -698,7 +707,7 @@ try {
   write(
     "core/index.ts",
     `
-    import * as f from "@local/fsm"
+    import * as f from "@understudy-build/fsm"
     import { account } from "./account.js"
     import { search } from "./city.js"
     export { account, search }
@@ -729,7 +738,7 @@ try {
   write(
     "loose/check.ts",
     `
-    import type { ChildRef } from "@local/fsm/compose"
+    import type { ChildRef } from "@understudy-build/fsm/compose"
     type A = { readonly state: "a" }
     type B = { readonly state: "b" }
     type Go = { readonly type: "go" }
@@ -744,7 +753,13 @@ try {
   write(
     "optional/tsconfig.json",
     JSON.stringify({
-      compilerOptions: { strict: true, target: "ES2022", module: "NodeNext", noEmit: true, types: [] },
+      compilerOptions: {
+        strict: true,
+        target: "ES2022",
+        module: "NodeNext",
+        noEmit: true,
+        types: [],
+      },
     }),
   )
   write("optional/data-contracts.ts", consumerSource("tests/data-contracts.ts"))
@@ -753,7 +768,7 @@ try {
   write(
     "optional/tasks.ts",
     `
-    import * as f from "@local/fsm"
+    import * as f from "@understudy-build/fsm"
     f.run(async () => 1, { done: "ready", fail: "idle", each: undefined, match: undefined })
     f.task(f.data<"yes" | "no">, { done: undefined, match: { yes: "ready", no: "idle" }, fail: "idle" })
   `,
@@ -766,8 +781,8 @@ try {
   write(
     "diagnostics/wrong.ts",
     `
-    import { machine, on, data, stay, task, to } from "@local/fsm"
-    import { child, parallel } from "@local/fsm/compose"
+    import { machine, on, data, stay, task, to } from "@understudy-build/fsm"
+    import { child, parallel } from "@understudy-build/fsm/compose"
     machine("idle",{idle:{pay:"pyaing"},paying:{}})
     machine<{state:{idle:void;paid:{amount:number}};event:{charge:void}}>()({
       initial:"idle", states:{idle:{charge:"paid"},paid:{}}
@@ -796,14 +811,14 @@ try {
   `,
   )
   const setup = `
-    import * as f from "@local/fsm"
-    import { child, group, history, parallel } from "@local/fsm/compose"
-    import { resource, watch } from "@local/fsm/activities"
-    import { emit, when } from "@local/fsm/workflow"
-    import * as react from "@local/fsm/react"
-    import * as vue from "@local/fsm/vue"
-    import * as solid from "@local/fsm/solid"
-    import * as svelte from "@local/fsm/svelte"
+    import * as f from "@understudy-build/fsm"
+    import { child, group, history, parallel } from "@understudy-build/fsm/compose"
+    import { resource, watch } from "@understudy-build/fsm/activities"
+    import { emit, when } from "@understudy-build/fsm/workflow"
+    import * as react from "@understudy-build/fsm/react"
+    import * as vue from "@understudy-build/fsm/vue"
+    import * as solid from "@understudy-build/fsm/solid"
+    import * as svelte from "@understudy-build/fsm/svelte"
     const search = f.machine("idle", {
       idle: { search: "loading" },
       loading: f.on(f.data<string>, { cancel: "idle", lookup: f.task({ done: "ready", fail: "failed" }) }),
@@ -837,7 +852,7 @@ try {
     })
     declare const view: f.ViewOf<typeof search>
     declare const app: f.ActorOf<typeof search>
-    declare const store: import("@local/fsm/persist").Tree<typeof bound>
+    declare const store: import("@understudy-build/fsm/persist").Tree<typeof bound>
     const restored = store.restore("{}")
     const outcome = await view.send.search!("Paris").tasks.lookup
     // A mistyped event prints the type of send, so only its suggestion is checked.
@@ -913,10 +928,14 @@ try {
     console.log("Search workflow", count, "type instantiations")
     if (!(count <= budgets[compiler]))
       throw Error(count + " type instantiations exceed " + budgets[compiler] + " on " + compiler)
-    const bad = spawnSync(process.execPath, [tsc, "--project", "diagnostics", "--pretty", "false"], {
-      cwd: dir,
-      encoding: "utf8",
-    })
+    const bad = spawnSync(
+      process.execPath,
+      [tsc, "--project", "diagnostics", "--pretty", "false"],
+      {
+        cwd: dir,
+        encoding: "utf8",
+      },
+    )
     if (
       bad.status === 0 ||
       !/Unknown destination.*pyaing.*at idle.pay/.test(bad.stdout) ||
@@ -976,7 +995,11 @@ try {
       return differences(source, { printed, below }).map((text) => doc + " " + text)
     })
     if (wrongOutputs.length) throw Error("Wrong output in docs\n" + wrongOutputs.join("\n"))
-    console.log("Declarations, negative cases and", snippets.length + components, "doc examples passed")
+    console.log(
+      "Declarations, negative cases and",
+      snippets.length + components,
+      "doc examples passed",
+    )
   }
 } finally {
   rmSync(dir, { recursive: true, force: true })

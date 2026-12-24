@@ -1,6 +1,6 @@
 # Ask a machine or an actor
 
-`@local/fsm/inspect` answers debugging questions in plain English — what a machine does, why an actor is stuck, and why a click was ignored. You do not need to wire up logging before a bug happens: development builds automatically remember recent history for every actor.
+`@understudy-build/fsm/inspect` answers debugging questions in plain English — what a machine does, why an actor is stuck, and why a click was ignored. You do not need to wire up logging before a bug happens: development builds automatically remember recent history for every actor.
 
 | Question                                                     | Call                                                           |
 | ------------------------------------------------------------ | -------------------------------------------------------------- |
@@ -11,7 +11,7 @@
 | Which actors are currently alive and where were they made?   | `explain()`                                                    |
 | How do I turn a user's bug report into a deterministic test? | [`record` + `check.reproduce`](#turn-a-bug-report-into-a-test) |
 
-Want an interactive diagram over your running app instead of text? See [`@local/fsm/visual`](visual.md) (similar to Stately Inspector, running locally in your browser).
+Want an interactive diagram over your running app instead of text? See [`@understudy-build/fsm/visual`](visual.md) (similar to Stately Inspector, running locally in your browser).
 
 `explain` returns a plain string so you can print it in DevTools, a failed test, or an error log. Pass whatever you have: a machine, an actor, a child, a `useMachine` view, `view.send`, the return value of a send, or a [simulation](testing.md).
 
@@ -20,8 +20,8 @@ Want an interactive diagram over your running app instead of text? See [`@local/
 `explain(machine)` summarizes every state, event, task, and timer without running anything (works in production builds too). Pass a second argument (`explain(machine, "pick")`) to filter to one event or task:
 
 ```ts
-import * as f from "@local/fsm"
-import { explain } from "@local/fsm/inspect"
+import * as f from "@understudy-build/fsm"
+import { explain } from "@understudy-build/fsm/inspect"
 
 const booking = f.machine("browsing", {
   browsing: { pick: "holding" },
@@ -63,8 +63,8 @@ Leaving a state, or entering it again, stops its work. Late replies and clicks f
 Unlike an event logger (which only shows events that happened), `explain(app)` also shows **Not running** — timers and tasks that did NOT start because a `when` guard returned `false`:
 
 ```ts
-import * as f from "@local/fsm"
-import { explain } from "@local/fsm/inspect"
+import * as f from "@understudy-build/fsm"
+import { explain } from "@understudy-build/fsm/inspect"
 
 const checkout = f.machine(
   { state: "cart", data: { retries: 0 } },
@@ -124,8 +124,8 @@ Takes
 Wrap a send call directly in `explain(...)` to see whether it was accepted, ignored, refused by a branch, or dropped because its `view` was stale:
 
 ```ts
-import * as f from "@local/fsm"
-import { explain } from "@local/fsm/inspect"
+import * as f from "@understudy-build/fsm"
+import { explain } from "@understudy-build/fsm/inspect"
 
 const search = f.machine("idle", {
   idle: { search: "loading" },
@@ -153,8 +153,8 @@ Pass the direct return value of `view.send.<event>(...)` — cloned steps and `a
 `explain(app, event, data)` simulates an event dry-run without changing the actor. If the current state ignores it, it even tells you the shortest path to a state that accepts it:
 
 ```ts
-import * as f from "@local/fsm"
-import { explain } from "@local/fsm/inspect"
+import * as f from "@understudy-build/fsm"
+import { explain } from "@understudy-build/fsm/inspect"
 
 const post = f.machine("draft", {
   draft: { submit: "review" },
@@ -178,9 +178,9 @@ When the current state accepts the event, `explain` shows the destination, chang
 `record(app)` captures an actor's events, task replies, and timings as plain JSON. `check.reproduce(machine, recording)` replays that exact session on a virtual clock without calling your real APIs — ideal for regression tests:
 
 ```ts
-import * as f from "@local/fsm"
-import { explain, record } from "@local/fsm/inspect"
-import * as check from "@local/fsm/verify"
+import * as f from "@understudy-build/fsm"
+import { explain, record } from "@understudy-build/fsm/inspect"
+import * as check from "@understudy-build/fsm/verify"
 
 const place = f.data<{ place: string }>
 const search = f.machine("idle", {
@@ -221,9 +221,9 @@ console.log(explain(result.sim, "search"))
 In development, `record(view)` can be called **after** a bug occurs (because dev builds keep recent history automatically). In production, nothing is recorded until `record(app)` attaches — pass a custom `persist.attach` hook to `useMachine` if you want a "Report a bug" button in production:
 
 ```tsx
-import * as f from "@local/fsm"
-import { record, type Recorder } from "@local/fsm/inspect"
-import { useMachine } from "@local/fsm/react"
+import * as f from "@understudy-build/fsm"
+import { record, type Recorder } from "@understudy-build/fsm/inspect"
+import { useMachine } from "@understudy-build/fsm/react"
 
 const toggle = f.machine("off", { off: { press: "on" }, on: { press: "off" } })
 let tape: Recorder | undefined
@@ -249,4 +249,4 @@ export function Toggle({ report }: { report: (json: string) => void }) {
 
 ## What it costs
 
-Production bundles include zero inspection code unless they explicitly import `@local/fsm/inspect` (enforced by `pnpm run size`). In development (`NODE_ENV !== "production"` in Node), each actor buffers its last 100–400 steps in memory.
+Production bundles include zero inspection code unless they explicitly import `@understudy-build/fsm/inspect` (enforced by `pnpm run size`). In development (`NODE_ENV !== "production"` in Node), each actor buffers its last 100–400 steps in memory.

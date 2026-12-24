@@ -3,11 +3,12 @@ import { insert, render } from "@solidjs/web"
 import { fireEvent, within } from "@testing-library/dom"
 import { flush } from "solid-js"
 import { expect, it } from "vitest"
-import { useActor, useMachine } from "../src/solid.js"
-import { makeLamp } from "./lamp.js"
-import { checkEditor } from "./editor.js"
+
 import { drafts } from "../examples/auto-save.js"
 import { editor as screen } from "../examples/editor.js"
+import { useActor, useMachine } from "../src/solid.js"
+import { checkEditor } from "./editor.js"
+import { makeLamp } from "./lamp.js"
 
 it("updates a mounted signal and releases work when disposed", () => {
   const { lamp, active } = makeLamp()

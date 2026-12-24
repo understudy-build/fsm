@@ -1,5 +1,5 @@
-import * as f from "../src/index.js"
 import { child, type ChildOf, group, join, position, type TreeOf } from "../src/compose.js"
+import * as f from "../src/index.js"
 import { useMachine } from "../src/react.js"
 import { simulate } from "../src/verify.js"
 

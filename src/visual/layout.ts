@@ -1,4 +1,5 @@
 import type { Point } from "@understudy-build/figure"
+
 import { around, by, cards, clip, type Card, type Item } from "./cards.js"
 import type { Graph, Source } from "./graph.js"
 
@@ -200,7 +201,11 @@ export function layout(graph: Graph, list: readonly Card[]): Layout {
         const points: Point[] = [[edge(source, side), out(source, side)]]
         // The channels it runs through, each on the right of a layer.
         const end = forward ? to.layer - 1 : to.layer
-        for (let channel = forward ? source.layer : source.layer - 1; ; channel += forward ? 1 : -1) {
+        for (
+          let channel = forward ? source.layer : source.layer - 1;
+          ;
+          channel += forward ? 1 : -1
+        ) {
           const lane = laneAt(channel, net)
           const pass = passes.get(forward ? channel + 1 : channel)
           const y = channel === end ? into(to, far) : pass!.y + pass!.port
@@ -212,7 +217,11 @@ export function layout(graph: Graph, list: readonly Card[]): Layout {
       }),
     ),
   ]
-  const bottom = Math.max(0, ...all.map(({ y, height }) => y + height), ...frames.map((f) => f.bottom))
+  const bottom = Math.max(
+    0,
+    ...all.map(({ y, height }) => y + height),
+    ...frames.map((f) => f.bottom),
+  )
   return {
     cards: list.map((card) => {
       const { layer, y, height } = nodes.get(card.id)!
@@ -455,7 +464,9 @@ function lanesOf(bundles: readonly Bundle[], layer: number): Map<Bundle, number>
     return crossed + merged * 10
   }
   const order: Trunk[] = []
-  for (const trunk of [...trunks].sort((a, b) => span(b)[1] - span(b)[0] - span(a)[1] + span(a)[0])) {
+  for (const trunk of [...trunks].sort(
+    (a, b) => span(b)[1] - span(b)[0] - span(a)[1] + span(a)[0],
+  )) {
     let best = { at: 0, cost: Infinity }
     for (let at = 0; at <= order.length; at++) {
       const total = order.reduce(

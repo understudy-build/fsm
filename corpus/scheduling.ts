@@ -236,11 +236,22 @@ cases("original/scheduling/preemption", {
     [paused(), print(), print(), { printed: ["A1", "A2", "B1", "A2"] }],
   ],
   Earlier: [
-    [print(), urgent(), paused(), print(), { resume: 3, current: "A3", printed: ["A1", "A2", "B1"] }],
+    [
+      print(),
+      urgent(),
+      paused(),
+      print(),
+      { resume: 3, current: "A3", printed: ["A1", "A2", "B1"] },
+    ],
   ],
 }))
 
-const quota = { tokens: 3, charged: [] as string[], waiting: [] as string[], started: [] as string[] }
+const quota = {
+  tokens: 3,
+  charged: [] as string[],
+  waiting: [] as string[],
+  started: [] as string[],
+}
 function admit(s: typeof quota, id: string) {
   const key = id[0]!
   if (!s.tokens) {

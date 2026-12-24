@@ -1,7 +1,7 @@
+import type { TimerPlan, Context, Branch, Outcome, Row } from "./activity.js"
 import type { Flow } from "./automatic.js"
 import { decision, shape, skip } from "./edge.js"
 import { born } from "./journal.js"
-import type { TimerPlan, Context, Branch, Outcome, Row } from "./activity.js"
 import {
   bind,
   rawBrowser,
@@ -55,7 +55,9 @@ export type Target = {
   resume?: string
 }
 
-export type Targets = readonly Target[] & { readonly pick?: (payload: unknown) => readonly Target[] }
+export type Targets = readonly Target[] & {
+  readonly pick?: (payload: unknown) => readonly Target[]
+}
 
 // Public transitions and private outcomes share the same ordered-choice checks.
 export function choices(choice: Outcome, location: string) {
@@ -166,7 +168,8 @@ export function compile(
           outputs,
         }) as const
       // Only a mapper can make a decision. A payload is always data.
-      const act = map && (value as { [decision]?: (accept: typeof enter) => Result } | null)?.[decision]
+      const act =
+        map && (value as { [decision]?: (accept: typeof enter) => Result } | null)?.[decision]
       const step = act?.(enter) ?? enter(value)
       // History already contains parsed data.
       return !leaf && "state" in step ? (fields?.parse?.(step, state) ?? step) : step
@@ -212,7 +215,8 @@ export function compile(
   return freeze({
     initial: snapshot(first),
     [shape]: rows,
-    [startup]: (state?: Snapshot | string) => (state === undefined ? first : settle(snapshot(state))),
+    [startup]: (state?: Snapshot | string) =>
+      state === undefined ? first : settle(snapshot(state)),
     [runtime]: flow,
     [bind]: actions,
     get next() {

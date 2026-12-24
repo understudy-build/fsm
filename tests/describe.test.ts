@@ -1,7 +1,8 @@
 import { expect, test, vi } from "vitest"
-import * as f from "../src/index.js"
+
 import { deadline, debounce, watch } from "../src/activities.js"
 import { child, history, nest, parallel } from "../src/compose.js"
+import * as f from "../src/index.js"
 import { explain } from "../src/inspect.js"
 import { when } from "../src/workflow.js"
 
@@ -23,7 +24,10 @@ const search = f.machine("idle", {
   }),
   ready: f.on(f.data<{ place: string }>, {
     search: "loading",
-    save: [f.to("saved", ({ place }) => (place ? undefined : f.skip)), f.stay(() => f.refuse("Empty"))],
+    save: [
+      f.to("saved", ({ place }) => (place ? undefined : f.skip)),
+      f.stay(() => f.refuse("Empty")),
+    ],
   }),
   failed: f.on(f.data<{ city: string }>, { retry: f.to("loading", (data) => data) }),
   saved: {},

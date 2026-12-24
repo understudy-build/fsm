@@ -1,15 +1,19 @@
+import * as f from "@understudy-build/fsm"
+import { virtualClock } from "@understudy-build/fsm/verify"
+import { waitFor } from "@understudy-build/fsm/workflow"
 import { it, expect } from "vitest"
-import * as f from "@local/fsm"
-import { waitFor } from "@local/fsm/workflow"
-import { virtualClock } from "@local/fsm/verify"
+
 import { loadAccount, loaded, type Permissions } from "./account.js"
-import { paymentMachine, settled } from "./payment.js"
 import { autoSave, flushed } from "./drafts.js"
+import { paymentMachine, settled } from "./payment.js"
 
 it.each(["profile", "permissions"])("waits for both tasks with %s first", async (first) => {
   const profile = Promise.withResolvers<{ name: string }>()
   const permissions = Promise.withResolvers<Permissions>()
-  const app = loadAccount({ profile: () => profile.promise, permissions: () => permissions.promise })
+  const app = loadAccount({
+    profile: () => profile.promise,
+    permissions: () => permissions.promise,
+  })
   const result = waitFor(app.view.send.load!({ user: "Eli", team: "A" }), loaded)
   const updated = waitFor(app, "ready")
   const partial = Promise.withResolvers<void>()

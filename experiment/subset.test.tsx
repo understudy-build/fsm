@@ -1,12 +1,13 @@
+import { act, fireEvent, render } from "@testing-library/react"
+import * as f from "@understudy-build/fsm"
+import { waitFor } from "@understudy-build/fsm/workflow"
+import { StrictMode } from "react"
 // @vitest-environment happy-dom
 import { it, expect } from "vitest"
-import { act, fireEvent, render } from "@testing-library/react"
-import { StrictMode } from "react"
-import * as f from "@local/fsm"
-import { waitFor } from "@local/fsm/workflow"
-import { Directory, directory } from "./subset.js"
+
 import { loadAccount, loaded } from "./account.js"
 import { parallel } from "./evolution.js"
+import { Directory, directory } from "./subset.js"
 
 const input = { user: "Eli", team: "A" }
 const name = { name: "Eli" }
@@ -93,7 +94,11 @@ it("never delivers a replacement's results to the previous run", async () => {
   })
   const old = app.view.send.load!(input)
   const next = app.view.send.load!({ ...input, user: "Ana" })
-  expect(await old.settled).toEqual({ profile: cancelled, permissions: cancelled, audit: cancelled })
+  expect(await old.settled).toEqual({
+    profile: cancelled,
+    permissions: cancelled,
+    audit: cancelled,
+  })
   a.profile.resolve(name)
   b.profile.resolve({ name: "Ana" })
   expect(await next.tasks.profile).toEqual({ status: "done", value: { name: "Ana" } })
@@ -170,7 +175,10 @@ it("reports completed work even when its result transition is refused", async ()
   const model = f.machine("idle", {
     idle: { go: "busy" },
     busy: {
-      read: f.task(f.data<string>, { done: f.to("ready", () => f.refuse("obsolete")), fail: "idle" }),
+      read: f.task(f.data<string>, {
+        done: f.to("ready", () => f.refuse("obsolete")),
+        fail: "idle",
+      }),
     },
     ready: {},
   })
@@ -231,7 +239,9 @@ it("handles task names inherited from Object", async () => {
     idle: { load: "busy" },
     busy: { ["__proto__"]: task, constructor: task },
   })
-  const app = f.actor(model, { tasks: { ["__proto__"]: async () => {}, constructor: async () => {} } })
+  const app = f.actor(model, {
+    tasks: { ["__proto__"]: async () => {}, constructor: async () => {} },
+  })
   const run = app.view.send.load!()
   const results = await run.settled
   expect(results.constructor).toBe(await run.tasks.constructor)

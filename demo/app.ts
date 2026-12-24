@@ -49,7 +49,11 @@ export function mount(root: HTMLElement) {
     }
     toggle.textContent = leave ? "Unmount editor" : "Remount editor"
     finish.disabled = !active && !retry
-    finish.textContent = active ? "Finish " + active : retry ? "Retry " + state.data.draft : "Finish"
+    finish.textContent = active
+      ? "Finish " + active
+      : retry
+        ? "Retry " + state.data.draft
+        : "Finish"
     fail.disabled = !active
     fail.textContent = active ? "Fail " + active : "Fail"
     const output = root.querySelector("output")!

@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { StrictMode } from "react"
 import { afterEach, expect, test, vi } from "vitest"
+
 import * as f from "../src/index.js"
 import { explain, record, type Recording } from "../src/inspect.js"
 import { useMachine } from "../src/react.js"

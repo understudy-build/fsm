@@ -1,18 +1,17 @@
-import { child, group, history, join, nest } from "../src/compose.js"
-import { watch } from "../src/activities.js"
-import { emit, match, match as matchOutput, when } from "../src/workflow.js"
-import { search as city } from "../examples/city.js"
-import { player } from "../examples/player.js"
-import { socket } from "../examples/socket.js"
-import { store } from "../examples/socket-store.js"
-import { z } from "zod"
 import * as v from "valibot"
-import { simulate, explore } from "../src/verify.js"
-import { editor as composed } from "../examples/editor.js"
-import { checkout } from "../examples/checkout.js"
+import { z } from "zod"
+
 import { account } from "../examples/account.js"
+import { checkout } from "../examples/checkout.js"
+import { search as city } from "../examples/city.js"
+import { editor as composed } from "../examples/editor.js"
 import { paymentMachine } from "../examples/payment.js"
+import { player } from "../examples/player.js"
 import { search, searchBox } from "../examples/search.js"
+import { store } from "../examples/socket-store.js"
+import { socket } from "../examples/socket.js"
+import { watch } from "../src/activities.js"
+import { child, group, history, join, nest } from "../src/compose.js"
 import {
   task,
   after,
@@ -30,6 +29,8 @@ import {
   type Input,
   type ViewOf,
 } from "../src/index.js"
+import { simulate, explore } from "../src/verify.js"
+import { emit, match, match as matchOutput, when } from "../src/workflow.js"
 const light = machine({ initial: "off", states: { off: { turnOn: "on" }, on: { turnOff: "off" } } })
 // @ts-expect-error a known event on the wrong source must not widen the source
 light.step(light.initial, "turnOff")
@@ -81,8 +82,12 @@ actor(search)
 actor(light, { watch: { missing: () => {} } })
 // @ts-expect-error unknown task binding rejected
 actor(light, { tasks: { missing: async () => {} } })
-// @ts-expect-error override must carry destination fields
-actor(search, { initial: { state: "loading" }, onOutput: () => {}, tasks: { fetch: async () => [] } })
+actor(search, {
+  // @ts-expect-error override must carry destination fields
+  initial: { state: "loading" },
+  onOutput: () => {},
+  tasks: { fetch: async () => [] },
+})
 const payment = machine<{ state: S; event: E; output: { type: "notify" }; reason: "blocked" }>()
 payment({
   initial: "idle",
@@ -272,7 +277,9 @@ const lookup = define({
 })
 const worker = actor(lookup, { tasks: { refresh: async ({ id }) => id } })
 worker.attempt("stop")
-lookup.step({ state: "active", data: { id: 2 } }, { type: "refresh.done", data: 5 }).data.id.toFixed()
+lookup
+  .step({ state: "active", data: { id: 2 } }, { type: "refresh.done", data: 5 })
+  .data.id.toFixed()
 // @ts-expect-error completion is private to the actor
 worker.attempt("refresh.done", 2)
 // @ts-expect-error failure is private to the actor
@@ -311,7 +318,10 @@ define({
     idle: { start: enter },
     active: {
       // @ts-expect-error response names must belong to the result type
-      charge: task(charge, { match: { paid: "idle", challenged: "idle", typo: "idle" }, fail: "idle" }),
+      charge: task(charge, {
+        match: { paid: "idle", challenged: "idle", typo: "idle" },
+        fail: "idle",
+      }),
     },
   },
 })
@@ -464,8 +474,12 @@ on(id, {
 after(10)
 // @ts-expect-error task options must be known
 machine("idle", { idle: { run: task({ done: "idle", fail: "idle", typo: "idle" }) } })
-// @ts-expect-error duplicate service names would make ownership ambiguous
-machine("a", { a: { run: task({ done: "b", fail: "a" }) }, b: { run: task({ done: "b", fail: "a" }) } })
+machine("a", {
+  // @ts-expect-error duplicate service names would make ownership ambiguous
+  a: { run: task({ done: "b", fail: "a" }) },
+  // @ts-expect-error duplicate service names would make ownership ambiguous
+  b: { run: task({ done: "b", fail: "a" }) },
+})
 type Draft = { draft: string }
 const draft = data<Draft>
 const writing = data<{ current: string; queued?: string }>
@@ -489,8 +503,12 @@ actor(editor).view.send.edit?.({ draft: false })
 // @ts-expect-error a transition that reads the draft cannot run on an unrelated source
 machine("idle", { idle: { save }, saving: writing })
 const emptySave = to("saving", ({ draft }: Draft) => void draft)
-// @ts-expect-error the destination still requires current
-machine("idle", { idle: { edit: "editing" }, editing: on(draft, { save: emptySave }), saving: writing })
+machine("idle", {
+  idle: { edit: "editing" },
+  // @ts-expect-error the destination still requires current
+  editing: on(draft, { save: emptySave }),
+  saving: writing,
+})
 const wrongEdit = on(draft, {
   edit: stay(({ draft }, { id }: { id: number }) => ({ draft: draft + id })),
 })
@@ -519,7 +537,10 @@ machine("first", { steps, second: {} })
 machine("first", { first: steps })
 machine("first", {
   // @ts-expect-error an event cannot silently stop shared work
-  page: group({ first: { next: "second" }, second: { late: "first" } }, { late: after(5, "first") }),
+  page: group(
+    { first: { next: "second" }, second: { late: "first" } },
+    { late: after(5, "first") },
+  ),
 })
 machine("idle", {
   // @ts-expect-error only a nested group remembers its last state
@@ -528,7 +549,10 @@ machine("idle", {
   menu: nest("open", { open: {} })(),
 })
 const menuPages = machine("list", {
-  pages: group({ list: { open: "menu" }, menu: nest("empty", { empty: {} })() }, { close: "closed" }),
+  pages: group(
+    { list: { open: "menu" }, menu: nest("empty", { empty: {} })() },
+    { close: "closed" },
+  ),
   closed: {},
 })
 const outside: "closed" = menuPages.next.open().next.close().state
@@ -713,7 +737,10 @@ const explicit = machine<{
   state: { idle: void; ready: { cents: number } }
   event: { open: { raw: string }; cancel: void }
 }>()
-explicit({ initial: "idle", states: { idle: { open: "ready" }, ready: on(price, { cancel: "idle" }) } })
+explicit({
+  initial: "idle",
+  states: { idle: { open: "ready" }, ready: on(price, { cancel: "idle" }) },
+})
 explicit({
   initial: "idle",
   states: {
@@ -887,7 +914,9 @@ reviewOrder({
     paid: on(answer, { reset: "review", order: child(paymentMachine) }),
   },
 })
-const printer = machine("ready", { ready: { print: stay(() => emit(undefined, { type: "print" })) } })
+const printer = machine("ready", {
+  ready: { print: stay(() => emit(undefined, { type: "print" })) },
+})
 const desk = machine("open", { open: { printer: child(printer) } })
 const handlers = { print: () => {}, typo: () => {} }
 // @ts-expect-error an output handler must name an output
@@ -1079,8 +1108,11 @@ player.step("playing", "seek")
 nest("missing", { first: {} })()
 // @ts-expect-error a nested target must resolve
 machine("active", { active: nest("first", { first: { go: "missing" } })() })
-// @ts-expect-error the outer scope cannot see an unqualified leaf
-machine("closed", { closed: { go: "first", open: "active" }, active: nest("first", { first: {} })() })
+machine("closed", {
+  // @ts-expect-error the outer scope cannot see an unqualified leaf
+  closed: { go: "first", open: "active" },
+  active: nest("first", { first: {} })(),
+})
 machine("closed", {
   // @ts-expect-error only groups have history
   closed: { go: history("closed"), open: "active" },
@@ -1133,7 +1165,9 @@ machine(
   { state: "loaded", data: { id: 0 } },
   {
     // @ts-expect-error emitted payload with extra key is rejected
-    loaded: on(data<{ id: number }>, { emitExtra: stay(() => emit(nonFreshExtra, { type: "done" })) }),
+    loaded: on(data<{ id: number }>, {
+      emitExtra: stay(() => emit(nonFreshExtra, { type: "done" })),
+    }),
   },
 )
 const mergedUnion = { a: 1, b: "oops" }
@@ -1359,7 +1393,9 @@ machine("idle", {
   named: { wait: after(5, "waited") },
   mapped: { rule: when(() => true, "ruled") },
   first: { load: task(data<number>, { done: "done", fail: "failed" }) },
-  second: { rate: task(data<"high" | "low">, { match: { high: "high", low: "low" }, fail: "failed" }) },
+  second: {
+    rate: task(data<"high" | "low">, { match: { high: "high", low: "low" }, fail: "failed" }),
+  },
   asked: { feed: watch<"on" | "off">()({ match: { on: "on", off: "off" }, fail: "cut" }) },
   waited: { run: child(errand, { done: { done: "ran", lost: "dropped" } }) },
   ruled: { both: join({ a: [errand, "done"] }, "joined") },
@@ -1402,5 +1438,9 @@ machine({
   // @ts-expect-error starts covers only the states it names
   states: { blank: {}, imported: {}, never: {} },
 })
-// @ts-expect-error starts names states of the table
-machine({ initial: "blank", starts: ["import"], states: { blank: { go: "imported" }, imported: {} } })
+machine({
+  initial: "blank",
+  // @ts-expect-error starts names states of the table
+  starts: ["import"],
+  states: { blank: { go: "imported" }, imported: {} },
+})

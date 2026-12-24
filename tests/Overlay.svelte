@@ -1,7 +1,8 @@
 <script lang="ts">
   import { untrack } from "svelte"
-  import { useActor, useMachine } from "../src/svelte.js"
+
   import { player } from "../examples/overlay.js"
+  import { useActor, useMachine } from "../src/svelte.js"
   import type { OverlayProps } from "./overlay.js"
 
   let props: OverlayProps = $props()

@@ -1,7 +1,15 @@
 import { observers, type Observable } from "./actor.js"
+import {
+  cancelled,
+  invalid,
+  snapshot,
+  stopped,
+  trail,
+  type Snapshot,
+  type Variant,
+} from "./model.js"
 import { cursors } from "./ref.js"
 import type { Cursor, Followed, Waiter } from "./send.js"
-import { cancelled, invalid, snapshot, stopped, trail, type Snapshot, type Variant } from "./model.js"
 
 export class Stopped extends Error {
   override readonly name = "Stopped"
@@ -13,7 +21,10 @@ export class Stopped extends Error {
 type Names<K> = K | readonly [K, ...K[]]
 type Later<Step> = Step extends Followed<Snapshot, infer D> ? D : never
 /** How a send ended: in one of the states K, or before it could reach any. */
-export type Waited<S extends Snapshot, K, Step> = Step extends { status: "refused"; reason: infer R }
+export type Waited<S extends Snapshot, K, Step> = Step extends {
+  status: "refused"
+  reason: infer R
+}
   ? { readonly status: "refused"; readonly reason: R }
   : Step extends { status: "stale" | "ignored" }
     ? { readonly status: Step["status"] }
@@ -42,7 +53,9 @@ export function waitFor(
   target: string | readonly string[] | { state: string | readonly string[]; signal?: AbortSignal },
 ): Promise<unknown> {
   const { state, signal } =
-    typeof target === "string" || !("state" in target) ? { state: target, signal: undefined } : target
+    typeof target === "string" || !("state" in target)
+      ? { state: target, signal: undefined }
+      : target
   const names = typeof state === "string" ? [state] : [...state]
   const sent = cursors.get(source)
   if (sent) return trackSend(sent, names)

@@ -1,10 +1,10 @@
-import { match } from "./matching.js"
 import type { session } from "./actor.js"
 import type { MachineView } from "./binding.js"
 import type { ChildRef } from "./child.js"
 import type { Machine } from "./machine.js"
-import type { Moment, Call, Cursor } from "./send.js"
+import { match } from "./matching.js"
 import { invalid, toEvent, type Event, type Snapshot } from "./model.js"
+import type { Moment, Call, Cursor } from "./send.js"
 
 export const observers = Symbol()
 

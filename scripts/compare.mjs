@@ -1,8 +1,9 @@
 // Optional local experiment. This script reads sibling implementations.
 import assert from "node:assert/strict"
 import { resolve } from "node:path"
-import { setImmediate } from "node:timers/promises"
 import { test } from "node:test"
+import { setImmediate } from "node:timers/promises"
+
 import { build } from "esbuild"
 
 const siblings = process.env.FSM_PROJECTS ?? ".."
@@ -44,7 +45,7 @@ const implementations = {
   },
 }
 for (const [name, { create, edits, current }] of Object.entries(implementations)) {
-  test(name + " with an in-flight save, queued edit and unmount", async ({ mock }) => {
+  await test(name + " with an in-flight save, queued edit and unmount", async ({ mock }) => {
     mock.timers.enable({ apis: ["setTimeout"] })
     const writes = []
     const actor = create((draft, signal) => {
@@ -77,7 +78,7 @@ for (const [name, { create, edits, current }] of Object.entries(implementations)
   })
 }
 
-test("cancel and repeat the same request, then deliver the first reply", async () => {
+await test("cancel and repeat the same request, then deliver the first reply", async () => {
   const way = race()
   assert.equal(way.first().status, "stale")
   assert.equal(way.second().status, "ok")

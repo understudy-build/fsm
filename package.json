@@ -1,15 +1,32 @@
 {
-  "name": "@local/fsm",
+  "name": "@understudy-build/fsm",
   "version": "0.1.0",
-  "private": true,
-  "description": "A standalone prototype for typed transitions, visit-bound actions and scoped work",
+  "description": "Typed TypeScript state machines with visit-bound actions, scoped work, and React, Vue, Solid and Svelte adapters.",
+  "keywords": [
+    "fsm",
+    "react",
+    "solid",
+    "state-machine",
+    "svelte",
+    "typescript",
+    "vue",
+    "workflow"
+  ],
+  "homepage": "https://github.com/understudy-build/fsm#readme",
+  "bugs": "https://github.com/understudy-build/fsm/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/understudy-build/fsm.git"
+  },
   "bin": {
     "fsm-visual": "dist/visual/source/cli.js"
   },
   "files": [
     "dist",
     "README.md",
-    "docs"
+    "docs",
+    "LICENSE.md"
   ],
   "type": "module",
   "sideEffects": false,
@@ -63,13 +80,17 @@
       "default": "./dist/workflow.js"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
-    "build": "node -e 'require(\"node:fs\").rmSync(\"dist\", { recursive: true, force: true })' && tsc -p tsconfig.build.json && tsc -p tsconfig.tool.json && node scripts/visual.mjs && node scripts/compact.mjs",
-    "typecheck": "tsc --noEmit && tsc -p experiment/tests.json",
+    "build": "node -e 'require(\"node:fs\").rmSync(\"dist\", { recursive: true, force: true })' && tsrs -p tsconfig.build.json && tsrs -p tsconfig.tool.json && node scripts/visual.mjs && node scripts/compact.mjs",
+    "typecheck": "tsrs --noEmit && tsrs -p experiment/tests.json",
     "test": "pnpm build && vitest run && vitest run --mode dist tests/visual.test.ts tests/visual-source.test.ts",
     "format": "oxfmt",
+    "format:check": "oxfmt --check",
     "lint": "oxlint --deny-warnings",
-    "check": "pnpm format --check && pnpm lint && pnpm typecheck && pnpm test && node scripts/consumer.mjs && node scripts/size.mjs && node scripts/benchmark.mjs && node scripts/authoring.mjs && pnpm demo",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && node scripts/consumer.mjs && node scripts/size.mjs && node scripts/benchmark.mjs && node scripts/authoring.mjs && pnpm demo",
     "consumer": "pnpm build && node scripts/consumer.mjs",
     "size": "pnpm build && node scripts/size.mjs && node scripts/authoring.mjs",
     "benchmark": "pnpm build && node scripts/benchmark.mjs",
@@ -78,38 +99,42 @@
     "demo": "node scripts/demo.mjs"
   },
   "devDependencies": {
-    "@solidjs/web": "^2.0.4",
-    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@changesets/changelog-github": "2.0.1",
+    "@changesets/cli": "3.2.0",
+    "@solidjs/web": "2.0.6",
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
-    "@types/node": "^24.0.0",
-    "@types/react": "19.3.3",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@understudy-build/figure": "0.8.0",
     "esbuild": "0.28.2",
     "happy-dom": "21.0.4",
-    "oxfmt": "0.82.0",
-    "oxlint": "1.97.0",
+    "oxfmt": "0.84.0",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "solid-js": "^2.0.4",
-    "svelte": "^5.57.3",
+    "solid-js": "2.0.6",
+    "svelte": "5.63.0",
     "ts5": "npm:typescript@5.9.3",
     "ts6": "npm:typescript@6.0.3",
-    "typescript": "7.0.2",
+    "tsrs": "7.1.0",
+    "typescript": "7.1.2",
     "valibot": "1.6.0",
-    "vite": "^8.4.2",
+    "vite": "8.4.6",
     "vitest": "5.1.2",
-    "vue": "^3.5.45",
+    "vue": "3.5.48",
     "zod": "4.6.7"
   },
   "peerDependencies": {
-    "@solidjs/web": "^2.0.4",
+    "@solidjs/web": ">=2",
     "react": ">=18",
-    "solid-js": "^2.0.4",
-    "svelte": "^5.57.3",
+    "solid-js": ">=2",
+    "svelte": ">=5.7",
     "typescript": ">=5.9",
-    "vue": "^3.5.45"
+    "vue": ">=3.3"
   },
   "peerDependenciesMeta": {
     "react": {
@@ -131,5 +156,8 @@
       "optional": true
     }
   },
-  "packageManager": "pnpm@12.26.0"
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "packageManager": "pnpm@12.30.1"
 }

@@ -1,14 +1,17 @@
 import type {
-  Built,
-  CheckContract,
-  Names as TreeNames,
-  Initial,
-  InitialData,
-  InitialRow,
-  CheckTree,
-  DeclaredRows,
-  GroupsOf,
-} from "./hierarchy.js"
+  AllBranches,
+  Kinds,
+  KindOf,
+  Keys,
+  Plan,
+  ReplyNames,
+  RowAt,
+  Select,
+  Table,
+  Declaration,
+  Selected,
+  Refusals,
+} from "./activity.js"
 import type {
   CanDiscard,
   ResolveResults,
@@ -19,6 +22,20 @@ import type {
   ValidationOf,
   Validations,
 } from "./author.js"
+import type { Capture, CheckMessage, Exactly, Send, Stored, Stores, Ways } from "./direct.js"
+import type { Destinations, Outputs, Quiet, Reasons } from "./edge.js"
+import { build, type Definition } from "./graph.js"
+import type {
+  Built,
+  CheckContract,
+  Names as TreeNames,
+  Initial,
+  InitialData,
+  InitialRow,
+  CheckTree,
+  DeclaredRows,
+  GroupsOf,
+} from "./hierarchy.js"
 import type {
   bind,
   Bind,
@@ -41,23 +58,6 @@ import type {
   StateAt,
   Variant,
 } from "./model.js"
-import { build, type Definition } from "./graph.js"
-import type {
-  AllBranches,
-  Kinds,
-  KindOf,
-  Keys,
-  Plan,
-  ReplyNames,
-  RowAt,
-  Select,
-  Table,
-  Declaration,
-  Selected,
-  Refusals,
-} from "./activity.js"
-import type { Destinations, Outputs, Quiet, Reasons } from "./edge.js"
-import type { Capture, CheckMessage, Exactly, Send, Stored, Stores, Ways } from "./direct.js"
 export type StateName<T> = T extends string
   ? T
   : T extends { readonly state: infer K extends string }
@@ -69,7 +69,11 @@ type EventName<T> = T extends string
     ? K
     : never
 export type RequiredEvents<Row> = {
-  [K in keyof Row & string]-?: undefined extends Row[K] ? never : Row[K] extends Declaration ? never : K
+  [K in keyof Row & string]-?: undefined extends Row[K]
+    ? never
+    : Row[K] extends Declaration
+      ? never
+      : K
 }[keyof Row & string]
 type Denied<C, R = Reasons<C>> = C extends string
   ? never
@@ -120,7 +124,9 @@ export type Strict<S extends Snapshot, F extends string, C, T, A = AutoTable<T>>
 
 type Follow<S extends Snapshot, E extends Event, T, F extends string, C, A> =
   Reach<A, Destinations<C, F>> extends infer D extends string
-    ? ValidationOf<T, F, C> | Denied<C> | (Taken<S, F, C, A, D> & { readonly next: Next<S, E, T, D> })
+    ? | ValidationOf<T, F, C>
+      | Denied<C>
+      | (Taken<S, F, C, A, D> & { readonly next: Next<S, E, T, D> })
     : never
 
 type TaskKeysAt<T, F extends string> = F extends keyof T ? Keys<T[F], "task"> : never
@@ -232,7 +238,10 @@ type OneName<I> = [Single<I>] extends [never] ? Problem<"Name one state of this 
 type Place<Row, D, I, V> =
   IsVoid<I, D> extends true
     ? { readonly state: I; readonly data?: undefined }
-    : { readonly state: I & OneName<NoInfer<I>>; readonly data: Stored<NoInfer<Row>, NoInfer<D>, V> }
+    : {
+        readonly state: I & OneName<NoInfer<I>>
+        readonly data: Stored<NoInfer<Row>, NoInfer<D>, V>
+      }
 type Rows<T, S extends Snapshot> = ResolveResults<DeclaredRows<T>, S>
 type Define<
   A extends Spec,

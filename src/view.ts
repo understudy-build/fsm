@@ -1,9 +1,9 @@
-import { match, type StateMatch } from "./matching.js"
-import type { GroupCheck } from "./hierarchy.js"
-import type { Notify } from "./work.js"
-import { tree, type Branch } from "./tree.js"
 import type { Actions } from "./actor.js"
+import type { GroupCheck } from "./hierarchy.js"
+import { match, type StateMatch } from "./matching.js"
 import type { Event, Single, Snapshot } from "./model.js"
+import { tree, type Branch } from "./tree.js"
+import type { Notify } from "./work.js"
 
 // A region is there for as long as its state. Any other child can be absent from its own.
 type Child = { name: string; from: string; view: unknown; region: boolean }
@@ -58,7 +58,9 @@ type Prefixes<K extends string> = [Extract<K, `${string}.${string}`>] extends [n
   : K extends `${infer Head}.${infer Rest}`
     ? Head | `${Head}.${Prefixes<Rest>}`
     : never
-type Matches<V, P extends string> = [Extract<keyof V & string, `${string}.${string}`>] extends [never]
+type Matches<V, P extends string> = [Extract<keyof V & string, `${string}.${string}`>] extends [
+  never,
+]
   ? V[P & keyof V]
   : P extends keyof V
     ? V[P | Extract<keyof V & string, `${P}.${string}`>]
@@ -102,9 +104,11 @@ type LiveCases<V extends Record<keyof V, { send: object }>, E extends string> = 
       : V[K] & { readonly send: Partial<Record<Missing, never>> }
     : never
 }[keyof V]
-type Live<V extends Record<keyof V, { send: object }>, E extends string, C extends Child = never> = [
-  C,
-] extends [never]
+type Live<
+  V extends Record<keyof V, { send: object }>,
+  E extends string,
+  C extends Child = never,
+> = [C] extends [never]
   ? ViewMethods<V, E> & LiveCases<V, E>
   : ViewMethods<V, E> & ChildMethods<V, C> & LiveCases<V, E>
 export type View<S extends Snapshot, E extends Event, T, C extends Child = never> =

@@ -2,8 +2,10 @@
 // @vitest-environment-options { "url": "http://localhost:5173/" }
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
+
 import { fireEvent, waitFor, within } from "@testing-library/dom"
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest"
+
 import { autoSave } from "../examples/auto-save.js"
 import { checkout, openCheckout } from "../examples/checkout.js"
 import { player } from "../examples/overlay.js"
@@ -167,7 +169,10 @@ test("several actors are listed, and one that stops stays readable", async () =>
 
 test("hundreds of steps open a page at a time", () => {
   const app = f.actor(
-    f.machine({ state: "on", data: 0 }, { on: f.on(f.data<number>, { add: f.stay((n) => n + 1) }) }),
+    f.machine(
+      { state: "on", data: 0 },
+      { on: f.on(f.data<number>, { add: f.stay((n) => n + 1) }) },
+    ),
   )
   onTestFinished(() => app.stop())
   open(app)
@@ -243,16 +248,18 @@ test("a recording from production opens like an actor", () => {
   expect(active()).toBe("State closed, active")
   expect(details().getByText("Ignored: closed does not take cancel.")).toBeTruthy()
   fireEvent.click(button("Step back"))
-  expect(steps().find((step) => step.getAttribute("aria-selected") === "true")!.textContent).toContain(
-    "review → closed",
-  )
+  expect(
+    steps().find((step) => step.getAttribute("aria-selected") === "true")!.textContent,
+  ).toContain("review → closed")
 })
 
 test("a recording file opens from the panel, and any other file says why it does not", async () => {
   open(start())
   const pick = (name: string, text: string) => {
     fireEvent.click(button("Open recording"))
-    const input = document.querySelector("fsm-visual")!.shadowRoot!.querySelector("input[type=file]")!
+    const input = document
+      .querySelector("fsm-visual")!
+      .shadowRoot!.querySelector("input[type=file]")!
     fireEvent.change(input, { target: { files: [new File([text], name)] } })
   }
   pick("notes.json", "{}")
@@ -341,7 +348,9 @@ test("an edit in the diagram changes the source, once it is saved", async () => 
     `vscode://file${shop.root}/examples/checkout.ts:10`,
   )
   fireEvent.click(button(/^cancel, leads to closed/))
-  fireEvent.change(form().getByRole("combobox", { name: "Leads to" }), { target: { value: "paid" } })
+  fireEvent.change(form().getByRole("combobox", { name: "Leads to" }), {
+    target: { value: "paid" },
+  })
   await waitFor(() => expect(button(/^cancel, leads to paid/)).toBeTruthy())
   expect(changes().getByText("cancel in review leads to paid instead of closed")).toBeTruthy()
   // The event now needs an amount, which the compiler knows.
@@ -351,7 +360,9 @@ test("an edit in the diagram changes the source, once it is saved", async () => 
   await settled()
   fireEvent.click(changes().getByRole("button", { name: /^Save/ }))
   await waitFor(() =>
-    expect(changes().getByText("Saved examples/checkout.ts. Reload the page to run it.")).toBeTruthy(),
+    expect(
+      changes().getByText("Saved examples/checkout.ts. Reload the page to run it."),
+    ).toBeTruthy(),
   )
   expect(changes().getByRole("button", { name: "Reload page" })).toBeTruthy()
   expect(shop.read("checkout.ts")).toBe(shop.before.replace('cancel: "closed"', 'cancel: "paid"'))
@@ -399,7 +410,9 @@ test("deleting a state that others target shows the problem on the event, and ca
 
   await waitFor(() => expect(changes().getByRole("heading", { name: "2 problems" })).toBeTruthy())
   expect(changes().getByText("Unknown destination 'closed' at review.cancel")).toBeTruthy()
-  const broken = button(/^cancel, leads to closed, which does not exist, problem: Unknown destination/)
+  const broken = button(
+    /^cancel, leads to closed, which does not exist, problem: Unknown destination/,
+  )
   fireEvent.click(changes().getByRole("button", { name: "review, cancel" }))
   expect(broken.getAttribute("aria-pressed")).toBe("true")
 
@@ -471,7 +484,9 @@ test("a machine with regions says why its events are read only", async () => {
   onTestFinished(() => app.stop())
   await edit("overlay.ts", app)
   expect(form().getByRole("heading", { name: "State on" })).toBeTruthy()
-  expect(form().getByText("Read only. Its events belong to the machines of its regions.")).toBeTruthy()
+  expect(
+    form().getByText("Read only. Its events belong to the machines of its regions."),
+  ).toBeTruthy()
 })
 
 test("a production actor shows its steps from then on, without a diagram", async () => {

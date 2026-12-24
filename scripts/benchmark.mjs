@@ -1,11 +1,13 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { setImmediate } from "node:timers/promises"
+
 import { version } from "esbuild"
+
 import { bundle } from "./bundle.mjs"
 
 const toggle =
-  'import * as f from "@local/fsm";const m=f.machine("off",{off:{flip:"on"},on:{flip:"off"}});'
+  'import * as f from "@understudy-build/fsm";const m=f.machine("off",{off:{flip:"on"},on:{flip:"off"}});'
 const request = readFileSync("benchmarks/request.ts", "utf8")
 const budgets = { toggle: 1576, actor: 3190, request: 5300 }
 const fixtures = {

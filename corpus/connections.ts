@@ -68,7 +68,12 @@ cases("connections/consent", {
         connect(),
         focus(),
         result("empty"),
-        { settings: "failed", wizard: "failed", starting: true, $outputs: [...begin, lookup, failure] },
+        {
+          settings: "failed",
+          wizard: "failed",
+          starting: true,
+          $outputs: [...begin, lookup, failure],
+        },
       ],
       [url(consent), focus(), { checking: false, $outputs: [navigate] }],
     ],
@@ -203,7 +208,13 @@ cases("connections/dialogs", {
       ],
       [
         linked(false),
-        { dialog: "none", busy: true, done: false, submitting: false, $outputs: [{ _tag: "error" }] },
+        {
+          dialog: "none",
+          busy: true,
+          done: false,
+          submitting: false,
+          $outputs: [{ _tag: "error" }],
+        },
       ],
     ],
     Widget: [
@@ -320,7 +331,13 @@ cases("connections/hosts", {
       ],
     ],
     Lookup: [
-      [start({ surface: "cards", id: "A" }), another, second, first, { flow: "B", resolving: false }],
+      [
+        start({ surface: "cards", id: "A" }),
+        another,
+        second,
+        first,
+        { flow: "B", resolving: false },
+      ],
     ],
   }
 })
@@ -373,7 +390,9 @@ cases("connections/migration", {
           return { _tag: "verify" }
         case "verified":
           return { _tag: "register" }
-        default:
+        case "complete":
+        case "not started":
+        case "not submitted":
           return reset(s)
       }
     },
@@ -473,7 +492,11 @@ cases("connections/recovery", {
       observed("unregistered"),
       foreground(),
       effect(),
-      { device: null, busy: true, $outputs: [{ _tag: "release" }, { _tag: "connect", attempt: 1 }] },
+      {
+        device: null,
+        busy: true,
+        $outputs: [{ _tag: "release" }, { _tag: "connect", attempt: 1 }],
+      },
     ],
   ],
   Exhausted: [

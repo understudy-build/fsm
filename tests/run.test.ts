@@ -1,6 +1,7 @@
 import { expect, expectTypeOf, onTestFinished, test } from "vitest"
-import * as f from "../src/index.js"
+
 import { child, group, parallel } from "../src/compose.js"
+import * as f from "../src/index.js"
 import { simulate } from "../src/verify.js"
 import { waitFor } from "../src/workflow.js"
 
@@ -106,7 +107,10 @@ test("a later service selects its field without narrowing the previous result", 
     loading: { load: f.run(load, { input: "id", done: "ready", fail: "idle" }) },
     ready: {},
   })
-  expectTypeOf<f.DataOf<typeof directory, "loading">>().toEqualTypeOf<{ id: number; email: string }>()
+  expectTypeOf<f.DataOf<typeof directory, "loading">>().toEqualTypeOf<{
+    id: number
+    email: string
+  }>()
   const app = f.actor(directory)
   onTestFinished(() => app.stop())
   app.view.send.open!("ada@example.org")

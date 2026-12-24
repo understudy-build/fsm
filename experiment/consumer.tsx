@@ -1,5 +1,6 @@
-import { useMachine } from "@local/fsm/react"
-import type { TaskOf } from "@local/fsm"
+import type { TaskOf } from "@understudy-build/fsm"
+import { useMachine } from "@understudy-build/fsm/react"
+
 import { search } from "./cases.js"
 
 export function Search({

@@ -327,7 +327,12 @@ cases("original/parallel/mixing", {
     ],
   ],
   Overlap: [
-    [begin("directions"), begin("speech"), end("directions"), { volume: 80, saved: { speech: 30 } }],
+    [
+      begin("directions"),
+      begin("speech"),
+      end("directions"),
+      { volume: 80, saved: { speech: 30 } },
+    ],
     [end("speech"), { volume: 30, saved: {} }],
   ],
   Manual: [[begin("speech"), adjust(45), { volume: 45 }, end("speech"), { volume: 80 }]],
@@ -459,7 +464,12 @@ cases("original/parallel/pairing", {
     [advance(61), notify("B"), { local: { A: "connected", B: "expired" }, status: "linked" }],
   ],
   Missing: [
-    [confirm("A"), deliver("A"), advance(60), { status: "rejected", accepted: { A: true, B: false } }],
+    [
+      confirm("A"),
+      deliver("A"),
+      advance(60),
+      { status: "rejected", accepted: { A: true, B: false } },
+    ],
   ],
 }))
 
@@ -515,7 +525,11 @@ cases("original/parallel/projection", {
       finish({ id: "B", slide: 3 }),
       { show: { A: 2, B: 3 }, local: 3 },
     ],
-    [finish({ id: "B", slide: 2 }), finish({ id: "A", slide: 3 }), { show: { A: 3, B: 2 }, local: 3 }],
+    [
+      finish({ id: "B", slide: 2 }),
+      finish({ id: "A", slide: 3 }),
+      { show: { A: 3, B: 2 }, local: 3 },
+    ],
   ],
   Failure: [
     [

@@ -1,7 +1,7 @@
-import type { Matched } from "./matching.js"
+import type { Context, Keys, Failure as TaskFailure } from "./activity.js"
 import type { Destinations, Keys as UnionKeys, Target } from "./edge.js"
 import type { Result } from "./graph.js"
-import type { Context, Keys, Failure as TaskFailure } from "./activity.js"
+import type { Matched } from "./matching.js"
 import { deferred, type Path, type Snapshot, type Status } from "./model.js"
 
 /**
@@ -33,10 +33,15 @@ export type Inbox = readonly [
   trace: <A extends NonNullable<Moment["step"]>>(step: A, moment?: Moment) => A,
 ]
 
-type Denied = { readonly status: "refused"; readonly reason: unknown } | { readonly status: "ignored" }
+type Denied =
+  | { readonly status: "refused"; readonly reason: unknown }
+  | { readonly status: "ignored" }
 declare const follow: unique symbol
 /** A queued send can still be refused or ignored when its turn comes. */
-export interface Followed<out S extends Snapshot, out Later extends Denied = Denied> extends Matched {
+export interface Followed<
+  out S extends Snapshot,
+  out Later extends Denied = Denied,
+> extends Matched {
   readonly [follow]: readonly [S, Later]
 }
 
@@ -49,7 +54,11 @@ type Results<C> = C extends { kind: "task"; result?: (source: never) => infer V;
     | ("when" extends UnionKeys<J> ? Skipped : never)
   : Skipped
 // Distribute over the selected rows, so a job missing in a possible state can be skipped.
-type Outcome<Row, J> = Row extends unknown ? (J extends keyof Row ? Results<Row[J]> : Skipped) : never
+type Outcome<Row, J> = Row extends unknown
+  ? J extends keyof Row
+    ? Results<Row[J]>
+    : Skipped
+  : never
 type Names<Row> = Row extends unknown ? Keys<Row, "task"> : never
 type Tasks<Row, Other> = [Names<Row>] extends [never]
   ? {}

@@ -1,5 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
-import * as f from "../src/index.js"
+
+import { controls, playback, player } from "../examples/overlay.js"
+import { watch } from "../src/activities.js"
 import {
   child,
   group,
@@ -10,10 +12,9 @@ import {
   position,
   type RegionData,
 } from "../src/compose.js"
-import { watch } from "../src/activities.js"
-import { emit, waitFor, when } from "../src/workflow.js"
+import * as f from "../src/index.js"
 import { virtualClock } from "../src/verify.js"
-import { controls, playback, player } from "../examples/overlay.js"
+import { emit, waitFor, when } from "../src/workflow.js"
 
 type Shown = ReturnType<typeof open>["app"]
 const show = ({ data }: ReturnType<Shown["get"]>) =>
@@ -576,7 +577,9 @@ describe("the parent state", () => {
       }),
     )
     grouped.view.send.shut?.()
-    expect(grouped.get()).toMatchObject({ data: { door: { state: "shut" }, lamp: { state: "off" } } })
+    expect(grouped.get()).toMatchObject({
+      data: { door: { state: "shut" }, lamp: { state: "off" } },
+    })
     grouped.view.send.rest?.()
     expect(grouped.children.door).toBeUndefined()
     grouped.view.send.hide?.()
@@ -607,9 +610,11 @@ describe("the parent state", () => {
       children: { vault: { children: { download: { tasks: { load } } } } },
     })
     app.children.vault!.children.download!.view.send.start!()
-    expect(app.view.children.vault?.is("on") && app.view.children.vault.children.lock.data).toEqual({
-      uses: 1,
-    })
+    expect(app.view.children.vault?.is("on") && app.view.children.vault.children.lock.data).toEqual(
+      {
+        uses: 1,
+      },
+    )
     app.view.send.leave?.()
     expect(calls.map(({ signal }) => signal.aborted)).toEqual([true])
     app.stop()

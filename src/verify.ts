@@ -132,7 +132,8 @@ function structuralKey(state: unknown): string {
         return ["bigint", String(value)]
       case "object":
         break
-      default:
+      case "function":
+      case "symbol":
         unsupported()
     }
     if (value === null) return null
@@ -172,7 +173,8 @@ function structuralKey(state: unknown): string {
         kind,
         fields.sort().map((key) => {
           let owner: object | null = value
-          if (error) while (owner && !Object.hasOwn(owner, key)) owner = Object.getPrototypeOf(owner)
+          if (error)
+            while (owner && !Object.hasOwn(owner, key)) owner = Object.getPrototypeOf(owner)
           const field = owner && Object.getOwnPropertyDescriptor(owner, key)
           if (field && !("value" in field)) unsupported()
           return [key, child(field?.value)]
@@ -391,7 +393,9 @@ function label(name: string) {
 }
 
 /** Render the declared edges. Guards are not executed. */
-export function mermaid<S extends Snapshot, E extends Event, O, R>(model: Model<S, E, O, R>): string {
+export function mermaid<S extends Snapshot, E extends Event, O, R>(
+  model: Model<S, E, O, R>,
+): string {
   const ids = new Map(model.states.map((state, i) => [state, `s${i}`]))
   return [
     "stateDiagram-v2",
@@ -483,7 +487,8 @@ export function interleave<S extends Snapshot, E extends Event, O, R>(
   do {
     if (schedules === maxSchedules)
       return { status: "limited", reason: "maxSchedules", schedules, steps }
-    if (steps + length > maxSteps) return { status: "limited", reason: "maxSteps", schedules, steps }
+    if (steps + length > maxSteps)
+      return { status: "limited", reason: "maxSteps", schedules, steps }
     const trace: E[] = []
     const outputs: O[] = []
     const refusals: R[] = []

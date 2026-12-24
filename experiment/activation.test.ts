@@ -1,8 +1,9 @@
-import { at } from "../tests/record.js"
+import * as f from "@understudy-build/fsm"
+import * as compose from "@understudy-build/fsm/compose"
+import { waitFor, when } from "@understudy-build/fsm/workflow"
 import { expect, expectTypeOf, it } from "vitest"
-import * as f from "@local/fsm"
-import * as compose from "@local/fsm/compose"
-import { waitFor, when } from "@local/fsm/workflow"
+
+import { at } from "../tests/record.js"
 
 it("keeps a pending send when a different action throws before commit", async () => {
   const model = f.machine("idle", {
@@ -336,19 +337,22 @@ it("follows a send whose handler a nested state overrides", async () => {
   app.stop()
 })
 
-it.each(["idle", "busy"] as const)("types and dispatches a union destination of %s", async (target) => {
-  const model = f.machine("idle", {
-    idle: { go: f.to(target, () => {}) },
-    busy: { read: f.task({ done: "idle", fail: "idle" }) },
-  })
-  const app = f.actor(model, { tasks: { read: async () => {} } })
-  const run = app.view.send.go!()
-  expect(run.status).toBe("accepted")
-  // @ts-expect-error the send may have entered the state without the task
-  void run.tasks.read
-  expect("read" in run.tasks && (await run.tasks.read).status).toBe(target === "busy" && "done")
-  app.stop()
-})
+it.each(["idle", "busy"] as const)(
+  "types and dispatches a union destination of %s",
+  async (target) => {
+    const model = f.machine("idle", {
+      idle: { go: f.to(target, () => {}) },
+      busy: { read: f.task({ done: "idle", fail: "idle" }) },
+    })
+    const app = f.actor(model, { tasks: { read: async () => {} } })
+    const run = app.view.send.go!()
+    expect(run.status).toBe("accepted")
+    // @ts-expect-error the send may have entered the state without the task
+    void run.tasks.read
+    expect("read" in run.tasks && (await run.tasks.read).status).toBe(target === "busy" && "done")
+    app.stop()
+  },
+)
 
 it("does not start a write when the guard lookup misses", async () => {
   const enabled: Record<string, boolean> = { admin: true }
@@ -366,7 +370,9 @@ it("does not start a write when the guard lookup misses", async () => {
       },
     },
   })
-  expect(await app.view.send.go!({ user: "missing" }).settled).toEqual({ write: { status: "skipped" } })
+  expect(await app.view.send.go!({ user: "missing" }).settled).toEqual({
+    write: { status: "skipped" },
+  })
   expect(writes).toEqual([])
   app.stop()
 })
@@ -420,20 +426,23 @@ it("cancels work on a child exit before the task can start", async () => {
   app.stop()
 })
 
-it.each([true, false])("preserves task alternatives alongside history (resume %s)", async (resume) => {
-  const model = f.machine("idle", {
-    idle: { go: resume ? compose.history("pages") : "busy" },
-    pages: compose.nest("page", { page: {} })(),
-    busy: { read: f.task({ done: "idle", fail: "idle" }) },
-  })
-  const app = f.actor(model, { tasks: { read: async () => {} } })
-  const run = app.view.send.go!()
-  expect(run.status).toBe("accepted")
-  // @ts-expect-error the send may have landed on a state without the task
-  void run.tasks.read
-  expect("read" in run.tasks && (await run.tasks.read).status).toBe(!resume && "done")
-  app.stop()
-})
+it.each([true, false])(
+  "preserves task alternatives alongside history (resume %s)",
+  async (resume) => {
+    const model = f.machine("idle", {
+      idle: { go: resume ? compose.history("pages") : "busy" },
+      pages: compose.nest("page", { page: {} })(),
+      busy: { read: f.task({ done: "idle", fail: "idle" }) },
+    })
+    const app = f.actor(model, { tasks: { read: async () => {} } })
+    const run = app.view.send.go!()
+    expect(run.status).toBe("accepted")
+    // @ts-expect-error the send may have landed on a state without the task
+    void run.tasks.read
+    expect("read" in run.tasks && (await run.tasks.read).status).toBe(!resume && "done")
+    app.stop()
+  },
+)
 
 it.each([true, false])("preserves task alternatives alongside stay (stay %s)", async (stay) => {
   const go: f.Route<unknown, unknown, null | "busy", void> = stay

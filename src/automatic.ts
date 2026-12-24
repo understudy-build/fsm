@@ -1,7 +1,14 @@
 import { reply, type Context, type Outcome, type Branch } from "./activity.js"
-import { expand, type Result } from "./graph.js"
 import { deliver, type Batch } from "./edge.js"
-import { trail, type Accepted, type Edge, type Event, type Receipt, type Snapshot } from "./model.js"
+import { expand, type Result } from "./graph.js"
+import {
+  trail,
+  type Accepted,
+  type Edge,
+  type Event,
+  type Receipt,
+  type Snapshot,
+} from "./model.js"
 
 export type Rule<C, S = never> = {
   readonly kind: "when"
@@ -43,7 +50,8 @@ function settle(flow: Flow, step: Success): Success {
       // Only a repeated state can cycle. Keep its first visit without data across later visits with data.
       const previous = seen.get(source.state)
       if (!previous || source.data === undefined) {
-        if (previous && previous.data === undefined) throw new RangeError("Automatic transition cycle")
+        if (previous && previous.data === undefined)
+          throw new RangeError("Automatic transition cycle")
         seen.set(source.state, source)
       }
       if (path.length >= 1000) throw new RangeError("Automatic transition cycle or step limit")

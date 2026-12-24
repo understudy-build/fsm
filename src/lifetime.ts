@@ -1,5 +1,5 @@
 import type { Bindings, Plan, Services } from "./activity.js"
-import type { Clock, Control, Notify, Runner } from "./work.js"
+import { began, ended, late, settled } from "./journal.js"
 import {
   bind,
   cancelled,
@@ -15,8 +15,8 @@ import {
   type Event,
   type Snapshot,
 } from "./model.js"
-import { began, ended, late, settled } from "./journal.js"
 import type { Handles, Node } from "./tree.js"
+import type { Clock, Control, Notify, Runner } from "./work.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 

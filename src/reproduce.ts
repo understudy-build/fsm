@@ -67,7 +67,8 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
     if (!plan) return void node.send(event!)
     if (plan.kind === "timer") {
       if (clock.next === undefined) return `no timer is armed for "${type}"`
-      while (cursor === made.length && clock.next !== undefined) view.advance(clock.next - clock.now)
+      while (cursor === made.length && clock.next !== undefined)
+        view.advance(clock.next - clock.now)
       return
     }
     return reply(owner(node, model, type), { plan, type, data })
@@ -84,7 +85,7 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
       if (status === "paused") view.pause()
       else if (status === "resumed") view.resume()
       // A component that unmounted still takes a send, and can mount again. A stopped actor does not.
-      else if (steps.slice(index).some((later) => lives.includes(later.status))) runtime.unmount()
+      else if (steps.slice(index).some((later) => lives.has(later.status))) runtime.unmount()
       else view.stop()
       continue
     }
@@ -117,7 +118,13 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
   return { status: "same", sim: view as never }
 }
 
-const lives: readonly Recorded["status"][] = ["resumed", "accepted", "refused", "ignored", "cancelled"]
+const lives = new Set<Recorded["status"]>([
+  "resumed",
+  "accepted",
+  "refused",
+  "ignored",
+  "cancelled",
+])
 // A browser can deliver a timer late, and an event that came before it was first all the same.
 const jitter = 100
 
@@ -128,13 +135,20 @@ function parse(input: unknown): Recording {
     Number.isFinite(step?.at) &&
     (/^(started|paused|resumed|stopped|failed)$/.test(step!.status) ||
       typeof step!.event?.type === "string")
-  if (version !== 1 || typeof start?.state !== "string" || !Array.isArray(steps) || !steps.every(whole))
+  if (
+    version !== 1 ||
+    typeof start?.state !== "string" ||
+    !Array.isArray(steps) ||
+    !steps.every(whole)
+  )
     throw new TypeError("Expected a recording from record(app), or its JSON")
   return { version, start: { ...start, children: start.children ?? {} }, steps, dropped: 0 }
 }
 
 const answer = (step: Transition<Snapshot, Event, unknown, unknown>["step"]): Answer =>
-  step.status === "accepted" ? { status: step.status, ...snapshot<Snapshot>(step) } : (step as Answer)
+  step.status === "accepted"
+    ? { status: step.status, ...snapshot<Snapshot>(step) }
+    : (step as Answer)
 
 type Members = { readonly name: string; readonly model: { readonly plans: readonly Plan[] } }
 const members = (plans: readonly Plan[], kind: "child" | "parallel") =>
@@ -168,7 +182,9 @@ function seeds(
             (at.at(-1)![1] === undefined || at.at(-1)![1] === encodeKey(id as string)),
         )
         const [found] = index < 0 ? [] : births.splice(index, 1)
-        return found && { state: found.state, ...(found.data !== undefined && { data: found.data }) }
+        return (
+          found && { state: found.state, ...(found.data !== undefined && { data: found.data }) }
+        )
       }
       return [name, { initial, children: seeds(model.plans, { births, path: own }) }]
     }),
@@ -237,7 +253,9 @@ const titled = (path: Path) =>
 
 export function reply(node: Branch, { plan, type, data }: Site): string | undefined {
   const { name } = plan
-  const jobs = (plan.kind === "watch" ? node.streams : node.pending).filter((job) => job.name === name)
+  const jobs = (plan.kind === "watch" ? node.streams : node.pending).filter(
+    (job) => job.name === name,
+  )
   const missing = `${name} is not running, so "${type}" cannot arrive`
   const keyed = jobs.some(({ item }) => item !== undefined)
   type Part = { readonly id: unknown; readonly value?: unknown; readonly cause?: unknown }
@@ -269,7 +287,8 @@ function compare(then: Recorded, now: Made): string | undefined {
   const place = titled(now.in)
   if (event !== now.event.type || titled(then.in ?? []) !== place)
     return `"${event}" came next then, and "${now.event.type}"${place && ` in ${place}`} comes next now`
-  if (then.status !== now.status) return `"${event}" was ${then.status} then, and is ${now.status} now`
+  if (then.status !== now.status)
+    return `"${event}" was ${then.status} then, and is ${now.status} now`
   if (then.status === "accepted" && then.state !== now.state)
     return `"${event}" led to ${then.state} then, and leads to ${now.state} now`
   const field = then.status === "refused" ? "reason" : "data"
@@ -281,7 +300,12 @@ function compare(then: Recorded, now: Made): string | undefined {
  * The path to the first difference. A recording may have been through JSON, which drops undefined
  * fields and the class of an error, so neither counts.
  */
-function differ(then: unknown, now: unknown, path: string, above: unknown[] = []): string | undefined {
+function differ(
+  then: unknown,
+  now: unknown,
+  path: string,
+  above: unknown[] = [],
+): string | undefined {
   if (Object.is(then, now) || typeof now === "function" || above.includes(now)) return undefined
   if (now instanceof Date) return +now === +new Date(then as string) ? undefined : path
   if (now instanceof Error)

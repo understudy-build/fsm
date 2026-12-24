@@ -1,12 +1,13 @@
-import { accepted, at } from "./record.js"
 import * as v from "valibot"
-import * as persist from "../src/persist.js"
 import { expect, expectTypeOf, test } from "vitest"
-import * as f from "../src/index.js"
-import { child, history, join, nest } from "../src/compose.js"
-import { emit } from "../src/workflow.js"
-import { analyze, replay, simulate, verify, virtualClock } from "../src/verify.js"
+
 import { player } from "../examples/player.js"
+import { child, history, join, nest } from "../src/compose.js"
+import * as f from "../src/index.js"
+import * as persist from "../src/persist.js"
+import { analyze, replay, simulate, verify, virtualClock } from "../src/verify.js"
+import { emit } from "../src/workflow.js"
+import { accepted, at } from "./record.js"
 
 test("group targets enter their initial leaf, with inherited edges visible to the graph", () => {
   const playing = player.next.play().next.ready()

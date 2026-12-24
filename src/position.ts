@@ -1,4 +1,6 @@
-import { tree, type Node, type Position } from "./tree.js"
+import type { ChildPlan, ChildModel } from "./activity.js"
+import type { Key } from "./actor.js"
+import type { ReasonsFor } from "./author.js"
 import {
   select,
   start,
@@ -8,9 +10,6 @@ import {
   type Member as Owner,
   type Slot,
 } from "./branches.js"
-import type { ChildPlan, ChildModel } from "./activity.js"
-import type { ReasonsFor } from "./author.js"
-import type { Key } from "./actor.js"
 import {
   type Child,
   type ChildConditional,
@@ -42,6 +41,7 @@ import {
   type Snapshot,
   type Variant,
 } from "./model.js"
+import { tree, type Node, type Position } from "./tree.js"
 
 type Prefixes<K extends string> = [Extract<K, `${string}.${string}`>] extends [never]
   ? never
@@ -125,7 +125,13 @@ type ChildEntry<M> =
 
 type Immediate<T, K extends string> = K extends keyof T
   ? {
-      [N in keyof T[K] & string]: T[K][N] extends Child<infer M, infer D, infer _S, infer _K, boolean>
+      [N in keyof T[K] & string]: T[K][N] extends Child<
+        infer M,
+        infer D,
+        infer _S,
+        infer _K,
+        boolean
+      >
         ? [keyof D & ChildEntry<M>] extends [never]
           ? never
           : N
@@ -179,7 +185,15 @@ type ChildStepResult<
   | { readonly status: "refused"; readonly reason: CR }
 
 type ChildRes<T, N extends string> =
-  Member<T, N> extends Machine<infer CS, infer CE, infer CO, infer CR, infer CT, infer _CI, infer CP>
+  Member<T, N> extends Machine<
+    infer CS,
+    infer CE,
+    infer CO,
+    infer CR,
+    infer CT,
+    infer _CI,
+    infer CP
+  >
     ? ChildStepResult<CS, CO, CR, CT, CE, CP, Exits<T, N>>
     : never
 
@@ -356,7 +370,9 @@ type TreeCases<
       : never)
 }
 
-type Matches<V, K extends string> = [Extract<keyof V & string, `${string}.${string}`>] extends [never]
+type Matches<V, K extends string> = [Extract<keyof V & string, `${string}.${string}`>] extends [
+  never,
+]
   ? V[K & keyof V]
   : K extends keyof V
     ? V[K | Extract<keyof V & string, `${K}.${string}`>]
@@ -375,7 +391,9 @@ interface TreeBaseMethods<
 > {
   is<K extends Names>(state: K & Single<K>): this is Matches<V, K>
   is(state: Names): boolean
-  is<G extends GroupCheck<S["state"]>>(group: G & Single<G>): this is V[G["names"][number] & keyof V]
+  is<G extends GroupCheck<S["state"]>>(
+    group: G & Single<G>,
+  ): this is V[G["names"][number] & keyof V]
   is(group: GroupCheck<S["state"]>): boolean
 }
 
@@ -424,11 +442,17 @@ type RuntimeNode = Snapshot & {
 }
 type Step = Accepted<Snapshot, unknown> & Path
 type TreeStep = Step & { position: RuntimeNode; refusals: readonly unknown[] }
-type Update = (child: RuntimeNode) => RuntimeNode | TreeStep | { status: "refused"; reason: unknown }
+type Update = (
+  child: RuntimeNode,
+) => RuntimeNode | TreeStep | { status: "refused"; reason: unknown }
 
 function create(
   model: RuntimeModel,
-  options: { owner?: Owner; initial?: Input<Snapshot> | undefined; restore?: Node | undefined } = {},
+  options: {
+    owner?: Owner
+    initial?: Input<Snapshot> | undefined
+    restore?: Node | undefined
+  } = {},
 ) {
   const { owner, initial, restore } = options
   const ctx = {

@@ -1,13 +1,13 @@
-import * as f from "../src/index.js"
-import { child, group, join, nest, parallel, position } from "../src/compose.js"
 import { watch } from "../src/activities.js"
-import { emit } from "../src/workflow.js"
-import { explore, interleave, replay, simulate, verify } from "../src/verify.js"
+import { child, group, join, nest, parallel, position } from "../src/compose.js"
+import * as f from "../src/index.js"
 import { snapshot, tree } from "../src/persist.js"
 import * as react from "../src/react.js"
-import * as vue from "../src/vue.js"
-import * as svelte from "../src/svelte.js"
 import * as solid from "../src/solid.js"
+import * as svelte from "../src/svelte.js"
+import { explore, interleave, replay, simulate, verify } from "../src/verify.js"
+import * as vue from "../src/vue.js"
+import { emit } from "../src/workflow.js"
 
 // A machine written in the call must behave like one named first, whatever else the call passes.
 type Same<A, B> =
@@ -24,7 +24,9 @@ same(f.actor(lamp))(
 same(f.actor(lamp))(
   f.actor(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), { initial: "on" }),
 )
-same(f.actor(lamp))(f.actor(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), options))
+same(f.actor(lamp))(
+  f.actor(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), options),
+)
 same(f.actor(lamp))(
   f.actor(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), {
     onError: (cause) => {
@@ -52,9 +54,12 @@ same(f.actor(hidden, options))(
   ),
 )
 type Lamp = { state: { off: void; on: void }; event: { flip: void } }
-f.actor(f.machine<Lamp>()({ initial: "off", states: { off: { flip: "on" }, on: { flip: "off" } } }), {
-  maxSteps: 10,
-}).view.send.flip()
+f.actor(
+  f.machine<Lamp>()({ initial: "off", states: { off: { flip: "on" }, on: { flip: "off" } } }),
+  {
+    maxSteps: 10,
+  },
+).view.send.flip()
 // @ts-expect-error a contract without its table is not a machine
 f.actor(f.machine<Lamp>(), {})
 
@@ -111,7 +116,10 @@ found.view.send.search?.()
 found.attempt("lookup.done", 1)
 
 const feed = f.actor(
-  f.machine("open", { open: { ticks: watch<number>()({ each: "late" }), box: child(lamp) }, late: {} }),
+  f.machine("open", {
+    open: { ticks: watch<number>()({ each: "late" }), box: child(lamp) },
+    late: {},
+  }),
   { watch: { ticks: (_, { push }) => (push(1), () => {}) } },
 )
 feed.children.box?.view.send.flip()
@@ -144,7 +152,10 @@ f.actor(f.machine("on", { on: parallel({ lamp, lit }) }), {
 f.actor(
   f.machine("on", {
     on: parallel({
-      busy: f.machine("busy", { busy: { lookup: f.task({ done: "idle", fail: "idle" }) }, idle: {} }),
+      busy: f.machine("busy", {
+        busy: { lookup: f.task({ done: "idle", fail: "idle" }) },
+        idle: {},
+      }),
     }),
   }),
   // @ts-expect-error the lookup task of the region has no implementation
@@ -187,8 +198,11 @@ export function wrong<T>() {
 // Every mistake in the options is still an error.
 // @ts-expect-error the lookup task has no implementation
 f.actor(f.machine("busy", { busy: { lookup: f.task({ done: "idle", fail: "idle" }) }, idle: {} }))
-// @ts-expect-error the lookup task has no implementation
-f.actor(f.machine("busy", { busy: { lookup: f.task({ done: "idle", fail: "idle" }) }, idle: {} }), {})
+f.actor(
+  f.machine("busy", { busy: { lookup: f.task({ done: "idle", fail: "idle" }) }, idle: {} }),
+  // @ts-expect-error the lookup task has no implementation
+  {},
+)
 f.actor(f.machine("busy", { busy: { lookup: f.task({ done: "idle", fail: "idle" }) }, idle: {} }), {
   // @ts-expect-error the option is named tasks
   task: { lookup: async () => {} },
@@ -241,7 +255,8 @@ export function useInline() {
     vue.useMachine(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), options).value,
   )
   same(view)(
-    svelte.useMachine(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), options).current,
+    svelte.useMachine(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), options)
+      .current,
   )
   same(view)(
     solid.useMachine(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), options)(),
@@ -273,7 +288,9 @@ same(position(lamp, "on"))(
 )
 // @ts-expect-error the machine has no such state
 position(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), "onn")
-same(simulate(lamp, []))(simulate(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), []))
+same(simulate(lamp, []))(
+  simulate(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), []),
+)
 explore(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), {
   events: ["flip"],
   tasks: {},
@@ -304,5 +321,7 @@ same(replay(lamp, ["flip"]))(
 same(interleave(lamp, { lanes: [["flip"]] }))(
   interleave(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), { lanes: [["flip"]] }),
 )
-same(snapshot(lamp, {}))(snapshot(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), {}))
+same(snapshot(lamp, {}))(
+  snapshot(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), {}),
+)
 same(tree(lamp, {}))(tree(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), {}))

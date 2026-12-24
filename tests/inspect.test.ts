@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import * as f from "../src/index.js"
+
 import { resource, watch } from "../src/activities.js"
 import { child, group, parallel } from "../src/compose.js"
+import * as f from "../src/index.js"
 import { explain, record } from "../src/inspect.js"
 import { reproduce, simulate, virtualClock } from "../src/verify.js"
 import { when } from "../src/workflow.js"
@@ -19,7 +20,11 @@ const search = f.machine("idle", {
     search: f.to("loading"),
     cancel: "idle",
     note: f.stay((data, note: string) => ({ ...data, note })),
-    lookup: f.task({ input: "city", done: "ready", fail: f.to("failed", ({ city }) => ({ city })) }),
+    lookup: f.task({
+      input: "city",
+      done: "ready",
+      fail: f.to("failed", ({ city }) => ({ city })),
+    }),
     slow: f.after(
       5000,
       f.to("failed", ({ city }) => ({ city })),
@@ -48,7 +53,10 @@ function open() {
   })
   /** The answer to a question about this actor, without the place that created it. */
   const why = (...args: [event?: string, data?: unknown]) =>
-    (args.length ? explain(app, ...(args as [string])) : explain(app)).replace(/\nCreated at .*/, "")
+    (args.length ? explain(app, ...(args as [string])) : explain(app)).replace(
+      /\nCreated at .*/,
+      "",
+    )
   return { app, replies, errors, why }
 }
 
@@ -297,7 +305,9 @@ test("lists every actor with the line that created it", () => {
   const { app } = open()
   expect(explain()).toMatch(/idle for 0 ms +created at .*inspect\.test\.ts:\d+:\d+/)
   app.stop()
-  expect(explain(app)).toMatch(/^idle, stopped just now\nIt drops every event, because it stopped\./)
+  expect(explain(app)).toMatch(
+    /^idle, stopped just now\nIt drops every event, because it stopped\./,
+  )
   expect(explain(app, "search")).toMatch('"search" would be dropped, because the actor stopped.')
 })
 
@@ -356,7 +366,9 @@ test("wrong arguments get an answer, not a crash", () => {
   expect(explain({})).toMatch(
     "explain needs a machine, an actor, a child, a view, its send, or the result of a send.",
   )
-  expect(explain(open().app, 5 as never)).toBe("The event is its name or { type, data }, and got 5.")
+  expect(explain(open().app, 5 as never)).toBe(
+    "The event is its name or { type, data }, and got 5.",
+  )
   expect(explain(open().app.attempt("search", { city: "Oslo" }))).toMatch("The result of attempt")
   expect(() => record({})).toThrow("Pass record an actor")
   expect(() => record(open().app, { limit: 0 })).toThrow("Invalid limit: 0")
@@ -383,7 +395,9 @@ test("production keeps no history until record starts one", async () => {
   expect(why()).toMatch('lookup.done { place: "Louvre" }  loading → ready')
   tape.stop()
   app.view.send.search?.({ city: "Lyon" })
-  expect(tape.steps.map(({ event, state }) => [event?.type, state])).toEqual([["lookup.done", "ready"]])
+  expect(tape.steps.map(({ event, state }) => [event?.type, state])).toEqual([
+    ["lookup.done", "ready"],
+  ])
   expect(reproduce(search, tape)).toMatchObject({ status: "same" })
 })
 

@@ -14,12 +14,12 @@ import {
   type Spec,
   type WatchPlan,
 } from "./activity.js"
+import type { Key } from "./actor.js"
 import type { BatchFailure, Item } from "./batch.js"
 import { keyedRunner } from "./family.js"
 import { expand } from "./graph.js"
 import { manage } from "./lifetime.js"
 import { bind, runtime, invalid, message, type IsVoid } from "./model.js"
-import type { Key } from "./actor.js"
 import { schedule, type Launch, type Runner } from "./work.js"
 
 type KeyField<S> = {
@@ -60,7 +60,9 @@ export interface Stream<S, V, R = unknown> {
   readonly value?: (source: S) => V
 }
 
-type HasEachOf<R> = R extends { readonly each: unknown } | { readonly match: unknown } ? true : false
+type HasEachOf<R> = R extends { readonly each: unknown } | { readonly match: unknown }
+  ? true
+  : false
 type HasFailOf<R> = R extends { readonly fail: unknown } ? true : false
 
 type Declare<V> = {
@@ -140,7 +142,12 @@ function attachCleanup(
     if (signal.aborted) run()
     else signal.addEventListener("abort", run, { once: true })
   }
-  if (result && typeof result === "object" && "then" in result && typeof result.then === "function") {
+  if (
+    result &&
+    typeof result === "object" &&
+    "then" in result &&
+    typeof result.then === "function"
+  ) {
     void Promise.resolve(result)
       .then(settle, (cause) => {
         if (current()) onError(cause)

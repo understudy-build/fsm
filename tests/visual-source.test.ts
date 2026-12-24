@@ -2,7 +2,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSy
 import { request } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+
 import { describe, expect, onTestFinished, test } from "vitest"
+
 import type { Draft, Edit, Graph, Response } from "../src/visual/graph.js"
 import { workshop } from "./project.js"
 
@@ -29,7 +31,13 @@ describe.each(["typescript", "ts6", "ts5"])("with %s", (typescript) => {
         { kind: "rename state", state: "closed", name: "cancelled" },
         { kind: "add state", state: "archived", from: "cancelled", event: "archive" },
         { kind: "add event", from: "archived", event: "reopen", to: "review" },
-        { kind: "retarget event", from: "review", event: "cancel", to: "cancelled", next: "archived" },
+        {
+          kind: "retarget event",
+          from: "review",
+          event: "cancel",
+          to: "cancelled",
+          next: "archived",
+        },
       ],
     })
 
@@ -50,7 +58,9 @@ describe.each(["typescript", "ts6", "ts5"])("with %s", (typescript) => {
     const shop = await workshop(["checkout.ts"], { typescript })
     const before = shop.read("checkout.ts")
     const graph = await shop.load("checkout.ts", "checkout")
-    const draft = opened(await shop.ask({ graph, edits: [{ kind: "remove state", state: "closed" }] }))
+    const draft = opened(
+      await shop.ask({ graph, edits: [{ kind: "remove state", state: "closed" }] }),
+    )
 
     expect(draft.faults).toEqual([
       expect.objectContaining({
@@ -153,7 +163,13 @@ export const search = f.machine("idle", {
       graph,
       edits: [
         { kind: "rename state", state: "ready", name: "shown" },
-        { kind: "retarget event", from: "loading", event: "lookup.done", to: "shown", next: "loading" },
+        {
+          kind: "retarget event",
+          from: "loading",
+          event: "lookup.done",
+          to: "shown",
+          next: "loading",
+        },
       ],
     })
     expect(draft.faults).toEqual([])
@@ -324,7 +340,9 @@ test("removing a state takes the comment above it, and nothing around it", async
   const shop = await workshop({ "desk.ts": letter })
   const graph = await shop.load("desk.ts", "desk")
   await save(shop, { graph, edits: [{ kind: "remove state", state: "sent" }] })
-  expect(shop.read("desk.ts")).toBe(letter.replace(/ {4}\/\/ Where it waits\.\r\n {4}sent: .*\r\n/, ""))
+  expect(shop.read("desk.ts")).toBe(
+    letter.replace(/ {4}\/\/ Where it waits\.\r\n {4}sent: .*\r\n/, ""),
+  )
 })
 
 const shared = `import * as f from "../src/index.js"
@@ -395,7 +413,10 @@ test("machines that look the same are told apart by the developer", async () => 
   })
   const graph = await shop.load("lamps.ts", "floor")
   const answer = await shop.ask({ graph, edits: [] })
-  expect(answer).toMatchObject({ status: "several", choices: [{ name: "desk" }, { name: "floor" }] })
+  expect(answer).toMatchObject({
+    status: "several",
+    choices: [{ name: "desk" }, { name: "floor" }],
+  })
   const pick = answer.status === "several" ? answer.choices[1]!.id : ""
   expect(opened(await shop.ask({ graph, pick, edits: [] })).name).toBe("floor")
 })

@@ -1,4 +1,4 @@
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 type Profile = { name: string }
 export type Permissions = readonly ("read" | "write")[]
@@ -16,12 +16,16 @@ export const account = f.machine("idle", {
     load,
     cancel: "idle",
     switchTeam: f.stay(({ user, profile, slow, team: current }, { team }: { team: string }) =>
-      team === current ? f.refuse("current team") : { user, team, slow, ...(profile && { profile }) },
+      team === current
+        ? f.refuse("current team")
+        : { user, team, slow, ...(profile && { profile }) },
     ),
     profile: f.task(f.data<Profile>, {
       input: "user",
       done: [
-        f.to("ready", ({ permissions }, profile) => (permissions ? { profile, permissions } : f.skip)),
+        f.to("ready", ({ permissions }, profile) =>
+          permissions ? { profile, permissions } : f.skip,
+        ),
         f.stay(({ user, team, slow }, profile) => ({ user, team, slow, profile })),
       ],
       fail: f.to("failed", () => ({ reason: "profile" })),

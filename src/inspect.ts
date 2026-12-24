@@ -67,13 +67,17 @@ export function explain(...args: [] | [object] | [object, string | Event, unknow
   if (sent) {
     const entry = entryOf(sent)
     if (!entry) return forgotten(target as { status?: string })
-    return input === undefined ? story(entry) : ask(entry.source, toEvent(input, data), args.length > 2)
+    return input === undefined
+      ? story(entry)
+      : ask(entry.source, toEvent(input, data), args.length > 2)
   }
   const { scope, visit } = locate(target)
   if (!scope) return unknown(target, input === undefined ? undefined : toEvent(input, data))
   const old = visit && visit !== scope.visit ? outdated(scope, visit) + "\n\n" : ""
   if (input === undefined) return old + report(scope)
-  return (old && old + "From the current view:\n\n") + ask(scope, toEvent(input, data), args.length > 2)
+  return (
+    (old && old + "From the current view:\n\n") + ask(scope, toEvent(input, data), args.length > 2)
+  )
 }
 
 const ask = (scope: Scope, event: Event, given: boolean) =>
@@ -118,7 +122,9 @@ function overview() {
   if (!found.length)
     return "No actor is in memory. Production builds do not list theirs: pass the actor to explain."
   const rows = found.map((scope): Row => [headline(scope), site(scope)])
-  return section(`${found.length} ${found.length === 1 ? "actor" : "actors"} in memory`, rows).join("")
+  return section(`${found.length} ${found.length === 1 ? "actor" : "actors"} in memory`, rows).join(
+    "",
+  )
 }
 
 function section(title: string, rows: readonly Row[]) {
@@ -157,7 +163,9 @@ function similar(a: Entry, b: Entry) {
   if (a.kind !== b.kind) return false
   if (a.kind === "start")
     return (
-      a.source.id !== undefined && a.source.name === b.source.name && a.source.above === b.source.above
+      a.source.id !== undefined &&
+      a.source.name === b.source.name &&
+      a.source.above === b.source.above
     )
   if (a.source !== b.source || !a.to || !b.to || a.event!.type !== b.event!.type) return false
   if (effects(a) !== effects(b) || a.to.state !== b.to.state || a.via !== b.via) return false
@@ -268,7 +276,8 @@ export function record(
   const own = !scope
   if (scope) scope.log.limit = Math.max(scope.log.limit, limit)
   else {
-    const waitersOf = (live: object) => (live as { [observers]?: Set<Waiter> })[observers] ?? new Set()
+    const waitersOf = (live: object) =>
+      (live as { [observers]?: Set<Waiter> })[observers] ?? new Set()
     const { get, children } = target as { get?: () => Snapshot; children?: Handles }
     if (!get || !children || !(observers in target))
       invalid("Pass record an actor. Production builds cannot find it from a view")

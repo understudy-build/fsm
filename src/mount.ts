@@ -1,12 +1,18 @@
-import { takeTask, takeWatch, type ChildPlan, type Plan, type Services as Bound } from "./activity.js"
-import type { ChildRef } from "./child.js"
+import {
+  takeTask,
+  takeWatch,
+  type ChildPlan,
+  type Plan,
+  type Services as Bound,
+} from "./activity.js"
 import type { Key, Options } from "./actor.js"
-import { expose } from "./ref.js"
 import { complete, select, start, terminal, type Branches, type Slot } from "./branches.js"
-import type { Machine } from "./machine.js"
-import { fault, invalid, runtime, rawBrowser, type Event, type Snapshot } from "./model.js"
+import type { ChildRef } from "./child.js"
 import { adopt } from "./journal.js"
 import type { Host, Owner, Selection, Work } from "./lifetime.js"
+import type { Machine } from "./machine.js"
+import { fault, invalid, runtime, rawBrowser, type Event, type Snapshot } from "./model.js"
+import { expose } from "./ref.js"
 import { capture, tree } from "./tree.js"
 import { render, views, descendants } from "./view.js"
 
@@ -52,7 +58,10 @@ export function mount(plans: readonly Plan[], host: Host): Work {
   const children = plans.filter((plan) => plan.kind === "child")
   const services = new Map(Object.entries(opts?.children ?? {}))
   // Regions take their own plans off this list.
-  const jobs = plans.filter((plan) => plan.kind !== "child") as Exclude<Plan, { members: unknown }>[]
+  const jobs = plans.filter((plan) => plan.kind !== "child") as Exclude<
+    Plan,
+    { members: unknown }
+  >[]
   const work = jobs[0]?.[runtime](jobs, { ...host, opts: { ...opts, children: undefined } })
   if (!control) validate(plans, opts)
   const store = views()
@@ -131,7 +140,8 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       retain(state, live) {
         if (!exits(state)) return
         const retained: Selection = new Map()
-        for (const [job, activation] of live) if (job.keep?.(state.state)) retained.set(job, activation)
+        for (const [job, activation] of live)
+          if (job.keep?.(state.state)) retained.set(job, activation)
         return retained
       },
       commit(state) {

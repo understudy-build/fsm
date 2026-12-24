@@ -1,5 +1,3 @@
-import * as f from "../src/index.js"
-import { child, group, history, join, nest, position } from "../src/compose.js"
 import {
   batch,
   deadline,
@@ -9,8 +7,10 @@ import {
   watch,
   type WatchOf,
 } from "../src/activities.js"
-import { emit, type OutputOf, when } from "../src/workflow.js"
+import { child, group, history, join, nest, position } from "../src/compose.js"
+import * as f from "../src/index.js"
 import { simulate } from "../src/verify.js"
+import { emit, type OutputOf, when } from "../src/workflow.js"
 
 export const count = f.machine("idle", {
   idle: { search: "loading" },
@@ -77,8 +77,10 @@ export const release: f.TaskOf<typeof booking, "room.release"> = async (receipt)
 export function bookingChecks() {
   // @ts-expect-error acquisition requires a matching release
   f.actor(booking, { tasks: { room: async () => "receipt" } })
-  // @ts-expect-error a release receives the same receipt type
-  f.actor(booking, { tasks: { room: async () => "r", "room.release": async (_receipt: number) => {} } })
+  f.actor(booking, {
+    // @ts-expect-error a release receives the same receipt type
+    tasks: { room: async () => "r", "room.release": async (_receipt: number) => {} },
+  })
 }
 // @ts-expect-error automatic target must exist
 f.machine("idle", { idle: { advance: when(() => true, "typo") } })
@@ -162,7 +164,10 @@ export const check: f.TaskOf<typeof selected, "check"> = async (id) => {
 }
 export const run = simulate(selected)
 const watched = f.machine("idle", {
-  all: group({ idle: { next: "busy" }, busy: f.discard }, { feed: watch<number>()({ each: "busy" }) }),
+  all: group(
+    { idle: { next: "busy" }, busy: f.discard },
+    { feed: watch<number>()({ each: "busy" }) },
+  ),
 })
 export const feedRunner: WatchOf<typeof watched, "feed"> = (_, { push }) => {
   push(1)

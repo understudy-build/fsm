@@ -1,22 +1,23 @@
-// @vitest-environment happy-dom
-import { child, group } from "../src/compose.js"
-import { watch } from "../src/activities.js"
-import { emit, match as matchOutput } from "../src/workflow.js"
-import { record } from "./record.js"
-import { player } from "../examples/player.js"
-import { socket } from "../examples/socket.js"
-import { store } from "../examples/socket-store.js"
-import { actor, after, on, data, task, run, to, machine, stay, type ViewOf } from "../src/index.js"
-import { editor, openEditor } from "../examples/editor.js"
-import { virtualClock } from "../src/verify.js"
 import { act, fireEvent, render, waitFor } from "@testing-library/react"
 import { Activity, StrictMode, useEffect, useLayoutEffect, useState } from "react"
 import { renderToString } from "react-dom/server"
 import { expect, it, vi } from "vitest"
-import { useActor, useMachine } from "../src/react.js"
-import { makeLamp } from "./lamp.js"
+
+import { editor, openEditor } from "../examples/editor.js"
 import { paymentMachine } from "../examples/payment.js"
+import { player } from "../examples/player.js"
 import { dashboard } from "../examples/scoreboards.js"
+import { store } from "../examples/socket-store.js"
+import { socket } from "../examples/socket.js"
+import { watch } from "../src/activities.js"
+// @vitest-environment happy-dom
+import { child, group } from "../src/compose.js"
+import { actor, after, on, data, task, run, to, machine, stay, type ViewOf } from "../src/index.js"
+import { useActor, useMachine } from "../src/react.js"
+import { virtualClock } from "../src/verify.js"
+import { emit, match as matchOutput } from "../src/workflow.js"
+import { makeLamp } from "./lamp.js"
+import { record } from "./record.js"
 
 it("updates an inline selection when only its props change, without restarting work", () => {
   const { lamp, signals } = makeLamp()
@@ -319,7 +320,9 @@ it("reports a changed machine key requirement when a later render removes a task
 it("releases game subscriptions on unmount even if the last render omitted their handlers", () => {
   const feeds: AbortSignal[] = []
   function Scores({ live }: { live: boolean }) {
-    const watchHandlers: Partial<Record<"scores", (_: string, ch: { signal: AbortSignal }) => void>> = {
+    const watchHandlers: Partial<
+      Record<"scores", (_: string, ch: { signal: AbortSignal }) => void>
+    > = {
       scores(_, { signal }) {
         feeds.push(signal)
       },
@@ -541,7 +544,8 @@ it("retains a restored join through the Strict Mode subscription probe", async (
   function Channel() {
     const view = useMachine(socket, { restore })
     const finish = view.children.writer?.send.finish
-    if (view.is("released")) return <output>{view.data.reader.bytes + view.data.writer.bytes}</output>
+    if (view.is("released"))
+      return <output>{view.data.reader.bytes + view.data.writer.bytes}</output>
     return <button onClick={() => finish?.({ bytes: 5 })}>Finish</button>
   }
   const view = render(
@@ -556,7 +560,10 @@ it("retains a restored join through the Strict Mode subscription probe", async (
 
 it("delivers an immediately completed group child once in Strict Mode", () => {
   const probe = machine("ready", { ready: {} })
-  const pages = group({ opening: {}, shown: {} }, { probe: child(probe, { done: { ready: "shown" } }) })
+  const pages = group(
+    { opening: {}, shown: {} },
+    { probe: child(probe, { done: { ready: "shown" } }) },
+  )
   const steps: string[] = []
   const panel = record(machine("opening", { pages }), ({ event }) => steps.push(event.type))
   function Panel() {
@@ -654,7 +661,8 @@ it("renders only the active group's arms and leaves through a shared action", ()
     return <button onClick={() => view.send.play?.()}>Play</button>
   }
   const screen = render(<Player />)
-  for (const name of ["Play", "Ready", "Pause"]) fireEvent.click(screen.getByRole("button", { name }))
+  for (const name of ["Play", "Ready", "Pause"])
+    fireEvent.click(screen.getByRole("button", { name }))
   expect(screen.getByRole("button", { name: "Play" })).toBeDefined()
   screen.unmount()
 })
@@ -726,41 +734,44 @@ const page = machine("idle", {
 type PageProps = { read: () => Promise<string>; onRead: (text: string) => void }
 
 // React runs these effects before useMachine subscribes.
-it.each(["a child's effect", "a layout effect"])("reports a task started from %s", async (place) => {
-  const read = vi.fn(async () => "Hello")
-  async function load(view: ViewOf<typeof page>, onRead: PageProps["onRead"]) {
-    const outcome = await view.send.load?.().tasks.read
-    if (outcome?.status === "done") onRead(outcome.value)
-  }
-  function Loader({ view, onRead }: { view: ViewOf<typeof page>; onRead: PageProps["onRead"] }) {
-    useEffect(() => void load(view, onRead), [])
-    return null
-  }
-  function Page({ read, onRead }: PageProps) {
-    const view = useMachine(page, { tasks: { read } })
-    useLayoutEffect(() => {
-      if (place === "a layout effect") void load(view, onRead)
-    }, [])
-    return place === "a child's effect" && <Loader view={view} onRead={onRead} />
-  }
-  function Screen() {
-    const [text, setText] = useState("Loading")
-    return (
-      <>
-        <output>{text}</output>
-        <Page read={read} onRead={setText} />
-      </>
+it.each(["a child's effect", "a layout effect"])(
+  "reports a task started from %s",
+  async (place) => {
+    const read = vi.fn(async () => "Hello")
+    async function load(view: ViewOf<typeof page>, onRead: PageProps["onRead"]) {
+      const outcome = await view.send.load?.().tasks.read
+      if (outcome?.status === "done") onRead(outcome.value)
+    }
+    function Loader({ view, onRead }: { view: ViewOf<typeof page>; onRead: PageProps["onRead"] }) {
+      useEffect(() => void load(view, onRead), [])
+      return null
+    }
+    function Page({ read, onRead }: PageProps) {
+      const view = useMachine(page, { tasks: { read } })
+      useLayoutEffect(() => {
+        if (place === "a layout effect") void load(view, onRead)
+      }, [])
+      return place === "a child's effect" && <Loader view={view} onRead={onRead} />
+    }
+    function Screen() {
+      const [text, setText] = useState("Loading")
+      return (
+        <>
+          <output>{text}</output>
+          <Page read={read} onRead={setText} />
+        </>
+      )
+    }
+    const screen = render(
+      <StrictMode>
+        <Screen />
+      </StrictMode>,
     )
-  }
-  const screen = render(
-    <StrictMode>
-      <Screen />
-    </StrictMode>,
-  )
-  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Hello"))
-  expect(read).toHaveBeenCalledOnce()
-  screen.unmount()
-})
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Hello"))
+    expect(read).toHaveBeenCalledOnce()
+    screen.unmount()
+  },
+)
 
 it("reports a task sent from a hidden Activity once it is shown", async () => {
   const read = vi.fn(async () => "Hello")

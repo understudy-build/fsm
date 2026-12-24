@@ -3,8 +3,8 @@
   "compilerOptions": {
     "types": ["node"],
     "paths": {
-      "@local/fsm": ["../src/index.ts"],
-      "@local/fsm/*": ["../src/*.ts"]
+      "@understudy-build/fsm": ["../src/index.ts"],
+      "@understudy-build/fsm/*": ["../src/*.ts"]
     }
   },
   "include": ["./*.ts", "./*.tsx"]

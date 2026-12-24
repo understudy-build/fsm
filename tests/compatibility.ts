@@ -1,3 +1,4 @@
+import { child, type ChildRef, history, join, nest } from "../src/compose.js"
 import {
   after,
   machine,
@@ -12,9 +13,8 @@ import {
   type Model,
   type Readable,
 } from "../src/index.js"
-import { child, type ChildRef, history, join, nest } from "../src/compose.js"
-import { emit, when } from "../src/workflow.js"
 import type { Tree } from "../src/persist.js"
+import { emit, when } from "../src/workflow.js"
 
 // Explicit contracts reject child and join completions that omit required destination fields.
 const subDone = machine("open", { open: { finish: "done" }, done: {} })
@@ -186,11 +186,13 @@ const _varChildE: ChildRef<VarSA, VarEA, {}, VarOA, "r1"> = varChild
 declare const varActor: Actor<VarSA, VarEAB, {}, VarOA, "r1">
 const _varActorE: Actor<VarSA, VarEA, {}, VarOA, "r1"> = varActor
 declare const varMachine: Machine<VarSAB, VarEAB, VarOA, "r1", { a: {}; b: {} }, "a", "go">
-const _varMachineI: Machine<VarSAB, VarEAB, VarOA, "r1", { a: {}; b: {} }, "a" | "b", "go"> = varMachine
+const _varMachineI: Machine<VarSAB, VarEAB, VarOA, "r1", { a: {}; b: {} }, "a" | "b", "go"> =
+  varMachine
 const _varMachineP: Machine<VarSAB, VarEAB, VarOA, "r1", { a: {}; b: {} }, "a", "go" | "stop"> =
   varMachine
 declare const varMachineSmall: Machine<VarSA, VarEA, never, never, { a: {} }, "a", never>
-const _varMachineT: Machine<VarSA, VarEA, never, never, { a: {}; b: {} }, "a", never> = varMachineSmall
+const _varMachineT: Machine<VarSA, VarEA, never, never, { a: {}; b: {} }, "a", never> =
+  varMachineSmall
 declare const varModel: Model<VarSA, VarEA, VarOA, "r1">
 const _varModel: Model<VarSA, VarEA, VarOA | VarOB, "r1" | "r2"> = varModel
 declare const varTree: Tree<typeof varMachineSmall>

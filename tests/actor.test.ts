@@ -1,18 +1,19 @@
-import { group } from "../src/compose.js"
+import { afterEach, expect, expectTypeOf, test, vi } from "vitest"
+
+import { search, searchBox, type Lookup } from "../examples/search.js"
 import { watch } from "../src/activities.js"
+import { group } from "../src/compose.js"
+import { after, actor, machine, refuse, on, data, to, stay, type ActorOf } from "../src/index.js"
 import { emit, match as matchOutput, Stopped, waitFor } from "../src/workflow.js"
 import { record } from "./record.js"
-import { afterEach, expect, expectTypeOf, test, vi } from "vitest"
-import { after, actor, machine, refuse, on, data, to, stay, type ActorOf } from "../src/index.js"
-import { search, searchBox, type Lookup } from "../examples/search.js"
 
 afterEach(() => {
   vi.useRealTimers()
 })
 
 function session() {
-  const calls: (Parameters<Lookup>[1] & ReturnType<typeof Promise.withResolvers<readonly string[]>>)[] =
-    []
+  const calls: (Parameters<Lookup>[1] &
+    ReturnType<typeof Promise.withResolvers<readonly string[]>>)[] = []
   const recorded: string[] = []
   const box = searchBox(
     (_, scope) => {
@@ -71,7 +72,9 @@ test("an internal event is unavailable on the public runtime even to untyped cal
   })
   box.attempt("search", { query: "A" })
   // @ts-expect-error a network reply belongs to a live scope
-  expect(() => box.attempt("fetch.done", { value: ["forged"] })).toThrow('Internal event "fetch.done"')
+  expect(() => box.attempt("fetch.done", { value: ["forged"] })).toThrow(
+    'Internal event "fetch.done"',
+  )
   expect(box.get().state).toBe("loading")
 })
 
@@ -437,6 +440,7 @@ test("async observer rejections reach the defect handler without undoing a commi
   const app = actor(reader, {
     onError: reported.resolve,
   })
+  // oxlint-disable-next-line typescript/no-misused-promises
   app.subscribe(async () => {
     throw error
   })

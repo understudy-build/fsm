@@ -12,8 +12,8 @@ import {
   type TaskPlan,
 } from "./activity.js"
 import { stay, to } from "./edge.js"
-import type { Runner } from "./work.js"
 import { invalid, message } from "./model.js"
+import type { Runner } from "./work.js"
 
 type Id = string | number
 type IdField<S> = { [K in Field<S>]: S[K] extends readonly Id[] ? K : never }[Field<S>]

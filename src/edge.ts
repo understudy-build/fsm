@@ -173,7 +173,11 @@ type Checked<Site, D, F, A = ArmsFit<Site, D, F>> =
             ? false
             : // The fields of an open T are unknown, so its data only has to be assignable.
               Fits<Site, F, D>
-type ArmsFit<Site, D, F> = F extends unknown ? (true extends ArmFits<Site, D, F> ? true : false) : never
+type ArmsFit<Site, D, F> = F extends unknown
+  ? true extends ArmFits<Site, D, F>
+    ? true
+    : false
+  : never
 type Decision = typeof skip | Refusal<unknown> | Emission<unknown, unknown>
 type DecisionOk<Site, D, O, R, Pass, Res> =
   Proved<Site, Plainly<D, Res>> extends true
@@ -276,7 +280,9 @@ export type Outputs<C> =
         ? never
         : [B, { data: D | Emission<never, never> }] extends [
               unknown,
-              { data: { [decision]: (...args: never[]) => { outputs: readonly (infer O)[] } } | Any },
+              {
+                data: { [decision]: (...args: never[]) => { outputs: readonly (infer O)[] } } | Any
+              },
             ]
           ? O
           : never

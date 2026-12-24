@@ -1,5 +1,6 @@
 import type { Point } from "@understudy-build/figure"
 import { toPoint } from "@understudy-build/figure/dom"
+
 import {
   begin,
   caller,
@@ -293,17 +294,21 @@ export function panel({ port, scope: first }: Options) {
     settle()
   }
   const failure = (cause: unknown) =>
-    h("section", { class: "panel", "data-key": "failure", "aria-label": "State machine inspector" }, [
-      h("div", { class: "details" }, [
-        h(
-          "p",
-          { role: "alert", class: "alert" },
-          `The inspector failed. ${cause instanceof Error ? cause.message : String(cause)}`,
-        ),
-        h("button", { type: "button", onclick: render }, "Try again"),
-        h("button", { type: "button", class: "close", onclick: () => toggle(true) }, "Hide"),
-      ]),
-    ])
+    h(
+      "section",
+      { class: "panel", "data-key": "failure", "aria-label": "State machine inspector" },
+      [
+        h("div", { class: "details" }, [
+          h(
+            "p",
+            { role: "alert", class: "alert" },
+            `The inspector failed. ${cause instanceof Error ? cause.message : String(cause)}`,
+          ),
+          h("button", { type: "button", onclick: render }, "Try again"),
+          h("button", { type: "button", class: "close", onclick: () => toggle(true) }, "Hide"),
+        ]),
+      ],
+    )
 
   function launcher(): Drawn {
     const live = apps().filter(({ over }) => over !== "stop")
@@ -1021,7 +1026,9 @@ export function panel({ port, scope: first }: Options) {
     if (!last?.moved || !last.over || !editing) return
     const { card, item } = last.from.spot
     const event = item!
-    const line = views[0]?.cards.find(({ id }) => id === card)?.items.find(({ key }) => key === event)
+    const line = views[0]?.cards
+      .find(({ id }) => id === card)
+      ?.items.find(({ key }) => key === event)
     const ends = [...(line?.to ?? []), ...(line?.lost ?? [])]
     picked = last.from
     const [to] = ends
@@ -1048,11 +1055,17 @@ export function panel({ port, scope: first }: Options) {
     notice = undefined
     editing!.desk.make(edit)
     if (edit.kind === "rename state")
-      picked = { path: pathOf(chosen!), spot: { card: edit.state.replace(/[^.]*$/, "") + edit.name } }
+      picked = {
+        path: pathOf(chosen!),
+        spot: { card: edit.state.replace(/[^.]*$/, "") + edit.name },
+      }
     if (edit.kind === "remove state" || edit.kind === "remove event") picked = undefined
     // What was added is what the reader looks at next.
     if (edit.kind === "add state")
-      picked = { path: pathOf(chosen!), spot: { card: edit.from.replace(/[^.]*$/, "") + edit.state } }
+      picked = {
+        path: pathOf(chosen!),
+        spot: { card: edit.from.replace(/[^.]*$/, "") + edit.state },
+      }
     if (edit.kind === "add event")
       picked = { path: pathOf(chosen!), spot: { card: edit.from, item: edit.event } }
     editing!.fresh = false
@@ -1085,7 +1098,8 @@ export function panel({ port, scope: first }: Options) {
     const alert = [
       notice,
       extras.find(({ scope }) => scope === chosen?.log.root)?.differs,
-      differs && `The copy could not repeat what the actor did, so it stands before that: ${differs}.`,
+      differs &&
+        `The copy could not repeat what the actor did, so it stands before that: ${differs}.`,
     ].filter((text) => !!text) as string[]
     const head = alert.map((text) => h("p", { role: "alert", class: "alert" }, text))
     if (!now) return head
@@ -1104,7 +1118,9 @@ export function panel({ port, scope: first }: Options) {
     const steps = entriesOf(chosen!)
     const last =
       at ??
-      [...steps].reverse().find(({ kind }) => kind === "step" || kind === "late" || kind === "error")
+      [...steps]
+        .reverse()
+        .find(({ kind }) => kind === "step" || kind === "late" || kind === "error")
     const spot = picked && forecasted(now, { at, picked })
     return [
       ...head,

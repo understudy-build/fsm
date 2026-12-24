@@ -1,13 +1,15 @@
-import { accepted, at } from "./record.js"
 import { runInNewContext } from "node:vm"
-import { expect, expectTypeOf, test } from "vitest"
+
 import * as v from "valibot"
+import { expect, expectTypeOf, test } from "vitest"
 import { z } from "zod"
-import * as f from "../src/index.js"
+
 import { child, parallel, position } from "../src/compose.js"
-import { emit, waitFor, when } from "../src/workflow.js"
+import * as f from "../src/index.js"
 import { decode } from "../src/persist.js"
 import { explore, simulate, virtualClock } from "../src/verify.js"
+import { emit, waitFor, when } from "../src/workflow.js"
+import { accepted, at } from "./record.js"
 
 const order = z.strictObject({
   amount: z.string().regex(/^\d+$/).transform(Number),
@@ -39,15 +41,18 @@ const purchase = { amount: "42", lines: [{ sku: "abc" }] }
 test("the default input key keeps a request through schema clones and replaces it on a new query", () => {
   const search = f.machine("idle", {
     idle: { search: "busy" },
-    busy: f.on(f.schema(z.object({ query: z.object({ city: z.string() }), progress: z.number() })), {
-      tick: f.stay(({ query, progress }) => ({ query, progress: progress + 1 })),
-      change: f.stay((_, { city }: { city: string }) => ({ query: { city }, progress: 0 })),
-      lookup: f.task({
-        input: "query",
-        done: "ready",
-        fail: "idle",
-      }),
-    }),
+    busy: f.on(
+      f.schema(z.object({ query: z.object({ city: z.string() }), progress: z.number() })),
+      {
+        tick: f.stay(({ query, progress }) => ({ query, progress: progress + 1 })),
+        change: f.stay((_, { city }: { city: string }) => ({ query: { city }, progress: 0 })),
+        lookup: f.task({
+          input: "query",
+          done: "ready",
+          fail: "idle",
+        }),
+      },
+    ),
     ready: {},
   })
   const sim = simulate(search)
@@ -372,7 +377,10 @@ test("mapped entries and updates validate once before committing or delivering o
   app.stop()
 
   const loaded = accepted(model.next.restore({ reading: "0" }))
-  expect(at(accepted(loaded.next["poll.done"]("7")))).toEqual({ state: "active", data: { total: 8 } })
+  expect(at(accepted(loaded.next["poll.done"]("7")))).toEqual({
+    state: "active",
+    data: { total: 8 },
+  })
   expect(loaded.next["poll.done"]("failed").status).toBe("refused")
 })
 

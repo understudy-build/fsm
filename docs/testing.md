@@ -1,6 +1,6 @@
 # Testing and verification
 
-`@local/fsm/verify` tests async state machines deterministically — no `setTimeout` sleeps, no flaky network mocks. You control when tasks resolve and how fast time advances, or let the library search for event orders that break a rule:
+`@understudy-build/fsm/verify` tests async state machines deterministically — no `setTimeout` sleeps, no flaky network mocks. You control when tasks resolve and how fast time advances, or let the library search for event orders that break a rule:
 
 | What you want to test                                            | Helper                                                      |
 | ---------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -16,8 +16,8 @@
 `simulate(machine)` uses a virtual clock and gives you control of every pending task. Even with `f.run`, the simulator never calls the service.
 
 ```ts
-import * as f from "@local/fsm"
-import * as check from "@local/fsm/verify"
+import * as f from "@understudy-build/fsm"
+import * as check from "@understudy-build/fsm/verify"
 
 const lookup = async (city: string) => ({ place: city === "Lyon" ? "Fourvière" : "Eiffel Tower" })
 const search = f.machine("idle", {
@@ -50,7 +50,8 @@ console.log(page.get()) // { state: "ready", data: { place: "Fourvière" } }
 This example uses [`quote.ts`](../examples/quote.ts), where a 2-second deadline supplies a fallback price if the carrier request fails (if you installed the archive in a separate app, [copy the file first](development.md#run-guide-examples-in-a-sibling-app)):
 
 ```ts
-import * as check from "@local/fsm/verify"
+import * as check from "@understudy-build/fsm/verify"
+
 import { checkout } from "./quote.js"
 
 // 1. Manual simulation: carrier fails at 1,999 ms; 1 ms later the 2,000 ms deadline supplies fallback price 12.
@@ -88,7 +89,8 @@ if (result.status === "broken") console.log(check.simulate(checkout, result.trac
 Pass sampled events and task outcomes for each child (or [parallel region](composition.md#run-regions-that-share-events)) under `children`. Uses [`socket.ts`](../examples/socket.ts):
 
 ```ts
-import * as check from "@local/fsm/verify"
+import * as check from "@understudy-build/fsm/verify"
+
 import { socket } from "./socket.js"
 
 const side = { events: [{ type: "finish", data: { bytes: 3 } }], tasks: {} } as const
@@ -114,8 +116,8 @@ In a simulation, each child has the same methods as the root (only the root cont
 `verify` explores your machine's pure transitions (without starting an actor or tasks) to check whether every reachable state can still reach a `goal` — catching dead ends automatically:
 
 ```ts
-import * as f from "@local/fsm"
-import * as check from "@local/fsm/verify"
+import * as f from "@understudy-build/fsm"
+import * as check from "@understudy-build/fsm/verify"
 
 const review = f.machine("draft", {
   draft: { submit: "pending" },

@@ -1,10 +1,9 @@
-import { observers, type ActorOf, type Observable } from "./actor.js"
-import type { PersistBinding } from "./binding.js"
 import { validKey, type ChildModel, type ChildPlan } from "./activity.js"
+import { observers, type ActorOf, type Observable } from "./actor.js"
 import type { Codable, Shape, State, InferredRow } from "./author.js"
+import type { PersistBinding } from "./binding.js"
 import type { Member, None, Parallel, RowsOf, TreeNames as ChildNames } from "./child.js"
 import { shape } from "./edge.js"
-import type { Waiter } from "./send.js"
 import { historyModels } from "./history.js"
 import type { Machine } from "./machine.js"
 import {
@@ -18,6 +17,8 @@ import {
   type Variant,
 } from "./model.js"
 import type { TreeOf } from "./position.js"
+import type { Issue, Schema } from "./schema.js"
+import type { Waiter } from "./send.js"
 import {
   capture,
   encodeKey,
@@ -27,7 +28,6 @@ import {
   type Position,
   type SnapshotTarget,
 } from "./tree.js"
-import type { Issue, Schema } from "./schema.js"
 export type { Issue } from "./schema.js"
 
 let encoder: TextEncoder | undefined
@@ -134,7 +134,9 @@ function pair(value: unknown, first: string, second: string): value is Record<st
   )
 }
 
-function isEnvelope(value: unknown): value is { readonly version: number; readonly value: unknown } {
+function isEnvelope(
+  value: unknown,
+): value is { readonly version: number; readonly value: unknown } {
   return pair(value, "value", "version") && isVersion(value.version)
 }
 
@@ -173,7 +175,9 @@ function codec<S, I>(schema: Schema<S, I>, options: Options<I> & Partial<Encoder
   for (const [key, migration] of Object.entries(migrate)) {
     const from = Number(key)
     if (!isVersion(from) || from >= version || String(from) !== key)
-      throw new RangeError(`Migration version "${key}" must be an integer between 0 and ${version - 1}`)
+      throw new RangeError(
+        `Migration version "${key}" must be an integer between 0 and ${version - 1}`,
+      )
     migrations.set(from, migration)
   }
 
@@ -245,7 +249,10 @@ type RequiredStateKeys<M> = {
 }[StateOf<M>["state"]]
 type OptionalStateKeys<M> = Exclude<StateOf<M>["state"], RequiredStateKeys<M>>
 
-type StateEntryCheck<D, E> = E extends { readonly schema: Schema<D, infer I>; readonly encode: unknown }
+type StateEntryCheck<D, E> = E extends {
+  readonly schema: Schema<D, infer I>
+  readonly encode: unknown
+}
   ? { readonly schema: Schema<D, I>; readonly encode: (data: D) => I }
   : Schema<D, D>
 type AnyStateEntry<D> =
@@ -317,7 +324,11 @@ function compileModelValidator(
     remembered && new Map(remembered.map((name) => [name, new Set(model.groups?.[name]?.names)]))
 
   // A remembered leaf belongs to its group and holds no history of its own.
-  function parseState(raw: unknown, path: Path = [], group?: ReadonlySet<string>): Decoded<Snapshot> {
+  function parseState(
+    raw: unknown,
+    path: Path = [],
+    group?: ReadonlySet<string>,
+  ): Decoded<Snapshot> {
     if (!record(raw) || typeof raw.state !== "string")
       return reject([...path, "state"], "Expected a state name")
     const { state, data, history, ...rest } = raw
@@ -330,7 +341,8 @@ function compileModelValidator(
       if (checked.status === "invalid") return at([...path, "data"], checked.issues)
       if (checked.status !== "ok") return checked
       value = checked.value
-    } else if (data !== undefined) return reject([...path, "data"], `Unexpected data for "${state}"`)
+    } else if (data !== undefined)
+      return reject([...path, "data"], `Unexpected data for "${state}"`)
     if (history === undefined) return { status: "ok", value: snapshotOf({ state, data: value }) }
     if (!groups || group) return reject([...path, "history"], "Unexpected field")
     if (!record(history)) return reject([...path, "history"], "Expected history record")
@@ -391,12 +403,17 @@ export function snapshot<const M extends ChildModel, const C extends Record<stri
 ): Codec<StateOf<M>>
 export function snapshot(
   target: Schema<any, any> | ChildModel,
-  options?: (Options & Partial<Encoder<any, any>> & { readonly states?: Record<string, any> }) | null,
+  options?:
+    | (Options & Partial<Encoder<any, any>> & { readonly states?: Record<string, any> })
+    | null,
 ): Codec<any> {
   const opts = options ?? {}
   if (isSchema(target)) {
     const { encode = (state: Snapshot) => state } = opts
-    return codec(target as Schema<Snapshot>, { ...opts, encode: (state) => encode(snapshotOf(state)) })
+    return codec(target as Schema<Snapshot>, {
+      ...opts,
+      encode: (state) => encode(snapshotOf(state)),
+    })
   }
   const compiled = compileModelValidator(target as unknown as RuntimeModel, opts)
   return codec(compiled.schema, { ...opts, encode: compiled.encode })
@@ -523,7 +540,10 @@ function parser(
           const expected = new Set<string>()
           for (const id of plan.keys(data)) {
             if (!validKey(id))
-              return fail("Work keys must be strings, finite numbers or bigints", ["children", name])
+              return fail("Work keys must be strings, finite numbers or bigints", [
+                "children",
+                name,
+              ])
             expected.add(encodeKey(id))
           }
           if (!expected.size && !names.has(name)) continue
@@ -579,7 +599,11 @@ function parser(
         const enc = childEncoders.get(name)
         if (!enc) {
           encoded[name] = entry
-        } else if (record(entry) && Object.hasOwn(entry, "state") && Object.hasOwn(entry, "children")) {
+        } else if (
+          record(entry) &&
+          Object.hasOwn(entry, "state") &&
+          Object.hasOwn(entry, "children")
+        ) {
           encoded[name] = enc(entry as Node)
         } else if (record(entry)) {
           const map: Record<string, Node> = Object.create(null)

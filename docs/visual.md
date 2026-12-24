@@ -1,11 +1,11 @@
 # See, try and edit a machine
 
-`@local/fsm/visual` renders an interactive state-diagram overlay directly over your running app (similar to Stately Inspector, with no external service or separate visual format). It lets you inspect live actors, simulate events on a copy, and edit your actual TypeScript source file right from the diagram.
+`@understudy-build/fsm/visual` renders an interactive state-diagram overlay directly over your running app (similar to Stately Inspector, with no external service or separate visual format). It lets you inspect live actors, simulate events on a copy, and edit your actual TypeScript source file right from the diagram.
 
 Add one line to your app's entry file (works with any framework or none):
 
 ```js
-if (import.meta.env.DEV) import("@local/fsm/visual").then(({ inspect }) => inspect())
+if (import.meta.env.DEV) import("@understudy-build/fsm/visual").then(({ inspect }) => inspect())
 ```
 
 Vite, SvelteKit, Nuxt, and Astro define `import.meta.env.DEV`; with other bundlers check `process.env.NODE_ENV !== "production"`. Production builds tree-shake the module out completely.
@@ -87,9 +87,9 @@ Events shared by a `group` or `nest` appear in one card labeled `any of <group>`
 Load any JSON session created with [`record`](inspection.md#turn-a-bug-report-into-a-test) via **Recording -> Open recording**, or programmatically:
 
 ```ts
-import * as f from "@local/fsm"
-import { record } from "@local/fsm/inspect"
-import { inspect } from "@local/fsm/visual"
+import * as f from "@understudy-build/fsm"
+import { record } from "@understudy-build/fsm/inspect"
+import { inspect } from "@understudy-build/fsm/visual"
 
 const door = f.machine("shut", { shut: { open: "open" }, open: { shut: "shut" } })
 const app = f.actor(door)
@@ -110,8 +110,8 @@ If your machine has changed since the recording was taken, the panel highlights 
 Pass any actor, child, or `useMachine` view directly to `inspect(...)` to focus on one machine:
 
 ```ts
-import * as f from "@local/fsm"
-import { inspect } from "@local/fsm/visual"
+import * as f from "@understudy-build/fsm"
+import { inspect } from "@understudy-build/fsm/visual"
 
 const door = f.machine("shut", { shut: { open: "open" }, open: { shut: "shut" } })
 const app = f.actor(door)

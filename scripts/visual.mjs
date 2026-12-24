@@ -1,5 +1,6 @@
 import { chmodSync, readFileSync, readdirSync, rmSync } from "node:fs"
 import { resolve } from "node:path"
+
 import { build } from "esbuild"
 
 // The inspector ships as one file. It carries the drawing code of figure, so an app installs

@@ -1,6 +1,6 @@
 import type { Key } from "./actor.js"
-import type { views } from "./view.js"
 import { snapshot, type Snapshot } from "./model.js"
+import type { views } from "./view.js"
 
 export type Node = Snapshot & {
   readonly completion?: "pending" | "refused"

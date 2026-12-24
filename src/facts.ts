@@ -88,7 +88,8 @@ export function caller(stack: string | undefined) {
     .find((at) => at && !(home && at.startsWith(home)) && !/\/node_modules\/|^node:/.test(at))
   return found?.replace(/^file:\/\//, "").replace(/\?[^:]*/, "")
 }
-const locationOf = (frame: string) => /((?:\w+:\/\/|\/|node:|[A-Z]:\\)[^\s()]+)\)?$/.exec(frame)?.[1]
+const locationOf = (frame: string) =>
+  /((?:\w+:\/\/|\/|node:|[A-Z]:\\)[^\s()]+)\)?$/.exec(frame)?.[1]
 
 export const names = (list: Iterable<string>) => [...new Set(list)].join(", ") || "nothing"
 
@@ -105,7 +106,8 @@ export const regionsOf = (scope: Scope) => [...scope.below].filter(({ region }) 
 /** A state with its data. Regions keep a whole snapshot each under their name. */
 export function place({ state, data }: Snapshot, scope?: Scope): string {
   const kept = data as Record<string, Snapshot | undefined> | undefined
-  const parts = scope && fields(data) ? regionsOf(scope).filter(({ name }) => kept![name!]?.state) : []
+  const parts =
+    scope && fields(data) ? regionsOf(scope).filter(({ name }) => kept![name!]?.state) : []
   if (parts.length)
     return `${state} (${parts.map((part) => `${part.name}: ${place(kept![part.name!]!, part)}`).join(", ")})`
   return data === undefined ? state : `${state} ${show(data)}`
@@ -156,7 +158,8 @@ export const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.s
 
 export const wrote = ({ type, data }: Event) =>
   data === undefined ? type : `${type} ${showAs(type, data, 40)}`
-const thrown = (cause: unknown) => (cause instanceof Error ? show(cause) : `the value ${show(cause)}`)
+const thrown = (cause: unknown) =>
+  cause instanceof Error ? show(cause) : `the value ${show(cause)}`
 /** `lookup` for `lookup.done`. */
 export const jobOf = (type: string) => type.replace(/\.(done|fail|each|after|when)(\..*)?$/, "")
 
@@ -193,7 +196,9 @@ function tardy({ event, source, at }: Entry): string {
 function expired({ read, at }: Entry) {
   if (!read) return "the state that it belonged to had ended"
   const { by, until = at } = read
-  const how = by?.event ? `"${by.event.type}" had ended ${earlier(at - until, "before")}` : "had ended"
+  const how = by?.event
+    ? `"${by.event.type}" had ended ${earlier(at - until, "before")}`
+    : "had ended"
   return `it was sent from an earlier ${read.state}, which ${how}`
 }
 
@@ -221,7 +226,8 @@ function movement({
   const route =
     stops.length === 2 && stops[0] === stops[1] ? `enters ${landed} again` : stops.join(" → ")
   const inside = place(to!, source)
-  if (regionsOf(source).length && inside.includes(" (")) return route + inside.slice(to!.state.length)
+  if (regionsOf(source).length && inside.includes(" ("))
+    return route + inside.slice(to!.state.length)
   const automatic = rules?.length ? ` (${names(rules.map((rule) => rule.event))})` : ""
   // A state that stores what the event carries would show it twice.
   return `${route}${automatic}${data === undefined || data === event?.data ? "" : " " + show(data, 60)}`
@@ -409,7 +415,10 @@ export function jobs(scope: Scope, prefix = ""): Job[] {
 }
 
 /** The shortest list of events that leads to a state that takes this one. */
-function route(model: Model, { from, event }: { from: string; event: string }): Arrow[] | undefined {
+function route(
+  model: Model,
+  { from, event }: { from: string; event: string },
+): Arrow[] | undefined {
   const via = new Map<string, Arrow | undefined>([[from, undefined]])
   for (const state of via.keys()) {
     for (const edge of model.edges) {
@@ -467,7 +476,8 @@ export function forecast(scope: Scope, event: Event, given = event.data !== unde
     )
     if (step.outputs.length)
       lines.push(`It would emit ${step.outputs.map((item) => show(item, 40)).join(", ")}.`)
-  } else if (step.status === "refused") lines.push(`${says} would be refused: ${show(step.reason)}.`)
+  } else if (step.status === "refused")
+    lines.push(`${says} would be refused: ${show(step.reason)}.`)
   else lines.push(...missing(root, event.type))
   if (step.status !== "ignored") lines.push(...branches(root, event))
   if (scope !== root) lines.push(...branches(scope, event))
@@ -489,7 +499,9 @@ function missing(root: Scope, type: string) {
     type,
     all.filter((name) => !internal.has(name)),
   )
-  return [`"${type}" would be ignored: no state takes it.${close ? ` Did you mean "${close}"?` : ""}`]
+  return [
+    `"${type}" would be ignored: no state takes it.${close ? ` Did you mean "${close}"?` : ""}`,
+  ]
 }
 
 /** Where an event is taken, and the events that lead there. */
@@ -533,7 +545,9 @@ function branches(scope: Scope, event: Event): Choice[] {
     let result = "not tried"
     if (!decided && resume !== undefined) {
       decided = history?.[resume]?.state === to
-      result = decided ? "chosen: the group remembers it" : "skipped: the group remembers another state"
+      result = decided
+        ? "chosen: the group remembers it"
+        : "skipped: the group remembers another state"
     } else if (!decided)
       try {
         selected ??= targets.pick?.(event.data) ?? targets
@@ -572,7 +586,10 @@ function consequences(scope: Scope, commit: Commit): Effects {
       ownEffects(scope, commit),
       ...regionsOf(scope).map((part) => regionEffects(part, commit)),
     ]
-    return { starts: parts.flatMap(({ starts }) => starts), stops: parts.flatMap(({ stops }) => stops) }
+    return {
+      starts: parts.flatMap(({ starts }) => starts),
+      stops: parts.flatMap(({ stops }) => stops),
+    }
   } catch {
     // A guard that throws would cancel the event. The live actor reports it better than a guess.
     return { starts: [], stops: [] }
@@ -589,7 +606,10 @@ function regionEffects(part: Scope, { step, to, event }: Commit): Effects {
   if (step.kind === "enter") {
     const jobs = part.model!.plans.filter(
       (plan) =>
-        !("members" in plan) && next && belongs(plan, next.state) && plan.when?.(next.data) !== false,
+        !("members" in plan) &&
+        next &&
+        belongs(plan, next.state) &&
+        plan.when?.(next.data) !== false,
     )
     const live = [...part.running.values()].filter(({ settled }) => !settled)
     return named({
@@ -691,7 +711,8 @@ export function rewind(root: Scope, entry: Entry): Scope {
   const log = { ...root.log }
 
   function stateOf(scope: Scope, above?: Scope): Snapshot | undefined {
-    if (scope.region) return (above!.read().data as Record<string, Snapshot | undefined>)[scope.name!]
+    if (scope.region)
+      return (above!.read().data as Record<string, Snapshot | undefined>)[scope.name!]
     const last = latest.find(({ source }) => source === scope)
     if (last) return last.to ?? last.from
     return later.find(({ source }) => source === scope)?.from ?? scope.read()
@@ -701,7 +722,9 @@ export function rewind(root: Scope, entry: Entry): Scope {
       ({ source, kind }) => source === scope && /^(start|pause|resume|stop|error)$/.test(kind),
     )
     if (last?.kind === "stop" || last?.kind === "pause") return last.kind
-    return last?.kind === "start" && scope.last === last && scope.over === "wait" ? "wait" : undefined
+    return last?.kind === "start" && scope.last === last && scope.over === "wait"
+      ? "wait"
+      : undefined
   }
   /** Whether a child ran then. Its parent writes down that it closed. */
   function present(child: Scope) {
@@ -779,7 +802,9 @@ export function rewind(root: Scope, entry: Entry): Scope {
 /** What a machine declares, by name. Mappers and guards do not run. */
 export function outline(model: Model): Graph {
   const internal = new Set<string>(model.internal)
-  const { groups = {} } = model as { groups?: Record<string, { readonly names: readonly string[] }> }
+  const { groups = {} } = model as {
+    groups?: Record<string, { readonly names: readonly string[] }>
+  }
   // A region names its state here only: its plan belongs to the whole machine.
   const homes = model[runtime].children
   const work = model.plans.flatMap((plan) =>
@@ -804,7 +829,9 @@ export function outline(model: Model): Graph {
       event,
       to,
       kind,
-      ...(automatic ? { sender: "rule" as const } : internal.has(event) && { sender: "work" as const }),
+      ...(automatic
+        ? { sender: "rule" as const }
+        : internal.has(event) && { sender: "work" as const }),
     })),
     work,
   }

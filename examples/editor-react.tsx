@@ -1,9 +1,10 @@
 import { useState } from "react"
-import * as f from "../src/index.js"
+
 import { child, group } from "../src/compose.js"
+import * as f from "../src/index.js"
 import { useMachine } from "../src/react.js"
-import { drafts } from "./auto-save.js"
 import { draftWork } from "./auto-save-http.js"
+import { drafts } from "./auto-save.js"
 import { editor, pages } from "./editor.js"
 
 const recovery = f.machine("writing", {
@@ -49,7 +50,10 @@ export function Editor({ id, initialText }: Document) {
   )
 }
 
-type DraftProps = f.ViewOf<typeof drafts> & { initialText: string; mode: (typeof open.names)[number] }
+type DraftProps = f.ViewOf<typeof drafts> & {
+  initialText: string
+  mode: (typeof open.names)[number]
+}
 
 function Draft({ state, send, initialText, mode }: DraftProps) {
   const [text, setText] = useState(initialText)

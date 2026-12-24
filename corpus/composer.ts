@@ -271,7 +271,10 @@ cases("composer/submit", {
   const failure = { _tag: "failure" as const, channel: "note" as const }
   return {
     Invalid: [
-      [submit({ channel: "note", close: true, missing: true }), { locked: false, $outputs: [failure] }],
+      [
+        submit({ channel: "note", close: true, missing: true }),
+        { locked: false, $outputs: [failure] },
+      ],
     ],
     Immediate: [
       [note, note, { locked: true, $outputs: [prepare("note")] }],

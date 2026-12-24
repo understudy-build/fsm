@@ -1,10 +1,16 @@
-import type { PathOf, LeavesOf } from "./derive.js"
 import { session, type Key, type Observable, type Options } from "./actor.js"
-import type { Position } from "./tree.js"
-import type { ChildKey, ChildKeyed, ChildNames, Member, RegionNames, RowChildNames } from "./child.js"
+import type {
+  ChildKey,
+  ChildKeyed,
+  ChildNames,
+  Member,
+  RegionNames,
+  RowChildNames,
+} from "./child.js"
+import type { PathOf, LeavesOf } from "./derive.js"
 import type { Machine } from "./machine.js"
 import type { Event, Readable, Snapshot } from "./model.js"
-
+import type { Position } from "./tree.js"
 import { descendants, type View } from "./view.js"
 
 /** Component props for the state and public methods of a machine. */
@@ -23,7 +29,8 @@ type Children<T, CN extends string = ChildNames<T>> = [CN] extends [never]
   : {
       [N in CN]: {
         name: N
-        from: { [K in keyof T & string]: N extends RowChildNames<T[K]> ? K : never }[keyof T & string]
+        from: { [K in keyof T & string]: N extends RowChildNames<T[K]> ? K : never }[keyof T &
+          string]
         view: ChildView<T, N>
         region: N extends RegionNames<T> ? true : false
       }

@@ -1,8 +1,9 @@
 import { expect, expectTypeOf, test } from "vitest"
-import * as f from "../src/index.js"
+
 import { batch, type Item } from "../src/activities.js"
-import { waitFor } from "../src/workflow.js"
+import * as f from "../src/index.js"
 import { simulate } from "../src/verify.js"
+import { waitFor } from "../src/workflow.js"
 
 const build = f.machine("testing", {
   testing: {

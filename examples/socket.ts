@@ -1,5 +1,5 @@
-import * as f from "../src/index.js"
 import { join } from "../src/compose.js"
+import * as f from "../src/index.js"
 
 const side = f.machine("open", {
   open: { finish: "closed" },

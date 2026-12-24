@@ -104,10 +104,16 @@ function storage(members: readonly Member[]): NonNullable<Shape["regions"]> {
       const rest: Record<string, unknown> = { __proto__: null, ...(input as object) }
       const value: Record<string, unknown> = Object.create(null)
       for (const { name, schema } of parts) {
-        const result = schema["~standard"].validate(rest[name]) as { value: unknown; issues?: Issue[] }
+        const result = schema["~standard"].validate(rest[name]) as {
+          value: unknown
+          issues?: Issue[]
+        }
         if (result.issues)
           return {
-            issues: result.issues.map((issue) => ({ ...issue, path: [name, ...(issue.path ?? [])] })),
+            issues: result.issues.map((issue) => ({
+              ...issue,
+              path: [name, ...(issue.path ?? [])],
+            })),
           }
         value[name] = result.value
         delete rest[name]
@@ -168,18 +174,27 @@ function install(flow: Flow): Map<string, Site> {
 
 type Is<M> =
   M extends Machine<infer S, infer E, infer O, infer R, infer T, infer I, infer P>
-    ? { state: S; event: Exclude<E, { type: P }>; output: O; reason: R; rows: T; start: I; private: P }
+    ? {
+        state: S
+        event: Exclude<E, { type: P }>
+        output: O
+        reason: R
+        rows: T
+        start: I
+        private: P
+      }
     : never
 type EventsOf<M> = Is<M>["event"]
 type PublicNames<P> = { [N in keyof P]: EventsOf<P[N]>["type"] }[keyof P] & string
 type Handles<M, J> = J extends EventsOf<M>["type"] ? true : false
 type Handlers<P, J> = { [N in keyof P]: Handles<P[N], J> extends true ? N : never }[keyof P]
 /** The data that an event needs in one region, or never when it carries none. */
-type DataAt<M, J extends string, D = Named<EventsOf<M>, J>["data"], H = Holds<J, D>> = H extends "some"
-  ? D
-  : H extends "maybe"
-    ? Exclude<D, void>
-    : never
+type DataAt<
+  M,
+  J extends string,
+  D = Named<EventsOf<M>, J>["data"],
+  H = Holds<J, D>,
+> = H extends "some" ? D : H extends "maybe" ? Exclude<D, void> : never
 // A region that reads no data shares an event with one that does. The event then carries that data,
 // which is optional only when no region needs it.
 type Payload<P, J extends string, D = EachData<P, J>> =
@@ -197,7 +212,12 @@ type ReasonsAt<P, J> = {
 /** Each event of the regions is a stay on their state, and is ignored when none can handle it. */
 export type RegionEvents<P> = {
   readonly [J in PublicNames<P>]: Quiet &
-    Route<unknown, Payload<P, J>, null, Decision<J, Is<P[Handlers<P, J>]>["output"], ReasonsAt<P, J>>>
+    Route<
+      unknown,
+      Payload<P, J>,
+      null,
+      Decision<J, Is<P[Handlers<P, J>]>["output"], ReasonsAt<P, J>>
+    >
 }
 
 /** The data of a state with regions: the snapshot of each region, by its name. */
@@ -209,15 +229,17 @@ export type RegionSeeds<P> = { readonly [N in keyof P]?: Input<StateOf<P[N]>> | 
 type Tagged<E, P, N extends keyof P> = E extends { readonly type: infer J extends string }
   ? J extends PublicNames<Omit<P, N>>
     ? EventAt<J, Payload<P, J>> &
-        (IsNever<J, ReasonsAt<Omit<P, N>, J>> extends true ? unknown : Vetoed<ReasonsAt<Omit<P, N>, J>>)
+        (IsNever<J, ReasonsAt<Omit<P, N>, J>> extends true
+          ? unknown
+          : Vetoed<ReasonsAt<Omit<P, N>, J>>)
     : E
   : never
 type Veto<P, N extends keyof P> = {
   [J in EventsOf<P[N]>["type"]]: ReasonsAt<Omit<P, N>, J>
 }[EventsOf<P[N]>["type"]]
-type RegionModel<P, N extends keyof P> = [EventsOf<P[N]>["type"] & PublicNames<Omit<P, N>>] extends [
-  never,
-]
+type RegionModel<P, N extends keyof P> = [
+  EventsOf<P[N]>["type"] & PublicNames<Omit<P, N>>,
+] extends [never]
   ? P[N]
   : P[N] extends Machine<infer S, infer E, infer O, infer R, infer T, infer I, infer X, infer G>
     ? Machine<S, Tagged<E, P, N>, O, R | Veto<P, N>, T, I, X, G>

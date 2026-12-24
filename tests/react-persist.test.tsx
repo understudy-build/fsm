@@ -3,11 +3,12 @@ import { fireEvent, render } from "@testing-library/react"
 import { Component, StrictMode, useLayoutEffect, type ReactNode } from "react"
 import { expect, it } from "vitest"
 import { z } from "zod"
-import { socket } from "../examples/socket.js"
+
 import { store } from "../examples/socket-store.js"
-import { machine, on, schema, stay } from "../src/index.js"
-import { child } from "../src/compose.js"
+import { socket } from "../examples/socket.js"
 import { watch } from "../src/activities.js"
+import { child } from "../src/compose.js"
+import { machine, on, schema, stay } from "../src/index.js"
 import * as persist from "../src/persist.js"
 import { useMachine } from "../src/react.js"
 
@@ -136,7 +137,8 @@ it("persists and restores child trees and flushes asyncPersister.bind on unmount
   function Channel({ id }: { id: string }) {
     const view = useMachine(socket, { persist: treeKv.bind(`sock:${id}`) })
     const { children } = view
-    if (view.is("released")) return <output>{view.data.reader.bytes + view.data.writer.bytes}</output>
+    if (view.is("released"))
+      return <output>{view.data.reader.bytes + view.data.writer.bytes}</output>
     return (
       <>
         {children.reader && (
@@ -218,7 +220,9 @@ it("a persisted component stores what its work commits on mount", () => {
   const count = machine(
     { state: "n", data: 0 },
     {
-      n: on(schema(z.number()), { read: watch<number>()({ each: stay((_, n) => n), key: () => 0 }) }),
+      n: on(schema(z.number()), {
+        read: watch<number>()({ each: stay((_, n) => n), key: () => 0 }),
+      }),
     },
   )
   const stored = persist.persister(
@@ -238,27 +242,30 @@ it("a persisted component stores what its work commits on mount", () => {
   screen.unmount()
 })
 
-it.each(["sync", "async"])("the %s binding stores a send made from a layout effect", async (kind) => {
-  const door = machine("shut", { shut: { open: "opened" }, opened: { close: "shut" } })
-  const { data, storage } = memory()
-  const codec = persist.snapshot(door)
-  const stored =
-    kind === "sync" ? persist.persister(storage, codec) : persist.asyncPersister(storage, codec)
-  function Door({ open }: { open: boolean }) {
-    const { state, send } = useMachine(door, { persist: stored.bind("door") })
-    useLayoutEffect(() => {
-      if (open) send.open?.()
-    }, [])
-    return <output>{state}</output>
-  }
-  const untouched = render(<Door open={false} />)
-  untouched.unmount()
-  expect(data.size).toBe(0)
-  const screen = render(<Door open />)
-  expect(screen.getByRole("status").textContent).toBe("opened")
-  expect(await stored.load("door")).toEqual({ status: "ok", value: { state: "opened" } })
-  screen.unmount()
-})
+it.each(["sync", "async"])(
+  "the %s binding stores a send made from a layout effect",
+  async (kind) => {
+    const door = machine("shut", { shut: { open: "opened" }, opened: { close: "shut" } })
+    const { data, storage } = memory()
+    const codec = persist.snapshot(door)
+    const stored =
+      kind === "sync" ? persist.persister(storage, codec) : persist.asyncPersister(storage, codec)
+    function Door({ open }: { open: boolean }) {
+      const { state, send } = useMachine(door, { persist: stored.bind("door") })
+      useLayoutEffect(() => {
+        if (open) send.open?.()
+      }, [])
+      return <output>{state}</output>
+    }
+    const untouched = render(<Door open={false} />)
+    untouched.unmount()
+    expect(data.size).toBe(0)
+    const screen = render(<Door open />)
+    expect(screen.getByRole("status").textContent).toBe("opened")
+    expect(await stored.load("door")).toEqual({ status: "ok", value: { state: "opened" } })
+    screen.unmount()
+  },
+)
 
 it("a tree binding stores a send that a layout effect made before the children started", () => {
   const side = machine("open", { open: { finish: "closed" }, closed: {} })

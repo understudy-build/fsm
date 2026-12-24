@@ -1,6 +1,7 @@
+import * as f from "@understudy-build/fsm"
+import { waitFor } from "@understudy-build/fsm/workflow"
 import { it, expect } from "vitest"
-import * as f from "@local/fsm"
-import { waitFor } from "@local/fsm/workflow"
+
 import { parallel, guarded } from "./evolution.js"
 
 it("an added audit task preserves await and records its cancellation on exit", async () => {

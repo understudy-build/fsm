@@ -1,4 +1,4 @@
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 export function start(fetcher: (signal: AbortSignal) => Promise<string>) {
   const request = f.machine("idle", {

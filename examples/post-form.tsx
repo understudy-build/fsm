@@ -1,7 +1,8 @@
-import * as f from "../src/index.js"
-import { useMachine } from "../src/react.js"
 import type { SyntheticEvent } from "react"
 import { z } from "zod"
+
+import * as f from "../src/index.js"
+import { useMachine } from "../src/react.js"
 
 const validTitle = z.string().trim().min(1, "Add a title")
 
@@ -46,7 +47,7 @@ export function PostForm({ save, onSaved }: Props) {
     })
   }
   return (
-    <form onSubmit={submit}>
+    <form onSubmit={(event) => void submit(event)}>
       <input
         aria-label="Title"
         value={data.title}

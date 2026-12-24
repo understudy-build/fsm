@@ -25,7 +25,9 @@ type Listed<V> = {
 }
 // Infer the written keys before checking callback bodies. The fallback handles
 // every omitted variant, including a real state named "otherwise".
-type Match<T extends Record<D, string>, V, D extends string, K extends string, A> = [A] extends [never]
+type Match<T extends Record<D, string>, V, D extends string, K extends string, A> = [A] extends [
+  never,
+]
   ? "otherwise" extends K
     ? Choices<V> & Otherwise<T, D, K>
     : [T[D]] extends [K]
@@ -62,7 +64,9 @@ export function match(
   arms: Handlers,
 ) {
   const key = this.status ?? this.state
-  const arm = Object.hasOwn(arms, key) ? arms[key] : Object.hasOwn(arms, "otherwise") && arms.otherwise
+  const arm = Object.hasOwn(arms, key)
+    ? arms[key]
+    : Object.hasOwn(arms, "otherwise") && arms.otherwise
   if (!arm) invalid(`Missing handler for "${key}"`)
   return arm(this)
 }

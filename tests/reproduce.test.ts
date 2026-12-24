@@ -1,8 +1,9 @@
 import { afterEach, expect, test, vi } from "vitest"
-import * as f from "../src/index.js"
+
 import { batch, deadline, debounce, resource, watch } from "../src/activities.js"
 import { own } from "../src/binding.js"
 import { child, history, nest, parallel } from "../src/compose.js"
+import * as f from "../src/index.js"
 import { record, type Recording } from "../src/inspect.js"
 import { reproduce, virtualClock } from "../src/verify.js"
 import { when } from "../src/workflow.js"
@@ -68,7 +69,10 @@ const editor = f.machine(
         input: "text",
         onUnsubscribe: "finish",
         done: f.to("editing", (data) => ({ ...data, saved: data.text })),
-        fail: f.to("editing", ({ text }, error) => ({ text, saved: String((error as Error).message) })),
+        fail: f.to("editing", ({ text }, error) => ({
+          text,
+          saved: String((error as Error).message),
+        })),
       }),
     }),
   },
@@ -235,7 +239,10 @@ async function run(
       recordings.push(tape)
       return process.env.NODE_ENV === "production" ? tape.stop : () => {}
     }
-    const source = own(model as Any, { ...(settings as object), persist: { key: 0, attach } } as never)
+    const source = own(
+      model as Any,
+      { ...(settings as object), persist: { key: 0, attach } } as never,
+    )
     view = () => source.get() as View
     enter = () => void (leave = source.subscribe(() => {}))
     enter()

@@ -1,10 +1,10 @@
-import type { Shape } from "./author.js"
 import type { Plan } from "./activity.js"
+import type { Shape } from "./author.js"
+import { shape } from "./edge.js"
+import { belongs, capital, code, jobOf, names } from "./facts.js"
 import type { Target } from "./graph.js"
 import type { Model } from "./journal.js"
 import { bind, runtime, type Snapshot } from "./model.js"
-import { shape } from "./edge.js"
-import { belongs, capital, code, jobOf, names } from "./facts.js"
 import { near, span, table } from "./show.js"
 
 type Row = readonly string[]
@@ -62,7 +62,9 @@ function rules(models: Model[], text: string) {
 
 /** The rows of one state. The first cell names the event that a row belongs to. */
 function rowsOf(model: Model, state: string): Row[] {
-  const events = [...new Set(model.edges.flatMap(({ from, event }) => (from === state ? [event] : [])))]
+  const events = [
+    ...new Set(model.edges.flatMap(({ from, event }) => (from === state ? [event] : []))),
+  ]
   const internal = new Set<string>(model.internal)
   const jobs = model.plans.filter((plan) => plan.kind !== "parallel")
   const here = jobs.filter((plan) =>
@@ -79,7 +81,9 @@ function rowsOf(model: Model, state: string): Row[] {
       .flatMap((event) => moves(event, "  " + event.slice(name.length + 1).replace(/^done\./, "")))
   return [
     ...events
-      .filter((event) => !internal.has(event) || ![...own].some((name) => event.startsWith(name + ".")))
+      .filter(
+        (event) => !internal.has(event) || ![...own].some((name) => event.startsWith(name + ".")),
+      )
       .filter((event) => !regionReply(model, state, event))
       .flatMap((event) =>
         event.endsWith(".when") && internal.has(event)
@@ -109,7 +113,7 @@ function regionsAt(model: Model, state: string) {
 /** A reply to work of a region. The region lists it itself. */
 const regionReply = (model: Model, state: string, event: string) =>
   regionsAt(model, state).some(({ name, model }) =>
-    (model as Model).internal.some((reply) => `${name}.${reply}` === event),
+    (model as Model).internal.some((reply) => `${name}.${String(reply)}` === event),
   )
 
 function ruleOf(model: Model, { state, event }: { state: string; event: string }) {

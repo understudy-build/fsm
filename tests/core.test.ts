@@ -1,5 +1,5 @@
-import { at } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
+
 import {
   actor,
   after,
@@ -13,8 +13,9 @@ import {
   type StateOf,
   type ReasonOf,
 } from "../src/index.js"
-import { emit, match, type OutputOf } from "../src/workflow.js"
 import { replay } from "../src/verify.js"
+import { emit, match, type OutputOf } from "../src/workflow.js"
+import { at } from "./record.js"
 
 const light = machine({ initial: "off", states: { off: { turnOn: "on" }, on: { turnOff: "off" } } })
 
@@ -111,8 +112,13 @@ test("an ordered choice exposes every edge and selects the first match", () => {
     data: { count: 2 },
     outputs: [{ type: "record", query: "river" }],
   })
-  expect(at(search.step(at(loading), { type: "found", data: { count: 0 } }))).toEqual(search.initial)
-  expect(search.edges.filter((e) => e.event === "found").map((e) => e.to)).toEqual(["ready", "idle"])
+  expect(at(search.step(at(loading), { type: "found", data: { count: 0 } }))).toEqual(
+    search.initial,
+  )
+  expect(search.edges.filter((e) => e.event === "found").map((e) => e.to)).toEqual([
+    "ready",
+    "idle",
+  ])
   expectTypeOf<StateOf<typeof search>>().toEqualTypeOf<
     | { readonly state: "idle"; readonly data?: undefined }
     | { readonly state: "loading"; readonly data: { query: string } }
@@ -142,7 +148,10 @@ test("the pure methods follow loops, branch independently and preserve the refus
 })
 
 test("a same-state update and re-entry are distinct edges even with equal data", () => {
-  const flow = machine<{ state: { saving: { text: string } }; event: { save: { text: string } } }>()({
+  const flow = machine<{
+    state: { saving: { text: string } }
+    event: { save: { text: string } }
+  }>()({
     initial: { state: "saving", data: { text: "A" } },
     states: {
       saving: {
@@ -163,9 +172,9 @@ test("refusal is visible to the caller and never runs effects", () => {
   const event = { type: "search", data: { query: "  " } } as const
   expect(search.step(search.initial, event)).toEqual({ status: "refused", reason: "empty" })
   expect(search.can(search.initial, event)).toBe(false)
-  expect(at(search.step({ state: "ready", data: { count: 1 } }, { type: "reset", data: {} }))).toEqual(
-    search.initial,
-  )
+  expect(
+    at(search.step({ state: "ready", data: { count: 1 } }, { type: "reset", data: {} })),
+  ).toEqual(search.initial)
 })
 
 test("a compiled table has no prototype events and does not drift with caller mutations", () => {

@@ -169,7 +169,8 @@ function region(
     if (nested) {
       for (const key of Object.keys(handles))
         Object.defineProperty(children, key, { enumerable: true, get: () => refs[key] })
-      if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") alias(children, handles)
+      if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
+        alias(children, handles)
     }
     const app = {
       get [observers]() {
@@ -193,7 +194,10 @@ function region(
         return () => void subscribers.delete(entry)
       },
     }
-    const ref = expose({ can: (_: Snapshot, event: Event) => !!preview(event) } as never, app as never)
+    const ref = expose(
+      { can: (_: Snapshot, event: Event) => !!preview(event) } as never,
+      app as never,
+    )
 
     return {
       app,
@@ -237,7 +241,8 @@ function region(
   const nested = work?.regions
   const local = nested ? nested.work : work
   function retire(step: Step, { commit, mail }: { commit: Commit; mail?: Post }) {
-    if (local) commit.aborts.push(local.release(step, mail && { ...mail, schedule: commit.schedule }))
+    if (local)
+      commit.aborts.push(local.release(step, mail && { ...mail, schedule: commit.schedule }))
   }
 
   return {

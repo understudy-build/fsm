@@ -261,7 +261,9 @@ cases("original/workflows/waiting-list", {
   const originalLink = accept("A")
   return {
     Expiry: [[cancel(0), expire(5), originalLink, { occupant: "", offer: "B" }]],
-    Accept: [[cancel(0), originalLink, expire(5), { occupant: "A", queue: ["B", "C"], expires: 0 }]],
+    Accept: [
+      [cancel(0), originalLink, expire(5), { occupant: "A", queue: ["B", "C"], expires: 0 }],
+    ],
     Return: [
       [cancel(0), decline(1), rejoin("A"), decline(2), decline(3), { offer: "A", expires: 8 }],
       [originalLink, { occupant: "A" }],

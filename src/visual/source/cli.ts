@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs"
 import { parseArgs } from "node:util"
+
 import { compiler } from "./compiler.js"
 import { project } from "./project.js"
 import { serve } from "./serve.js"
 
 const usage = `Usage: fsm-visual [directory] [--port 4700] [--editor vscode://file{file}:{line}]
 
-Let the inspector of @local/fsm/visual read and edit the machines of a directory.
+Let the inspector of @understudy-build/fsm/visual read and edit the machines of a directory.
 It answers pages served from this machine only, and writes no file outside the directory.`
 
 try {
@@ -27,7 +28,9 @@ try {
     const root = realpathSync(positionals[0] ?? ".")
     const respond = project(await compiler(root), { root, editor: values.editor })
     const { port: open } = await serve(respond, { port })
-    console.log(`Editing the machines of ${root}, on http://127.0.0.1:${open}. Press Ctrl+C to stop.`)
+    console.log(
+      `Editing the machines of ${root}, on http://127.0.0.1:${open}. Press Ctrl+C to stop.`,
+    )
   }
 } catch (cause) {
   const { code, message } = cause as NodeJS.ErrnoException

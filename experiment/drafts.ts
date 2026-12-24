@@ -1,5 +1,5 @@
+import * as f from "@understudy-build/fsm"
 import * as v from "valibot"
-import * as f from "@local/fsm"
 
 const fields = v.object({ draft: v.string() })
 const draft = f.schema(fields)
@@ -14,7 +14,10 @@ export const drafts = f.machine("idle", {
   saving: f.on(saving, {
     // Accept the event so that a caller can wait for the write that is already running.
     flush: f.stay((data) => data),
-    edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({ current, queued: draft })),
+    edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({
+      current,
+      queued: draft,
+    })),
     save: f.task({
       input: "current",
       onUnsubscribe: "finish",

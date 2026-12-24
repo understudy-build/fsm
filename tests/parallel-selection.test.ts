@@ -1,7 +1,8 @@
 import { expect, it } from "vitest"
-import * as f from "../src/index.js"
+
 import { watch } from "../src/activities.js"
 import { observe, parallel } from "../src/compose.js"
+import * as f from "../src/index.js"
 import { when } from "../src/workflow.js"
 
 it("starts exactly the keyed streams selected by the event, even with a one-shot iterable", () => {
@@ -40,7 +41,9 @@ it("selects only the regions that move, once each, including on entry and under 
   const both = f.machine("on", { on: parallel({ left, right }) })
   const model = f.machine("off", { off: { open: "on" }, on: parallel({ both }) })
   const service = { watch: { listen: () => {} } }
-  const app = f.actor(model, { children: { both: { children: { left: service, right: service } } } })
+  const app = f.actor(model, {
+    children: { both: { children: { left: service, right: service } } },
+  })
   expect(model.attempt("off", "open").status).toBe("accepted")
   expect(selected).toEqual([])
   app.view.send.open?.()

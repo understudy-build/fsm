@@ -1,4 +1,5 @@
 import * as v from "valibot"
+
 import * as f from "../src/index.js"
 
 const fields = v.object({ draft: v.string() })
@@ -10,7 +11,10 @@ export const drafts = f.machine("idle", {
   idle: { edit: "editing" },
   editing: f.on(draft, { edit: f.to("editing"), debounce: f.after(1_500, save) }),
   saving: f.on(saving, {
-    edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({ current, queued: draft })),
+    edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({
+      current,
+      queued: draft,
+    })),
     save: f.task({
       input: "current",
       onUnsubscribe: "finish",

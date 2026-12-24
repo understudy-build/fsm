@@ -16,7 +16,7 @@ A machine defines which events each state accepts. An [actor](../README.md#run-a
 Use `f.stay()` to replace the current data with the event payload. Use a mapper when the next value depends on the current state or the event might be refused.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const review = f.machine(
   { state: "draft", data: { title: "" } },
@@ -58,7 +58,7 @@ console.log(post.view.send.submit?.().status) // accepted
 An array of transitions works like XState's guarded transition array: branches run top to bottom. Return `f.skip` to fall through to the next branch. Returning `f.refuse(reason)` stops immediately instead of falling through, and the last branch must decide.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const login = f.machine(
   { state: "password", data: { attempts: 0 } },
@@ -87,7 +87,7 @@ console.log(app.get()) // { state: "locked" }
 Each time a machine enters a state (a **visit**), `actor.view` gets fresh `send` methods tied to that visit. Once the state is left or re-entered, calling an older `view.send` returns `{ status: "stale" }` and changes nothing — even if the actor moved to another visit of the same state name.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const gallery = f.machine("grid", {
   grid: { open: "preview" },
@@ -125,7 +125,7 @@ When an event keeps the same state name, you must explicitly choose whether to u
 Writing a bare `"editing"` inside `editing` is a compile error because it is easy to confuse the two.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const note = f.machine(
   { state: "editing", data: { text: "" } },
@@ -168,7 +168,7 @@ Default to `f.stay` unless work should restart (as in [a debounced edit](timing.
 Pass an async function to `f.run`. By default it receives the state's data. Set `input` to select one field. Leaving or re-entering the state aborts the task's signal and clears its timer.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 async function fetchReport(id: string, { signal }: f.TaskScope) {
   signal.throwIfAborted()
@@ -215,7 +215,7 @@ app.stop()
 A `view` is a discriminated union keyed by `state`. Narrow it with `view.state === ...`, `view.is(...)`, or `view.match(...)`:
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const upload = f.machine("idle", {
   idle: { start: "uploading" },
@@ -260,7 +260,7 @@ A direct transition such as `open: "draft"` takes its payload type from the dest
 A timer carries no payload. A bare failure or string `match` label selects a state without supplying data unless the destination declares it. Use `f.to("ready", data => data)` to carry existing state data forward.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 type Article = { title: string }
 const editor = f.machine("idle", {
@@ -289,7 +289,7 @@ A state that no path from `initial` can reach fails to compile (`No event leads 
 If an actor can start in a state no event enters (for example, restoring an old snapshot or file import via `{ initial }`), declare it in `starts`:
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const quote = f.machine({
   initial: "draft",
@@ -315,7 +315,7 @@ A state's `data` can be any JavaScript value: a plain object, primitive, array, 
 A terminal state such as `ready: {}` can still hold an inferred result. For an initial state with data, pass `{ state, data }` to `f.machine` or to the `initial` option of `f.actor`.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const split = async (text: string) => text.split(" ")
 const words = f.machine("idle", {
@@ -339,7 +339,7 @@ app.stop()
 
 ## Diagnose a missing update
 
-In development, [`explain(view.send.save())`](inspection.md#follow-one-send) from `@local/fsm/inspect` tells you in plain English why a click did nothing, and `explain(app)` explains what an actor is waiting for. In code, inspect `step.status`:
+In development, [`explain(view.send.save())`](inspection.md#follow-one-send) from `@understudy-build/fsm/inspect` tells you in plain English why a click did nothing, and `explain(app)` explains what an actor is waiting for. In code, inspect `step.status`:
 
 | `step.status` | Cause                                                                                        |
 | ------------- | -------------------------------------------------------------------------------------------- |
@@ -370,7 +370,7 @@ A machine is also a pure transition function — no actor, timers, or tasks are 
 - `machine.attempt(state, event)` tries any event and returns `{ status: "ignored" }` if the state does not list it.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const door = f.machine("locked", {
   locked: { unlock: "closed" },
@@ -391,7 +391,7 @@ An accepted step has the same `{ state, data }` shape as a snapshot (plus `statu
 The [picker](../examples/picker.ts) uses one type parameter for the items returned by a search and the item a user can pick.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 function createPicker<Item>(search: (query: string) => Promise<Item[]>) {
   const picker = f.machine("closed", {
@@ -444,20 +444,20 @@ TypeScript checks the machine once while `T` is still generic (catching typos, m
 
 Subpath helper types:
 
-| Type                                                                       | Import from             | Resolves to                                                      |
-| -------------------------------------------------------------------------- | ----------------------- | ---------------------------------------------------------------- |
-| [`OutputOf<M>`](workflows.md#report-a-transition-without-a-caller)         | `@local/fsm/workflow`   | Union of `emit(...)` outputs.                                    |
-| [`WatchesOf<M>`, `WatchOf<M, N>`](activities.md#streams-and-subscriptions) | `@local/fsm/activities` | All watch runners, or one by name.                               |
-| [`ChildOf<M>`](composition.md#share-a-child-across-states)                 | `@local/fsm/compose`    | Child actor handle (same as an actor, without `stop`).           |
-| [`TreeOf<M>`](composition.md#step-a-child-tree-without-an-actor)           | `@local/fsm/compose`    | Immutable parent + children tree returned by `position(model)`.  |
-| [`RegionData<P>`](composition.md#run-regions-that-share-events)            | `@local/fsm/compose`    | Snapshot record of a `parallel` state (`{ door: typeof door }`). |
+| Type                                                                       | Import from                        | Resolves to                                                      |
+| -------------------------------------------------------------------------- | ---------------------------------- | ---------------------------------------------------------------- |
+| [`OutputOf<M>`](workflows.md#report-a-transition-without-a-caller)         | `@understudy-build/fsm/workflow`   | Union of `emit(...)` outputs.                                    |
+| [`WatchesOf<M>`, `WatchOf<M, N>`](activities.md#streams-and-subscriptions) | `@understudy-build/fsm/activities` | All watch runners, or one by name.                               |
+| [`ChildOf<M>`](composition.md#share-a-child-across-states)                 | `@understudy-build/fsm/compose`    | Child actor handle (same as an actor, without `stop`).           |
+| [`TreeOf<M>`](composition.md#step-a-child-tree-without-an-actor)           | `@understudy-build/fsm/compose`    | Immutable parent + children tree returned by `position(model)`.  |
+| [`RegionData<P>`](composition.md#run-regions-that-share-events)            | `@understudy-build/fsm/compose`    | Snapshot record of a `parallel` state (`{ door: typeof door }`). |
 
 ## Use existing state and event types
 
 Most machines let TypeScript infer states and events from the table. When your codebase already defines explicit state and event types (like XState's `setup({ types: {} as { ... } })`), pass them as a contract to `f.machine<Contract>()({ ... })` (see [`benchmarks/table-payment.ts`](../benchmarks/table-payment.ts)). Use `void` for states or events without data; `output` is optional too:
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 type Contract = {
   state: { open: { price: number | null }; sold: { price: number } }

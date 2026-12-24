@@ -1,6 +1,6 @@
-import * as f from "@local/fsm"
-import { batch, type BatchFailure, type Item } from "@local/fsm/activities"
-import { Stopped, waitFor } from "@local/fsm/workflow"
+import * as f from "@understudy-build/fsm"
+import { batch, type BatchFailure, type Item } from "@understudy-build/fsm/activities"
+import { Stopped, waitFor } from "@understudy-build/fsm/workflow"
 
 export const build = f.machine("idle", {
   idle: { start: "testing" },

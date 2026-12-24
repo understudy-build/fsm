@@ -1,5 +1,6 @@
-import * as f from "@local/fsm"
-import { type OutputOf, waitFor } from "@local/fsm/workflow"
+import * as f from "@understudy-build/fsm"
+import { type OutputOf, waitFor } from "@understudy-build/fsm/workflow"
+
 import { search } from "./cases.js"
 declare const view: f.ViewOf<typeof search>
 declare const session: f.ActorOf<typeof search>
@@ -20,8 +21,8 @@ if (view.is("loading")) {
   void cancel.then
 }
 import { account, loaded as ends } from "./account.js"
-import { paymentMachine, settled as paymentEnds } from "./payment.js"
 import { drafts, flushed } from "./drafts.js"
+import { paymentMachine, settled as paymentEnds } from "./payment.js"
 declare const user: f.ViewOf<typeof account>
 const loaded = await waitFor(user.send.load({ user: "A", team: "B" }), ends)
 if (loaded.status === "done" && loaded.state === "ready") {

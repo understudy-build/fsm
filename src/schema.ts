@@ -1,6 +1,6 @@
 import type { DataType, Shape } from "./author.js"
-import type { Report } from "./lifetime.js"
 import { shape } from "./edge.js"
+import type { Report } from "./lifetime.js"
 import { fault, invalid, plain } from "./model.js"
 
 /** Standard Schema validation issue, including the path supplied by the validator. */

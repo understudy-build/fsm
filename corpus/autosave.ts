@@ -221,7 +221,10 @@ cases("autosave/new-document", {
       [...first, { writes: [create("A")], id: null }],
       [edit("B"), advance(2000), { writes: [create("A"), create("B")], pending: "B" }],
       [accept, { saved: "B", id: "1", saving: false, active: [1] }],
-      [complete({ index: 1, id: "2" }), { created: ["1", "2"], id: "1", saved: "B", pending: null }],
+      [
+        complete({ index: 1, id: "2" }),
+        { created: ["1", "2"], id: "1", saved: "B", pending: null },
+      ],
     ],
     Captured: [
       [...first, edit("B"), { timer: { ...create("B"), due: 4000, copy: null } }],
@@ -272,7 +275,9 @@ function capture({ text, visibility, generation, scope, id }: Editor): Snapshot 
 }
 function applicable(s: Editor, copy: Snapshot) {
   return (
-    s.generation === copy.generation && s.scope === copy.scope && (copy.id === null || copy.id === s.id)
+    s.generation === copy.generation &&
+    s.scope === copy.scope &&
+    (copy.id === null || copy.id === s.id)
   )
 }
 function drain(s: Editor) {
@@ -480,6 +485,8 @@ cases("autosave/scorecard", {
       [reopen(), { server: { A: 1, B: 3 }, local: {} }],
     ],
     Failure: [[edit(a), advance(1500), settle(false), { badge: "saved", server: { A: 1, B: 1 } }]],
-    Spaced: [[edit(a), advance(1500), settle(true), edit(b), advance(1500), { writes: [[a], [b]] }]],
+    Spaced: [
+      [edit(a), advance(1500), settle(true), edit(b), advance(1500), { writes: [[a], [b]] }],
+    ],
   }
 })

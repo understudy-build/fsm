@@ -2,10 +2,11 @@
 import { fireEvent, within } from "@testing-library/dom"
 import { mount, tick, unmount } from "svelte"
 import { expect, it } from "vitest"
-import { makeLamp } from "./lamp.js"
-import Lamp from "./Lamp.svelte"
+
 import { checkEditor } from "./editor.js"
 import Editor from "./Editor.svelte"
+import { makeLamp } from "./lamp.js"
+import Lamp from "./Lamp.svelte"
 
 it("tracks reads in the template and releases work on unmount", async () => {
   const { lamp, active } = makeLamp()

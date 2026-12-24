@@ -98,7 +98,9 @@ cases("original/hierarchy/checkout", {
     [
       submit(),
       {
-        $outputs: [{ _tag: "order", method: "delivery", address: "C", quote: { price: 10, slot: 2 } }],
+        $outputs: [
+          { _tag: "order", method: "delivery", address: "C", quote: { price: 10, slot: 2 } },
+        ],
       },
     ],
   ],
@@ -213,7 +215,15 @@ cases("original/hierarchy/exam", {
     ],
   ],
   Help: [
-    [advance(4), listen(), advance(8), open(), advance(9), close(), { screen: "audio", section: 14 }],
+    [
+      advance(4),
+      listen(),
+      advance(8),
+      open(),
+      advance(9),
+      close(),
+      { screen: "audio", section: 14 },
+    ],
   ],
   Exam: [
     [
@@ -394,13 +404,26 @@ cases("original/hierarchy/rehearsal", {
   Sequence: [
     [
       start(1),
-      { bus: 1, backdrop: "act 1", $outputs: [{ _tag: "play", bus: 1, caption: { act: 1, cue: 1 } }] },
+      {
+        bus: 1,
+        backdrop: "act 1",
+        $outputs: [{ _tag: "play", bus: 1, caption: { act: 1, cue: 1 } }],
+      },
       next(),
-      { bus: 1, backdrop: "act 1", $outputs: [{ _tag: "play", bus: 1, caption: { act: 1, cue: 2 } }] },
+      {
+        bus: 1,
+        backdrop: "act 1",
+        $outputs: [{ _tag: "play", bus: 1, caption: { act: 1, cue: 2 } }],
+      },
     ],
   ],
   Boundary: [
-    [start(1), next(), next(), { closed: [1], caption: { act: 2, cue: 1 }, bus: 2, backdrop: "act 2" }],
+    [
+      start(1),
+      next(),
+      next(),
+      { closed: [1], caption: { act: 2, cue: 1 }, bus: 2, backdrop: "act 2" },
+    ],
   ],
   Jump: [
     [

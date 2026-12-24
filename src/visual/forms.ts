@@ -184,11 +184,15 @@ function form(
   // An edit that is still on its way, or that was refused, names a state that is not there.
   if (!row)
     return graph.states.includes(spot.card)
-      ? [h("p", {}, "The editor cannot read this state in the source."), lineLink(draft, source.line)]
+      ? [
+          h("p", {}, "The editor cannot read this state in the source."),
+          lineLink(draft, source.line),
+        ]
       : []
   const { cards } = arranged(draft, () => [graph, source])
   const items = cards.find(({ id }) => id === spot.card)?.items ?? []
-  const fixed = (why: string) => h("p", { class: "fixed" }, `Read only. ${why.replace(/\.?$/, ".")}`)
+  const fixed = (why: string) =>
+    h("p", { class: "fixed" }, `Read only. ${why.replace(/\.?$/, ".")}`)
   const states = (current?: string) =>
     graph.states.map((state) => h("option", { value: state, selected: state === current }, state))
   if (spot.item === undefined) {
@@ -209,7 +213,8 @@ function form(
                 "data-key": "rename " + state,
                 class: "line-up",
                 onsubmit: (event: SubmitEvent) => {
-                  const name = String(submit(event).get("name"))
+                  const raw = submit(event).get("name")
+                  const name = typeof raw === "string" ? raw : ""
                   if (name && name !== nameIn(state)) change({ kind: "rename state", state, name })
                 },
               },
@@ -258,7 +263,10 @@ function form(
                 "aria-label": `Add an event to ${state}`,
                 onsubmit: (event: SubmitEvent) => {
                   const data = submit(event)
-                  const read = (key: string) => String(data.get(key) ?? "").trim()
+                  const read = (key: string) => {
+                    const value = data.get(key)
+                    return typeof value === "string" ? value.trim() : ""
+                  }
                   const [name, to] = [read("event"), read("to")]
                   ;(event.currentTarget as HTMLFormElement).reset()
                   if (to) change({ kind: "add event", from: state, event: name, to })

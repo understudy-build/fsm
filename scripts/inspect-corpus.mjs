@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
+
 import { within, fireEvent } from "@testing-library/dom"
 import { Window } from "happy-dom"
 
@@ -37,15 +38,16 @@ assert.ok(ui.getByText(/"_tag": "write"/))
 fireEvent.input(search, { target: { value: "" } })
 const index = JSON.parse(readFileSync("corpus/source.json", "utf8"))
 const timeline = by("navigation", "Events")
+const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 const paths = Array.from(cases.options, (item) => item.value)
-assert.deepStrictEqual(paths.sort(), Object.keys(index).sort())
+assert.deepStrictEqual(paths.toSorted(compare), Object.keys(index).toSorted(compare))
 let count = 0,
   events = 0
 for (const path of paths) {
   choose(cases, path)
   assert.ok(ui.getByText(/^TypeScript model · /))
   const names = Array.from(runs.options, (item) => item.value)
-  assert.deepStrictEqual(names.sort(), Object.keys(index[path].runs).sort())
+  assert.deepStrictEqual(names.toSorted(compare), Object.keys(index[path].runs).toSorted(compare))
   for (const name of names) {
     choose(runs, name)
     assert.equal(runs.value, name)

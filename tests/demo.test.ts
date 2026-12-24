@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs"
+
 import { fireEvent, within } from "@testing-library/dom"
 import { expect, it } from "vitest"
+
 import { mount } from "../demo/app.js"
 
 function editor() {

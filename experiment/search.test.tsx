@@ -1,8 +1,9 @@
+import { fireEvent, render, act } from "@testing-library/react"
+import * as f from "@understudy-build/fsm"
+import { StrictMode } from "react"
 // @vitest-environment happy-dom
 import { it, expect, vi } from "vitest"
-import { fireEvent, render, act } from "@testing-library/react"
-import { StrictMode } from "react"
-import * as f from "@local/fsm"
+
 import { search } from "./cases.js"
 import { Search } from "./consumer.js"
 

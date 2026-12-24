@@ -1,5 +1,5 @@
-import * as f from "@local/fsm"
-import { emit, when } from "@local/fsm/workflow"
+import * as f from "@understudy-build/fsm"
+import { emit, when } from "@understudy-build/fsm/workflow"
 export const timed = f.machine("idle", {
   idle: {
     init: when(

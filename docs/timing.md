@@ -3,8 +3,8 @@
 `f.after(ms, next)` works like XState's `after`: it starts when its state is entered and cancels automatically on exit or re-entry.
 
 ```ts
-import * as f from "@local/fsm"
-import { virtualClock } from "@local/fsm/verify"
+import * as f from "@understudy-build/fsm"
+import { virtualClock } from "@understudy-build/fsm/verify"
 
 const toast = f.machine("hidden", {
   hidden: { show: "visible" },
@@ -65,9 +65,9 @@ sequenceDiagram
 Save both modules side by side as `auto-save.ts` and `auto-save-http.ts` (`pnpm add valibot`):
 
 ```ts
+import * as f from "@understudy-build/fsm"
 // auto-save.ts
 import * as v from "valibot"
-import * as f from "@local/fsm"
 
 const fields = v.object({ draft: v.string() })
 const draft = f.schema(fields)
@@ -82,7 +82,10 @@ export const drafts = f.machine("idle", {
   }),
   saving: f.on(saving, {
     // f.stay keeps the in-flight save alive because `current` does not change.
-    edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({ current, queued: draft })),
+    edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({
+      current,
+      queued: draft,
+    })),
     save: f.task({
       input: "current",
       // On a `run: "observed"` actor, finish an in-flight write even if the last subscriber leaves.
@@ -101,7 +104,8 @@ export const drafts = f.machine("idle", {
 
 ```ts
 // auto-save-http.ts
-import type * as f from "@local/fsm"
+import type * as f from "@understudy-build/fsm"
+
 import type { drafts } from "./auto-save.js"
 
 export function draftWork(id: string): f.TasksOf<typeof drafts> {
@@ -123,7 +127,7 @@ In this repository, `pnpm run demo` writes `artifacts/autosave.html`, an offline
 
 ## Absolute deadlines and debounce
 
-XState only has relative `after` delays. `@local/fsm/activities` adds `deadline` (fixed timestamp) and `debounce` (resets on every accepted event while staying in the same state):
+XState only has relative `after` delays. `@understudy-build/fsm/activities` adds `deadline` (fixed timestamp) and `debounce` (resets on every accepted event while staying in the same state):
 
 | Timer                | Fires                                     | Resets on `f.stay` when                                                                             |
 | -------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -134,9 +138,9 @@ XState only has relative `after` delays. `@local/fsm/activities` adds `deadline`
 Here a quote expires at a fixed deadline (`400 ms`) even though typing keeps postponing the `300 ms` debounced submit:
 
 ```ts
-import * as f from "@local/fsm"
-import { deadline, debounce } from "@local/fsm/activities"
-import * as check from "@local/fsm/verify"
+import * as f from "@understudy-build/fsm"
+import { deadline, debounce } from "@understudy-build/fsm/activities"
+import * as check from "@understudy-build/fsm/verify"
 
 const quote = f.machine("idle", {
   idle: { open: "editing" },

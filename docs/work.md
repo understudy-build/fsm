@@ -7,7 +7,7 @@ An actor starts a state's tasks on entry and aborts them on exit. Use `f.run` wh
 By default, the service receives all the state data, as in [`search("Lyon")`](../README.md#run-a-search). Use `input` when the service needs one field of a record. The field name comes from `input`, so renaming the function parameter leaves the event unchanged.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const lookup = async (city: string) => ({ place: city === "Lyon" ? "Fourvière" : "No match" })
 const search = f.machine("idle", {
@@ -38,7 +38,7 @@ Use `done: "ready"` to store the whole result. To store just the place name, cha
 When a service takes the whole state, its parameter also types the first argument of both `done` and `fail` mappers. The thrown value stays `unknown`.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 type Order = { id: string; total: number }
 const charge = async (order: Order) => ({ receipt: order.id })
@@ -66,7 +66,7 @@ With `input: "id"`, the service only describes one field. To read the whole orde
 When the service and mapper are both inline, use `done: { to, map }`. TypeScript can then infer the service's return type before checking `map`. A nested `f.to` call can leave `result` typed as `unknown` unless you annotate it.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const search = f.machine("idle", {
   idle: { search: "loading" },
@@ -103,8 +103,8 @@ Both forms run the same transition. The mapper receives the full state data and 
 When a previous step already supplies data, the next state keeps the entire value. TypeScript checks that the next service can read its selected field. Other ways into the same state must supply the complete record too.
 
 ```ts
-import * as f from "@local/fsm"
-import { waitFor } from "@local/fsm/workflow"
+import * as f from "@understudy-build/fsm"
+import { waitFor } from "@understudy-build/fsm/workflow"
 
 const find = async (email: string) => ({ id: 7, email })
 const read = async (id: number) => ({ name: id === 7 ? "Ada" : "Guest" })
@@ -143,7 +143,7 @@ console.log(resumed.data.email) // ada@example.org
 A state that starts two services needs **both inputs**. A state that either service can reach gets a **union of results**. A single parameter such as `string | number` still accepts either type.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const byId = async (id: number) => ({ id, place: id === 7 ? "Fourvière" : "Unknown" })
 const byCity = async (city: string) => ({ city, place: city === "Lyon" ? "Fourvière" : "Unknown" })
@@ -172,7 +172,7 @@ Here `next` supplies the winning reply by hand. In a live actor, the first succe
 An inline handler may need the state type before TypeScript has checked the whole table. Use `f.returns(fn)` to infer the data from a mapper or service without calling it.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 function begin(_: unknown, city: string) {
   const query = city.trim()
@@ -212,7 +212,7 @@ Use `f.task` to require an implementation when the actor starts. Pass `{ tasks: 
 A direct `done` target tells TypeScript which result the caller must return. If a mapper reads the result or `match` branches on it, supply the type with `f.task(f.data<Result>, options)`.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const search = f.machine("idle", {
   idle: { search: "loading" },
@@ -260,7 +260,7 @@ Re-entering `loading` cancels the previous lookup even for the same city. Pass `
 Narrowing `step.status` also narrows `step.tasks` and `step.settled`. An accepted send has passed validation. A refused send starts no work and every task promise resolves with the refusal. A queued send can still be refused when it runs.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const post = f.machine(
   { state: "draft", data: { title: "" } },
@@ -300,7 +300,7 @@ A send from an old view resolves its tasks as `"stale"`. If a guard stops the ac
 Use `f.stay` to keep sibling tasks running as results arrive. Here the screen needs a name and permissions before the audit finishes.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 type Account = { user: string; team: string }
 const keepOpen = f.stay((account: Account) => account)
@@ -386,7 +386,7 @@ Read `result.status` or use [`result.match`](../README.md#build-a-form-in-react)
 When only some branches start a task, callers can still await it. If another branch wins, the promise resolves with `{ status: "skipped" }`.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const editor = f.machine(
   { state: "draft", data: { text: "" } },
@@ -429,7 +429,7 @@ Use `match` when the result chooses the next state.
 Use a schema when the service returns a different type from the one the screen needs.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 import { z } from "zod"
 
 const meter = f.machine("idle", {
@@ -459,7 +459,7 @@ If the schema for `ready` rejects the reply, the actor stays in `reading` and re
 A bare `fail: "failed"` selects a plain state without storing the thrown value. Declare `failed: f.data<unknown>` to keep it, use a schema to decode it or map the error to the fields your screen needs. Pass `onError` to log failures even when a `fail` route handles them.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const report = f.machine("idle", {
   idle: { open: "loading" },
@@ -487,7 +487,7 @@ Keyed watches and batches pass `{ id, cause }` to both `onError` and their `fail
 Re-entering a state restarts its work. Use `f.stay()` and a restart key to keep a request alive across edits that leave the key unchanged.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const suggest = async (query: string) => [query.trim().toUpperCase()]
 const hints = f.machine("idle", {

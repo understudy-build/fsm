@@ -1,19 +1,8 @@
-import { install } from "./send.js"
-import type { Rule, Flow } from "./automatic.js"
-import { expand, choices, type Target } from "./graph.js"
-import { manage } from "./lifetime.js"
-import type { History } from "./scope.js"
-import type { Node } from "./tree.js"
 import type { Key } from "./actor.js"
-import type { Stream, KeyedWatchKeys } from "./watch.js"
-import {
-  schedule,
-  type Runner,
-  type Lifetime as Owner,
-  type Launch,
-  type Control,
-  type Task,
-} from "./work.js"
+import type { Shape, State, DataType } from "./author.js"
+import type { Rule, Flow } from "./automatic.js"
+import type { Child, Exit, Join, Completions, Parallel, RegionReplies, Results } from "./child.js"
+import type { Capture } from "./direct.js"
 import {
   type shape,
   type Direct,
@@ -24,6 +13,8 @@ import {
   type Quiet,
   type Reasons,
 } from "./edge.js"
+import { expand, choices, type Target } from "./graph.js"
+import { manage } from "./lifetime.js"
 import {
   bind,
   runtime,
@@ -45,9 +36,18 @@ import {
   type Snapshot,
   type Variant,
 } from "./model.js"
-import type { Child, Exit, Join, Completions, Parallel, RegionReplies, Results } from "./child.js"
-import type { Shape, State, DataType } from "./author.js"
-import type { Capture } from "./direct.js"
+import type { History } from "./scope.js"
+import { install } from "./send.js"
+import type { Node } from "./tree.js"
+import type { Stream, KeyedWatchKeys } from "./watch.js"
+import {
+  schedule,
+  type Runner,
+  type Lifetime as Owner,
+  type Launch,
+  type Control,
+  type Task,
+} from "./work.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
@@ -103,7 +103,9 @@ type Options<S> = {
 }
 type MissingProgress =
   "For 'each', use f.task({ result: f.data<Result>, progress: f.data<Progress> }, { ... })"
-type NoProgress<R> = [R] extends [{ each: {} }] ? Problem<MissingProgress> : { readonly each?: never }
+type NoProgress<R> = [R] extends [{ each: {} }]
+  ? Problem<MissingProgress>
+  : { readonly each?: never }
 type Operation<S, V, R, M = never, B = never, Progress = NoProgress<R>> = Options<S> & {
   readonly input?: keyof S & string
   readonly done?: Choice<S, V>
@@ -178,7 +180,11 @@ export type Table<S extends Snapshot, E extends Event> = {
     | State<Variant<S, F>["data"], unknown>
 }
 
-type Success<T> = T extends { match: infer M } ? M[keyof M] : T extends { done: infer D } ? D : never
+type Success<T> = T extends { match: infer M }
+  ? M[keyof M]
+  : T extends { done: infer D }
+    ? D
+    : never
 type WatchSuccess<T> = T extends { match: infer M }
   ? M[keyof M]
   : T extends { each: infer D }
@@ -234,7 +240,9 @@ type OperationOk<Map, F extends string, From, J, V, P, O, R> = J extends { fail:
       : false
     : false
   : false
-type WatchOk<Map, F extends string, From, J, V, O, R> = [Exclude<keyof J, WatchKeys<J>>] extends [never]
+type WatchOk<Map, F extends string, From, J, V, O, R> = [Exclude<keyof J, WatchKeys<J>>] extends [
+  never,
+]
   ? (
       J extends { fail: infer X } ? ChoiceOk<Map, F, From, Failure<J>, O, R, X, "signal"> : true
     ) extends true
@@ -327,7 +335,9 @@ export type RowReplies<Row> = [HasDecl<Row>] extends [never]
                 | EventAt<`${K}.fail`, Failure<J>>
                 | (J extends { each: unknown } ? EventAt<`${K}.each`, P> : never)
               : Row[K] extends Stream<infer _S, infer V, infer J>
-                ? | (J extends { each: unknown } | { match: unknown } ? EventAt<`${K}.each`, V> : never)
+                ? | (J extends { each: unknown } | { match: unknown }
+                      ? EventAt<`${K}.each`, V>
+                      : never)
                   | (J extends { fail: unknown } ? EventAt<`${K}.fail`, Failure<J>> : never)
                 : Row[K] extends Child<infer M, infer D, infer _S, infer KBox, boolean>
                   ? {
@@ -349,7 +359,9 @@ type RowReplyNames<Row> = [HasDecl<Row>] extends [never]
           : Row[K] extends { readonly kind: "timer" }
             ? `${K}.after`
             : Row[K] extends { readonly kind: "task"; readonly spec: infer J }
-              ? `${K}.done` | `${K}.fail` | (J extends { readonly each: unknown } ? `${K}.each` : never)
+              ? | `${K}.done`
+                | `${K}.fail`
+                | (J extends { readonly each: unknown } ? `${K}.each` : never)
               : Row[K] extends { readonly kind: "watch"; readonly spec: infer J }
                 ? | (J extends { readonly each: unknown } | { readonly match: unknown }
                       ? `${K}.each`
@@ -614,7 +626,11 @@ export function select(data: unknown, input: string): unknown {
 // its expected type to never and make every valid sibling fail with it.
 type Settings<S, R> = Capture<
   [Exclude<keyof R, OperationKeys>] extends [never]
-    ? Fits<R, R, { fail: unknown; input?: keyof S & string; key?: (data: S) => unknown }> extends true
+    ? Fits<
+        R,
+        R,
+        { fail: unknown; input?: keyof S & string; key?: (data: S) => unknown }
+      > extends true
       ? R
       : unknown
     : unknown,
@@ -631,8 +647,10 @@ export function task<S, const R>(
 export function task<V, S, P, const R, const M, const B extends string = never>(
   types:
     | (DataType<V> & (NoInfer<R> extends { each: unknown } ? Problem<MissingProgress> : unknown))
-    | (WithProgress<V, P> & (NoInfer<R> extends { each: unknown } ? unknown : Problem<MissingEach>)),
-  spec: Settings<S, R> & Operation<NoInfer<S>, V, R, M, B, { readonly each?: Choice<NoInfer<S>, P> }>,
+    | (WithProgress<V, P> &
+        (NoInfer<R> extends { each: unknown } ? unknown : Problem<MissingEach>)),
+  spec: Settings<S, R> &
+    Operation<NoInfer<S>, V, R, M, B, { readonly each?: Choice<NoInfer<S>, P> }>,
 ): Request<S, V, R, R extends { each: unknown } ? P : never>
 export function task(source: unknown, options?: unknown): unknown {
   const spec = options ?? source
@@ -655,7 +673,11 @@ type ServiceInput<S, I, K extends keyof S> = unknown extends S
 // TypeScript checks a nested to() against the first overload while a plain
 // row's data is still never. Only a service that takes the whole state can
 // supply that type. Check for input before inferring its key from the spec.
-type Whole<S, K, I> = [S] extends [never] ? Parameter<K, I> : unknown extends S ? Parameter<K, I> : S
+type Whole<S, K, I> = [S] extends [never]
+  ? Parameter<K, I>
+  : unknown extends S
+    ? Parameter<K, I>
+    : S
 
 // A list of branches also has a map method. Give a single route its own context so
 // TypeScript can infer the service result before checking the mapper's parameters.
@@ -936,7 +958,9 @@ function bindTask(this: TaskPlan, { services, control }: Bindings): Runner {
       const read = () => (input === undefined ? data : select(data, input))
       const resolve = (value: unknown) => send(message(done, value))
       const reject = (error: unknown) => send(message(fail, error))
-      const push = each ? (value?: unknown) => send(message(each, value), { stream: true }) : undefined
+      const push = each
+        ? (value?: unknown) => send(message(each, value), { stream: true })
+        : undefined
       if (control) return control.task({ name, input: read(), signal, push, resolve, reject })
       const scope = push ? { signal, push } : { signal }
       // A getter can throw. The transition has already committed, so it fails like the service would.

@@ -1,10 +1,11 @@
+import { expect, expectTypeOf, onTestFinished, test } from "vitest"
+
+import { search } from "../examples/city.js"
+import * as f from "../src/index.js"
+import { replay, simulate } from "../src/verify.js"
+import { waitFor } from "../src/workflow.js"
 import { at } from "./record.js"
 import { record } from "./record.js"
-import { expect, expectTypeOf, onTestFinished, test } from "vitest"
-import * as f from "../src/index.js"
-import { waitFor } from "../src/workflow.js"
-import { replay, simulate } from "../src/verify.js"
-import { search } from "../examples/city.js"
 
 test("the ready view gets its data from the lookup and can search again", async () => {
   const app = f.actor(search)

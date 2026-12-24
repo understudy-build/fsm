@@ -1,9 +1,10 @@
-import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
-import { actor, type EventOf } from "../src/index.js"
-import { waitFor } from "../src/workflow.js"
-import { replay, virtualClock } from "../src/verify.js"
+
 import { checkout } from "../examples/quote.js"
+import { actor, type EventOf } from "../src/index.js"
+import { replay, virtualClock } from "../src/verify.js"
+import { waitFor } from "../src/workflow.js"
+import { record } from "./record.js"
 
 function order() {
   const carrier = Promise.withResolvers<number>()

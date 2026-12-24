@@ -1,5 +1,6 @@
 import { fireEvent, within } from "@testing-library/dom"
 import { expect, it } from "vitest"
+
 import { player } from "../examples/overlay.js"
 import { virtualClock, type VirtualClock } from "../src/clock.js"
 import { actor, type ActorOf } from "../src/index.js"

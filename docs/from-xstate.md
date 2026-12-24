@@ -1,6 +1,6 @@
 # Coming from XState v5 / v6
 
-If you already know XState, you know most of `@local/fsm`. Both model a workflow as named states, events that move between them, and async work tied to the active state.
+If you already know XState, you know most of `@understudy-build/fsm`. Both model a workflow as named states, events that move between them, and async work tied to the active state.
 
 Five design differences explain almost everything else:
 
@@ -10,29 +10,29 @@ Five design differences explain almost everything else:
 4. **Sends expose task promises.** `await view.send.submit().tasks.save` waits for the task started by that click.
 5. **The state owns the work it starts.** Use `f.run`, `f.task`, `watch` or `resource` for work that ends on exit. Handle other effects beside the `send` call or with `emit` and `onOutput`.
 
-## Why `@local/fsm` over XState v5?
+## Why `@understudy-build/fsm` over XState v5?
 
-XState v5 is a full SCXML statechart engine. `@local/fsm` targets everyday TypeScript app and UI workflows with three main advantages: **stricter compile-time guarantees** (catching bugs XState v5 lets through), **built-in Standard Schema v1 validation** (`f.schema`), and a **pay-as-you-go bundle** that starts at **1.3 kB gzip** instead of shipping the whole statechart runtime up front.
+XState v5 is a full SCXML statechart engine. `@understudy-build/fsm` targets everyday TypeScript app and UI workflows with three main advantages: **stricter compile-time guarantees** (catching bugs XState v5 lets through), **built-in Standard Schema v1 validation** (`f.schema`), and a **pay-as-you-go bundle** that starts at **1.3 kB gzip** instead of shipping the whole statechart runtime up front.
 
 ### Type safety XState v5 cannot check
 
-| Bug caught at compile time in `@local/fsm`         | What happens in XState v5                                                      |
-| -------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Reading `loading`'s `city` while in `ready`        | Shared `context` keeps every field across all states (usually optional)        |
-| Sending `cancel` while in `ready`                  | `actor.send({ type: "CANCEL" })` compiles in any state and silently ignores it |
-| Forgetting a state when rendering UI               | `state.matches(...)` chains do not flag newly added states                     |
-| Leaving an unreachable / dead state in the machine | Compiles with no warning                                                       |
-| Ambiguous self-transition (`edit: "editing"`)      | Easy to confuse in-place update (`f.stay`) with restarting work (`f.to`)       |
-| Updating state during a task without a restart key | In-flight `invoke` can quietly settle onto newer data                          |
-| Passing an object variable with undeclared fields  | `assign(({ event }) => event)` copies extra keys into `context`                |
-| Forging a task/timer reply from outside            | Internal/reply events live on the same `send` channel                          |
-| Missing or mistyped task implementation at startup | Requires manual `setup({ types, actors })` wiring                              |
-| Generic reusable machines (`createPicker<T>()`)    | `setup({ types })` cannot preserve an open type parameter `T` without casts    |
+| Bug caught at compile time in `@understudy-build/fsm` | What happens in XState v5                                                      |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Reading `loading`'s `city` while in `ready`           | Shared `context` keeps every field across all states (usually optional)        |
+| Sending `cancel` while in `ready`                     | `actor.send({ type: "CANCEL" })` compiles in any state and silently ignores it |
+| Forgetting a state when rendering UI                  | `state.matches(...)` chains do not flag newly added states                     |
+| Leaving an unreachable / dead state in the machine    | Compiles with no warning                                                       |
+| Ambiguous self-transition (`edit: "editing"`)         | Easy to confuse in-place update (`f.stay`) with restarting work (`f.to`)       |
+| Updating state during a task without a restart key    | In-flight `invoke` can quietly settle onto newer data                          |
+| Passing an object variable with undeclared fields     | `assign(({ event }) => event)` copies extra keys into `context`                |
+| Forging a task/timer reply from outside               | Internal/reply events live on the same `send` channel                          |
+| Missing or mistyped task implementation at startup    | Requires manual `setup({ types, actors })` wiring                              |
+| Generic reusable machines (`createPicker<T>()`)       | `setup({ types })` cannot preserve an open type parameter `T` without casts    |
 
 Use `f.task` when each caller must supply a service. The [packed consumer tests](development.md#commands) check every `@ts-expect-error` below on TypeScript 5.9, 6.0 and 7.0.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const search = f.machine("idle", {
   idle: { search: "loading" },
@@ -98,7 +98,7 @@ void compileTimeChecks
 
 ### Built-in Standard Schema v1 validation
 
-XState v5 leaves runtime validation to user code inside guards and `assign`. `@local/fsm` accepts any synchronous [Standard Schema v1](https://standardschema.dev/schema) validator (`zod`, `valibot`, `arktype`, etc.) directly on a state via `f.schema(validator)`:
+XState v5 leaves runtime validation to user code inside guards and `assign`. `@understudy-build/fsm` accepts any synchronous [Standard Schema v1](https://standardschema.dev/schema) validator (`zod`, `valibot`, `arktype`, etc.) directly on a state via `f.schema(validator)`:
 
 - Direct events and task results supply the schema's input type, such as `{ count: string }`. The state's handlers and `view.data` see the parsed output, such as `{ count: number }`.
 - Invalid input returns a typed refusal and leaves the current state active. Invalid task replies also reach `onError`.
@@ -106,7 +106,7 @@ XState v5 leaves runtime validation to user code inside guards and `assign`. `@l
 - `persist.snapshot(machine)` reuses state schemas. For transforms whose output cannot serve as input, [provide an encoder](persistence.md#migrate-versions-and-encode-non-json-values).
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 import * as v from "valibot" // Zod, ArkType, or any Standard Schema v1 library works identically
 
 const orderInput = v.pipe(
@@ -142,44 +142,44 @@ See [Schemas and persistence](persistence.md) for async wire decoding (`persist.
 
 In XState v5, `createMachine` ships the full statechart engine (nested states, history, parallel regions, spawning, tags, SCXML resolution) even for a small screen — roughly **14–15 kB gzipped** for `xstate` core (~11 kB gzipped for `createMachine` alone, plus `@xstate/react`).
 
-In `@local/fsm`, every feature is tree-shaken by subpath and verified in both esbuild and Vite ([full size breakdown](design.md#bundle-costs), ES2022 browser ESM, gzip -9, zero runtime dependencies):
+In `@understudy-build/fsm`, every feature is tree-shaken by subpath and verified in both esbuild and Vite ([full size breakdown](design.md#bundle-costs), ES2022 browser ESM, gzip -9, zero runtime dependencies):
 
-| What you import                                                | Minified |   Gzip | What stays out of your bundle                                        |
-| -------------------------------------------------------------- | -------: | -----: | -------------------------------------------------------------------- |
-| `machine` (pure transitions, no actor)                         |   2.6 kB | 1.3 kB | Actor runtime, task scheduler, schemas, groups, children, parallel   |
-| `machine` + `actor` (sync state + live view)                   |   6.5 kB | 3.1 kB | Async task/timer scheduler, schemas, all subpaths                    |
-| `machine` + `useMachine` (`@local/fsm/react`, sync)            |   7.5 kB | 3.5 kB | Async scheduler (`useActor` alone is **0.3 kB gzip**)                |
-| `machine` + `actor` + `f.task` + `f.after` (full async screen) |  12.0 kB | 5.6 kB | Schemas, `group`/`nest`/`child`/`parallel`, `watch`/`batch`, persist |
-| All `@local/fsm` core exports                                  |  14.5 kB | 6.5 kB | All optional subpaths                                                |
-| `machine` + `actor` + `parallel` (`@local/fsm/compose`)        |  18.3 kB | 8.1 kB | `child`/`join`, `persist`, `inspect`, `visual`                       |
+| What you import                                                    | Minified |   Gzip | What stays out of your bundle                                        |
+| ------------------------------------------------------------------ | -------: | -----: | -------------------------------------------------------------------- |
+| `machine` (pure transitions, no actor)                             |   2.6 kB | 1.3 kB | Actor runtime, task scheduler, schemas, groups, children, parallel   |
+| `machine` + `actor` (sync state + live view)                       |   6.5 kB | 3.1 kB | Async task/timer scheduler, schemas, all subpaths                    |
+| `machine` + `useMachine` (`@understudy-build/fsm/react`, sync)     |   7.5 kB | 3.5 kB | Async scheduler (`useActor` alone is **0.3 kB gzip**)                |
+| `machine` + `actor` + `f.task` + `f.after` (full async screen)     |  12.0 kB | 5.6 kB | Schemas, `group`/`nest`/`child`/`parallel`, `watch`/`batch`, persist |
+| All `@understudy-build/fsm` core exports                           |  14.5 kB | 6.5 kB | All optional subpaths                                                |
+| `machine` + `actor` + `parallel` (`@understudy-build/fsm/compose`) |  18.3 kB | 8.1 kB | `child`/`join`, `persist`, `inspect`, `visual`                       |
 
-Dev tools (`@local/fsm/inspect` and `@local/fsm/visual`) add **0 B** to production bundles unless imported directly.
+Dev tools (`@understudy-build/fsm/inspect` and `@understudy-build/fsm/visual`) add **0 B** to production bundles unless imported directly.
 
 ## Quick translation map
 
-| XState v5 / v6                                       | `@local/fsm`                                                        | Notes                                                                          |
-| ---------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `setup({ ... }).createMachine({ ... })`              | `f.machine(initial, states)`                                        | No separate `setup()` call or `types: {} as ...` block                         |
-| Shared `context`                                     | [Inferred data per state](work.md#infer-state-data-from-a-service)  | Use `f.on(f.data<Data>, handlers)` to specify a type                           |
-| `on: { CANCEL: "idle" }`                             | `cancel: "idle"`                                                    | A bare target forwards the payload. Use `f.discard` to ignore it               |
-| Targetless `assign(...)`                             | `f.stay((data, payload) => nextData)`                               | Keeps the visit. Work can restart when its key or condition changes            |
-| `{ target: "loading", reenter: true }`               | `f.to("loading", ...)`                                              | Re-entering the same state must use `f.to(...)` so restarts are always visible |
-| Guarded array `[{ guard, target }, ...]`             | `[f.to("next", (d) => ok ? val : f.skip), ...]`                     | Return `f.skip` to try the next branch; return `f.refuse(reason)` to stop      |
-| `invoke: { src: fromPromise(...), onDone, onError }` | `f.run(service, { input, done, fail })`                             | Use `f.task({ input, done, fail })` to require a binding from the actor        |
-| `after: { 5000: "failed" }`                          | `f.after(5_000, "failed")`                                          | Cancels automatically when leaving or re-entering the state                    |
-| `invoke: { src: fromCallback(...) }`                 | `watch` (`@local/fsm/activities`)                                   | Open-ended streams, sockets, or per-key subscriptions                          |
-| `always: [{ guard, target }]`                        | `when(predicate, next)` (`@local/fsm/workflow`)                     | Runs automatically on entry; skipped states never start tasks                  |
-| `emit(...)` + `actor.on(...)`                        | `emit(nextData, output)` + `onOutput` (`@local/fsm/workflow`)       | TypeScript requires `onOutput` whenever a machine emits                        |
-| `createActor(m).start()`                             | `f.actor(m, { tasks })`                                             | Starts immediately — there is no `.start()` call                               |
-| `actor.send({ type: "SAVE", title })`                | `app.view.send.save({ title })` or `app.attempt("save", { title })` | `view.send` rejects stale UI clicks; `attempt` is for sockets and queues       |
-| `state.matches("loading")`                           | `view.state === "loading"` or `view.is("loading")`                  | Use `view.match({ ... })` for exhaustive rendering                             |
-| `state.can({ type: "SUBMIT" })`                      | `view.accepts("submit")` / `app.can("submit")`                      | `accepts` checks the state only; `can` also runs guards and schemas            |
-| `const [state, send] = useMachine(m)`                | `const view = useMachine(m, { tasks })` (`@local/fsm/react`)        | One `view` holds `state`, `data`, and visit-bound `send`                       |
-| `useSelector(actorRef, fn)`                          | `useActor(actor, fn)` (`@local/fsm/react`)                          | Vue, Svelte, and Solid export the same `useMachine` and `useActor`             |
-| Nested `states` + `type: "history"`                  | `nest` + `history` (`@local/fsm/compose`)                           | Or use `group` to share events/work without changing state names               |
-| Invoked / spawned child machine                      | `child` / `join` (`@local/fsm/compose`)                             | Parent owns the child's lifetime; `join` waits for multiple children           |
-| `type: "parallel"`                                   | `parallel` (`@local/fsm/compose`)                                   | Regions commit together in one atomic step                                     |
-| `actor.getPersistedSnapshot()`                       | `persist.snapshot(m)` / `persist.tree(m)` (`@local/fsm/persist`)    | Versioned JSON with Standard Schema validation and migrations                  |
+| XState v5 / v6                                       | `@understudy-build/fsm`                                                     | Notes                                                                          |
+| ---------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `setup({ ... }).createMachine({ ... })`              | `f.machine(initial, states)`                                                | No separate `setup()` call or `types: {} as ...` block                         |
+| Shared `context`                                     | [Inferred data per state](work.md#infer-state-data-from-a-service)          | Use `f.on(f.data<Data>, handlers)` to specify a type                           |
+| `on: { CANCEL: "idle" }`                             | `cancel: "idle"`                                                            | A bare target forwards the payload. Use `f.discard` to ignore it               |
+| Targetless `assign(...)`                             | `f.stay((data, payload) => nextData)`                                       | Keeps the visit. Work can restart when its key or condition changes            |
+| `{ target: "loading", reenter: true }`               | `f.to("loading", ...)`                                                      | Re-entering the same state must use `f.to(...)` so restarts are always visible |
+| Guarded array `[{ guard, target }, ...]`             | `[f.to("next", (d) => ok ? val : f.skip), ...]`                             | Return `f.skip` to try the next branch; return `f.refuse(reason)` to stop      |
+| `invoke: { src: fromPromise(...), onDone, onError }` | `f.run(service, { input, done, fail })`                                     | Use `f.task({ input, done, fail })` to require a binding from the actor        |
+| `after: { 5000: "failed" }`                          | `f.after(5_000, "failed")`                                                  | Cancels automatically when leaving or re-entering the state                    |
+| `invoke: { src: fromCallback(...) }`                 | `watch` (`@understudy-build/fsm/activities`)                                | Open-ended streams, sockets, or per-key subscriptions                          |
+| `always: [{ guard, target }]`                        | `when(predicate, next)` (`@understudy-build/fsm/workflow`)                  | Runs automatically on entry; skipped states never start tasks                  |
+| `emit(...)` + `actor.on(...)`                        | `emit(nextData, output)` + `onOutput` (`@understudy-build/fsm/workflow`)    | TypeScript requires `onOutput` whenever a machine emits                        |
+| `createActor(m).start()`                             | `f.actor(m, { tasks })`                                                     | Starts immediately — there is no `.start()` call                               |
+| `actor.send({ type: "SAVE", title })`                | `app.view.send.save({ title })` or `app.attempt("save", { title })`         | `view.send` rejects stale UI clicks; `attempt` is for sockets and queues       |
+| `state.matches("loading")`                           | `view.state === "loading"` or `view.is("loading")`                          | Use `view.match({ ... })` for exhaustive rendering                             |
+| `state.can({ type: "SUBMIT" })`                      | `view.accepts("submit")` / `app.can("submit")`                              | `accepts` checks the state only; `can` also runs guards and schemas            |
+| `const [state, send] = useMachine(m)`                | `const view = useMachine(m, { tasks })` (`@understudy-build/fsm/react`)     | One `view` holds `state`, `data`, and visit-bound `send`                       |
+| `useSelector(actorRef, fn)`                          | `useActor(actor, fn)` (`@understudy-build/fsm/react`)                       | Vue, Svelte, and Solid export the same `useMachine` and `useActor`             |
+| Nested `states` + `type: "history"`                  | `nest` + `history` (`@understudy-build/fsm/compose`)                        | Or use `group` to share events/work without changing state names               |
+| Invoked / spawned child machine                      | `child` / `join` (`@understudy-build/fsm/compose`)                          | Parent owns the child's lifetime; `join` waits for multiple children           |
+| `type: "parallel"`                                   | `parallel` (`@understudy-build/fsm/compose`)                                | Regions commit together in one atomic step                                     |
+| `actor.getPersistedSnapshot()`                       | `persist.snapshot(m)` / `persist.tree(m)` (`@understudy-build/fsm/persist`) | Versioned JSON with Standard Schema validation and migrations                  |
 
 ## 1. Per-state data instead of global `context`
 
@@ -207,7 +207,10 @@ const search = setup({
         src: "lookup",
         input: ({ context }) => context.city!, // still optional in the type
         onDone: { target: "ready", actions: assign({ place: ({ event }) => event.output }) },
-        onError: { target: "failed", actions: assign({ error: ({ event }) => String(event.error) }) },
+        onError: {
+          target: "failed",
+          actions: assign({ error: ({ event }) => String(event.error) }),
+        },
       },
       on: {
         SEARCH: {
@@ -228,10 +231,10 @@ const search = setup({
 })
 ```
 
-With `@local/fsm`, the service signature and the error mapper supply the types for all three states. Keep the same object payload for `search` by selecting `input: "city"`.
+With `@understudy-build/fsm`, the service signature and the error mapper supply the types for all three states. Keep the same object payload for `search` by selecting `input: "city"`.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 async function lookup(city: string, { signal }: f.TaskScope) {
   signal.throwIfAborted()
@@ -267,14 +270,14 @@ A bare `done` target stores the service result. To keep the original city alongs
 
 In XState, an event checks named `guards` before running `actions: assign(...)`, and silently ignores the event when all guards fail.
 
-In `@local/fsm`, the transition function decides directly:
+In `@understudy-build/fsm`, the transition function decides directly:
 
 - **`f.stay(...)`** updates data within the same visit. Tasks keep running while their keys and conditions stay the same.
 - **`f.skip`** inside an array `[branch1, branch2]` falls through to the next branch (like a false XState guard).
 - **`f.refuse(reason)`** rejects the event without changing state and returns `{ status: "refused", reason }` to the caller.
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const form = f.machine(
   { state: "draft", data: { title: "", attempts: 0 } },
@@ -310,10 +313,10 @@ console.log(app.get()) // { state: "submitted", data: { title: "Release notes" }
 
 In XState, `actor.send({ type: "CANCEL" })` works from anywhere, even if a button callback fired a split second after the screen moved to a new request.
 
-In `@local/fsm`, `view.send` belongs to one **visit** (one stay in a state). Leaving or re-entering that state invalidates the old view's `send`:
+In `@understudy-build/fsm`, `view.send` belongs to one **visit** (one stay in a state). Leaving or re-entering that state invalidates the old view's `send`:
 
 ```ts
-import * as f from "@local/fsm"
+import * as f from "@understudy-build/fsm"
 
 const editor = f.machine("idle", {
   idle: { open: "editing" },
@@ -341,9 +344,9 @@ console.log(app.get()) // { state: "idle" }
 
 ## 4. What replaces XState's `entry` and `exit` actions?
 
-`@local/fsm` has no `entry` or `exit` side-effect callbacks. Keeping side effects out of transitions keeps every transition pure, synchronously testable, and safe to replay. Pick the pattern that matches your side effect:
+`@understudy-build/fsm` has no `entry` or `exit` side-effect callbacks. Keeping side effects out of transitions keeps every transition pure, synchronously testable, and safe to replay. Pick the pattern that matches your side effect:
 
-| Side effect in XState                                | Pattern in `@local/fsm`                                                                                                                |
+| Side effect in XState                                | Pattern in `@understudy-build/fsm`                                                                                                     |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Fetch data, start a timer, or subscribe on `entry`   | `f.run`, `f.task`, `f.after`, `watch` or `resource` on the state                                                                       |
 | Navigate, close a modal, or toast after a click      | `const res = await view.send.submit().tasks.save; if (res.status === "done") ...`                                                      |
@@ -352,11 +355,11 @@ console.log(app.get()) // { state: "idle" }
 
 ## 5. React hook comparison
 
-In `@xstate/react`, you get `[state, send]` and check `state.matches(...)` and `state.context`. In `@local/fsm/react`, `useMachine` returns one `view` that pairs the narrowed state, its `data`, and its legal `send` methods:
+In `@xstate/react`, you get `[state, send]` and check `state.matches(...)` and `state.context`. In `@understudy-build/fsm/react`, `useMachine` returns one `view` that pairs the narrowed state, its `data`, and its legal `send` methods:
 
 ```tsx
-import * as f from "@local/fsm"
-import { useMachine } from "@local/fsm/react"
+import * as f from "@understudy-build/fsm"
+import { useMachine } from "@understudy-build/fsm/react"
 
 async function loadText(url: string, { signal }: f.TaskScope) {
   const response = await fetch(url, { signal })

@@ -124,7 +124,10 @@ export function handle(scope: Scope): object {
 }
 
 /** Tell a session, by the owner it will receive, where it sits in the tree. */
-export function adopt(owner: object, place: { handles: object; name: string; id?: Key | undefined }) {
+export function adopt(
+  owner: object,
+  place: { handles: object; name: string; id?: Key | undefined },
+) {
   owners.set(owner, { name: place.name, id: place.id, above: scopes.get(place.handles) })
 }
 
@@ -416,7 +419,11 @@ export function began(handles: object, plan: Work, activation: object) {
   teller(scope).last?.starts.push(title(scope, plan.name))
 }
 
-export function ended(handles: object, activation: object, kind: "enter" | "stay" | "pause" | "stop") {
+export function ended(
+  handles: object,
+  activation: object,
+  kind: "enter" | "stay" | "pause" | "stop",
+) {
   const scope = scopes.get(handles)
   const job = scope?.running.get(activation)
   if (!scope || !job) return
@@ -438,7 +445,8 @@ export function settled(handles: object, activation: object) {
 /** A service answered after its state, key or actor had moved on. */
 export function late(handles: object, event: Event) {
   const scope = scopes.get(handles)
-  if (scope) write(teller(scope), { kind: "late", event: { ...event, type: title(scope, event.type) } })
+  if (scope)
+    write(teller(scope), { kind: "late", event: { ...event, type: title(scope, event.type) } })
 }
 
 /** Follow the children that a production actor has and will start, since no session announces them there. */

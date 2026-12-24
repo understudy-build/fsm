@@ -9,6 +9,7 @@ import {
   type Mark,
   type Point,
 } from "@understudy-build/figure"
+
 import type { Job } from "../facts.js"
 import { clip, type Card, type Item } from "./cards.js"
 import { leads, lineAt, size, type Layout, type Pill, type Placed, type Wire } from "./layout.js"
@@ -23,7 +24,9 @@ export type Look = {
   readonly zoom: number
   readonly active?: string | undefined
   /** The step that led to the moment on screen. */
-  readonly taken?: { readonly from: string; readonly event: string; readonly to: string } | undefined
+  readonly taken?:
+    | { readonly from: string; readonly event: string; readonly to: string }
+    | undefined
   readonly picked?: Spot | undefined
   readonly hovered?: Spot | undefined
   /** Whether an event can be sent from here, which sets the others back. */
@@ -51,7 +54,11 @@ export const glyphs: Record<Job["kind"], string> = {
 
 const same = (a: Spot | undefined, b: Spot) => !!a && spotId(a) === spotId(b)
 const classes = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(" ")
-const write = (value: string, [x, y]: Point, { name, end }: { name?: string; end?: boolean } = {}) =>
+const write = (
+  value: string,
+  [x, y]: Point,
+  { name, end }: { name?: string; end?: boolean } = {},
+) =>
   text(value, {
     at: [x, y],
     attrs: { "text-anchor": end ? "end" : "start", ...(name && { class: name }) },
@@ -150,7 +157,12 @@ function card({ card, x, y, width, height }: Placed, look: Look, live: boolean):
         marks: [
           write(clip(title), [x + size.pad, y + size.head / 2], { name: "title" }),
           ...(active
-            ? [write("active", [x + width - size.pad, y + size.head / 2], { name: "tag", end: true })]
+            ? [
+                write("active", [x + width - size.pad, y + size.head / 2], {
+                  name: "tag",
+                  end: true,
+                }),
+              ]
             : []),
           ...(fault
             ? [write("!", [x + width - size.pad, y + size.head / 2], { name: "fault", end: true })]
@@ -174,7 +186,12 @@ function card({ card, x, y, width, height }: Placed, look: Look, live: boolean):
     {
       role: "group",
       "aria-label": shared ? `Any state in ${id}` : id,
-      class: classes("card", active && "active", shared && "shared", look.drag?.over === id && "over"),
+      class: classes(
+        "card",
+        active && "active",
+        shared && "shared",
+        look.drag?.over === id && "over",
+      ),
       "data-key": "card " + id,
       "data-card": id,
     },
@@ -294,7 +311,9 @@ function button(
 
 /** The arrow under the pointer, from the event that it moves. */
 function ghost({ cards, pills }: Layout, { from, at }: NonNullable<Look["drag"]>): Mark {
-  const own = pills.find(({ card, item }) => spotId({ card: card.id, item: item.key }) === spotId(from))
+  const own = pills.find(
+    ({ card, item }) => spotId({ card: card.id, item: item.key }) === spotId(from),
+  )
   const box = own ?? cards.find(({ card }) => card.id === from.card)
   if (!box) return group([])
   const side = at[0] > box.x + box.width / 2 ? box.x + box.width : box.x
