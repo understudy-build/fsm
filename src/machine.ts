@@ -10,6 +10,7 @@ import type {
   GroupsOf,
 } from "./hierarchy.js"
 import type {
+  CanDiscard,
   ResolveResults,
   Outcomes,
   Definition as Layout,
@@ -219,10 +220,12 @@ type Snapshots<T> = { [K in keyof T & string]: StateAt<K, T[K]> }[keyof T & stri
 type Events<T> = { [K in keyof T & string]: EventAt<K, T[K]> }[keyof T & string]
 type Out<A extends Spec> = A extends { output: infer O } ? O : unknown
 type Reason<A extends Spec> = A extends { reason: infer R } ? R : unknown
-type NeedsData<D, I> =
+type NeedsData<D, I, Row = unknown> =
   IsVoid<I, D> extends true
     ? unknown
-    : Problem<`'${I & string}' needs its starting data. Write { state: '${I & string}', data: ... } instead of its name`>
+    : CanDiscard<Row> extends true
+      ? Problem<`'${I & string}' receives data. Use f.on(f.discard, { ... }) to keep it empty or start with { state: '${I & string}', data: ... }`>
+      : Problem<`'${I & string}' needs its starting data. Write { state: '${I & string}', data: ... } instead of its name`>
 // Data belongs to one state. With several possible names it could reach the wrong one.
 type OneName<I> = [Single<I>] extends [never] ? Problem<"Name one state of this machine"> : unknown
 /** The place where a machine starts, written like the `initial` of an actor. */
@@ -275,7 +278,7 @@ type Grouped<T> = { readonly [K in keyof T]?: T[K] } & { readonly [name: string]
  */
 export function machine<const T extends Layout, const I extends Initial<T>, const D = never>(
   initial:
-    | (I & NoInfer<NeedsData<InitialData<T, I>, I>>)
+    | (I & NoInfer<NeedsData<InitialData<T, I>, I, InitialRow<T, I>>>)
     | Place<InitialRow<T, I>, InitialData<T, I>, I, D>,
   states: T & NoInfer<CheckTree<T, I>>,
 ): Built<T, I>
@@ -287,7 +290,7 @@ export function machine<
   const X extends Initial<T> = never,
 >(definition: {
   readonly initial:
-    | (I & NoInfer<NeedsData<InitialData<T, I>, I>>)
+    | (I & NoInfer<NeedsData<InitialData<T, I>, I, InitialRow<T, I>>>)
     | Place<InitialRow<T, I>, InitialData<T, I>, I, D>
   readonly states: T & NoInfer<CheckTree<T, I | X>>
   readonly internal?: readonly P[]

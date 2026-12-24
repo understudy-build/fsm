@@ -195,6 +195,24 @@ const mistakes = {
   'f.machine("draft", { draft: f.data<string> })': [
     "'draft' needs its starting data. Write { state: 'draft', data: ... } instead of its name",
   ],
+  'f.machine("idle", { idle: { submit: "saving" }, saving: { save: f.run(count, { done: "idle", fail: "idle" }) } })':
+    { only: "Use f.on(f.discard, { ... }) to keep it empty" },
+  'f.machine({ initial: "idle", states: { idle: { submit: "saving" }, saving: { save: f.run(count, { done: "idle", fail: "failed" }) }, failed: {} } })':
+    { only: "Use f.on(f.discard, { ... }) to keep it empty" },
+  'f.machine("loading", { loading: { lookup: f.run(count, { done: "ready", fail: "failed" }) }, ready: {}, failed: {} })':
+    { only: "'loading' needs its starting data" },
+  'f.machine("idle", { idle: { submit: f.to("loaded", () => ({ id: 42 })) }, loaded: { cancel: f.to("other", ({ id }) => id) }, other: {} })':
+    { only: "Declare the state with f.on(f.data<T>, { ... })" },
+  'f.run(count, { done: "ready", fail: f.to("failed", (city, error) => city.missing) })': {
+    only: "Property 'missing' does not exist on type 'string'",
+  },
+  'f.run(count, { done: "ready" })': { only: "Property 'fail' is missing" },
+  'f.run(count, { done: f.to("ready", (city, length) => ({ city, length })) })': {
+    only: "Property 'fail' is missing",
+  },
+  'f.run(count, { input: "city", done: "ready" })': { only: "Property 'fail' is missing" },
+  'f.machine("idle", { idle: { submit: "saving" }, saving: { save: f.run(count, { done: "saved" }) }, saved: {} })':
+    { only: "Property 'fail' is missing" },
   'f.machine({ state: "draf", data: "" }, { draft: f.on(f.data<string>, { send: "sent" }), sent: {} })':
     ["Name one state of this machine"],
   'f.machine({ state: "draft", data: "" }, { draft: f.on(f.data<string>, { edit: "draft" }) })': [

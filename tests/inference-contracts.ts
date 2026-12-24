@@ -62,6 +62,47 @@ app.attempt("lookup.done", { place: "Fourvière" })
 // @ts-expect-error the actor requires a city
 app.view.send.search(1)
 
+// A service that receives all the state data supplies it to both nested mappers.
+type Order = { id: string; total: number }
+const charge = async (order: Order) => ({ receipt: order.id })
+const checkout = f.machine("idle", {
+  idle: { submit: "paying" },
+  paying: {
+    charge: f.run(charge, {
+      done: f.to("paid", (order, result) => {
+        same<typeof order, Order>(true)
+        same<typeof result, { receipt: string }>(true)
+        return { total: order.total, receipt: result.receipt }
+      }),
+      fail: f.to("declined", (order, error) => {
+        same<typeof order, Order>(true)
+        same<typeof error, unknown>(true)
+        return { id: order.id, message: String(error) }
+      }),
+    }),
+  },
+  paid: {},
+  declined: {},
+})
+same<f.InputOf<typeof checkout, "paying">, Order>(true)
+same<f.DataOf<typeof checkout, "paid">, { readonly total: number; readonly receipt: string }>(true)
+same<f.DataOf<typeof checkout, "declined">, { readonly id: string; readonly message: string }>(true)
+// @ts-expect-error the mapper cannot weaken the data required by charge
+checkout.next.submit({ id: "42" })
+
+// Selecting one field changes the service input. The mapper still sees the entire order.
+f.on(f.data<Order>, {
+  lookup: f.run(async (id: string) => id.trim(), {
+    input: "id",
+    done: "paid",
+    fail: f.to("declined", (order, error) => {
+      same<typeof order, Order>(true)
+      same<typeof error, unknown>(true)
+      return order.total
+    }),
+  }),
+})
+
 // Inline selectors read the parameter without erasing the other options.
 same<f.TaskOf<typeof guardedLookup, "read">, f.Task<number, { id: number }>>(true)
 same<f.DataOf<typeof guardedLookup, "ready">, { id: number }>(true)

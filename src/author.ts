@@ -239,6 +239,9 @@ type Requirements<R, Fallback, C = Extract<R[keyof R & string], Bound>> = [C] ex
   : [C] extends [Request<infer I, unknown, unknown, unknown>]
     ? [IsUnknown<R, I> extends true ? void : I]
     : never
+// Discarding an incoming value cannot supply an input a service needs on entry.
+export type CanDiscard<R> =
+  R extends InferredRow<unknown> ? (Requirements<R, [void]> extends [void] ? true : false) : false
 type InferRow<
   R,
   A extends [unknown],
@@ -801,7 +804,7 @@ type CheckReads<T> = [Extract<T[keyof T], InferredRow<unknown>>] extends [never]
             ? F
             : never
           : never
-      ]: Problem<`An event in '${F}' reads any. Type its parameter or declare the state with on(returns(fn), ...)`>
+      ]: Problem<`A mapper in '${F}' reads any. Declare the state with f.on(f.data<T>, { ... }) or type the parameter`>
     }
 export type Valid<T, I> = [Extract<T[keyof T], NotRow>] extends [never]
   ? Normal<T> extends infer N

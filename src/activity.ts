@@ -88,11 +88,11 @@ type RequiredArms<V, B> = [V] extends [string]
 type Options<S> = {
   readonly when?: (data: S) => boolean
   readonly key?: (data: S) => unknown
-  readonly input?: keyof S & string
   readonly fail: Choice<S, unknown>
   readonly onUnsubscribe?: Lifetime
 }
 type Operation<S, V, R, Progress = { readonly each?: never }, M = never, B = never> = Options<S> & {
+  readonly input?: keyof S & string
   readonly done?: Choice<S, V>
   readonly by?: B & Discriminant<V>
   readonly match?: {
@@ -639,6 +639,11 @@ type ServiceInput<S, I, K extends keyof S> = unknown extends S
   ? I
   : NoInfer<[K] extends [never] ? S : S[K]>
 
+// TypeScript checks a nested to() against the first overload while a plain
+// row's data is still never. Only a service that takes the whole state can
+// supply that type. Check for input before inferring its key from the spec.
+type Whole<S, K, I> = [S] extends [never] ? Parameter<K, I> : unknown extends S ? Parameter<K, I> : S
+
 // A list of branches also has a map method. Give a single route its own context so
 // TypeScript can infer the service result before checking the mapper's parameters.
 type Mapped<S, V, D> = Options<S> & {
@@ -648,14 +653,23 @@ type Mapped<S, V, D> = Options<S> & {
   readonly match?: never
 }
 
+// On an invalid call TypeScript keeps the partial spec. Leave a missing
+// failure route unreachable so only run() reports it, not the whole machine.
+type RunSpec<R> = (R extends { fail: unknown } ? R : R & { readonly fail: never }) &
+  Provider<{ bound: true }>
+
 // Keep S visible in the return type so on(data<T>, ...) can supply it before
 // TypeScript checks an inline service. Otherwise I comes from the function.
 /** Bind an async service. Use `done: { to, map }` when the service and mapper are both inline. */
 export function run<S, I, V, const D, const R, const K extends keyof S & string = never>(
   run: Task<ServiceInput<S, I, K>, V>,
   spec: Settings<S, R> &
-    Mapped<NoInfer<unknown extends S ? Parameter<K, I> : S>, V, D> & { readonly input?: K },
-): Request<S & (unknown extends S ? Parameter<K, I> : unknown), V, R & Provider<{ bound: true }>>
+    (
+      | (Mapped<NoInfer<Whole<S, K, I>>, V, D> & { readonly input?: never })
+      | (Mapped<NoInfer<S>, V, D> & { readonly input: string })
+    ) &
+    (R extends { input: unknown } ? { readonly input: K & keyof S } : unknown),
+): Request<S & (unknown extends S ? Parameter<K, I> : unknown), V, RunSpec<R>>
 /** Use the state as the service input. Without a declaration, its parameter supplies the state type. */
 export function run<
   S,
@@ -678,18 +692,27 @@ export function run<
     > & {
       readonly input?: K
     },
-): Request<S & (unknown extends S ? Parameter<K, I> : unknown), V, R & Provider<{ bound: true }>>
+): Request<S & (unknown extends S ? Parameter<K, I> : unknown), V, RunSpec<R>>
 /** With a named input, the mapper still receives the whole state. */
 export function run<I, V, const K extends string, const D, const R>(
   run: Task<I, V>,
   spec: Selection<K, I, R> & Mapped<NoInfer<SelectedInput<K, I>>, V, D>,
-): Request<SelectedInput<K, I>, V, R & Provider<{ bound: true }>>
+): Request<SelectedInput<K, I>, V, RunSpec<R>>
 /** A named input requires that field on the state. */
 export function run<I, V, const K extends string, const R, const M, const B extends string = never>(
   run: Task<I, V>,
-  spec: Selection<K, I, R> &
-    Operation<NoInfer<SelectedInput<K, I>>, V, R, { readonly each?: never }, M, B>,
-): Request<SelectedInput<K, I>, V, R & Provider<{ bound: true }>>
+  // TypeScript reports the last overload on failure. Check fail before input
+  // and keep a whole-state mapper valid when no key was supplied.
+  spec: Operation<
+    NoInfer<string extends K ? Parameter<K, I> : SelectedInput<K, I>>,
+    V,
+    R,
+    { readonly each?: never },
+    M,
+    B
+  > &
+    Selection<K, I, R>,
+): Request<SelectedInput<K, I>, V, RunSpec<R>>
 export function run(source: unknown, spec: unknown): unknown {
   if (typeof source !== "function") invalid("A task implementation must be a function")
   return request(spec, { bind: bindTask, service: { [implementation]: source } })

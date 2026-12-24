@@ -35,6 +35,34 @@ To replace the service for one actor, pass `{ tasks: { lookup: anotherLookup } }
 
 Use `done: "ready"` to store the whole result. To store just the place name, change the lookup above to `done: f.to("ready", (_, result) => result.place)`. TypeScript infers `result` as `{ place: string }` from `lookup`.
 
+When a service takes the whole state, its parameter also types the first argument of both `done` and `fail` mappers. The thrown value stays `unknown`.
+
+```ts
+import * as f from "@local/fsm"
+
+type Order = { id: string; total: number }
+const charge = async (order: Order) => ({ receipt: order.id })
+
+const checkout = f.machine("idle", {
+  idle: { submit: "paying" }, // TypeScript infers that submit takes an Order.
+  paying: {
+    charge: f.run(charge, {
+      done: "paid",
+      // TypeScript infers order as Order and error as unknown.
+      fail: f.to("declined", (order, error) => ({ id: order.id, message: String(error) })),
+    }),
+  },
+  paid: {}, // TypeScript infers { receipt: string } from charge.
+  declined: {}, // TypeScript infers { id: string, message: string } from the mapper.
+})
+
+const paying = checkout.next.submit({ id: "42", total: 25 })
+const declined = paying.next["charge.fail"](new Error("Card expired"))
+console.log(declined.data.id) // 42
+```
+
+With `input: "id"`, the service only describes one field. To read the whole order in a mapper or another handler, declare `paying` with `f.on(f.data<Order>, { ... })`.
+
 When the service and mapper are both inline, use `done: { to, map }`. TypeScript can then infer the service's return type before checking `map`. A nested `f.to` call can leave `result` typed as `unknown` unless you annotate it.
 
 ```ts
@@ -172,7 +200,8 @@ app.stop()
 
 - For a synchronous mapper, `f.returns` excludes `f.skip` and `f.refuse` and takes the data from `emit(data, ...outputs)`. For an async service it keeps the whole resolved value, even if that value happens to be a refusal.
 - Use `f.data<T>` to fix the type for every entry. The [account example](../examples/account.ts) declares `Loading` because it also tracks partial results and whether the request is slow. TypeScript infers the completed account and all three failure reasons from the transitions.
-- Use [`f.schema`](persistence.md#validate-state-fields) to parse untrusted values. Use `f.discard` to leave a state empty even when a service returns data. The caller still gets the result through `step.tasks`.
+- Use [`f.schema`](persistence.md#validate-state-fields) to parse untrusted values.
+- If `done: "idle"` sends a result back to the start state, write `idle: f.on(f.discard, { submit: "saving" })` to keep it empty. The caller still gets the result through `step.tasks`.
 
 ## Read a task outcome
 

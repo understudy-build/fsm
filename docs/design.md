@@ -270,9 +270,9 @@ The synchronous actor excludes the scheduler. Keyed watches use `family.js`, whi
 
 | Compiler       | `f25379a` | Current | Budget |
 | -------------- | --------: | ------: | -----: |
-| TypeScript 5.9 |    57,076 |  15,067 | 15,600 |
-| TypeScript 6.0 |    57,557 |  15,146 | 15,700 |
-| TypeScript 7.0 |    65,679 |  14,816 | 15,400 |
+| TypeScript 5.9 |    57,076 |  15,072 | 15,600 |
+| TypeScript 6.0 |    57,557 |  15,151 | 15,700 |
+| TypeScript 7.0 |    65,679 |  14,823 | 15,400 |
 
 TypeScript compares every member of a generic type twice per parameter to learn how it varies. For `Machine`, that expanded the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` now carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members. `observe` and the `useActor` hooks infer from the type of `actor.view` alone, which spares the compiler from taking the whole actor type apart to rebuild the same view.
 
