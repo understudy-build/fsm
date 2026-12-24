@@ -61,30 +61,30 @@ f.actor(f.machine<Lamp>(), {})
 // The table and the options both take their callback types from context.
 const search = f.machine("idle", {
   idle: { search: "loading" },
-  loading: f.state<{ query: string }>()({
+  loading: f.on(f.data<{ query: string }>, {
     cancel: "idle",
-    lookup: f.task<number>()({
+    lookup: f.task(f.data<number>, {
       input: "query",
       done: f.to("ready", ({ query }, hits) => ({ query, hits })),
       fail: "idle",
     }),
   }),
-  ready: f.state<{ query: string; hits: number }>()({
+  ready: f.on(f.data<{ query: string; hits: number }>, {
     close: f.to("idle", () => emit(undefined, "closed")),
   }),
 })
 const found = f.actor(
   f.machine("idle", {
     idle: { search: "loading" },
-    loading: f.state<{ query: string }>()({
+    loading: f.on(f.data<{ query: string }>, {
       cancel: "idle",
-      lookup: f.task<number>()({
+      lookup: f.task(f.data<number>, {
         input: "query",
         done: f.to("ready", ({ query }, hits) => ({ query, hits })),
         fail: "idle",
       }),
     }),
-    ready: f.state<{ query: string; hits: number }>()({
+    ready: f.on(f.data<{ query: string; hits: number }>, {
       close: f.to("idle", () => emit(undefined, "closed")),
     }),
   }),
@@ -155,8 +155,8 @@ f.actor(
 function named<T>(load: (query: string) => Promise<T>) {
   const picker = f.machine("idle", {
     idle: { search: "loading" },
-    loading: f.state<string>()({ lookup: f.task<T>()({ done: "ready", fail: "idle" }) }),
-    ready: f.state<T>(),
+    loading: f.on(f.data<string>, { lookup: f.task(f.data<T>, { done: "ready", fail: "idle" }) }),
+    ready: f.data<T>,
   })
   return f.actor(picker, { tasks: { lookup: load } })
 }
@@ -164,8 +164,8 @@ function inline<T>(load: (query: string) => Promise<T>) {
   return f.actor(
     f.machine("idle", {
       idle: { search: "loading" },
-      loading: f.state<string>()({ lookup: f.task<T>()({ done: "ready", fail: "idle" }) }),
-      ready: f.state<T>(),
+      loading: f.on(f.data<string>, { lookup: f.task(f.data<T>, { done: "ready", fail: "idle" }) }),
+      ready: f.data<T>,
     }),
     { tasks: { lookup: (query) => load(query.trim()) } },
   )
@@ -175,9 +175,9 @@ same(named(size))(inline(size))
 export function wrong<T>() {
   return f.actor(
     f.machine("loading", {
-      loading: { lookup: f.task<T>()({ done: "ready", fail: "loading2" }) },
+      loading: { lookup: f.task(f.data<T>, { done: "ready", fail: "loading2" }) },
       loading2: {},
-      ready: f.state<T>(),
+      ready: f.data<T>,
     }),
     // @ts-expect-error text is not the type of the caller
     { tasks: { lookup: async () => "text" } },
@@ -200,9 +200,9 @@ f.actor(f.machine("busy", { busy: { lookup: f.task({ done: "idle", fail: "idle" 
 })
 f.actor(
   f.machine("busy", {
-    busy: { lookup: f.task<string>()({ done: "ready", fail: "busy2" }) },
+    busy: { lookup: f.task(f.data<string>, { done: "ready", fail: "busy2" }) },
     busy2: {},
-    ready: f.state<string>(),
+    ready: f.data<string>,
   }),
   // @ts-expect-error the state stores text
   { tasks: { lookup: async () => 1 } },
@@ -211,7 +211,7 @@ f.actor(f.machine("off", { off: { flip: "on" }, on: { flip: "off" } }), {
   // @ts-expect-error the machine has no such state
   initial: "broken",
 })
-f.actor(f.machine("idle", { idle: { open: "page" }, page: f.state<{ title: string }>() }), {
+f.actor(f.machine("idle", { idle: { open: "page" }, page: f.data<{ title: string }> }), {
   // @ts-expect-error a page has no secret
   initial: { state: "page", data: { title: "Notes", secret: 1 } },
 })
@@ -230,7 +230,7 @@ f.actor(f.machine("off", { off: {}, never: {} }), { maxSteps: 10 })
 // @ts-expect-error a bare name cannot name its own state
 f.actor(f.machine("off", { off: { flip: "off" } }), { maxSteps: 10 })
 // @ts-expect-error a draft needs its starting data
-f.actor(f.machine("draft", { draft: f.state<string>() }), { maxSteps: 10 })
+f.actor(f.machine("draft", { draft: f.data<string> }), { maxSteps: 10 })
 
 export function useInline() {
   const view = react.useMachine(lamp)

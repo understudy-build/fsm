@@ -102,9 +102,9 @@ test("only the child can send its private completion to a live actor", () => {
 
 const approve = f.machine("asking", {
   asking: { accept: "approved" },
-  approved: f.state<{ amount: number; id: string }>(),
+  approved: f.data<{ amount: number; id: string }>,
 })
-const price = f.state<{ amount: number }>()
+const price = f.data<{ amount: number }>
 
 test("a shared completion uses the current row and maps child fields once", () => {
   const order = f.machine("review", {
@@ -130,7 +130,7 @@ test("a shared completion uses the current row and maps child fields once", () =
 test("a completion queued behind re-entry cannot finish the replacement visit", () => {
   const order = f.machine("review", {
     review: {
-      check: child(approve, { done: { approved: "paid" } }),
+      check: child(approve, { done: { approved: f.to("paid", (_, { amount }) => ({ amount })) } }),
       update: f.stay(() => {}),
       replace: f.to("review"),
     },
@@ -155,7 +155,7 @@ test("an initial completion passes stored fields to a schema before any child wo
   const result = f.machine(
     { state: "ready", data: { raw: "42" } },
     {
-      ready: f.state<{ raw: string }>()({ leave: f.after(1, "end") }),
+      ready: f.on(f.data<{ raw: string }>, { leave: f.after(1, "end") }),
       end: {},
     },
   )
@@ -287,7 +287,7 @@ test("bound child outputs precede completion and a throwing completion mapper re
   const events: unknown[] = []
   const receipt = f.machine("waiting", {
     waiting: { issue: f.to("issued", () => emit({ amount: -1 }, { type: "print", copies: 2 })) },
-    issued: f.state<{ amount: number }>(),
+    issued: f.data<{ amount: number }>,
   })
   const invalid = new RangeError("Negative total")
   const flow = f.machine("review", {
@@ -348,7 +348,8 @@ test("a completed shared child stays absent until the next group visit", () => {
   const app = f.actor(flow)
   const first = app.children.check!
   first.view.send.accept!({ amount: 1, id: "1" })
-  expect(app.get().state).toBe("second")
+  expect(app.get()).toEqual({ state: "second", data: { amount: 1, id: "1" } })
+  expectTypeOf<f.DataOf<typeof flow, "second">>().toEqualTypeOf<{ amount: number; id: string }>()
   expect(app.children.check).toBeUndefined()
   app.attempt("back")
   expect(app.children.check).toBeUndefined()
@@ -373,7 +374,7 @@ test("an explicit parent routes the child's task result and cancels its sibling 
     initial: "review",
     states: {
       review: {
-        check: child(approve, { done: { approved: "paid" } }),
+        check: child(approve, { done: { approved: f.to("paid", (_, { amount }) => ({ amount })) } }),
         upload: child(upload, { done: { saved: "closed" } }),
         timeout: f.after(100, "closed"),
         cancel: "closed",
@@ -428,7 +429,7 @@ test("an initial completion aborts running siblings and skips later work", () =>
 
 test("a completion that re-enters its only row starts a fresh child", () => {
   const flow = f.machine("review", {
-    review: { check: child(approve, { done: { approved: "review" } }) },
+    review: f.on(f.discard, { check: child(approve, { done: { approved: "review" } }) }),
   })
   const app = f.actor(flow)
   const accept = app.children.check!.view.send.accept!

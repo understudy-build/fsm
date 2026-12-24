@@ -1,7 +1,7 @@
 import * as f from "../src/index.js"
 import { child, parallel, type ChildOf } from "../src/compose.js"
 import { controls, playback, player } from "../examples/overlay.js"
-import type { OutputOf } from "../src/workflow.js"
+import { waitFor, type OutputOf } from "../src/workflow.js"
 import { simulate } from "../src/verify.js"
 
 type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
@@ -46,10 +46,14 @@ export function toggle(view: f.ViewOf<typeof player>) {
 }
 const step = app.view.send.play()
 same<(typeof step)["status"], "accepted" | "ignored" | "queued" | "stale">(true)
+if (step.status === "ignored") {
+  const finished = waitFor(step, "on")
+  same<Awaited<typeof finished>["status"], "ignored">(true)
+}
 
 const load = f.machine("idle", {
   idle: { start: "busy" },
-  busy: { read: f.task<number>()({ done: f.to("idle", () => {}), fail: "idle" }) },
+  busy: { read: f.task(f.data<number>, { done: f.to("idle", () => {}), fail: "idle" }) },
 })
 const gate = f.machine("shut", {
   shut: { start: f.stay(() => f.refuse("shut")), open: "open" },
@@ -74,7 +78,14 @@ export const running = f.actor(desk, { children: { load: { tasks: { read } } } }
 export function start(view: typeof running.view) {
   if (!view.is("on") || !view.children.load.is("idle")) return
   const sent = view.children.load.send.start()
-  if (sent.status === "refused") same<typeof sent.reason, "shut">(true)
+  if (sent.status === "refused") {
+    same<typeof sent.reason, "shut">(true)
+    same<Awaited<typeof sent.tasks.read>["reason"], "shut">(true)
+  }
+  if (sent.status === "queued") {
+    const finished = waitFor(sent, "busy")
+    same<Extract<Awaited<typeof finished>, { status: "refused" }>["reason"], "shut">(true)
+  }
   const done: Promise<{ status: string }> = sent.tasks.read
   return done
 }
@@ -104,10 +115,10 @@ parallel({ gate })(wide)
 // Data that every region can do without stays optional, and is required once one of them needs it.
 const filter = f.machine("all", {
   all: { search: f.to("some", (_, query: string | undefined) => query ?? "") },
-  some: f.state<string>(),
+  some: f.data<string>,
 })
 const hint = f.machine("shown", { shown: { search: "hidden" }, hidden: {} })
-const log = f.machine("empty", { empty: { search: "full" }, full: f.state<string>() })
+const log = f.machine("empty", { empty: { search: "full" }, full: f.data<string> })
 export function search(loose: f.ViewOf<typeof loosely, "on">, strict: f.ViewOf<typeof strictly, "on">) {
   loose.send.search()
   loose.send.search("a")
@@ -124,6 +135,6 @@ f.machine("on", {
     // @ts-expect-error the regions disagree on the data of search
     log,
     // @ts-expect-error and both are named
-    count: f.machine("empty", { empty: { search: "full" }, full: f.state<number>() }),
+    count: f.machine("empty", { empty: { search: "full" }, full: f.data<number> }),
   }),
 })

@@ -5,12 +5,12 @@ export function start(fetcher: (signal: AbortSignal) => Promise<string>) {
     idle: { load: "loading" },
     loading: {
       cancel: "idle",
-      request: f.task<string>()({
+      request: f.task(f.data<string>, {
         done: f.to("ready", (_, body) => ({ body })),
         fail: "failed",
       }),
     },
-    ready: f.state<{ body: string }>(),
+    ready: f.data<{ body: string }>,
     failed: {},
   })
   return f.actor(request, { tasks: { request: (_, { signal }) => fetcher(signal) } })

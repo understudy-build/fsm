@@ -4,13 +4,13 @@ import * as f from "../src/index.js"
 export function createPicker<Item>(search: (query: string) => Promise<Item[]>) {
   const picker = f.machine("closed", {
     closed: { type: "searching" },
-    searching: f.state<string>()({
+    searching: {
       type: f.to("searching"),
-      search: f.task<Item[]>()({ done: "open", fail: "failed" }),
-    }),
-    open: f.state<Item[]>()({ type: "searching", pick: "picked" }),
-    picked: f.state<Item>()({ type: "searching" }),
+      search: f.run(search, { done: "open", fail: "failed" }),
+    },
+    open: { type: "searching", pick: "picked" },
+    picked: f.on(f.data<Item>, { type: "searching" }),
     failed: { type: "searching" },
   })
-  return f.actor(picker, { tasks: { search } })
+  return f.actor(picker)
 }

@@ -2,20 +2,24 @@ import * as v from "valibot"
 import * as f from "../src/index.js"
 import { emit, match } from "../src/workflow.js"
 
-const charge = f.task<"paid" | "challenged">()
-const confirm = f.task<{ type: "paid" } | { type: "redirect"; url: string }>()
+const charge = f.data<"paid" | "challenged">
+const confirm = f.data<{ type: "paid" } | { type: "redirect"; url: string }>
 const invoice = f.schema(v.object({ invoice: v.string() }))
 const fail = f.to("idle", (_, error: unknown) => emit(undefined, { type: "payFailed", error }))
 
 export const paymentMachine = f.machine("idle", {
-  idle: { pay: "paying" },
-  paying: invoice({
+  idle: f.on(f.discard, { pay: "paying" }),
+  paying: f.on(invoice, {
     cancel: "idle",
-    pay: charge({ input: "invoice", match: { paid: "idle", challenged: "confirming" }, fail }),
+    pay: f.task(charge, {
+      input: "invoice",
+      match: { paid: "idle", challenged: f.to("confirming", (data) => data) },
+      fail,
+    }),
   }),
-  confirming: invoice({
+  confirming: f.on(invoice, {
     cancel: "idle",
-    confirm: confirm({
+    confirm: f.task(confirm, {
       input: "invoice",
       by: "type",
       match: {
@@ -25,7 +29,7 @@ export const paymentMachine = f.machine("idle", {
       fail,
     }),
   }),
-  redirecting: invoice({ reset: f.after(10_000, "idle") }),
+  redirecting: f.on(invoice, { reset: f.after(10_000, "idle") }),
 })
 
 export type Payment = f.StateOf<typeof paymentMachine>

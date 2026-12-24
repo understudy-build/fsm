@@ -1,8 +1,8 @@
 import * as v from "valibot"
 import * as f from "@local/fsm"
 
-const charge = f.task<"paid" | "challenged">()
-const confirm = f.task<{ type: "paid" } | { type: "redirect"; url: string }>()
+const charge = f.data<"paid" | "challenged">
+const confirm = f.data<{ type: "paid" } | { type: "redirect"; url: string }>
 const invoice = f.schema(v.object({ invoice: v.string() }))
 const fail = f.to("payFailed", (_, error: unknown) => ({ error }))
 const submit = { pay: "paying" } as const
@@ -10,15 +10,19 @@ const submit = { pay: "paying" } as const
 export const settled = ["paid", "payFailed", "redirecting", "idle"] as const
 export const paymentMachine = f.machine("idle", {
   idle: submit,
-  paid: submit,
-  payFailed: f.state<{ error: unknown }>()(submit),
-  paying: invoice({
+  paid: f.on(f.discard, submit),
+  payFailed: f.on(f.data<{ error: unknown }>, submit),
+  paying: f.on(invoice, {
     cancel: "idle",
-    pay: charge({ input: "invoice", match: { paid: "paid", challenged: "confirming" }, fail }),
+    pay: f.task(charge, {
+      input: "invoice",
+      match: { paid: "paid", challenged: f.to("confirming", (data) => data) },
+      fail,
+    }),
   }),
-  confirming: invoice({
+  confirming: f.on(invoice, {
     cancel: "idle",
-    confirm: confirm({
+    confirm: f.task(confirm, {
       input: "invoice",
       by: "type",
       match: {
@@ -28,5 +32,5 @@ export const paymentMachine = f.machine("idle", {
       fail,
     }),
   }),
-  redirecting: f.state<{ invoice: string; url: string }>()({ reset: f.after(10_000, "idle") }),
+  redirecting: f.on(f.data<{ invoice: string; url: string }>, { reset: f.after(10_000, "idle") }),
 })

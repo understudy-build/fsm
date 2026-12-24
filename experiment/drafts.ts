@@ -10,8 +10,8 @@ const save = f.to("saving", ({ draft }: v.InferOutput<typeof fields>) => ({ curr
 export const flushed = ["idle", "failed"] as const
 export const drafts = f.machine("idle", {
   idle: { flush: f.to("idle"), edit: "editing" },
-  editing: draft({ flush: save, edit: f.to("editing"), debounce: f.after(1_500, save) }),
-  saving: saving({
+  editing: f.on(draft, { flush: save, edit: f.to("editing"), debounce: f.after(1_500, save) }),
+  saving: f.on(saving, {
     // Accept the event so that a caller can wait for the write that is already running.
     flush: f.stay((data) => data),
     edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({ current, queued: draft })),
@@ -25,7 +25,7 @@ export const drafts = f.machine("idle", {
       fail: f.to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
     }),
   }),
-  failed: draft({ flush: save, edit: "editing", retry: save }),
+  failed: f.on(draft, { flush: save, edit: "editing", retry: save }),
 })
 
 type Save = (draft: string, signal: AbortSignal) => Promise<void>

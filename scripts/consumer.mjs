@@ -23,8 +23,8 @@ const noTasks = [
   "required in type '{ readonly tasks: { readonly lookup: Task<string, string, never>; }; }'",
 ]
 const busy =
-  'f.machine({ state: "busy", data: "" }, { busy: f.state<string>()({ lookup: f.task({ done: "ready", fail: "ready" }) }), ready: f.state<string>() })'
-const city = "f.state<{ city: string }>"
+  'f.machine({ state: "busy", data: "" }, { busy: f.on(f.data<string>, { lookup: f.task({ done: "ready", fail: "ready" }) }), ready: f.data<string> })'
+const city = "f.data<{ city: string }>"
 const misfit = (place, state = "b") =>
   `The result of ${place} does not fit what '${state}' stores. Return that data from the service, or compute it with to('${state}', (data, result) => ...)`
 const unknownField = `Type '"cty"' is not assignable to type '"city"'.`
@@ -38,69 +38,69 @@ const mistakes = {
   "svelte.useMachine(search)": noOptions,
   "f.actor(parent)": noOptions,
   "f.actor(search, {})": noTasks,
-  'f.machine("shut", { shut: { open: "open" }, open: f.state<{ by: string }>({ close: "shut" }) })': [
-    "Add an empty call before the row: state<Data>()({ ... })",
-  ],
-  'f.machine("idle", { idle: { go: "busy" }, busy: f.state<string>()({ load: f.task({ done: "full", fail: "full" }) }), full: f.state<string>() })':
+  'f.on("name", { close: "shut" })': ["DataType"],
+  'f.machine("busy", { busy: { load: f.run(async () => 1, { done: "ready", fail: "ready" }) }, ready: {} })':
+    ["'ready' stores data that busy.load does not have."],
+  'f.machine("idle", { idle: { go: "busy" }, busy: f.on(f.data<string>, { load: f.task({ done: "full", fail: "full" }) }), full: f.data<string> })':
     [
       "'full' stores data that busy.load does not have. Compute it with to('full', (data, error) => ...)",
     ],
-  'f.machine("idle", { idle: { go: "busy" }, busy: { load: f.task<number>()({ done: f.to("full", (_, count) => count), fail: "idle" }) }, full: f.state<string>() })':
+  'f.machine("idle", { idle: { go: "busy" }, busy: { load: f.task(f.data<number>, { done: f.to("full", (_, count) => count), fail: "idle" }) }, full: f.data<string> })':
     ["The mapper at busy.load returns other data than 'full' stores"],
-  'f.machine("idle", { idle: { go: f.to("busy", (_, id: string) => ({ id })) }, busy: {} })': [
-    "The mapper at idle.go returns data, and 'busy' stores none. Declare it with state<Data>()",
+  'f.machine("idle", { idle: { go: f.to("busy", (_, id: string) => ({ id })) }, busy: f.discard })': [
+    "The mapper at idle.go returns data, and 'busy' stores none. Declare it with data<Data>",
   ],
   'f.machine("idle", { idle: { go: "busy" }, busy: { load: f.task({ done: (ok: boolean) => (ok ? "idle" : "busy"), fail: "idle" }) } })':
     [
-      "done and fail at busy.load take a state, to(state, (data, result) => ...) or a list of them. To read the result, declare it: task<Result>()({ ... })",
+      "done and fail at busy.load take a state, to(state, (data, result) => ...) or a list of them. To read the result, declare it: task(data<Result>, { ... })",
     ],
   // The result of a task goes straight to a bare destination, so no mapper is to blame.
-  [`f.machine("a", { a: { load: f.task<{ x: number }>()({ done: "b", fail: "a" }) }, b: ${city}() })`]:
+  [`f.machine("a", { a: { load: f.task(f.data<{ x: number }>, { done: "b", fail: "a" }) }, b: ${city} })`]:
     [misfit("a.load")],
-  [`f.machine("a", { a: { go: "b" }, b: ${city}()({ load: f.task<{ x: number }>()({ input: "city", done: "c", fail: "a" }) }), c: ${city}() })`]:
+  [`f.machine("a", { a: { go: "b" }, b: f.on(${city}, { load: f.task(f.data<{ x: number }>, { input: "city", done: "c", fail: "a" }) }), c: ${city} })`]:
     [misfit("b.load", "c")],
-  [`f.machine("a", { rows: group({ a: { load: f.task<{ x: number }>()({ done: "b", fail: "a" }) } }), b: ${city}() })`]:
+  [`f.machine("a", { rows: group({ a: { load: f.task(f.data<{ x: number }>, { done: "b", fail: "a" }) } }), b: ${city} })`]:
     [misfit("a.load")],
-  [`f.machine("on", { on: { box: child(f.machine("a", { a: { load: f.task<{ x: number }>()({ done: "b", fail: "a" }) }, b: ${city}() })) } })`]:
+  [`f.machine("on", { on: { box: child(f.machine("a", { a: { load: f.task(f.data<{ x: number }>, { done: "b", fail: "a" }) }, b: ${city} })) } })`]:
     [misfit("a.load")],
-  [`f.machine("on", { on: parallel({ box: f.machine("a", { a: { load: f.task<{ x: number }>()({ done: "b", fail: "a" }) }, b: ${city}() }) }) })`]:
+  [`f.machine("on", { on: parallel({ box: f.machine("a", { a: { load: f.task(f.data<{ x: number }>, { done: "b", fail: "a" }) }, b: ${city} }) }) })`]:
     [misfit("a.load")],
-  [`void (<T,>() => f.machine("a", { a: { load: f.task<T>()({ done: "b", fail: "a" }) }, b: ${city}() }))`]:
+  [`void (<T,>() => f.machine("a", { a: { load: f.task(f.data<T>, { done: "b", fail: "a" }) }, b: ${city} }))`]:
     [misfit("a.load")],
   // A typo in a setting is the only error of its task.
-  [`f.machine("a", { a: { go: "b" }, b: ${city}()({ load: f.task({ input: "cty", done: "a", fail: "a" }) }) })`]:
+  [`f.machine("a", { a: { go: "b" }, b: f.on(${city}, { load: f.task({ input: "cty", done: "a", fail: "a" }) }) })`]:
     { only: unknownField },
-  [`f.machine("a", { a: { go: "b" }, c: ${city}(), b: ${city}()({ load: f.task<{ city: string }>()({ input: "cty", done: "c", fail: "a" }) }) })`]:
+  [`f.machine("a", { a: { go: "b" }, c: ${city}, b: f.on(${city}, { load: f.task(f.data<{ city: string }>, { input: "cty", done: "c", fail: "a" }) }) })`]:
     { only: unknownField },
-  [`f.machine("a", { a: { go: "b" }, c: {}, b: ${city}()({ load: watch<number>()({ input: "cty", each: "c" }) }) })`]:
+  [`f.machine("a", { a: { go: "b" }, c: {}, b: f.on(${city}, { load: watch<number>()({ input: "cty", each: "c" }) }) })`]:
     { only: unknownField },
-  [`f.machine("a", { a: { go: "b" }, b: ${city}()({ load: resource<number>()({ input: "cty", done: "a", fail: "a" }) }) })`]:
+  [`f.machine("a", { a: f.on(f.discard, { go: "b" }), b: f.on(${city}, { load: resource<number>()({ input: "cty", done: "a", fail: "a" }) }) })`]:
     { only: unknownField },
-  [`group({ b: ${city}()({ load: f.task({ input: "cty", done: "a", fail: "a" }) }) })`]: {
+  [`group({ b: f.on(${city}, { load: f.task({ input: "cty", done: "a", fail: "a" }) }) })`]: {
     only: unknownField,
   },
-  [`f.machine("on", { on: parallel({ box: f.machine("a", { a: {} }) })({ load: f.task({ input: "bx", done: "on", fail: "on" }) }) })`]:
+  [`f.machine("on", { on: parallel({ box: f.machine("a", { a: {} }) })({ load: f.task({ input: "bx", done: "on", fail: f.to("on", () => undefined) }) }) })`]:
     { only: `Type '"bx"' is not assignable to type '"box"'.` },
-  [`f.machine("on", { on: parallel({ box: f.machine("a", { a: { go: "b" }, b: ${city}()({ load: f.task({ input: "cty", done: "a", fail: "a" }) }) }) }) })`]:
+  [`f.machine("on", { on: parallel({ box: f.machine("a", { a: { go: "b" }, b: f.on(${city}, { load: f.task({ input: "cty", done: "a", fail: "a" }) }) }) }) })`]:
     { only: unknownField },
-  [`void (<T,>() => f.machine("a", { a: { go: "b" }, b: f.state<{ city: T }>()({ load: f.task({ input: "cty", done: "a", fail: "a" }) }) }))`]:
+  [`void (<T,>() => f.machine("a", { a: { go: "b" }, b: f.on(f.data<{ city: T }>, { load: f.task({ input: "cty", done: "a", fail: "a" }) }) }))`]:
     { only: unknownField },
-  [`f.machine("a", { a: { go: "b" }, b: ${city}()({ load: f.task({ key: "city", done: "a", fail: "a" }) }) })`]:
-    { only: "Type 'string' is not assignable to type '(data: { city: string; }) => unknown'" },
+  [`f.machine("a", { a: { go: "b" }, b: f.on(${city}, { load: f.task({ key: "city", done: "a", fail: "a" }) }) })`]:
+    { only: "Type 'string' is not assignable to type '(data: NoInfer<{ city: string; }>) => unknown'" },
   // Work names its destinations like an event does.
   ...Object.fromEntries(
     [
       'f.task({ input: "city", done: "zz", fail: "a" })',
       'f.task({ input: "city", done: "a", fail: "zz" })',
       'f.task({ input: "city", done: [f.to("a", ({ city }) => (city ? undefined : f.skip)), "zz"], fail: "a" })',
-      'f.task<number>()({ input: "city", done: f.to("zz", (_, count) => ({ count })), fail: "a" })',
-      'f.task<"x" | "y">()({ input: "city", match: { x: "zz", y: "a" }, fail: "a" })',
+      'f.task(f.data<number>, { input: "city", done: f.to("zz", (_, count) => ({ count })), fail: "a" })',
+      'f.task(f.data<"x" | "y">, { input: "city", match: { x: "zz", y: "a" }, fail: "a" })',
       'f.after(10, "zz")',
       'f.after(10, [f.to("a", ({ city }) => (city ? undefined : f.skip)), "zz"])',
       'watch<number>()({ input: "city", each: "zz" })',
       'when(({ city }) => !city, "zz")',
     ].map((work) => [
-      `f.machine("a", { a: { go: "b" }, b: ${city}()({ load: ${work} }) })`,
+      `f.machine("a", { a: { go: "b" }, b: f.on(${city}, { load: ${work} }) })`,
       ["Unknown destination 'zz' at b.load"],
     ]),
   ),
@@ -108,12 +108,12 @@ const mistakes = {
     "Unknown destination 'zz' at a.load",
   ],
   'f.machine("a", { a: { load: f.after(10, "zz") } })': ["Unknown destination 'zz' at a.load"],
-  [`f.machine("a", { a: { go: "b" }, rows: group({ b: ${city}() }, { load: f.task({ input: "city", done: "zz", fail: "a" }) }) })`]:
+  [`f.machine("a", { a: { go: "b" }, rows: group({ b: ${city} }, { load: f.task({ input: "city", done: "zz", fail: "a" }) }) })`]:
     ["Unknown destination 'zz' at b.load"],
-  [`void (<T,>() => f.machine("a", { a: { go: "b" }, b: f.state<T>()({ load: f.task<T>()({ done: "zz", fail: "a" }) }) }))`]:
+  [`void (<T,>() => f.machine("a", { a: { go: "b" }, b: f.on(f.data<T>, { load: f.task(f.data<T>, { done: "zz", fail: "a" }) }) }))`]:
     ["Unknown destination 'zz' at b.load"],
   // Each mistake of a machine keeps its own message.
-  [`f.machine("a", { a: { load: f.task<{ x: number }>()({ done: "b", fail: "a" }), slow: f.after(10, "zz"), go: "yy" }, b: ${city}()({ next: "ww" }) })`]:
+  [`f.machine("a", { a: { load: f.task(f.data<{ x: number }>, { done: "b", fail: "a" }), slow: f.after(10, "zz"), go: "yy" }, b: f.on(${city}, { next: "ww" }) })`]:
     [
       misfit("a.load"),
       "Unknown destination 'zz' at a.slow",
@@ -125,38 +125,36 @@ const mistakes = {
     ["Other work also has the name of a.load. Rename one, or share the work in a group"],
   'f.machine("a", { a: { go: f.to("b", (_, id: number) => {}) }, b: { go: f.to("a", (_, id: string) => {}) } })':
     ["The mapper at a.go takes other data than 'go' can carry. Give every 'go' the same type"],
-  [`f.machine("a", { a: { go: "b" }, b: ${city}()({ go: "c" }), c: f.state<{ x: number }>() })`]: [
+  [`f.machine("a", { a: { go: "b" }, b: f.on(${city}, { go: "c" }), c: f.data<{ x: number }> })`]: [
     "'go' can carry other data than 'b' stores at a.go",
   ],
   'f.machine("a", { a: { go: ["b", "c"] }, b: {}, c: {} })': [
     "'b' at a.go always applies, so the routes after it never run. Put it last",
   ],
   'f.machine("a", { a: { go: [] } })': ["a.go has an empty list. Name at least one state"],
-  [`f.machine("a", { a: { go: f.to("b", (_, name: string) => (name ? { city: name } : f.skip)) }, b: ${city}() })`]:
+  [`f.machine("a", { a: { go: f.to("b", (_, name: string) => (name ? { city: name } : f.skip)) }, b: ${city} })`]:
     ["The last route at a.go returns skip, and no route follows it. Return data or refuse(reason)"],
-  'f.machine("a", { a: { load: f.task({ done: f.stay(), fail: "a" }) } })': [
-    "stay() stores the data of an event, and a.load is not one. Compute the data with stay((data, result) => ...)",
-  ],
+  'f.machine({ state: "a", data: "" }, { a: f.on(f.data<string>, { load: f.task(f.data<number>, { done: f.stay(), fail: "b" }) }), b: {} })':
+    ["The result of a.load does not fit what 'a' stores"],
   'f.machine("a", { a: { load: f.task({ done: "b", fail: f.to("b", (_, error: Error) => {}) }) }, b: {} })':
     ["A service can fail with anything, so the mapper at a.load must take the error as unknown"],
-  'f.machine("a", { a: { load: f.task<"x">()({ match: { x: "b", y: "b" }, fail: "b" }) }, b: {} })': [
-    "Unknown outcome 'y' in match at a.load",
-  ],
+  'f.machine("a", { a: { load: f.task(f.data<"x">, { match: { x: "b", y: "b" }, fail: "b" }) }, b: {} })':
+    ["Unknown outcome 'y' in match at a.load"],
   'f.machine("a", { a: { load: f.task({ inptu: "city", done: "b", fail: "b" }) }, b: {} })': [
     "Unknown option 'inptu' at a.load",
     "Did you mean to write 'input'?",
   ],
-  'f.machine("a", { a: { go: "b" }, b: f.state<string>()({ load: f.task({ input: "length", done: "a", fail: "a" }) }) })':
+  'f.machine("a", { a: { go: "b" }, b: f.on(f.data<string>, { load: f.task({ input: "length", done: "a", fail: "a" }) }) })':
     ["input at b.load names a field, and 'b' stores no fields. Leave it out to pass the data itself"],
   'f.machine("a", { a: { go: () => "b" }, b: {} })': [
-    "a.go takes a state, to(state, (data, payload) => ...), a list of them, or work such as task<Result>()({ ... })",
+    "a.go takes a state, to(state, (data, payload) => ...), a list of them, or work such as task(data<Result>, { ... })",
   ],
   'f.machine("a", { a: { load: f.after(10, "b"), "load.after": "b" }, b: {} })': [
     "The event at a.load.after has the name of a private reply. Rename it",
   ],
   'f.machine("a", { a: { go: history("rows") }, b: {} })': ["Unknown nested group 'rows' at a.go"],
   // An explicit contract reports the same mistakes in its work.
-  [`f.machine<{ state: { a: void; b: { city: string } }; event: { go: void } }>()({ initial: "a", states: { a: { load: f.task<{ x: number }>()({ done: "b", fail: "a" }) }, b: ${city}() } })`]:
+  [`f.machine<{ state: { a: void; b: { city: string } }; event: { go: void } }>()({ initial: "a", states: { a: { load: f.task(f.data<{ x: number }>, { done: "b", fail: "a" }) }, b: ${city} } })`]:
     [misfit("a.load")],
   'f.machine<{ state: { a: void }; event: { go: void }; reason: "busy" }>()({ initial: "a", states: { a: { go: f.stay(() => f.refuse("full")) } } })':
     ["The mapper at a.go refuses with a reason that the contract does not declare"],
@@ -194,20 +192,19 @@ const mistakes = {
   'f.machine("draft", { draft: { edit: "draft" } })': [
     "'draft' names its own state at draft.edit. Use stay() to update it or to('draft') to start it again",
   ],
-  'f.machine("draft", { draft: f.state<string>() })': [
+  'f.machine("draft", { draft: f.data<string> })': [
     "'draft' needs its starting data. Write { state: 'draft', data: ... } instead of its name",
   ],
-  'f.machine({ state: "draf", data: "" }, { draft: f.state<string>()({ send: "sent" }), sent: {} })': [
-    "Name one state of this machine",
-  ],
-  'f.machine({ state: "draft", data: "" }, { draft: f.state<string>()({ edit: "draft" }) })': [
+  'f.machine({ state: "draf", data: "" }, { draft: f.on(f.data<string>, { send: "sent" }), sent: {} })':
+    ["Name one state of this machine"],
+  'f.machine({ state: "draft", data: "" }, { draft: f.on(f.data<string>, { edit: "draft" }) })': [
     "'draft' names its own state at draft.edit. Use stay() to update it or to('draft') to start it again",
   ],
   // A fault inside a generic function reads like one outside it.
-  'void (<T,>() => f.machine("idle", { idle: { go: "laoding" }, loading: f.state<T>() }))': [
+  'void (<T,>() => f.machine("idle", { idle: { go: "laoding" }, loading: f.data<T> }))': [
     "Unknown destination 'laoding' at idle.go",
   ],
-  'void (<T,>() => f.machine("idle", { idle: { go: "full" }, full: f.state<T>(), lost: {} }))': [
+  'void (<T,>() => f.machine("idle", { idle: { go: "full" }, full: f.data<T>, lost: {} }))': [
     "No event leads to 'lost'",
   ],
   "void (<T,>() => f.actor(open<T>()))": noOptions,
@@ -310,6 +307,8 @@ try {
   }
   write("request.ts", read("benchmarks/request.ts"))
   write("contracts.ts", consumerSource("tests/contracts.ts"))
+  write("default-contracts.ts", consumerSource("tests/default-contracts.ts"))
+  write("data-contracts.ts", consumerSource("tests/data-contracts.ts"))
   write("child-contracts.ts", consumerSource("tests/child-contracts.ts"))
   write("compatibility.ts", consumerSource("tests/compatibility.ts"))
   write("adapter-contracts.ts", consumerSource("tests/adapter-contracts.ts"))
@@ -317,6 +316,8 @@ try {
   write("work-contracts.ts", consumerSource("tests/work-contracts.ts"))
   write("generic-contracts.ts", consumerSource("tests/generic-contracts.ts"))
   write("parallel-contracts.ts", consumerSource("tests/parallel-contracts.ts"))
+  const inference = consumerSource("tests/inference-contracts.ts")
+  write("inference-contracts.ts", inference)
   write(
     "consumer.ts",
     `
@@ -354,6 +355,7 @@ try {
   )
   // Check a second project consuming the declarations emitted by the first one.
   mkdirSync(join(dir, "downstream"))
+  write("downstream/inference-contracts.ts", inference.replaceAll('from "./', 'from "../lib/'))
   write(
     "downstream/tsconfig.json",
     JSON.stringify({
@@ -370,7 +372,7 @@ try {
   )
   const rows = Array.from(
     { length: 320 },
-    (_, n) => `s${n}:row({run:"s${(n + 1) % 320}",reset:"idle"})`,
+    (_, n) => `s${n}:on(row,{run:"s${(n + 1) % 320}",reset:"idle"})`,
   )
   write(
     "downstream/check.ts",
@@ -417,6 +419,12 @@ try {
     import {useUpload,usePlayer} from "../lib/adapter-contracts.js"
     const visitCity=city.next.search({city:"Paris"})
     const place:string=visitCity.next["lookup.done"]({place:"Paris"}).data.place
+    const liveCity=actor(city)
+    if(liveCity.view.state==="ready"){
+      liveCity.view.data.place.trim()
+      // @ts-expect-error the requested city is not in the service's response
+      liveCity.view.data.city
+    }
     // @ts-expect-error a task result must supply the destination
     visitCity.next["lookup.done"]({city:"Paris"})
     actor(city,{tasks:{lookup:async city=>({place:city.trim()})}})
@@ -443,6 +451,10 @@ try {
     // @ts-expect-error a nested input still needs text
     shelf.view.send.edit?.()
     const entry = billing.next.open({ raw: "25" })
+    if (entry.status === "refused") {
+      const invalid: "ready" = entry.reason.state
+      throw Error(entry.reason.issues[0]?.message)
+    }
     const charge: number = entry.data.cents
     const receipt: "ready" = entry.state
     // @ts-expect-error a schema transform preserves the input contract across declaration emit
@@ -456,7 +468,7 @@ try {
     // @ts-expect-error a simulated task requires the declared result
     visit.job("pay").resolve("typo")
     import { drafts } from "../lib/auto-save.js"
-    import { actor,machine,state,type TasksOf } from "@local/fsm"
+    import { actor,machine,on,data,type TasksOf } from "@local/fsm"
     import { child,group,position } from "@local/fsm/compose"
     import { useEditors, useDocument } from "../lib/adapter-contracts.js"
     import { editor as editorModel, openEditor, pages } from "../lib/editor.js"
@@ -509,18 +521,27 @@ try {
     // @ts-expect-error retry is available only after failure
     editor.send.retry()
     const bank = paymentMachine.next.pay({ invoice: "I" })
-    const exact: "confirming" = bank.next["pay.done"]("challenged").state
+    if (bank.status !== "accepted") throw Error()
+    const challenge = bank.next["pay.done"]("challenged")
+    if (challenge.status !== "accepted") throw Error()
+    const exact: "confirming" = challenge.state
     const service:TasksOf<typeof paymentMachine>["pay"] = async invoice => invoice.trim() ? "paid":"challenged"
     // @ts-expect-error a second consumer still needs an invoice
     paymentMachine.next.pay()
     const editing=drafts.next.edit({draft:"A"})
+    if (editing.status !== "accepted") throw Error()
     const edited:string=editing.data.draft
     const saving=editing.next["debounce.after"]()
-    const queued:string | undefined=saving.next.edit({draft:"B"}).data.queued
+    if (saving.status !== "accepted") throw Error()
+    const changed = saving.next.edit({draft:"B"})
+    if (changed.status !== "accepted") throw Error()
+    const queued:string | undefined=changed.data.queued
     // @ts-expect-error a queued edit needs the same text as the initial edit
     saving.next.edit({draft:42})
+    const failure = saving.next["save.fail"]("offline")
+    if (failure.status !== "accepted") throw Error()
     // @ts-expect-error retry reads the draft from the failed state
-    saving.next["save.fail"]("offline").next.retry({draft:"late"})
+    failure.next.retry({draft:"late"})
     import {createPicker} from "../lib/picker.js"
     import {contract,useEverything} from "../lib/generic-contracts.js"
     type Fruit={name:string}
@@ -539,7 +560,7 @@ try {
     if(generic.app.view.is("ready"))generic.app.view.send.report("offline")
     // @ts-expect-error a reason is a string
     if(generic.app.view.is("ready"))generic.app.view.send.report(1)
-    const row=state<{id:string}>()
+    const row=data<{id:string}>
     const m=machine("idle",{idle:{start:"s0"},${rows.join(",")}})
     const next:"s1"=m.next.start({id:"a"}).next.run({id:"b"}).state
     import {
@@ -597,10 +618,10 @@ try {
     export const city = f.actor(search, { tasks: { lookup: async (city) => ({ place: city }) } })
     export const { view } = city
     export const cancel = f.after(1_000, "idle")
-    export const lookup = f.task<string>()({ done: "ready", fail: "idle" })
+    export const lookup = f.task(f.data<string>, { done: "ready", fail: "idle" })
     export const sent = city.view.send.search?.({ city: "Paris" })
     export const opened = search.next.search({ city: "Paris" })
-    export const draft = f.state<{ text: string }>()({ edit: "draft" })
+    export const draft = f.on(f.data<{ text: string }>, { edit: "draft" })
     export const save = f.to("saving", ({ text }: { text: string }) => text || f.refuse("empty"))
   `,
   )
@@ -650,20 +671,20 @@ try {
   write(
     "diagnostics/wrong.ts",
     `
-    import { machine, state, stay, task, to } from "@local/fsm"
+    import { machine, on, data, stay, task, to } from "@local/fsm"
     import { child, parallel } from "@local/fsm/compose"
     machine("idle",{idle:{pay:"pyaing"},paying:{}})
     machine<{state:{idle:void;paid:{amount:number}};event:{charge:void}}>()({
       initial:"idle", states:{idle:{charge:"paid"},paid:{}}
     })
-    const query=state<{query:string}>()
+    const query=data<{query:string}>
     machine("idle",{
       idle:{search:"loading"},
-      loading:query({
+      loading:on(query,{
         search:stay((_,{query}:{query:string})=>({query})),
-        lookup:task<string>()({done:to("ready",({query},hit)=>({query,hit})),fail:"idle"}),
+        lookup:task(data<string>, {done:to("ready",({query},hit)=>({query,hit})),fail:"idle"}),
       }),
-      ready:state<{query:string;hit:string}>(),
+      ready:data<{query:string;hit:string}>,
     })
     machine("idle",{idle:{go:"done"},done:{},never:{}})
     const door=machine("open",{open:{shut:"shut"},shut:{lift:"open"}})
@@ -676,7 +697,7 @@ try {
     parallel({door})({shut:stay()})
     machine("a",{a:parallel({door})({go:"b"}),b:parallel({door})})
     const article={title:"Field notes",secret:1}
-    machine("idle",{idle:{open:"page"},page:state<{title:string}>()}).next.open(article)
+    machine("idle",{idle:{open:"page"},page:data<{title:string}>}).next.open(article)
   `,
   )
   const setup = `
@@ -690,8 +711,8 @@ try {
     import * as svelte from "@local/fsm/svelte"
     const search = f.machine("idle", {
       idle: { search: "loading" },
-      loading: f.state<string>()({ cancel: "idle", lookup: f.task({ done: "ready", fail: "failed" }) }),
-      ready: f.state<string>(),
+      loading: f.on(f.data<string>, { cancel: "idle", lookup: f.task({ done: "ready", fail: "failed" }) }),
+      ready: f.data<string>,
       failed: {},
     })
     const parent = f.machine("open", { open: { box: child(search) } })
@@ -700,8 +721,8 @@ try {
     })
     const open = <T,>() => f.machine("idle", {
       idle: { search: "loading" },
-      loading: f.state<string>()({ lookup: f.task<T>()({ done: "ready", fail: "idle" }) }),
-      ready: f.state<T>(),
+      loading: f.on(f.data<string>, { lookup: f.task(f.data<T>, { done: "ready", fail: "idle" }) }),
+      ready: f.data<T>,
     })
     const load = async () => {}
     const count = async (city: string) => city.length
@@ -747,7 +768,8 @@ try {
     for (const [, source] of markdown.matchAll(/```tsx\n([\s\S]*?)```/g)) {
       // A first line such as "// post-form.tsx" names a file that another example imports.
       const file = source.match(/^\/\/ (\S+\.tsx)\n/)?.[1]
-      write(file ?? "component" + components++ + ".tsx", source)
+      write(file ?? "component" + components + ".tsx", source)
+      components++
     }
   }
   if (!snippets.length) throw Error("No TypeScript examples found in docs")

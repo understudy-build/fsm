@@ -15,12 +15,12 @@ A **visit** is one stay in a state, from the moment it is entered until it is le
 
 `@local/fsm` holds what an app needs to build one async screen. The test for an export: the [examples](../examples) and guides use it while solving some other problem. `schema` passes, because auto-save and payment both parse a form. `group` does not: every example that uses it is about sharing states.
 
-| Import                  | Holds                                                                                  | The reader's problem                            |
-| ----------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `@local/fsm`            | `machine`, `state`, `schema`, `to`, `stay`, `refuse`, `skip`, `task`, `after`, `actor` | Build a screen that loads and saves             |
-| `@local/fsm/activities` | `watch`, `batch`, `resource`, `deadline`, `debounce`                                   | Run work that `task` and `after` do not cover   |
-| `@local/fsm/workflow`   | `when`, `waitFor`, `emit`, `match`                                                     | Follow work across several states, or report it |
-| `@local/fsm/compose`    | `group`, `nest`, `history`, `child`, `join`, `parallel`, `position`, `observe`         | Build a machine from states or machines         |
+| Import                  | Holds                                                                                                                    | The reader's problem                            |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| `@local/fsm`            | `machine`, `data`, `returns`, `discard`, `on`, `schema`, `to`, `stay`, `refuse`, `skip`, `run`, `task`, `after`, `actor` | Build a screen that loads and saves             |
+| `@local/fsm/activities` | `watch`, `batch`, `resource`, `deadline`, `debounce`                                                                     | Run work that `task` and `after` do not cover   |
+| `@local/fsm/workflow`   | `when`, `waitFor`, `emit`, `match`                                                                                       | Follow work across several states, or report it |
+| `@local/fsm/compose`    | `group`, `nest`, `history`, `child`, `join`, `parallel`, `position`, `observe`                                           | Build a machine from states or machines         |
 
 An error lives beside the function that raises it: `ValidationError` and `FeedbackLoop` in the core, `ReleaseFailed` in `activities`, `Stopped` in `workflow`. The core exports the type `Emission` although `emit` is in `workflow`, because every step names it and a module that exports an actor must be able to write its declarations.
 
@@ -46,18 +46,19 @@ The name and the data never share an object, so a state's data can be a string, 
 
 A discriminant inside your data is yours. `match` and a task's `match` read the field named by `by`, and there is no default, because the library cannot tell a tag from an ordinary string field.
 
-### One way to write each thing
+### Declare data once
 
-- A state that only holds data is the declaration alone: `saved: f.state<string>()`. Calling it adds the row. A forgotten call therefore reads as a final state, not as an error. `State` is written as an intersection because TypeScript postpones a call that returns a plain function type, and the row would lose its inference.
-- A machine starts from the same `{ state, data }` that it reports, so `f.machine` takes a state name or a snapshot, and `f.actor` takes a snapshot as `initial`.
-- `waitFor` follows a send or an actor. The caller lists the end states, because two callers of one event can care about different ones.
-- `f.state<Data>()(row)` needs two calls because TypeScript infers either all type arguments of a call or none. Two forms with one call fail on TypeScript 5.9, 6.0 and 7.0. A type for the data as a property of the row leaves the data of its mappers `unknown`. One explicit type argument with a default for the row loses the names in it, so no destination can be checked. A data witness as a separate argument, `row(data<Data>(), { ... })`, infers but still takes two calls and adds a name. `f.state<Data>({ ... })` fails with `Add an empty call before the row`.
+`f.data<T>` is a TypeScript instantiation expression. Each use shares one runtime value. Its type carries `T` to the row or task that consumes it. A terminal row needs only the declaration. `f.on(declaration, events)` adds handlers while TypeScript infers their names and parameter types. A tuple also makes a short row, but TypeScript lost the source type inside nested mappers in that design.
+
+`f.run(fn, options)` binds a default task by name. The actor resolves it when opening a session. `f.task(options)` leaves that binding to the caller. Required services are checked throughout a tree, including children that have yet to start. A simulation supplies its own outcomes and never invokes the default.
+
+The compiler resolves names inside groups before it infers data. Each plain destination combines the values that can reach it from mapped transitions, typed tasks, watches, child exits and joins. When no incoming value supplies the data, the state must satisfy the parameters of all its `f.run` services. A named input contributes one required field. The compiler takes the intersection across services and preserves any union within a single parameter. Public events and tasks without a declared result then take their input types from those destinations. A new producer can change the contract of another entry. Use `f.data<T>` to fix the contract or `f.discard` to keep the state empty.
 
 ### Following a send
 
-`waitFor(send, states)` has to know what happened between the send and the call: the send may already have ended, or a later send may have taken over. Each send links to its message, and each message leads to the next one the actor handled. The record closes in a microtask, because an open one would let any step that an app keeps hold on to everything after it. That is why a late `waitFor` throws. It could otherwise report the result of someone else's send.
+A subscriber can send another event before the first send returns. By the time the caller starts `waitFor(send, states)`, the actor may already have passed through a requested state. Actors and parallel regions record the order in which they deliver messages. A weak map associates each returned step with its position in that record. A queued send receives its position when it runs, so it cannot claim an earlier result.
 
-A single run that sends more than `maxSteps` times starts a new record at the next send, so a long loop frees its past. The link is a private class field: it stays out of logs and comparisons, and a hidden property would add about 100 ns to a send that takes 600.
+`waitFor` reads from that position and then follows new deliveries. The next microtask clears the messages and disconnects the record from the actor. During a long synchronous loop, the actor also starts a fresh record on the next top-level send after `maxSteps` deliveries. Existing waits continue. A new wait on an expired record throws because the actor can no longer tell which send reached a state.
 
 ### Data propagation and schema boundaries
 
@@ -68,7 +69,7 @@ The guides cover [trusted data](api.md#choose-what-enters-state) and [schemas](p
 - Data that no mapper touches follows the same rule: sends, `next`, `step`, `attempt`, `can`, starting data and the results of tasks whose `done` is a bare name. A parameter infers the type of its argument and then checks it against the declared type, so completions and object literals behave as they would for a plain parameter. A schema row is exempt, because its validator decides. So is `simulate(...).job(name).resolve(value)`, which checks the value against the declared type only.
 - `f.machine` rejects a state that no path from `initial` or `starts` enters. Looking for an incoming edge alone would accept two dead states that point at each other. The check is a type, so it adds no bytes to a bundle. It runs once the rest of the table is valid, takes one step per edge of the longest path, and accepts the remaining states after 900 steps, before the compiler's own limit. `history` counts every leaf of its group as reached, like `check.analyze`. A table with open names, such as ``Record<`room-${number}`, ...>``, is not checked for those names.
 - An actor's `initial` and a restored snapshot can enter a state that no edge does, and the machine cannot see either. `starts` declares it. The alternative, a check in `f.actor`, would report the state far from the table and miss a snapshot.
-- A direct transition stores the data of its event. A direct task success supplies its result to a trusted row. Other private outcomes need a mapper for required trusted data. Bare schema destinations on tasks and timers parse the latest source data. Child completions supply their final data and joins supply `{ [member]: data }`.
+- A mapper receives the previous data and the triggering payload. Only mapper returns can control routing with `skip`, `refuse` or `emit`. Direct successes supply data by default. Errors and bare match labels select a state unless it declares data. A schema parses the payload before commit.
 - Mappers receive data only. A handler shared by a group cannot see which leaf it runs in: give the leaves their own handlers when the answer differs.
 - On `stay`, if a validator clones plain data identically (same prototype, own keys, descriptors, and values), the runtime reuses the prior reference, for the whole value or field by field, so keyed tasks do not restart without cause.
 
@@ -97,12 +98,15 @@ A state cannot name itself as a bare destination. The name reads like an update 
 
 The actor queues nested sends until the current observers and outputs finish. At delivery, a send re-checks visit identity and an activity reply re-checks activation identity.
 
-A step is a plain object: it has no `then`, can be cloned or logged, and keeps `tasks` and `settled` out of enumeration. A send therefore returns the same step whether or not its destination declares tasks, so adding a task to a state changes no caller. The task names on offer are those of every state the event can lead to, known at compile time, and a promise never rejects.
+A live send returns a step synchronously. Its non-enumerable `match`, `tasks` and `settled` properties stay out of JSON, object spreads and structured clones. TypeScript infers the task names from every possible destination. The promises resolve to outcomes, including failures and refusals.
+
+The actor copies each new outcome before attaching the shared `match` method. This leaves domain data and shared stop signals untouched. The scheduler resolves the existing promise with that copy, so matching adds no extra microtask. Sends that share a task receive the same outcome. The actor supplies the function that builds these results to keep the matcher out of bundles that only declare tasks.
 
 ```mermaid
 flowchart LR
   Input["Send / Reply"] --> Decide["Mapper + schema + work guards and keys"]
-  Decide -.->|invalid or throws| AbortCommit["Keep current visit (throw or onError)"]
+  Decide -.->|mapper or schema refuses| Refused["Keep current visit and return the reason"]
+  Decide -.->|throws| AbortCommit["Keep current visit (throw or onError)"]
   Decide -.->|refused or ignored| Result["Return the result"]
   Decide -->|accepted| Publish["Detach old scopes, publish state, abort old work"]
   Publish --> Notify["waitFor -> subscribers -> onOutput -> child done"]
@@ -110,7 +114,7 @@ flowchart LR
   Drain --> StartWork["Start work for surviving state"]
 ```
 
-The actor checks work guards and restart keys once before committing a transition. The scheduler uses that selection to start work and settle sends. A matching live visit keeps its result, a new visit settles the promises of the send, a declined guard yields `skipped`, and loss of ownership yields `cancelled`. A direct mapper, schema, guard or key error reaches the caller and preserves the current visit. Queued, worker and observer errors go to `onError`. So does a failure that a `fail` route handles: the route chooses a state and may drop the cause, and storing it in every failure state would burden machines that never show it. That report is silent without a handler, because the machine has already dealt with the failure. If `onError` itself throws, the actor finishes notifying remaining observers and starting entry work, then rethrows the reporter error in a microtask.
+The actor checks work guards and restart keys once before committing a transition. The scheduler uses that selection to start work and settle sends. A matching live visit keeps its result, a new visit settles the promises of the send, a declined guard yields `skipped`, and loss of ownership yields `cancelled`. Schema issues produce a refusal before any work starts or stops. An invalid reply also reaches `onError` as `ValidationError`. An exception thrown by a mapper, validator, guard or key function during a direct send reaches the caller and preserves the current visit. Queued, worker and observer errors go to `onError`. So does a failure that a `fail` route handles: the route chooses a state and may drop the cause, and storing it in every failure state would burden machines that never show it. That report is silent without a handler, because the machine has already dealt with the failure. If `onError` itself throws, the actor finishes notifying remaining observers and starting entry work, then rethrows the reporter error in a microtask.
 
 ### Actor lifetime
 
@@ -132,14 +136,17 @@ The actor checks work guards and restart keys once before committing a transitio
 
 [`parallel`](composition.md#run-regions-that-share-events) stores one snapshot per region as the data of an ordinary state, and an event of a region is a `stay` edge on that state. Atomic commits, pure steps, `verify`, `persist.snapshot` and `history` then follow from the flat rules, without a hook in the core. Sending one event to several child sessions would commit once per child, and an observer could see the state between two of them.
 
-- Refusal: every region that handles the event decides from the state before it, in declaration order. The first refusal answers for all and later regions are not asked, as with ordered branches. Regions that ignore the event stay put, and `ignored` means that all of them did. The commit starts once every region has decided, and once every guard and key of the regions that move has returned, so a throw leaves all of them unchanged. The scheduler reads those guards and keys again, so they run twice per move.
-- Visit identity: a send from the root view belongs to the visit of the state and never goes stale because a region moved. A send from the view of a region belongs to the visit of that region. A sibling's move does not touch it. A task reply is tied to its activation, as in a flat machine, so one that arrives after its region moved is dropped.
-- Work: each region runs [the scheduler](../src/lifetime.ts) of a flat machine on its own plans and is released only when it moves. A debounce restarts only for events its own region accepted.
-- Order: regions decide and deliver outputs in declaration order. One commit aborts the work of all regions that moved, then runs the waits and subscribers of each region, those of the machine, and `onOutput`.
+- Each public event reaches its listening regions in declaration order. A private reply belongs only to its region, even if a sibling accepts a public event with the same name. The first refusal ends the decision. If every region ignores the event, the result is `ignored`.
+- One decision records every region's move on the accepted step. A nested `can` checks that same decision for a move in the selected region. A preview from an identical snapshot cannot replace a live decision.
+- Before a commit, [the scheduler](../src/lifetime.ts) evaluates work guards and keys once for each region that moves and keeps running. The resulting schedule drives cancellation, task promises and startup. A throw leaves every visit intact. On first subscription, all regions select their work before any service starts.
+- A root send belongs to the visit of the parent state. A region's send belongs to its own visit. A sibling's move leaves that visit and its work alone, including any pending debounce. A task reply requires its original activation.
+- [The actor](../src/regions.ts) aborts all departing work across the whole tree before any region subscriber runs. It delivers each region's waits and subscriptions, then the parent's, then outputs in declaration order. A send settles against its own region after all siblings have reported their moves.
 - Completion: none is implied, because a region has no `done` and a state without edges can still be left by its parent. `when` on the state writes the condition. `join` moves on by itself because its children close as they finish.
 - Data: there is no shared data. A region that read a sibling could no longer be tested or reused alone. A value that two regions need travels in the event or lives in a region of its own.
 - A region's machine cannot own a child, which is a compile error. A child is a session with its own queue, and a region has none. The state that runs the regions can own the child and start it from the data of a region.
 - An unknown destination inside a region is reported where its `f.machine` is written, with the state and event but not the name of the region, which that call cannot know. A destination in another region is unknown in the same way. Checks across regions name both.
+
+[The parallel benchmark](../benchmarks/parallel.mjs) measures construction and shared sends with 4, 32 and 128 regions. Each region has one local event and one shared event. Construction indexes the public listeners once. Each broadcast copies the child dictionary only on its first write after a reader, so earlier renders keep their snapshots. After building, run `node benchmarks/parallel.mjs`, or pass a second build’s `dist` directory as an argument to compare the same workload.
 
 ### Inspection
 
@@ -168,7 +175,7 @@ The actor checks work guards and restart keys once before committing a transitio
 | `machine` (no activities)        | Compiled rows and bound `next` steps; omits scheduler, validation, groups, children, and actors.                                                                                                          |
 | `machine` + `actor` (sync)       | Adds queue, subscriptions, visit checks and the live view; omits the async scheduler.                                                                                                                     |
 | `machine` with `task` or `after` | Both use the scheduler. Only `task` adds automatic promise tracking.                                                                                                                                      |
-| Trusted `state<Fields>()`        | Separate from `schema`; keeps Standard Schema adapter and `ValidationError` out of trusted bundles.                                                                                                       |
+| Trusted `data<Fields>`           | Separate from `schema`; keeps Standard Schema adapter and `ValidationError` out of trusted bundles.                                                                                                       |
 | Core and its subpaths            | `@local/fsm` never loads [`compose`](composition.md), [`activities`](activities.md) or [`workflow`](workflows.md). Each helper in a subpath tree-shakes on its own, so `batch` does not bring in `watch`. |
 | `child` with `position`          | Includes child declarations, the live adapter and view helpers. A child-only tree omits the actor session and task scheduler.                                                                             |
 | `parallel`                       | Adds `parallel.js`, the region adapter `regions.js` and the view. Bundles that use only the core, `group` or `child` contain neither file, which `scripts/size.mjs` checks in esbuild and Vite.           |
@@ -184,47 +191,50 @@ Each row measures a separate production bundle. The optional helper rows include
 
 | Import or workload                                               |  Minified |     Gzip |   Brotli |
 | ---------------------------------------------------------------- | --------: | -------: | -------: |
-| `machine`                                                        |   2,656 B |  1,335 B |  1,222 B |
-| `machine`, `actor`                                               |   6,601 B |  3,118 B |  2,835 B |
-| `machine`, `actor`, `task`                                       |  10,889 B |  5,066 B |  4,610 B |
-| `machine`, `actor`, `task`, `after`                              |  12,054 B |  5,553 B |  5,077 B |
-| `machine`, `actor`, `waitFor` from `@local/fsm/workflow`         |   8,028 B |  3,736 B |  3,389 B |
-| `machine`, `actor`, `emit` from `@local/fsm/workflow`            |   6,915 B |  3,236 B |  2,950 B |
-| `machine`, `actor`, `task`, `waitFor` from `@local/fsm/workflow` |  12,298 B |  5,654 B |  5,159 B |
-| `machine`, `actor`, `watch` from `@local/fsm/activities`         |  12,921 B |  5,839 B |  5,321 B |
-| `machine`, `actor`, `batch` from `@local/fsm/activities`         |  11,655 B |  5,361 B |  4,890 B |
-| `benchmarks/request.ts`                                          |  11,210 B |  5,209 B |  4,742 B |
-| Review child via `position`                                      |  13,299 B |  5,652 B |  5,161 B |
-| Review child via `actor`                                         |  14,095 B |  6,214 B |  5,666 B |
-| Review child via both APIs                                       |  16,989 B |  7,229 B |  6,578 B |
-| `machine` with `parallel` from `@local/fsm/compose`              |  12,155 B |  5,354 B |  4,886 B |
-| Two regions with a timer via `actor`                             |  18,030 B |  7,976 B |  7,270 B |
+| `machine`                                                        |   2,607 B |  1,330 B |  1,214 B |
+| `machine`, `actor`                                               |   6,509 B |  3,111 B |  2,843 B |
+| `machine`, `actor`, `data`, `on`                                 |   6,754 B |  3,228 B |  2,944 B |
+| `machine`, `actor`, `schema` (validator excluded)                |   8,306 B |  3,811 B |  3,473 B |
+| `machine`, `actor`, `task`                                       |  10,860 B |  5,069 B |  4,640 B |
+| `machine`, `actor`, `task`, `after`                              |  12,025 B |  5,554 B |  5,069 B |
+| `machine`, `actor`, `waitFor` from `@local/fsm/workflow`         |   7,941 B |  3,729 B |  3,390 B |
+| `machine`, `actor`, `emit` from `@local/fsm/workflow`            |   6,758 B |  3,201 B |  2,928 B |
+| `machine`, `actor`, `task`, `waitFor` from `@local/fsm/workflow` |  12,278 B |  5,659 B |  5,146 B |
+| `machine`, `actor`, `watch` from `@local/fsm/activities`         |  12,890 B |  5,824 B |  5,307 B |
+| `machine`, `actor`, `batch` from `@local/fsm/activities`         |  11,765 B |  5,431 B |  4,969 B |
+| `benchmarks/request.ts`                                          |  11,137 B |  5,189 B |  4,758 B |
+| Lookup via `run` with an inferred result                         |  11,031 B |  5,158 B |  4,700 B |
+| Review child via `position`                                      |  13,326 B |  5,674 B |  5,179 B |
+| Review child via `actor`                                         |  14,046 B |  6,220 B |  5,685 B |
+| Review child via both APIs                                       |  16,952 B |  7,239 B |  6,620 B |
+| `machine` with `parallel` from `@local/fsm/compose`              |  12,141 B |  5,365 B |  4,906 B |
+| Two regions with a timer via `actor`                             |  18,313 B |  8,124 B |  7,437 B |
 | React `useActor`                                                 |     522 B |    325 B |    284 B |
-| Solid `useActor`                                                 |     527 B |    324 B |    286 B |
-| Svelte `useActor`                                                |     647 B |    369 B |    326 B |
-| Vue `useActor`                                                   |     629 B |    382 B |    336 B |
-| Solid `machine` + `useMachine`                                   |   6,916 B |  3,255 B |  2,962 B |
-| Svelte `machine` + `useMachine`                                  |   6,952 B |  3,258 B |  2,965 B |
-| Vue `machine` + `useMachine`                                     |   7,021 B |  3,305 B |  3,010 B |
-| React `machine` + `useMachine`                                   |   7,586 B |  3,510 B |  3,181 B |
-| `examples/auto-save.ts` (incl. Valibot)                          |  16,892 B |  7,289 B |  6,660 B |
-| `examples/payment.ts` (incl. Valibot)                            |  17,226 B |  7,414 B |  6,755 B |
-| React autosave editor (incl. Valibot)                            |  18,738 B |  8,074 B |  7,334 B |
-| React editor with child (incl. Valibot)                          |  27,118 B | 11,276 B | 10,219 B |
-| All `@local/fsm` exports                                         |  13,839 B |  6,207 B |  5,660 B |
-| All `@local/fsm/compose` exports                                 |  24,966 B | 10,096 B |  9,148 B |
-| All `@local/fsm/activities` exports                              |  11,234 B |  4,843 B |  4,397 B |
-| All `@local/fsm/workflow` exports                                |   4,280 B |  2,004 B |  1,803 B |
-| All `@local/fsm/verify` exports                                  |  24,152 B |  9,535 B |  8,634 B |
-| All `@local/fsm/inspect` exports                                 |  29,061 B | 11,852 B | 10,851 B |
-| All `@local/fsm/visual` exports (incl. `inspect` and `verify`)   | 111,813 B | 43,259 B | 38,817 B |
-| `@local/fsm/persist` `snapshot`                                  |   5,002 B |  2,072 B |  1,873 B |
-| `@local/fsm/persist` `snapshot` + `persister`                    |   6,563 B |  2,679 B |  2,430 B |
-| All `@local/fsm/persist` exports                                 |  12,046 B |  4,452 B |  4,018 B |
+| Solid `useActor`                                                 |     527 B |    324 B |    285 B |
+| Svelte `useActor`                                                |     647 B |    367 B |    325 B |
+| Vue `useActor`                                                   |     629 B |    382 B |    335 B |
+| Solid `machine` + `useMachine`                                   |   6,820 B |  3,247 B |  2,970 B |
+| Svelte `machine` + `useMachine`                                  |   6,856 B |  3,251 B |  2,976 B |
+| Vue `machine` + `useMachine`                                     |   6,925 B |  3,296 B |  3,017 B |
+| React `machine` + `useMachine`                                   |   7,486 B |  3,492 B |  3,188 B |
+| `examples/auto-save.ts` (incl. Valibot)                          |  17,221 B |  7,433 B |  6,796 B |
+| `examples/payment.ts` (incl. Valibot)                            |  17,650 B |  7,612 B |  6,962 B |
+| React autosave editor (incl. Valibot)                            |  19,064 B |  8,231 B |  7,488 B |
+| React editor with child (incl. Valibot)                          |  27,546 B | 11,487 B | 10,409 B |
+| All `@local/fsm` exports                                         |  14,454 B |  6,464 B |  5,868 B |
+| All `@local/fsm/compose` exports                                 |  25,368 B | 10,275 B |  9,326 B |
+| All `@local/fsm/activities` exports                              |  11,445 B |  4,967 B |  4,499 B |
+| All `@local/fsm/workflow` exports                                |   4,057 B |  1,916 B |  1,713 B |
+| All `@local/fsm/verify` exports                                  |  24,098 B |  9,535 B |  8,669 B |
+| All `@local/fsm/inspect` exports                                 |  29,276 B | 11,932 B | 10,930 B |
+| All `@local/fsm/visual` exports (incl. `inspect` and `verify`)   | 111,834 B | 43,306 B | 38,794 B |
+| `@local/fsm/persist` `snapshot`                                  |   5,014 B |  2,079 B |  1,879 B |
+| `@local/fsm/persist` `snapshot` + `persister`                    |   6,574 B |  2,692 B |  2,451 B |
+| All `@local/fsm/persist` exports                                 |  12,058 B |  4,461 B |  4,034 B |
 
 The [review child fixture](../scripts/size.mjs) finishes one child and reads the resulting parent state. The size check limits either API alone to about 6 KiB gzip and both to about 7 KiB. It also sets an upper bound on the gzip size of each flat machine, actor, task and timer bundle.
 
-The flat player weighs 3,658 B gzip. The nested player adds 722 B for `nest` and `history`. A flat `group` excludes `scope.js`.
+The flat player weighs 3,660 B gzip. The nested player adds 721 B for `nest` and `history`. A flat `group` excludes `scope.js`.
 
 ### Historical measurements
 
@@ -232,17 +242,17 @@ The benchmark consumers use the current API, so the earlier columns are recorded
 
 | Consumer            | `14b14d6` (original) | `c746100` (reviewed) | `e298929` (pre-schema) | `ceb6286` (shared overload) | `9e00d86` (children) |      `0bbdc27` |        Current |
 | ------------------- | -------------------: | -------------------: | ---------------------: | --------------------------: | -------------------: | -------------: | -------------: |
-| Toggle              |        3,400 / 1,512 |        3,205 / 1,474 |          2,801 / 1,402 |               2,848 / 1,432 |        2,925 / 1,472 |  2,976 / 1,524 |  2,756 / 1,387 |
-| Toggle with actor   |        9,606 / 4,129 |        6,921 / 3,101 |          5,979 / 2,829 |               6,026 / 2,863 |        6,444 / 3,020 |  5,530 / 2,698 |  6,709 / 3,175 |
-| Cancellable request |       11,526 / 4,850 |        8,231 / 3,626 |          7,203 / 3,330 |               7,963 / 3,627 |        7,765 / 3,556 |  9,597 / 4,430 | 11,210 / 5,209 |
-| Payment (Valibot)   |       12,432 / 5,148 |        9,871 / 4,233 |          9,241 / 4,100 |              12,397 / 5,208 |       12,988 / 5,453 | 15,677 / 6,626 | 17,226 / 7,414 |
-| Auto-save (Valibot) |       12,307 / 5,104 |        9,698 / 4,168 |          8,710 / 3,903 |              12,086 / 5,093 |       12,677 / 5,329 | 15,374 / 6,508 | 16,892 / 7,289 |
+| Toggle              |        3,400 / 1,512 |        3,205 / 1,474 |          2,801 / 1,402 |               2,848 / 1,432 |        2,925 / 1,472 |  2,976 / 1,524 |  2,706 / 1,381 |
+| Toggle with actor   |        9,606 / 4,129 |        6,921 / 3,101 |          5,979 / 2,829 |               6,026 / 2,863 |        6,444 / 3,020 |  5,530 / 2,698 |  6,621 / 3,167 |
+| Cancellable request |       11,526 / 4,850 |        8,231 / 3,626 |          7,203 / 3,330 |               7,963 / 3,627 |        7,765 / 3,556 |  9,597 / 4,430 | 11,137 / 5,189 |
+| Payment (Valibot)   |       12,432 / 5,148 |        9,871 / 4,233 |          9,241 / 4,100 |              12,397 / 5,208 |       12,988 / 5,453 | 15,677 / 6,626 | 17,650 / 7,612 |
+| Auto-save (Valibot) |       12,307 / 5,104 |        9,698 / 4,168 |          8,710 / 3,903 |              12,086 / 5,093 |       12,677 / 5,329 | 15,374 / 6,508 | 17,221 / 7,433 |
 
-The synchronous actor excludes the scheduler. Of its size, about 235 gzip bytes are the live view and 100 are the task promises on each step. Keyed watches use `family.js`, while keyed children share the selection and completion logic in `branches.js` with ordinary children and joins.
+The synchronous actor excludes the scheduler. Keyed watches use `family.js`, while keyed children share the selection and completion logic in `branches.js` with ordinary children and joins.
 
 ### Authoring cost
 
-`node scripts/authoring.mjs --baseline` counts non-whitespace characters across the complete `payment` and `auto-save` modules (imports, services, and outputs included). Inferred tables (`examples/`) take 2,271 combined characters and 7,687 gzip bytes. Explicit contract tables (`benchmarks/table-*`) take 2,388 characters and 6,162 gzip bytes.
+`node scripts/authoring.mjs --baseline` counts non-whitespace characters across the complete `payment` and `auto-save` modules (imports, services, and outputs included). Inferred tables (`examples/`) take 2,347 combined characters and 7,886 gzip bytes. Explicit contract tables (`benchmarks/table-*`) take 2,422 characters and 6,290 gzip bytes.
 
 | Field declaration style           | Payment | Auto-save | Combined |
 | --------------------------------- | ------: | --------: | -------: |
@@ -251,7 +261,8 @@ The synchronous actor excludes the scheduler. Of its size, about 235 gzip bytes 
 | String helper `e298929`           |   1,153 |       849 |    2,002 |
 | Shared `state` overload `ceb6286` |   1,189 |       950 |    2,139 |
 | Automatic task promises `89c0cd5` |   1,293 |       949 |    2,242 |
-| Separate state data (current)     |   1,276 |       995 |    2,271 |
+| Separate state data `c1495de`     |   1,276 |       995 |    2,271 |
+| Inferred data (current)           |   1,337 |     1,010 |    2,347 |
 
 ### Type checking cost
 
@@ -259,25 +270,21 @@ The synchronous actor excludes the scheduler. Of its size, about 235 gzip bytes 
 
 | Compiler       | `f25379a` | Current | Budget |
 | -------------- | --------: | ------: | -----: |
-| TypeScript 5.9 |    57,076 |  15,596 | 15,600 |
-| TypeScript 6.0 |    57,557 |  15,680 | 15,700 |
-| TypeScript 7.0 |    65,679 |  15,352 | 15,400 |
+| TypeScript 5.9 |    57,076 |  15,067 | 15,600 |
+| TypeScript 6.0 |    57,557 |  15,146 | 15,700 |
+| TypeScript 7.0 |    65,679 |  14,816 | 15,400 |
 
 TypeScript compares every member of a generic type twice per parameter to learn how it varies. For `Machine`, that expanded the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` now carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members. `observe` and the `useActor` hooks infer from the type of `actor.view` alone, which spares the compiler from taking the whole actor type apart to rebuild the same view.
 
-The TypeScript 7 count depends on the order of the exports in `src/index.ts`: listing `machine` before `schema` and `state` adds 128. Run `pnpm run consumer` after you reorder them.
+Run `pnpm run consumer` after changing public types. It measures the packed declarations and compiles the declarations emitted by a second package.
 
-`f.task` and the other calls that take settings infer the type of what you wrote, then check it against what the call accepts (`Spec` in `src/activity.ts`). Checking it as the constraint of the type parameter would lose it: after one misspelled setting, TypeScript infers the constraint instead, and `done` and `fail` get blamed for a mistake in `input`.
+`f.task` and the other calls that take settings infer the type of what you wrote, then check it against what the call accepts (`Settings` in `src/activity.ts`). Checking it as the constraint of the type parameter would lose it: after one misspelled setting, TypeScript infers the constraint instead, and `done` and `fail` get blamed for a mistake in `input`.
 
 [A machine inside a generic function](api.md#reuse-a-machine-for-any-type) stores a type parameter `T` that TypeScript cannot take apart yet. It holds back the answer to a conditional type such as `[T] extends [void]`, and every type built on that answer stays unsettled: the machine's own states and events, then the parameter of `f.actor`, which matched nothing. The types in `src/model.ts` therefore never ask that question about user data directly:
 
 - `Fits` asks through inference. TypeScript replaces an inferred candidate that misses its constraint with the constraint, so there is always an answer, and it uses what `T` extends.
 - `IsNever`, `IsVoid`, `IsKnown` and `Holds` ask in a form that TypeScript settles as a no for an open `T`, at half the cost.
 - Both carry the name of the state, event or edge that asks. TypeScript would otherwise settle the question once, for the library's own type parameters.
-
-These questions add about 1,150 instantiations to the benchmark, 8% of its count. Together with the 120 that `parallel` added, they raised the budgets of TypeScript 5.9 and 6.0 by 100. The alternative, asking each caller for a concrete type, would make a reusable picker return its machine and leave `f.actor` to every screen.
-
-`parallel` added about 120 of these to a machine that does not use it. A machine with four regions costs about 1.5 times the instantiations of the same four machines as children.
 
 Against the same player written as plain rows, one flat group adds about 7,000 instantiations and one `nest` about 9,000. Groups travel in a type parameter of `Machine`: a chart type that extended `Machine` made the compiler infer an actor through every member. The checks on a table are mapped over its keys, so a table without groups never evaluates the checks for groups.
 

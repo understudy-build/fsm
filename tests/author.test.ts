@@ -1,16 +1,16 @@
-import { at } from "./record.js"
-import { record } from "./record.js"
+import { accepted, at, record } from "./record.js"
 import * as v from "valibot"
 import { expect, expectTypeOf, test } from "vitest"
 import {
-  ValidationError,
   actor,
   after,
   machine,
   refuse,
   schema,
   skip,
-  state,
+  on,
+  data,
+  discard,
   stay,
   task,
   to,
@@ -28,9 +28,9 @@ import { drafts as previousDrafts } from "../benchmarks/table-auto-save.js"
 
 test("the two authoring forms produce the same graph, effects and decisions", () => {
   function compare(model: typeof paymentMachine | typeof previousPayment) {
-    const paid = model.next.pay({ invoice: "i" })
-    const pending = paid.next["pay.done"]("challenged")
-    const redirect = pending.next["confirm.done"]({ type: "redirect", url: "/3ds" })
+    const paid = accepted(model.next.pay({ invoice: "i" }))
+    const pending = accepted(paid.next["pay.done"]("challenged"))
+    const redirect = accepted(pending.next["confirm.done"]({ type: "redirect", url: "/3ds" }))
     return {
       start: model.initial,
       edges: model.edges,
@@ -62,7 +62,7 @@ test("a schema selects customer fields and a deadline mapper keeps only the id",
   )
   const m = machine("empty", {
     empty: { choose: "selected" },
-    selected: customer({
+    selected: on(customer, {
       choose: to("selected"),
       reset: "empty",
       expiry: after(
@@ -70,35 +70,35 @@ test("a schema selects customer fields and a deadline mapper keeps only the id",
         to("expired", ({ id }) => ({ id })),
       ),
     }),
-    expired: state<{ id: number }>(),
+    expired: data<{ id: number }>,
   })
   const input = { id: 0, vip: false, contacts: ["email"], secret: "should not leak" }
-  const selected = m.next.choose(input)
+  const selected = accepted(m.next.choose(input))
   expect(at(selected)).toEqual({ state: "selected", data: { id: 0, vip: false, contacts: ["email"] } })
-  const next = selected.next.choose({ id: 1, contacts: [] })
+  const next = accepted(selected.next.choose({ id: 1, contacts: [] }))
   expect(at(next)).toEqual({ state: "selected", data: { id: 1, contacts: [] } })
   expect(at(next.next["expiry.after"]())).toEqual({ state: "expired", data: { id: 1 } })
   expectTypeOf(next.data.contacts).toEqualTypeOf<string[]>()
   expectTypeOf<EventOf<typeof m>["type"]>().toEqualTypeOf<"choose" | "reset" | "expiry.after">()
   expectTypeOf<StateOf<typeof m>["state"]>().toEqualTypeOf<"empty" | "selected" | "expired">()
   // @ts-expect-error a JavaScript caller skipped the required values
-  expect(() => m.next.choose({})).toThrow(ValidationError)
+  expect(m.next.choose({}).status).toBe("refused")
 })
 
 test("a named task selects its input and carries source fields even when a result has the same keys", async () => {
-  const entry = state<{ id: number; secret: string }>()
-  const priced = state<{ id: number }>()
+  const entry = data<{ id: number; secret: string }>
+  const priced = data<{ id: number }>
   const checkout = machine("idle", {
     idle: { open: "waiting" },
-    waiting: entry({
-      quote: task<{ type: "ok"; id: number }>()({
+    waiting: on(entry, {
+      quote: task(data<{ type: "ok"; id: number }>, {
         input: "id",
         by: "type",
         match: { ok: to("approved", ({ id }) => ({ id })) },
         fail: "idle",
       }),
     }),
-    approved: priced({
+    approved: on(priced, {
       expiry: after(
         5,
         to("expired", ({ id }) => ({ id })),
@@ -127,11 +127,11 @@ test("a named task selects its input and carries source fields even when a resul
 })
 
 test("reducer annotations define an input and preserve branch-specific domain errors", () => {
-  const counter = state<{ n: number }>()
+  const counter = data<{ n: number }>
   const m = machine(
     { state: "ready", data: { n: 0 } },
     {
-      ready: counter({
+      ready: on(counter, {
         add: stay(({ n }, { amount }: { amount: number }) =>
           amount < 0 ? refuse("negative") : emit({ n: n + amount }, { type: "added", amount }),
         ),
@@ -149,7 +149,7 @@ test("reducer annotations define an input and preserve branch-specific domain er
 })
 
 test("ordered choices can fall through to a field-bearing destination", () => {
-  const waiting = state<{ id: number }>()
+  const waiting = data<{ id: number }>
   const m = machine("idle", {
     idle: { start: [to("idle", (_, e: { id: number }) => (e.id < 0 ? undefined : skip)), "waiting"] },
     waiting,
@@ -160,7 +160,7 @@ test("ordered choices can fall through to a field-bearing destination", () => {
 
 test("a state that only declares its data is final and still takes the work its group shares", () => {
   const read = { read: "page" } as const
-  const page = state<{ title: string }>()
+  const page = data<{ title: string }>
   const input = { title: "Pier" }
   const plain = machine("idle", { idle: read, page })
   expect(at(plain.next.read(input))).toEqual({ state: "page", data: input })
@@ -169,8 +169,8 @@ test("a state that only declares its data is final and still takes the work its 
   )
   const parsed = schema(v.object({ title: v.pipe(v.string(), v.trim()) }))
   const trimmed = machine("idle", { idle: read, page: parsed })
-  expect(at(trimmed.next.read({ title: " Pier " }))).toEqual({ state: "page", data: input })
-  expect(() => trimmed.next.read({ title: 1 } as never)).toThrow(ValidationError)
+  expect(at(accepted(trimmed.next.read({ title: " Pier " })))).toEqual({ state: "page", data: input })
+  expect(trimmed.next.read({ title: 1 } as never).status).toBe("refused")
 
   const flat = machine("idle", { idle: read, open: group({ page }, { close: "idle" }) })
   expect(at(flat.next.read(input).next.close())).toEqual({ state: "idle" })
@@ -184,12 +184,12 @@ test("a state that only declares its data is final and still takes the work its 
   const declared = machine<Contract>()({ initial: "idle", states: { idle: read, page } })
   expect(at(declared.next.read(input))).toEqual({ state: "page", data: input })
   // @ts-expect-error the contract stores a title, not an id
-  machine<Contract>()({ initial: "idle", states: { idle: read, page: state<{ id: string }>() } })
+  machine<Contract>()({ initial: "idle", states: { idle: read, page: data<{ id: string }> } })
 })
 
 test("incomplete rows and activities fail when the machine is defined", () => {
-  // @ts-expect-error a row needs the data that state() declares, not the function itself
-  expect(() => machine("idle", { idle: state })).toThrow(/event table for "idle"/)
+  // @ts-expect-error a row cannot be an arbitrary callback
+  expect(() => machine("idle", { idle: () => false })).toThrow(/event table for "idle"/)
   // @ts-expect-error a deadline needs a destination
   expect(() => after(10)).toThrow(/delay and a destination/)
   // @ts-expect-error a task needs a failure edge
@@ -215,7 +215,7 @@ test("optional fields survive direct entry while a mapper selects the fields of 
       edit: "draft",
       select: to("draft", (_, { caption }: Caption) => (caption === undefined ? {} : { caption })),
     },
-    draft: state<Caption>(),
+    draft: data<Caption>,
   })
   const input = { caption: "draft", extra: true }
   const draft = { state: "draft", data: { caption: "draft" } }
@@ -230,16 +230,19 @@ test("optional fields survive direct entry while a mapper selects the fields of 
 })
 
 test("payment and autosave select only checked text and keep empty drafts", () => {
-  const submitted = paymentMachine.next.pay({ invoice: "I" })
-  const challenge = submitted.next["pay.done"]("challenged")
+  const submitted = accepted(paymentMachine.next.pay({ invoice: "I" }))
+  const challenge = accepted(submitted.next["pay.done"]("challenged"))
   expect(at(challenge)).toEqual({ state: "confirming", data: { invoice: "I" } })
   const event = { invoice: "I", secret: "discard" }
-  expect(at(paymentMachine.next.pay(event))).toEqual({ state: "paying", data: { invoice: "I" } })
+  expect(at(accepted(paymentMachine.next.pay(event)))).toEqual({
+    state: "paying",
+    data: { invoice: "I" },
+  })
   // @ts-expect-error a JavaScript caller skipped the invoice check
-  expect(() => paymentMachine.next.pay({ invoice: 1 })).toThrow(ValidationError)
+  expect(paymentMachine.next.pay({ invoice: 1 }).status).toBe("refused")
   const app = actor(drafts, { tasks: { save: async () => {} } })
   // @ts-expect-error a JavaScript caller sent an invalid draft
-  expect(() => app.view.send.edit!({ draft: null })).toThrow(ValidationError)
+  expect(app.view.send.edit!({ draft: null }).status).toBe("refused")
   expect(app.get()).toEqual({ state: "idle" })
   app.view.send.edit!({ draft: "" })
   expect(app.get()).toEqual({ state: "editing", data: { draft: "" } })
@@ -287,14 +290,17 @@ test("reused activity declarations under distinct names run independently and sa
   ).toThrow(/Duplicate activity/)
 })
 
-test("task progress does not inherit match destination type, watch does not leak raw args, and starting data is checked", () => {
+test("progress and watch values reach their own destinations, and starting data is checked", () => {
   const matched = machine("busy", {
     busy: {
-      work: task<"success", "success">()({
-        match: { success: "done" },
-        each: "active",
-        fail: "failed",
-      }),
+      work: task(
+        { result: data<"success">, progress: data<"success"> },
+        {
+          match: { success: "done" },
+          each: "active",
+          fail: "failed",
+        },
+      ),
     },
     active: {},
     done: {},
@@ -304,14 +310,14 @@ test("task progress does not inherit match destination type, watch does not leak
   expect(progressStep.state).toBe("active")
   expectTypeOf(progressStep.state).toEqualTypeOf<"active">()
 
-  // A watch update is not a task result.
+  expectTypeOf(progressStep.data).toEqualTypeOf<"success">()
   const watched = machine("a", {
     a: {
       feed: watch<number>()({ each: "b" }),
     },
     b: {},
   })
-  expect(at(watched.step("a", { type: "feed.each", data: 42 }))).toEqual({ state: "b" })
+  expect(at(watched.step("a", { type: "feed.each", data: 42 }))).toEqual({ state: "b", data: 42 })
 
   // Starting data has to match one member of its union.
   type Split = {
@@ -348,7 +354,7 @@ test("task progress does not inherit match destination type, watch does not leak
   const sharedPayload = machine("a", {
     a: { go: "z" },
     c: { go: to("z", (_, e: { n: number }) => void e.n) },
-    z: { next: "c" },
+    z: on(discard, { next: "c" }),
   })
   const spApp = actor(
     record(sharedPayload, ({ event }) => sharedEvents.push(event)),
@@ -356,6 +362,7 @@ test("task progress does not inherit match destination type, watch does not leak
   )
   spApp.view.send.go!({ n: 5 })
   expect(sharedEvents).toEqual([{ type: "go", data: { n: 5 } }])
+  expect(spApp.get()).toEqual({ state: "z", data: undefined })
   spApp.stop()
 
   // A mapper cannot add a field, even an undefined one.
@@ -364,6 +371,6 @@ test("task progress does not inherit match destination type, watch does not leak
       // @ts-expect-error required extra property typed undefined is rejected
       go: to("b", () => ({ x: 1, extra: undefined as undefined })),
     },
-    b: state<{ x: number }>(),
+    b: data<{ x: number }>,
   })
 })

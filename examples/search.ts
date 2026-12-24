@@ -1,55 +1,55 @@
 import * as f from "../src/index.js"
 import { emit } from "../src/workflow.js"
 
-type State = {
-  idle: void
-  loading: { query: string; received: number }
-  ready: { query: string; hits: readonly string[] }
-  failed: { query: string; error: "timeout" | "offline" }
-}
 type Query = { query: string }
-type Event = {
-  search: Query
-  cancel: void
-  retry: void
+type Hits = readonly string[]
+
+function reset({ query }: Query) {
+  return { query, received: 0 }
 }
 
-function begin(query: string) {
-  return query ? { query, received: 0 } : f.refuse("empty")
+function begin({ query }: Query, current?: string) {
+  const text = query.trim()
+  if (!text) return f.refuse("empty")
+  if (text === current) return f.refuse("pending")
+  return reset({ query: text })
 }
 
-const submit = { search: f.to("loading", (_, { query }: Query) => begin(query.trim())) }
+const submit = { search: f.to("loading", (_, input: Query) => begin(input)) }
 
-export const search = f.machine<{ state: State; event: Event }>()({
-  initial: "idle",
-  states: {
-    idle: submit,
-    loading: {
-      search: f.to("loading", (current, { query }) => {
-        const text = query.trim()
-        return text === current.query ? f.refuse("pending") : begin(text)
-      }),
-      cancel: "idle",
-      fetch: f.task<readonly string[], number>()({
+export const search = f.machine("idle", {
+  idle: submit,
+  // TypeScript infers { query: string; received: number } and excludes both refusals.
+  loading: f.on(f.returns(begin), {
+    search: f.to("loading", ({ query }, input: Query) => begin(input, query)),
+    cancel: "idle",
+    fetch: f.task(
+      { result: f.data<Hits>, progress: f.data<number> },
+      {
         input: "query",
         each: f.stay(({ query }, received) => ({ query, received })),
         done: f.to("ready", ({ query }, hits) => emit({ query, hits }, { type: "record", query })),
-        fail: f.to("failed", ({ query }) => ({ query, error: "offline" as const })),
-      }),
-      deadline: f.after(
-        5_000,
-        f.to("failed", ({ query }) => ({ query, error: "timeout" as const })),
-      ),
-    },
-    ready: submit,
-    failed: { ...submit, retry: f.to("loading", ({ query }) => ({ query, received: 0 })) },
+        fail: f.to("failed", ({ query }) => ({ query, error: "offline" })),
+      },
+    ),
+    deadline: f.after(
+      5_000,
+      f.to("failed", ({ query }) => ({ query, error: "timeout" })),
+    ),
+  }),
+  // TypeScript infers { readonly query: string; readonly hits: Hits } from emit's first argument.
+  ready: submit,
+  // The failure and deadline mappers give error the union "offline" | "timeout".
+  failed: {
+    ...submit,
+    retry: f.to("loading", reset),
   },
 })
 
 export type Lookup = (
   query: string,
   options: { signal: AbortSignal; progress: (received: number) => void },
-) => Promise<readonly string[]>
+) => Promise<Hits>
 
 export function searchBox(lookup: Lookup, record: (query: string) => void) {
   return f.actor(search, {

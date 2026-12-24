@@ -1,6 +1,6 @@
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
-import { actor, after, machine, state, stay, task, to } from "../src/index.js"
+import { actor, after, machine, on, data, stay, task, to } from "../src/index.js"
 import { child, type ChildOf } from "../src/compose.js"
 import { watch } from "../src/activities.js"
 import { emit } from "../src/workflow.js"
@@ -70,7 +70,7 @@ test("a write can fail in preview and retry on the same draft after returning", 
   screen.stop()
 })
 
-const price = state<{ amount: number }>()
+const price = data<{ amount: number }>
 const approval = machine("asking", {
   asking: { approve: "approved", reject: "denied" },
   approved: price,
@@ -194,13 +194,13 @@ test("stopping an ancestor aborts a pending grandchild and suppresses late repli
 })
 
 test("each key seeds one child and only removed games lose their visit", () => {
-  const match = state<{ game: string; points: number }>()
+  const match = data<{ game: string; points: number }>
   const game = machine("off", {
     off: { play: "live" },
-    live: match({
+    live: on(match, {
       report: to("final", ({ game }, { points }: { points: number }) => ({ game, points })),
     }),
-    final: match({}),
+    final: on(match, {}),
   })
   type Board = { games: readonly string[]; scores: ReadonlyMap<string, number> }
   const keyedBoard = machine(
@@ -209,7 +209,7 @@ test("each key seeds one child and only removed games lose their visit", () => {
       data: { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
     },
     {
-      live: state<Board>()({
+      live: on(data<Board>, {
         show: stay(({ scores }, { games }: { games: string[] }) => {
           const keep = new Set(games)
           return { games: [...games], scores: new Map([...scores].filter(([g]) => keep.has(g))) }
@@ -252,12 +252,12 @@ test("the parent state seeds a child and an initial result is queued without sta
   const starts: number[] = []
   const tracked = machine("asking", {
     asking: { approve: "approved", reject: "denied" },
-    approved: price({ track: watch({}) }),
+    approved: on(price, { track: watch({}) }),
     denied: {},
   })
   const order = machine("open", {
     open: { buy: "review" },
-    review: price({
+    review: on(price, {
       review: child(tracked, { done: { approved: "paid" } }),
     }),
     paid: price,
@@ -413,15 +413,15 @@ test("the entire outgoing tree is stale before the first sibling cleanup", () =>
 test("keyed child done passes { id, value } to trusted destinations and restricts .each to unconfigured builders", () => {
   const worker = machine("running", {
     running: { finish: "finished" },
-    finished: state<{ score: number }>(),
+    finished: data<{ score: number }>,
   })
   const parent = machine(
     { state: "open", data: { ids: ["A"] as readonly string[] } },
     {
-      open: state<{ ids: readonly string[] }>()({
+      open: on(data<{ ids: readonly string[] }>, {
         workers: child(worker).each("ids", { done: { finished: "recorded" } }),
       }),
-      recorded: state<{ id: string; value: { readonly score: number } }>(),
+      recorded: data<{ id: string; value: { readonly score: number } }>,
     },
   )
   const app = actor(parent)

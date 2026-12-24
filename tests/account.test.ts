@@ -1,7 +1,7 @@
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
 import { account, loadAccount, type Permissions } from "../examples/account.js"
-import { type EventOf, actor, after, to, machine, state, stay, task } from "../src/index.js"
+import { type EventOf, actor, after, to, machine, on, data, stay, task } from "../src/index.js"
 import { waitFor } from "../src/workflow.js"
 import { explore, simulate, virtualClock } from "../src/verify.js"
 
@@ -223,7 +223,7 @@ test("a queued timer from a replaced key or visit cannot land on the new activat
   const timer = machine(
     { state: "open", data: { id: 1 } },
     {
-      open: state<{ id: number }>()({
+      open: on(data<{ id: number }>, {
         increment: stay(({ id }) => ({ id: id + 1 })),
         refresh: stay(({ id }) => ({ id })),
         replace: to("open", ({ id }) => ({ id })),
@@ -257,7 +257,7 @@ test("selected inputs restart independently, including a missing field, unless a
   const m = machine(
     { state: "open", data: {} },
     {
-      open: state<{ team?: string }>()({
+      open: on(data<{ team?: string }>, {
         change: stay((_, fields: { team?: string }) => ({ ...(fields.team && { team: fields.team }) })),
         read: task({ input: "team", done: "closed", fail: "closed" }),
         write: task({ input: "team", key: () => 0, done: "closed", fail: "closed" }),
@@ -289,7 +289,7 @@ test("a write with a fixed key finishes its entry draft while edits replace the 
   const editor = machine(
     { state: "saving", data: { draft: "A" } },
     {
-      saving: state<{ draft: string }>()({
+      saving: on(data<{ draft: string }>, {
         edit: stay((_, { draft }: { draft: string }) => ({ draft })),
         suggest: task({ input: "draft", done: "idle", fail: "failed" }),
         save: task({ input: "draft", key: () => 0, done: "idle", fail: "failed" }),

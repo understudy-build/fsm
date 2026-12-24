@@ -1,7 +1,7 @@
 import { at } from "./record.js"
 import { record } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
-import { after, actor, machine, refuse, state, stay, task, to, type StateOf } from "../src/index.js"
+import { after, actor, machine, refuse, on, data, stay, task, to, type StateOf } from "../src/index.js"
 import { group, history, join, nest } from "../src/compose.js"
 import { callbacks } from "../src/follow.js"
 import { analyze, replay, virtualClock } from "../src/verify.js"
@@ -31,11 +31,11 @@ test("Escape unwinds the nearest handler. A refusal consumes the event", () => {
 })
 
 test("shared mappers and matches narrow to the member states with their fields", () => {
-  const doc = state<{ id: number }>()
+  const doc = data<{ id: number }>
   const editor = machine("closed", {
     closed: { view: "preview" },
     open: group(
-      { writing: doc, preview: doc({ edit: "writing" }) },
+      { writing: doc, preview: on(doc, { edit: "writing" }) },
       { archive: to("archived", ({ id }) => ({ id })) },
     ),
     archived: doc,
@@ -49,14 +49,14 @@ test("shared mappers and matches narrow to the member states with their fields",
 })
 
 type City = { city: string }
-const city = state<City>()
+const city = data<City>
 const forecast = machine("idle", {
   idle: { search: "loading" },
   open: group({
-    loading: state<City>()({
+    loading: on(data<City>, {
       load: task({ input: "city", done: to("shown", ({ city }) => ({ city })), fail: "idle" }),
     }),
-    shown: state<City>()({ again: to("loading", ({ city }) => ({ city })) }),
+    shown: on(data<City>, { again: to("loading", ({ city }) => ({ city })) }),
   }),
 })
 const declared = machine<{
@@ -67,10 +67,10 @@ const declared = machine<{
   states: {
     idle: { search: to("loading", (_, place) => place) },
     open: group({
-      loading: city({
+      loading: on(city, {
         load: task({ input: "city", done: to("shown", ({ city }) => ({ city })), fail: "idle" }),
       }),
-      shown: city({ again: to("loading", ({ city }) => ({ city })) }),
+      shown: on(city, { again: to("loading", ({ city }) => ({ city })) }),
     }),
   },
 })
@@ -120,13 +120,13 @@ test("a shared deadline survives navigation and starts fresh on return", () => {
 })
 
 test("grouped rows share a typed event", () => {
-  const draft = state<{ draft: string }>()
+  const draft = data<{ draft: string }>
   const editor = machine("closed", {
     closed: { edit: "writing" },
     open: group(
       {
-        writing: draft({ edit: to("writing"), preview: "preview" }),
-        preview: draft({
+        writing: on(draft, { edit: to("writing"), preview: "preview" }),
+        preview: on(draft, {
           edit: stay((_, { draft }: { draft: string }) => {
             expectTypeOf(draft).toEqualTypeOf<string>()
             return { draft }
@@ -305,7 +305,7 @@ test("group, join and follow preserve __proto__ as an own property", () => {
   )
   const childRef = (app.children as Record<string, { attempt: (e: string) => unknown }>)["__proto__"]
   childRef!.attempt("finish")
-  expect(app.get()).toEqual({ state: "done" })
+  expect(app.get()).toEqual({ state: "done", data: { ["__proto__"]: undefined } })
   expect(seen).toHaveLength(1)
   expect(Object.hasOwn(seen[0]!, "__proto__")).toBe(true)
   expect(Object.getPrototypeOf(seen[0]!)).toBe(Object.prototype)

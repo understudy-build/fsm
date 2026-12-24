@@ -17,10 +17,10 @@ const fail = f.to("idle", (_, error: unknown) => emit(undefined, { type: "payFai
 export const paymentMachine = f.machine<{ state: States; event: Event }>()({
   initial: "idle",
   states: {
-    idle: { pay: f.to("paying", (_, { invoice }) => ({ invoice })) },
+    idle: f.on(f.discard, { pay: f.to("paying", (_, { invoice }: Invoice) => ({ invoice })) }),
     paying: {
       cancel: "idle",
-      pay: f.task<Charge>()({
+      pay: f.task(f.data<Charge>, {
         match: { paid: "idle", challenged: f.to("confirming", ({ invoice }) => ({ invoice })) },
         input: "invoice",
         fail,
@@ -28,7 +28,7 @@ export const paymentMachine = f.machine<{ state: States; event: Event }>()({
     },
     confirming: {
       cancel: "idle",
-      confirm: f.task<Confirmation>()({
+      confirm: f.task(f.data<Confirmation>, {
         by: "type",
         match: {
           paid: "idle",

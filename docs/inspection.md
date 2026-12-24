@@ -25,7 +25,7 @@ import { explain } from "@local/fsm/inspect"
 
 const booking = f.machine("browsing", {
   browsing: { pick: "holding" },
-  holding: f.state<{ seat: string; guests: number }>()({
+  holding: f.on(f.data<{ seat: string; guests: number }>, {
     pick: f.to("holding"), // re-enters holding -> restarts both hold and expiry
     invite: f.stay(({ seat, guests }) => ({ seat, guests: guests + 1 })), // leaves hold running (seat unchanged)
     hold: f.task({ input: "seat", done: "held", fail: "browsing" }),
@@ -69,8 +69,8 @@ import { explain } from "@local/fsm/inspect"
 const checkout = f.machine(
   { state: "cart", data: { retries: 0 } },
   {
-    cart: f.state<{ retries: number }>()({ pay: f.to("paying", (data) => data) }),
-    paying: f.state<{ retries: number }>()({
+    cart: f.on(f.data<{ retries: number }>, { pay: f.to("paying", (data) => data) }),
+    paying: f.on(f.data<{ retries: number }>, {
       charge: f.task({
         done: "paid",
         fail: f.to("paying", ({ retries }) => ({ retries: retries + 1 })),
@@ -129,7 +129,7 @@ import { explain } from "@local/fsm/inspect"
 
 const search = f.machine("idle", {
   idle: { search: "loading" },
-  loading: f.state<string>()({ search: f.to("loading"), cancel: "idle" }),
+  loading: f.on(f.data<string>, { search: f.to("loading"), cancel: "idle" }),
 })
 
 const app = f.actor(search)
@@ -182,11 +182,11 @@ import * as f from "@local/fsm"
 import { explain, record } from "@local/fsm/inspect"
 import * as check from "@local/fsm/verify"
 
-const lookup = f.task<{ place: string }>()
+const place = f.data<{ place: string }>
 const search = f.machine("idle", {
   idle: { search: "loading" },
-  loading: { lookup: lookup({ done: "ready", fail: "idle" }) },
-  ready: f.state<{ place: string }>(),
+  loading: { lookup: f.task({ done: "ready", fail: "idle" }) },
+  ready: place,
 })
 
 // 1. Record a buggy session (empty `place: ""` mistakenly entered `ready`).
@@ -201,14 +201,14 @@ console.log(found.status, found.sim.get()) // same { state: "ready", data: { pla
 
 // 3. Fix the machine so empty replies return to `idle`, then replay the same recording to verify the fix.
 const fixed = f.machine("idle", {
-  idle: { search: "loading" },
+  idle: f.on(f.discard, { search: "loading" }),
   loading: {
-    lookup: lookup({
+    lookup: f.task(place, {
       done: [f.to("ready", (_, reply) => (reply.place ? reply : f.skip)), "idle"],
       fail: "idle",
     }),
   },
-  ready: f.state<{ place: string }>(),
+  ready: place,
 })
 const result = check.reproduce(fixed, JSON.parse(report))
 if (result.status === "different") console.log(result.why)

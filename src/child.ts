@@ -13,7 +13,7 @@ import {
   type Context,
   type Outcome,
   type Keys,
-  type RawNames,
+  type Names,
 } from "./activity.js"
 import type { Item } from "./batch.js"
 import type { Delivery, Emission, Refusal } from "./edge.js"
@@ -29,7 +29,7 @@ import {
   type StateOf,
   type Variant,
 } from "./model.js"
-import type { CheckOptions, OptionKeys, Tasks, Watches } from "./work.js"
+import type { CheckOptions, OptionKeys, TaskOptions, RequiredTasks, Watches } from "./work.js"
 
 /** Borrowed handles expose declared children at every depth. */
 export interface ChildRef<out S extends Snapshot, E extends Event, in out T, out O, out R>
@@ -137,13 +137,13 @@ export type RowTreeNames<Row> = [KindOf<Row> & ("child" | "join")] extends [neve
   : Keys<Row, "child"> | JoinedNames<RowJoins<Row, never>>
 export type TreeNames<T> = [Kinds<T> & ("child" | "join")] extends [never]
   ? never
-  : RawNames<T, "child"> | JoinedNames<Joins<T>>
+  : Names<T, "child"> | JoinedNames<Joins<T>>
 /** Every name under `children`: those children, and the regions. */
 export type RowChildNames<Row> = [KindOf<Row> & ("child" | "join" | "parallel")] extends [never]
   ? never
   : Keys<Row, "child"> | JoinedNames<RowJoins<Row, never> | RowRegions<Row>>
 export type RawChildNames<T, Except = never> =
-  | RawNames<T, "child">
+  | Names<T, "child">
   | JoinedNames<Joins<T, Except> | Regions<T>>
 export type ChildNames<T, Except = never> = [Kinds<T> & ("child" | "join" | "parallel")] extends [never]
   ? never
@@ -206,7 +206,7 @@ type ChildSettings<M, Source> =
     ? ServiceKinds<CT> extends infer K extends string
       ? ([K] extends [never]
           ? { readonly tasks?: never; readonly watch?: never; readonly children?: never }
-          : ("task" extends K ? { readonly tasks: Tasks<CS, CE, CT> } : { readonly tasks?: never }) &
+          : ("task" extends K ? TaskOptions<CS, CE, CT> : { readonly tasks?: never }) &
               ("watch" extends K ? { readonly watch: Watches<CS, CT> } : { readonly watch?: never }) &
               ([Extract<K, "child" | "join" | "parallel">] extends [never]
                 ? { readonly children?: never }
@@ -239,7 +239,7 @@ type RequiredChildNames<T, CN extends string = ChildNames<T>> = [CN] extends [ne
 // An alias of its own spares machines without children the lookup.
 type ChildrenName<T> = None<RequiredChildNames<T, RawChildNames<T>>> extends true ? never : "children"
 type ServiceNames<T> = {
-  task: "tasks"
+  task: None<RequiredTasks<T>> extends true ? never : "tasks"
   watch: "watch"
   child: ChildrenName<T>
   join: ChildrenName<T>
@@ -337,8 +337,8 @@ function declare(build: (name: string) => Shape) {
     for (const [event, target] of Object.entries(targets)) {
       reply(context, {
         event,
+        carries: true,
         choice: target,
-        gives: "child",
         owner: from,
       })
     }

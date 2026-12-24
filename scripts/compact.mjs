@@ -5,7 +5,7 @@ import { transformSync } from "esbuild"
 // add a service option, public plan field, user event, or framework property.
 // Use the same names across ESM files so tree shaking still works per export.
 const internal = [
-  "route",
+  "routes",
   "jobs",
   "timers",
   "flow",
@@ -49,6 +49,14 @@ const internal = [
   "outcome",
   "waited",
   "waiters",
+  "inbox",
+  "cursor",
+  "turn",
+  "actions",
+  "owns",
+  "deliveries",
+  "carries",
+  "inferred",
 ]
 const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 const mangleCache = Object.fromEntries(internal.map((key, i) => [key, alphabet[i]]))

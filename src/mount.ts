@@ -4,7 +4,7 @@ import type { Key, Options } from "./actor.js"
 import { expose } from "./ref.js"
 import { complete, select, start, terminal, type Branches, type Slot } from "./branches.js"
 import type { Machine } from "./machine.js"
-import { invalid, runtime, rawBrowser, type Event, type Snapshot } from "./model.js"
+import { fault, invalid, runtime, rawBrowser, type Event, type Snapshot } from "./model.js"
 import { adopt } from "./journal.js"
 import type { Host, Owner, Selection, Work } from "./lifetime.js"
 import { capture, tree } from "./tree.js"
@@ -22,8 +22,8 @@ function validate(plans: readonly Plan[], services: Bound | undefined) {
   const children = new Map(Object.entries(services?.children ?? {}))
   for (const plan of plans) {
     if (plan.kind === "task") {
-      takeTask(tasks, plan.name)
-      if (plan.release) takeTask(tasks, plan.release)
+      takeTask(tasks, plan)
+      if (plan.release) takeTask(tasks, { name: plan.release })
     } else if (plan.kind === "watch") {
       takeWatch(watches, plan.name)
     } else if ("members" in plan) {
@@ -145,7 +145,9 @@ export function mount(plans: readonly Plan[], host: Host): Work {
           host.send({
             event,
             accept: retained,
-            commit: (accepted) => {
+            commit: (step) => {
+              const accepted = step.status === "accepted"
+              step[fault]?.(host.report)
               slot.child = { saved: accepted ? result : { ...result, completion: "refused" } }
               if (!accepted) ping()
             },

@@ -9,10 +9,12 @@ import {
   type Slot,
 } from "./branches.js"
 import type { ChildPlan, ChildModel } from "./activity.js"
+import type { ReasonsFor } from "./author.js"
 import type { Key } from "./actor.js"
 import {
   type Child,
   type ChildConditional,
+  type Completions,
   type ChildKey,
   type ChildKeyed,
   type DeclarationOf,
@@ -23,7 +25,7 @@ import {
   type RowTreeNames as DirectRowChildNames,
 } from "./child.js"
 import type { Send } from "./direct.js"
-import type { Destinations, Reasons } from "./edge.js"
+import type { Destinations } from "./edge.js"
 import type { GroupCheck } from "./hierarchy.js"
 import type { AutoTable, Machine, Reach, RequiredEvents, Strict, StateName } from "./machine.js"
 import {
@@ -67,7 +69,7 @@ type CanCloseInPlace<T, K extends string, N extends string> = K extends keyof T
       ? [KBox] extends [never]
         ? [keyof D & string] extends [never]
           ? false
-          : [Reasons<D[keyof D]>] extends [never]
+          : [ReasonsFor<T, K, D[keyof D]>] extends [never]
             ? N extends RowChildNames<T, Destinations<D[keyof D], K>>
               ? true
               : false
@@ -152,10 +154,12 @@ type MachineOutputs<M> =
 type DescendantOutputs<T, CN extends string = ChildNames<T>> = [CN] extends [never]
   ? never
   : MachineOutputs<Member<T, CN>>
-type CompletionReasons<T, N = ChildNames<T>> = N extends string
-  ? | Reasons<DeclarationOf<T, N>["done"][keyof DeclarationOf<T, N>["done"]]>
-    | CompletionReasons<RowsOf<Member<T, N>>>
-  : never
+type CompletionReasons<T, N = ChildNames<T>> = [N] extends [never]
+  ? never
+  : | {
+        [K in keyof T & string]: ReasonsFor<T, K, Completions<T[K]>["target"]>
+      }[keyof T & string]
+    | (N extends string ? CompletionReasons<RowsOf<Member<T, N>>> : never)
 type TreeAccepted<S extends Snapshot, O, T> = Accepted<S, O> & {
   readonly refusals: readonly CompletionReasons<T>[]
 }
@@ -246,11 +250,11 @@ type SettleChild<
   },
 > = Next extends string
   ? Next extends keyof D
-    ? ToTreeStep<S, E, O, R, T, P, Exit, Strict<S, K, D[Next], AutoTable<T>>, Out, Stay>
+    ? ToTreeStep<S, E, O, R, T, P, Exit, Strict<S, K, D[Next], T>, Out, Stay>
     : [Join] extends [never]
       ? Stay
       : Join extends { readonly exit: Next; readonly done: infer Target }
-        ? Stay | ToTreeStep<S, E, O, R, T, P, Exit, Strict<S, K, Target, AutoTable<T>>, Out>
+        ? Stay | ToTreeStep<S, E, O, R, T, P, Exit, Strict<S, K, Target, T>, Out, Stay>
         : Stay
   : never
 
@@ -271,7 +275,8 @@ type TreeNext<
     T,
     Row[J & keyof Row],
     Named<Pub, J>,
-    ToTreeStep<S, E, O, R, T, P, Exit, Strict<S, K, Row[J & keyof Row], Auto>>
+    ToTreeStep<S, E, O, R, T, P, Exit, Strict<S, K, Row[J & keyof Row], T, Auto>>,
+    K
   >
 }
 

@@ -8,11 +8,11 @@ import { simulate, replay } from "../src/verify.js"
 
 const search = f.machine("idle", {
   idle: { search: "loading" },
-  loading: f.state<string>()({
+  loading: f.on(f.data<string>, {
     search: f.to("loading"),
     lookup: f.task({ key: (city) => city, done: "ready", fail: "idle" }),
   }),
-  ready: f.state<number>()({ search: "loading" }),
+  ready: f.on(f.data<number>, { search: "loading" }),
 })
 
 test("primitive actions and task replies carry the value itself", async () => {
@@ -38,9 +38,9 @@ test("primitive actions and task replies carry the value itself", async () => {
 test("false, zero and null are payloads and object rows keep their named arguments", () => {
   const choice = f.machine("idle", {
     idle: { check: "flag", clear: "empty", count: "count" },
-    flag: f.state<boolean>(),
-    empty: f.state<null>(),
-    count: f.state<{ value: number }>(),
+    flag: f.data<boolean>,
+    empty: f.data<null>,
+    count: f.data<{ value: number }>,
   })
   expect(choice.next.check(false).data).toBe(false)
   expect(choice.next.clear(null).data).toBeNull()
@@ -49,18 +49,18 @@ test("false, zero and null are payloads and object rows keep their named argumen
     state: "loading",
     data: "Paris",
   })
-  const big = f.machine("idle", { idle: { set: "held" }, held: f.state<bigint>() })
+  const big = f.machine("idle", { idle: { set: "held" }, held: f.data<bigint> })
   expect(at(big.next.set(42n))).toEqual({ state: "held", data: 42n })
 })
 
 test("a primitive child exit keeps its value through pure and live parent completion", () => {
   const vote = f.machine("open", {
     open: { choose: "chosen" },
-    chosen: f.state<"yes" | "no">(),
+    chosen: f.data<"yes" | "no">,
   })
   const model = f.machine("voting", {
     voting: { ballot: compose.child(vote, { done: { chosen: "result" } }) },
-    result: f.state<string>(),
+    result: f.data<string>,
   })
   const step = compose.position(model).advance("ballot", (child) => {
     if (!child.is("open")) throw Error("Expected an open ballot")
@@ -90,14 +90,14 @@ test("a running actor stores a list, a map and a class instance as they are", as
   const till = f.machine(
     { state: "scanning", data: [] },
     {
-      scanning: f.state<readonly string[]>()({
+      scanning: f.on(f.data<readonly string[]>, {
         scan: f.stay((items, item: string) => [...items, item]),
         price: f.to("pricing", (items) => new Map(items.map((item) => [item, 1] as const))),
       }),
-      pricing: f.state<ReadonlyMap<string, number>>()({
+      pricing: f.on(f.data<ReadonlyMap<string, number>>, {
         total: f.task({ key: (items) => items, done: "due", fail: "closed" }),
       }),
-      due: f.state<Money>()({ tip: f.stay((due, cents: number) => due.plus(cents)) }),
+      due: f.on(f.data<Money>, { tip: f.stay((due, cents: number) => due.plus(cents)) }),
       closed: {},
     },
   )
@@ -123,7 +123,7 @@ test("a service result is data, even when it looks like a step or is a refusal",
   const inbox = f.machine("idle", {
     idle: { read: "reading" },
     reading: { load: f.task({ done: "loaded", fail: "idle" }) },
-    loaded: f.state<unknown>()({ read: "reading" }),
+    loaded: f.on(f.data<unknown>, { read: "reading" }),
   })
   const replies: unknown[] = [{ status: "refused", reason: "busy", state: "idle" }, f.refuse("busy")]
   for (const reply of replies) {
@@ -136,7 +136,7 @@ test("a service result is data, even when it looks like a step or is a refusal",
 })
 
 test("a bare destination stores what it is sent, even f.skip", () => {
-  const box = f.machine("empty", { empty: { put: "full" }, full: f.state<symbol>() })
+  const box = f.machine("empty", { empty: { put: "full" }, full: f.data<symbol> })
   expect(box.next.put(f.skip)).toMatchObject({ state: "full", data: f.skip })
 })
 
@@ -152,14 +152,14 @@ test("input reads a getter of a class instance or a map", async () => {
   const invoice = f.machine(
     { state: "due", data: new Invoice(250) },
     {
-      due: f.state<Invoice>()({ pay: f.task({ input: "total", done: "paid", fail: "paid" }) }),
+      due: f.on(f.data<Invoice>, { pay: f.task({ input: "total", done: "paid", fail: "paid" }) }),
       paid: {},
     },
   )
   const cart = f.machine(
     { state: "due", data: new Map([["tea", 1]]) },
     {
-      due: f.state<ReadonlyMap<string, number>>()({
+      due: f.on(f.data<ReadonlyMap<string, number>>, {
         pay: f.task({ input: "size", done: "paid", fail: "paid" }),
       }),
       paid: {},
@@ -179,8 +179,8 @@ test("a getter that throws takes the fail route", async () => {
   const work = { input: "total", key: () => 0, done: f.stay(() => new Cart()), fail: "open" } as const
   const cart = f.machine("open", {
     open: { pay: f.to("paying", () => new Cart()), book: f.to("booking", () => new Cart()) },
-    paying: f.state<Cart>()({ charge: f.task(work) }),
-    booking: f.state<Cart>()({ hold: resource<void>()(work) }),
+    paying: f.on(f.data<Cart>, { charge: f.task(work) }),
+    booking: f.on(f.data<Cart>, { hold: resource<void>()(work) }),
   })
   const done = async () => {}
   const app = f.actor(cart, { tasks: { charge: done, hold: done, "hold.release": done } })
@@ -198,8 +198,8 @@ test("a mapper can put any object in a state that declares unknown or object", (
       date: f.to("full", () => new Date(0)),
       map: f.to("held", () => new Map([["a", 1]])),
     },
-    full: f.state<unknown>(),
-    held: f.state<object>(),
+    full: f.data<unknown>,
+    held: f.data<object>,
   })
   expect(box.next.put().data).toEqual({ a: 1 })
   expect(box.next.date().data).toEqual(new Date(0))

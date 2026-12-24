@@ -10,11 +10,11 @@ import { reproduce } from "../src/verify.js"
 const form = f.machine(
   { state: "draft", data: { title: "" } },
   {
-    draft: f.state<{ title: string }>()({
+    draft: f.on(f.data<{ title: string }>, {
       edit: f.stay(),
       submit: [f.to("saving", ({ title }) => title || f.skip), f.stay(() => f.refuse("No title"))],
     }),
-    saving: f.state<string>()({
+    saving: f.on(f.data<string>, {
       save: f.task({ done: "saved", fail: f.to("draft", (title) => ({ title })) }),
     }),
     saved: {},

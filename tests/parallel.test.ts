@@ -149,16 +149,16 @@ describe("the player", () => {
 const download = f.machine("idle", {
   idle: { start: "busy" },
   busy: {
-    load: f.task<string>()({ done: "ready", fail: "idle" }),
+    load: f.task(f.data<string>, { done: "ready", fail: "idle" }),
     start: f.to("busy"),
     cancel: "idle",
   },
-  ready: f.state<string>()({ start: "busy", cancel: "idle" }),
+  ready: f.on(f.data<string>, { start: "busy", cancel: "idle" }),
 })
 const lock = f.machine(
   { state: "open", data: { uses: 0 } },
   {
-    open: f.state<{ uses: number }>()({
+    open: f.on(f.data<{ uses: number }>, {
       start: f.stay(({ uses }) => (uses < 2 ? { uses: uses + 1 } : f.refuse("worn"))),
       jam: f.stay((_, reason: string) => {
         throw Error(reason)
@@ -237,7 +237,7 @@ describe("one decision", () => {
       calm2: { cancel: "armed" },
       armed: {
         alarm: f.after(10, "calm"),
-        check: f.task<void>()({
+        check: f.task(f.data<void>, {
           when: () => {
             throw Error("guard")
           },
@@ -380,7 +380,7 @@ describe("visits and work", () => {
     app.stop()
   })
 
-  it("runs a task of the parent state without a declared result beside the regions", async () => {
+  it("keeps the parent's save running when no region handles the event", async () => {
     const model = f.machine("on", {
       on: parallel({ lock })({ save: f.task({ input: "lock", done: "off", fail: "off" }) }),
       off: {},
@@ -393,6 +393,13 @@ describe("visits and work", () => {
         },
       },
     })
+    const step = app.view.send.free!()
+    if (step.status !== "ignored") throw Error(step.status)
+    const finished = waitFor(step, "off")
+    const save = await step.tasks.save
+    expectTypeOf(save.status).toEqualTypeOf<"ignored">()
+    expect(save).toEqual({ status: "ignored" })
+    expect(await finished).toEqual({ status: "ignored" })
     await waitFor(app, "off")
     expect(saved).toEqual(["open"])
     app.stop()
@@ -404,7 +411,7 @@ describe("visits and work", () => {
     const feed = f.machine(
       { state: "live", data: 0 },
       {
-        live: f.state<number>()({
+        live: f.on(f.data<number>, {
           ticks: watch<number>()({ key: () => 0, each: f.stay((_, n) => n) }),
           reset: f.to("live", () => 0),
         }),
@@ -646,7 +653,7 @@ describe("inside a region", () => {
     const counter = f.machine(
       { state: "counting", data: { turns: 0 } },
       {
-        counting: f.state<{ turns: number }>()({
+        counting: f.on(f.data<{ turns: number }>, {
           flip: f.stay(({ turns }) => ({ turns: turns + 1 })),
           full: when(
             ({ turns }) => turns === 2,

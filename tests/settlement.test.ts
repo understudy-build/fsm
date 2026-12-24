@@ -71,7 +71,7 @@ test("a keyed completion removes later keys before their startup outputs", () =>
   })
   const parent = f.machine("idle", {
     idle: { open: "open" },
-    open: f.state<{ ids: readonly number[] }>()({
+    open: f.on(f.data<{ ids: readonly number[] }>, {
       jobs: compose.child(jobs).each("ids", {
         done: { done: f.stay(() => ({ ids: [] })) },
       }),
@@ -125,7 +125,7 @@ test("a completion can activate a large family without reselecting keys for ever
   const ids = Array.from({ length: size }, (_, i) => i)
   const model = f.machine("boot", {
     boot: { ready: compose.child(instant, { done: { done: f.to("open", () => ({ count: 0 })) } }) },
-    open: f.state<{ count: number }>()({
+    open: f.on(f.data<{ count: number }>, {
       jobs: compose.child(instant).each(
         () => {
           selections++
@@ -179,7 +179,7 @@ test("a same-tag completion may start a fresh visit after a stay", () => {
   const panel = f.machine(
     { state: "open", data: { enabled: false } },
     {
-      open: f.state<{ enabled: boolean }>()({
+      open: f.on(f.data<{ enabled: boolean }>, {
         enable: f.stay(() => ({ enabled: true })),
         item: compose.child(instant, {
           when: ({ enabled }) => enabled,
@@ -231,7 +231,7 @@ test("key changes and child steps agree with a live actor for all three-action t
   const panel = f.machine(
     { state: "open", data: { ids: [1, 2] as readonly number[], count: 0 } },
     {
-      open: f.state<{ ids: readonly number[]; count: number }>()({
+      open: f.on(f.data<{ ids: readonly number[]; count: number }>, {
         select: f.stay(({ count }, { ids }: { ids: number[] }) => ({ ids, count })),
         items: compose.child(item).each("ids", {
           done: {
@@ -390,7 +390,7 @@ test("live child views follow selection order without replacing retained childre
   const model = f.machine(
     { state: "open", data: { ids: [1, 2] as readonly number[] } },
     {
-      open: f.state<{ ids: readonly number[] }>()({
+      open: f.on(f.data<{ ids: readonly number[] }>, {
         select: f.stay((_, { ids }: { ids: number[] }) => ({ ids })),
         items: compose.child(item).each("ids"),
       }),

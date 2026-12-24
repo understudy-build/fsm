@@ -1,7 +1,7 @@
 import { reply, type Context, type Outcome, type Branch } from "./activity.js"
 import { expand, type Result } from "./graph.js"
 import { deliver, type Batch } from "./edge.js"
-import { trail, type Accepted, type Edge, type Event, type Snapshot } from "./model.js"
+import { trail, type Accepted, type Edge, type Event, type Receipt, type Snapshot } from "./model.js"
 
 export type Rule<C, S = never> = {
   readonly kind: "when"
@@ -15,11 +15,12 @@ type Test = {
   event: string
 }
 export type Flow = {
+  readonly inferred: Set<string>
   mount?: typeof import("./mount.js").mount
   tasks?: Map<string, string[]>
   open?: (
     routes: readonly import("./graph.js").Target[],
-    from: string,
+    options: { from: string; receipt: Receipt },
   ) => import("./send.js").Call | undefined
   children?: Map<string, ReadonlySet<string>>
   rules?: Map<string, Test[]>
@@ -94,10 +95,10 @@ export function when(test: (data: unknown) => boolean, next: Outcome): unknown {
         {
           ...context,
           add(event, targets) {
-            const run = context.route(
+            const run = context.add(
               event,
               targets.map((target) => ({ ...target, automatic: true })),
-            )
+            )!
             rules.push({ event, test, run })
           },
         },

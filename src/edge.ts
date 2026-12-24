@@ -35,10 +35,9 @@ export type Refusal<R> = {
   readonly reason: R
 }
 export type Emission<D, O> = {
-  readonly [decision]: (target: {
-    kind: "stay" | "enter"
-    enter: (data: unknown) => Snapshot
-  }) => Accepted<Snapshot, O>
+  readonly [decision]: (
+    enter: <T>(data: unknown, outputs: readonly T[]) => Accepted<Snapshot, T>,
+  ) => Accepted<Snapshot, O>
   readonly data: D
   readonly outputs: readonly O[]
 }
@@ -56,13 +55,6 @@ function send<O>(this: Accepted<Snapshot, O>, { output, current, notify }: Conte
   }
 }
 
-/** Enter with a value the author did not map. A worker may return anything, even a refusal. */
-export function forward(data: unknown): Pick<Emission<unknown, never>, typeof decision> {
-  return {
-    [decision]: ({ kind, enter }) => ({ status: "accepted", kind, ...enter(data), outputs: [] }),
-  }
-}
-
 /** Attach outputs, in order, to an accepted transition. */
 export function emit<const D, const O extends readonly [unknown, ...unknown[]]>(
   data: D,
@@ -71,13 +63,9 @@ export function emit<const D, const O extends readonly [unknown, ...unknown[]]>(
   return {
     data,
     outputs,
-    [decision]({ kind, enter }) {
-      // Keep plain, serializable steps. Only emit imports the delivery loop.
-      return Object.defineProperty(
-        { status: "accepted" as const, kind, ...enter(data), outputs },
-        deliver,
-        { value: send },
-      )
+    [decision](enter) {
+      // Only emit imports the delivery loop.
+      return Object.defineProperty(enter(data, outputs), deliver, { value: send })
     },
   }
 }
@@ -175,10 +163,7 @@ type Checked<Site, D, F, A = ArmsFit<Site, D, F>> =
 type ArmsFit<Site, D, F> = F extends unknown ? (true extends ArmFits<Site, D, F> ? true : false) : never
 type Decision = typeof skip | Refusal<unknown> | Emission<unknown, unknown>
 type DecisionOk<Site, D, O, R, Pass, Res> =
-  Proved<
-    Site,
-    [Res] extends [Emission<infer Data, never>] ? Plainly<D, Data> : Plainly<D, Res>
-  > extends true
+  Proved<Site, Plainly<D, Res>> extends true
     ? true
     : IsNever<Site, D> extends true
       ? false
@@ -203,27 +188,40 @@ type ArmOk<Site, D, O, R, Pass, Res> = Res extends typeof skip
         : false
       : DataOk<Site, D, Res>
 
-type BranchOk<Map, F extends string, From, Event, O, R, C, Pass> = C extends unknown
-  ? C extends string
-    ? [Pass] extends [never]
-      ? C extends keyof Map
-        ? BareData<C, Map[C]>
-        : false
+/** A signal carries a value only into a declared destination. */
+type Mode = "trusted" | "parsed" | "empty" | "inferred"
+export type Entry<D, Marked extends Mode> = readonly [data: D, marked: Marked]
+export type Expected<A> = A extends Entry<infer D, Mode> ? D : never
+export type Accepts<A, Payload, Site> =
+  A extends Entry<infer D, infer Marked>
+    ? Marked extends "empty"
+      ? BareData<Site, D>
+      : Marked extends "parsed"
+        ? Fits<Site, Payload, D>
+        : DataOk<Site, D, Payload>
+    : false
+
+type BranchOk<Map, F extends string, From, Event, O, R, C, Pass, Delivery = "value"> = C extends
+  | string
+  | Direct<string | null>
+  ? [Pass] extends [never]
+    ? Target<C, F> extends infer K extends keyof Map
+      ? Delivery extends "signal"
+        ? Map[K] extends Entry<unknown, "inferred">
+          ? Accepts<Map[K], undefined, C>
+          : Accepts<Map[K], Event, C>
+        : Accepts<Map[K], Event, C>
       : false
-    : C extends Direct<infer K extends string>
-      ? K extends keyof Map
-        ? BareData<K, Map[K]>
+    : false
+  : Takes<C, From, Event> extends Mapped<infer K extends string | null, infer Res>
+    ? [string | null] extends [K]
+      ? false
+      : (K extends null ? F : K) extends infer Dest
+        ? Dest extends keyof Map
+          ? DecisionOk<C, Expected<Map[Dest]>, O, R, Pass, Res>
+          : false
         : false
-      : Takes<C, From, Event> extends Mapped<infer K extends string | null, infer Res>
-        ? [string | null] extends [K]
-          ? false
-          : (K extends null ? F : K) extends infer Dest
-            ? Dest extends keyof Map
-              ? DecisionOk<C, Map[Dest], O, R, Pass, Res>
-              : false
-            : false
-        : false
-  : never
+    : false
 type Mapped<K extends string | null, D> = {
   readonly to: K
   readonly map: (...args: never[]) => D
@@ -236,13 +234,13 @@ type Takes<C, From, Event> = [C, C] extends [
   ? R
   : never
 
-export type ChoiceOk<Map, F extends string, From, Event, O, R, C> = All<
+export type ChoiceOk<Map, F extends string, From, Event, O, R, C, Delivery = "value"> = All<
   C extends unknown
     ? C extends string | { readonly to: string | null }
-      ? BranchOk<Map, F, From, Event, O, R, C, never>
+      ? BranchOk<Map, F, From, Event, O, R, C, never, Delivery>
       : C extends readonly [...infer Init, infer Last]
-        ? | BranchOk<Map, F, From, Event, O, R, Init[number], typeof skip>
-          | BranchOk<Map, F, From, Event, O, R, Last, never>
+        ? | BranchOk<Map, F, From, Event, O, R, Init[number], typeof skip, Delivery>
+          | BranchOk<Map, F, From, Event, O, R, Last, never, Delivery>
         : false
     : never
 >

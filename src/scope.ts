@@ -1,11 +1,11 @@
 import { expand, checkRow, compile, compound, type Definition, type Result } from "./graph.js"
 import type { Definition as Rows, InvalidRows } from "./author.js"
-import type { Compound, Locals, Stored } from "./hierarchy.js"
+import type { Compound, Locals, Common } from "./hierarchy.js"
 import { claim, declared, inherit, share } from "./group.js"
 import { historyModels } from "./history.js"
 import { membership, invalid, snapshot, type Snapshot } from "./model.js"
 import { deliver, shape, type Batch } from "./edge.js"
-import type { Context, Local, Outcome, Row } from "./activity.js"
+import type { Context, Outcome, Row } from "./activity.js"
 
 type Layout = Record<string, Group | Row>
 type Group = { [compound]: unknown; initial?: string; states: Layout; common: Row }
@@ -21,7 +21,7 @@ export function history<const P extends string>(group: P): History<P> {
 export function nest<const T extends Rows, const I extends Locals<T>>(
   initial: I & (keyof InvalidRows<NoInfer<T>> extends never ? unknown : never),
   states: T,
-): <const C extends Local<Stored<T[keyof T]>> = {}>(common?: C) => Compound<I, T, C>
+): <const C extends Common<T> = {}>(common?: C) => Compound<I, T, C>
 export function nest(initial: string, states: Rows): unknown {
   return (common: object = {}) => ({ [compound]: hierarchy, initial, states, common })
 }

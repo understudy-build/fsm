@@ -10,8 +10,8 @@ export const build = f.machine("idle", {
       fail: f.to("failed", (_, failure) => ({ failure })),
     }),
   },
-  ready: f.state<{ results: readonly Item<string, number>[] }>(),
-  failed: f.state<{ failure: BatchFailure<string> }>(),
+  ready: f.data<{ results: readonly Item<string, number>[] }>,
+  failed: f.data<{ failure: BatchFailure<string> }>,
 })
 export async function run() {
   const app = f.actor(build, { tasks: { check: async (id) => (id === "api" ? 1 : 2) } })

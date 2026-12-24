@@ -139,11 +139,11 @@ export function useDocument() {
   return app
 }
 
-const file = f.state<{ file: string }>()
+const file = f.data<{ file: string }>
 export const upload = f.machine("idle", {
   idle: { start: "uploading" },
-  uploading: file({ cancel: "idle", sent: "confirming", fail: "failed", dialog: child(door) }),
-  confirming: file({ cancel: "idle", accept: "success" }),
+  uploading: f.on(file, { cancel: "idle", sent: "confirming", fail: "failed", dialog: child(door) }),
+  confirming: f.on(file, { cancel: "idle", accept: "success" }),
   failed: { retry: "uploading" },
   success: {},
 })
@@ -296,17 +296,15 @@ export function remaining(view: f.ViewOf<typeof upload>) {
     return view.match({ uploading: ({ data, children }) => children.dialog?.state ?? data.file })
   }
   if (view.accepts("cancel")) return view.match({ confirming: ({ data }) => data.file })
-  return view.match(
-    { failed: ({ send }) => send.retry({ file: "A" }) },
-    {
-      otherwise: ({ state, send }) => {
-        const tag: "idle" | "success" = state
-        // @ts-expect-error retry was already handled
-        send.retry()
-        return tag
-      },
+  return view.match({
+    failed: ({ send }) => send.retry({ file: "A" }),
+    otherwise: ({ state, send }) => {
+      const tag: "idle" | "success" = state
+      // @ts-expect-error retry was already handled
+      send.retry()
+      return tag
     },
-  )
+  })
 }
 
 export function video(view: f.ViewOf<typeof player>) {
@@ -321,24 +319,23 @@ export function video(view: f.ViewOf<typeof player>) {
 }
 
 export function fallback(view: f.ViewOf<typeof upload>) {
-  return view.match(
-    { idle: () => "idle", failed: () => "failed" },
-    {
-      otherwise(rest) {
-        if (rest.accepts("cancel")) {
-          rest.data.file.trim()
-          if (rest.is("uploading")) {
-            rest.children.dialog?.send.close?.()
-            return rest.send.cancel().status
-          }
-          return rest.match({ confirming: ({ send }) => send.accept().status })
+  return view.match({
+    idle: () => "idle",
+    failed: () => "failed",
+    otherwise(rest) {
+      if (rest.accepts("cancel")) {
+        rest.data.file.trim()
+        if (rest.is("uploading")) {
+          rest.children.dialog?.send.close?.()
+          return rest.send.cancel().status
         }
-        // @ts-expect-error the failed branch was handled
-        rest.send.retry({ file: "x" })
-        return rest.match({ success: () => "ok" })
-      },
+        return rest.match({ confirming: ({ send }) => send.accept().status })
+      }
+      // @ts-expect-error the failed branch was handled
+      rest.send.retry({ file: "x" })
+      return rest.match({ success: () => "ok" })
     },
-  )
+  })
 }
 
 const monitoredPlayer = f.machine("paused", {
@@ -382,7 +379,7 @@ export const invalidForm: f.InputOf<typeof parsed, "edit.draft"> = { id: 1 }
 export const reader = f.machine("closed", {
   closed: { open: "page", peek: "cover" },
   book: group(
-    { page: f.state<{ page: number }>(), cover: f.state<{ title: string }>() },
+    { page: f.data<{ page: number }>, cover: f.data<{ title: string }> },
     { close: "closed" },
   ),
 })

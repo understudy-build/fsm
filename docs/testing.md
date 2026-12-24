@@ -13,31 +13,32 @@
 
 ## Reproduce a race
 
-`simulate(machine)` runs the machine with a virtual clock and manual handles (`sim.job(name)`) for every pending task — no real async functions needed:
+`simulate(machine)` uses a virtual clock and gives you control of every pending task. Even with `f.run`, the simulator never calls the service.
 
 ```ts
 import * as f from "@local/fsm"
 import * as check from "@local/fsm/verify"
 
+const lookup = async (city: string) => ({ place: city === "Lyon" ? "Fourvière" : "Eiffel Tower" })
 const search = f.machine("idle", {
   idle: { search: "loading" },
-  loading: f.state<string>()({
-    search: f.to("loading"), // re-enters loading -> invalidates the previous lookup
-    lookup: f.task({ done: "ready", fail: "idle" }),
-  }),
-  ready: f.state<string>(),
+  loading: {
+    search: f.to("loading"),
+    lookup: f.run(lookup, { input: "city", done: "ready", fail: "idle" }),
+  },
+  ready: {},
 })
 
 const page = check.simulate(search)
-page.send("search", "Paris")
-const paris = page.job("lookup") // grab handle to Paris's in-flight task
+page.send("search", { city: "Paris" }) // TypeScript infers { city: string } for search.
+const paris = page.job("lookup") // The selected input is a string.
+console.log(paris.input) // Paris
 
-page.send("search", "Lyon") // starts a new lookup while Paris is still in flight
-// Resolving Paris now returns `false` because its visit was already cancelled.
-console.log(paris.resolve("Eiffel Tower")) // false
-
-page.job("lookup").resolve("Fourvière")
-console.log(page.get()) // { state: "ready", data: "Fourvière" }
+page.send("search", { city: "Lyon" })
+// TypeScript infers { place: string } for resolve from lookup's return type.
+console.log(paris.resolve({ place: "Eiffel Tower" })) // false
+page.job("lookup").resolve({ place: "Fourvière" })
+console.log(page.get()) // { state: "ready", data: { place: "Fourvière" } }
 ```
 
 `resolve` and `reject` return `false` whenever a reply arrives too late to count. To test real HTTP/Promise wiring with `f.actor` without sleeping, pass `check.virtualClock()` as `clock` (see [`tests/quote.test.ts`](../tests/quote.test.ts)).

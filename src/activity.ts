@@ -15,9 +15,7 @@ import {
   type Task,
 } from "./work.js"
 import {
-  forward,
-  shape,
-  skip,
+  type shape,
   type Direct,
   type ChoiceOk,
   type One,
@@ -37,6 +35,8 @@ import {
   type Discriminant,
   type Event,
   type EventAt,
+  type Fits,
+  type IsAny,
   type Surely,
   type Named,
   type Say,
@@ -44,7 +44,7 @@ import {
   type Variant,
 } from "./model.js"
 import type { Child, Exit, Join, Completions, Parallel, RegionReplies, Results } from "./child.js"
-import type { Shape, State } from "./author.js"
+import type { Shape, State, DataType } from "./author.js"
 import type { Capture } from "./direct.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -80,17 +80,35 @@ export type Label<V, B> = [B] extends [never]
       : never
     : never
 export type Matched<V, K, B> = [B] extends [never] ? V & K : Case<V, B, K>
-export type Operation<S, V, Progress = { readonly each?: never }> = {
+type RequiredArms<V, B> = [V] extends [string]
+  ? string extends V
+    ? never
+    : { readonly by?: never; readonly match: Record<V, unknown> }
+  : { readonly by: B & Discriminant<V>; readonly match: Record<Label<V, B>, unknown> }
+type Options<S> = {
   readonly when?: (data: S) => boolean
   readonly key?: (data: S) => unknown
   readonly input?: keyof S & string
   readonly fail: Choice<S, unknown>
   readonly onUnsubscribe?: Lifetime
+}
+type Operation<S, V, R, Progress = { readonly each?: never }, M = never, B = never> = Options<S> & {
+  readonly done?: Choice<S, V>
+  readonly by?: B & Discriminant<V>
+  readonly match?: {
+    readonly [K in keyof M]: Choice<
+      S,
+      NoInfer<Matched<V, K, [B] extends [never] ? Discriminant<V> : B>>
+    >
+  }
 } & Progress &
-  (
-    | { readonly done: Choice<S, V>; readonly by?: never; readonly match?: never }
-    | ({ readonly done?: never } & Match<S, V>)
-  )
+  // Capture the caller's whole spec before checking the two ways to finish.
+  // Distributing over them first can erase a guard present in just one member.
+  Capture<
+    | { readonly done: unknown; readonly by?: never; readonly match?: never }
+    | ({ readonly done?: never } & RequiredArms<V, B>),
+    R
+  >
 /**
  * A spec that is checked against D and keeps its own type R. If D were the constraint of R, a typo in
  * `input` would replace R by D, and the table around it could no longer tell where the work leads.
@@ -99,10 +117,11 @@ export type Spec<D, R> = Capture<NoInfer<D>, R>
 
 declare const service: unique symbol
 export type Provider<Spec> = { readonly [service]: Spec }
+export type Bound = { readonly kind: "task"; readonly spec: Provider<{ bound: true }> }
 export type ProviderOf<J> = J extends { spec: Provider<infer P> } ? P : {}
 export type Failure<J> = J extends Provider<{ failure: infer E }> ? E : unknown
 
-export interface Request<S, V, R = unknown, P = never> {
+export interface Request<in S, out V, out R = unknown, out P = never> {
   readonly [expand]: (context: never) => void
   readonly kind: "task"
   readonly spec: R
@@ -123,20 +142,24 @@ export type Scheduled<S> =
   | Stream<S, unknown>
   | Timer<unknown, S>
   | Rule<unknown, S>
+// Check the source strictly, while letting the caller annotate the payload.
+// The method signature gives an unannotated payload the safe default unknown.
 export type Handler<S> =
   | string
   | Direct<string | null>
-  | { readonly to: string | null; map(data: S, payload: unknown): unknown }
-export type Local<S> = Record<
-  string,
-  | Handler<S>
-  | readonly Handler<S>[]
-  | Scheduled<S>
-  | { readonly kind: "child"; readonly source?: (state: S) => void }
-  | Join
-  | History
-  | { readonly kind: "parallel" }
->
+  | ({ readonly to: string | null; readonly map: (data: S, payload: never) => unknown } & {
+      map(data: S, payload: unknown): unknown
+    })
+export interface Local<S> {
+  [name: string]:
+    | Handler<S>
+    | readonly Handler<S>[]
+    | Scheduled<S>
+    | { readonly kind: "child"; readonly source?: (state: S) => void }
+    | Join
+    | History
+    | { readonly kind: "parallel" }
+}
 type TableRow<S extends Snapshot, E extends Event, From> = {
   readonly [T in E["type"]]?: Choice<From, Named<E, T>["data"]> | S["state"] | Scheduled<From>
 } & Local<From>
@@ -170,11 +193,24 @@ type WatchKeys<J> =
 /** The labels of `match` that no result has. */
 type ExtraLabel<J, V> = J extends { match: infer M } ? Exclude<keyof M, Label<V, By<J>>> : never
 type MatchOk<Map, F extends string, From, J, V, O, R, M> = [ExtraLabel<J, V>] extends [never]
-  ? All<{ [K in keyof M]: ChoiceOk<Map, F, From, Matched<V, K, By<J>>, O, R, M[K]> }[keyof M]>
+  ? All<
+      {
+        [K in keyof M]: ChoiceOk<
+          Map,
+          F,
+          From,
+          Matched<V, K, By<J>>,
+          O,
+          R,
+          M[K],
+          J extends { by: string } ? "value" : "signal"
+        >
+      }[keyof M]
+    >
   : false
 type OperationOk<Map, F extends string, From, J, V, P, O, R> = J extends { fail: infer X }
   ? [Exclude<keyof J, OperationKeys>] extends [never]
-    ? ChoiceOk<Map, F, From, Failure<J>, O, R, X> extends true
+    ? ChoiceOk<Map, F, From, Failure<J>, O, R, X, "signal"> extends true
       ? (
           J extends { each: infer Ep }
             ? ChoiceOk<Map, F, From, P, O, R, Ep>
@@ -190,7 +226,9 @@ type OperationOk<Map, F extends string, From, J, V, P, O, R> = J extends { fail:
     : false
   : false
 type WatchOk<Map, F extends string, From, J, V, O, R> = [Exclude<keyof J, WatchKeys<J>>] extends [never]
-  ? (J extends { fail: infer X } ? ChoiceOk<Map, F, From, Failure<J>, O, R, X> : true) extends true
+  ? (
+      J extends { fail: infer X } ? ChoiceOk<Map, F, From, Failure<J>, O, R, X, "signal"> : true
+    ) extends true
     ? J extends { match: infer M }
       ? MatchOk<Map, F, From, J, V, O, R, M>
       : J extends { each: infer D }
@@ -237,11 +275,8 @@ type SpecFault<F extends string, From, At extends string, J, V, Known> =
       ? Say<`input at ${At} names a field, and '${F}' stores no fields. Leave it out to pass the data itself`>
       : never)
 
-export type CellValues<T> = T[keyof T] extends infer R
-  ? R extends unknown
-    ? R[keyof R & string]
-    : never
-  : never
+type Cells<R> = R extends unknown ? R[keyof R & string] : never
+export type CellValues<T> = Cells<T[keyof T]>
 type HasDecl<Row> = Row extends unknown ? Extract<Row[keyof Row & string], Declaration> : never
 
 export type KindOf<Row> = Row extends unknown
@@ -254,19 +289,19 @@ export type KindOf<Row> = Row extends unknown
 export type Kinds<T> = KindOf<T[keyof T]>
 export type ServiceKinds<T> = Exclude<Kinds<T>, "timer" | "when">
 
-export type Keys<Row, Kind extends string> =
-  Kind extends KindOf<Row>
-    ? {
-        [K in keyof Row & string]: Row[K] extends { readonly kind: Kind } ? K : never
-      }[keyof Row & string]
-    : never
-export type RowEventKeys<Row> = [HasDecl<Row>] extends [never]
-  ? keyof Row & string
-  : { [K in keyof Row & string]: Row[K] extends Declaration ? never : K }[keyof Row & string]
-export type RawNames<T, Kind extends string> = { [F in keyof T]: Keys<T[F], Kind> }[keyof T]
-export type Names<T, Kind extends string = "task"> = Kind extends Kinds<T> ? RawNames<T, Kind> : never
+export type Keys<Row, Kind extends string> = {
+  [K in keyof Row & string]: Row[K] extends { readonly kind: Kind } ? K : never
+}[keyof Row & string]
+export type RowEventKeys<Row> = {
+  [K in keyof Row & string]: Row[K] extends Declaration ? never : K
+}[keyof Row & string]
+export type Names<T, Kind extends string = "task"> = { [F in keyof T]: Keys<T[F], Kind> }[keyof T]
 export type Source<T, N, Kind extends string = "task"> = {
-  [F in keyof T & string]: N extends Keys<T[F], Kind> ? F : never
+  [F in keyof T & string]: N extends keyof T[F]
+    ? T[F][N] extends { readonly kind: Kind }
+      ? F
+      : never
+    : never
 }[keyof T & string]
 export type Service<T, N, Kind extends string = "task"> = T[Source<T, N, Kind>][N &
   keyof T[Source<T, N, Kind>]]
@@ -427,7 +462,9 @@ type Job = Owner & {
   readonly key: ((data: unknown) => unknown) | undefined
   readonly when?: ((data: unknown) => boolean) | undefined
 }
+const implementation = Symbol()
 export type TaskPlan = Job & {
+  readonly [implementation]?: unknown
   readonly kind: "task"
   readonly release?: string
   readonly input: string | undefined
@@ -485,10 +522,9 @@ type SuccessCases =
   | { done: Outcome; by?: never; match?: never }
   | { done?: never; by?: string; match: Record<string, Outcome> }
 type Entry = {
+  carries?: boolean | undefined
   event: string
   owner?: object
-  /** What a bare destination receives: a child's data on exit, or a task's result. */
-  gives?: "child" | "result"
 } & (
   | { choice: Outcome; by?: never; match?: never }
   | { by?: string | undefined; match: Record<string, Outcome>; choice?: never }
@@ -496,19 +532,17 @@ type Entry = {
 export type Context = {
   flow: Flow
   events: Set<string>
-  route: (
+  add: (
     event: string,
     branches: readonly Target[],
-  ) => (state: Snapshot, payload?: unknown) => import("./graph.js").Result
+  ) => void | ((state: Snapshot, payload?: unknown) => import("./graph.js").Result)
   scope?: ReadonlySet<string> | undefined
   state: string
   name: string
   timers: TimerPlan[]
   jobs: (TaskPlan | WatchPlan | ChildPlan | ParallelPlan)[]
   replies: Map<string, object>
-  states: Map<string, Row>
   resolve?: (name: string) => string
-  add: (event: string, branches: readonly Target[]) => void
 }
 
 /** Resolve single-state vs group ownership. */
@@ -520,7 +554,7 @@ export function lifetime(plan: Owner): Owner {
 // pure machines never load service result matching or ownership checks.
 export function reply(context: Context, entry: Entry) {
   const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
-  const { replies, scope, states, resolve, state, add } = context
+  const { replies, scope, resolve, state, add } = context
   const { event, by, choice, match } = entry
   if (!production) {
     const owner = entry.owner ?? scope ?? entry
@@ -528,31 +562,34 @@ export function reply(context: Context, entry: Entry) {
     if (prev && prev !== owner) invalid(`Duplicate activity "${event}"`)
     replies.set(event, owner)
   } else replies.set(event, entry)
-  const cases = match ? Object.entries(match) : [[undefined, choice] as const]
-  if (!production && !cases.length) invalid(`No targets at ${state}.${event}`)
-  add(
+  const at = production ? "" : state + "." + event
+  function targets(outcome: Outcome) {
+    const list = choices(outcome, at)
+    // A bare failure or match label selects a state. A mapper or data declaration can keep it.
+    const carries = match && by === undefined ? false : entry.carries
+    for (const target of list) {
+      target.carries = carries
+      if (resolve && target.to !== null) target.to = resolve(target.to)
+    }
+    return list
+  }
+  if (!match) return add(event, targets(choice))
+  // Keep the full set of possible targets for graph inspection. Read the
+  // discriminant exactly once, even for an arm with several guarded routes.
+  const arms = new Map<unknown, Target[]>()
+  const all = Object.entries(match).flatMap(([label, outcome]) => {
+    const arm = targets(outcome)
+    arms.set(label, arm)
+    return arm
+  })
+  if (!production && !all.length) invalid(`No targets at ${at}`)
+  return add(
     event,
-    cases.flatMap(([label, outcome]) =>
-      choices(outcome, production ? "" : state + "." + event).map<Target>(
-        ({ to: dest, map: reduce }) => {
-          const to = dest === null ? null : (resolve?.(dest) ?? dest)
-          const target = states.get(to ?? state)?.[shape]
-          return {
-            to,
-            map(data, payload) {
-              if (label !== undefined) {
-                const actual = by === undefined ? payload : (payload as Record<string, unknown>)[by]
-                if (actual !== label) return skip
-              }
-              if (reduce) return reduce(data, payload)
-              // A bare schema on other activities parses the latest data, even when a task has a result.
-              if (target?.parse && entry.gives !== "child") return forward(data)
-              return target && entry.gives ? forward(payload) : undefined
-            },
-          }
-        },
-      ),
-    ),
+    Object.assign(all, {
+      pick(value: unknown) {
+        return arms.get(by === undefined ? value : (value as Record<string, unknown>)[by]) ?? []
+      },
+    }),
   )
 }
 
@@ -564,16 +601,109 @@ export function select(data: unknown, input: string): unknown {
     : (data as Record<string, unknown>)[input]
 }
 
-type Declare<V> = <S, const R>(spec: Spec<Operation<S, V>, R>) => Request<S, V, R>
-type DeclareProgress<V, P> = <S, const R>(
-  spec: Spec<Operation<S, V, { readonly each: Choice<S, P> }>, R>,
-) => Request<S, V, R, P>
-/** A direct done destination can infer the result from its trusted fields. */
-export function task<V>(): Declare<V>
-export function task<V, P>(): DeclareProgress<V, P>
-export function task<S, const R>(spec: Spec<Operation<S, void>, R>): Request<S, never, R>
-export function task(spec?: unknown): unknown {
-  if (spec === undefined) return task
+// Keep literals on valid specs. An invalid input or key must not intersect
+// its expected type to never and make every valid sibling fail with it.
+type Settings<S, R> = Capture<
+  [Exclude<keyof R, OperationKeys>] extends [never]
+    ? Fits<R, R, { fail: unknown; input?: keyof S & string; key?: (data: S) => unknown }> extends true
+      ? R
+      : unknown
+    : unknown,
+  R
+>
+
+/** With a mapper or match, name the service result. A direct success infers it. */
+export function task<S, const R>(
+  spec: Settings<S, R> & Operation<NoInfer<S>, void, R>,
+): Request<S, never, R & Provider<{ infer: true }>>
+export function task<V, S, P, const R, const M, const B extends string = never>(
+  types: (DataType<V> | { readonly result: DataType<V>; readonly progress: DataType<P> }) &
+    (NoInfer<R> extends { each: unknown } ? { readonly progress: unknown } : DataType<unknown>),
+  spec: Settings<S, R> & Operation<NoInfer<S>, V, R, { readonly each?: Choice<NoInfer<S>, P> }, M, B>,
+): Request<S, V, R, R extends { each: unknown } ? P : never>
+export function task(source: unknown, options?: unknown): unknown {
+  const spec = options ?? source
+  return request(spec, { bind: bindTask, unbound: options === undefined })
+}
+
+// An untyped parameter must not erase the other services' requirements.
+// Use the input key as the inference site. The spec itself depends on this
+// parameter when TypeScript checks an inline key or when callback.
+type Parameter<K, I> = IsAny<K, I> extends true ? unknown : I
+type SelectedInput<K extends string, I> = Record<K, Parameter<K, I>>
+// A widened string guarantees no field.
+type Selection<K extends string, I, R> = Settings<NoInfer<SelectedInput<K, I>>, R> & {
+  readonly input: {} extends Record<K, 1> ? never : K
+}
+type ServiceInput<S, I, K extends keyof S> = unknown extends S
+  ? I
+  : NoInfer<[K] extends [never] ? S : S[K]>
+
+// A list of branches also has a map method. Give a single route its own context so
+// TypeScript can infer the service result before checking the mapper's parameters.
+type Mapped<S, V, D> = Options<S> & {
+  readonly done: Route<S, V, string | null, D>
+  readonly each?: never
+  readonly by?: never
+  readonly match?: never
+}
+
+// Keep S visible in the return type so on(data<T>, ...) can supply it before
+// TypeScript checks an inline service. Otherwise I comes from the function.
+/** Bind an async service. Use `done: { to, map }` when the service and mapper are both inline. */
+export function run<S, I, V, const D, const R, const K extends keyof S & string = never>(
+  run: Task<ServiceInput<S, I, K>, V>,
+  spec: Settings<S, R> &
+    Mapped<NoInfer<unknown extends S ? Parameter<K, I> : S>, V, D> & { readonly input?: K },
+): Request<S & (unknown extends S ? Parameter<K, I> : unknown), V, R & Provider<{ bound: true }>>
+/** Use the state as the service input. Without a declaration, its parameter supplies the state type. */
+export function run<
+  S,
+  I,
+  V,
+  const R,
+  const M,
+  const B extends string = never,
+  const K extends keyof S & string = never,
+>(
+  run: Task<ServiceInput<S, I, K>, V>,
+  spec: Settings<S, R> &
+    Operation<
+      NoInfer<unknown extends S ? Parameter<K, I> : S>,
+      V,
+      R,
+      { readonly each?: never },
+      M,
+      B
+    > & {
+      readonly input?: K
+    },
+): Request<S & (unknown extends S ? Parameter<K, I> : unknown), V, R & Provider<{ bound: true }>>
+/** With a named input, the mapper still receives the whole state. */
+export function run<I, V, const K extends string, const D, const R>(
+  run: Task<I, V>,
+  spec: Selection<K, I, R> & Mapped<NoInfer<SelectedInput<K, I>>, V, D>,
+): Request<SelectedInput<K, I>, V, R & Provider<{ bound: true }>>
+/** A named input requires that field on the state. */
+export function run<I, V, const K extends string, const R, const M, const B extends string = never>(
+  run: Task<I, V>,
+  spec: Selection<K, I, R> &
+    Operation<NoInfer<SelectedInput<K, I>>, V, R, { readonly each?: never }, M, B>,
+): Request<SelectedInput<K, I>, V, R & Provider<{ bound: true }>>
+export function run(source: unknown, spec: unknown): unknown {
+  if (typeof source !== "function") invalid("A task implementation must be a function")
+  return request(spec, { bind: bindTask, service: { [implementation]: source } })
+}
+
+export function request(
+  spec: unknown,
+  options: {
+    bind: TaskPlan[typeof bind]
+    release?: true
+    service?: Pick<TaskPlan, typeof implementation>
+    unbound?: boolean
+  },
+) {
   const has = Object.hasOwn
   if (
     !spec ||
@@ -582,10 +712,6 @@ export function task(spec?: unknown): unknown {
     has(spec, "done") === has(spec, "match")
   )
     invalid("Task needs fail and exactly one of done or match")
-  return request(spec, { bind: bindTask })
-}
-
-export function request(spec: object, options: { bind: TaskPlan[typeof bind]; release?: true }) {
   const job = spec as {
     when?: (data: unknown) => boolean
     key?: (data: unknown) => unknown
@@ -600,6 +726,8 @@ export function request(spec: object, options: { bind: TaskPlan[typeof bind]; re
     [expand](context: Context) {
       const { name, jobs, state, scope } = context
       install(context)
+      // A direct event can supply the input even when nothing else produces state data.
+      if (options.service) context.flow.inferred.add(state)
       const {
         input,
         when,
@@ -610,11 +738,11 @@ export function request(spec: object, options: { bind: TaskPlan[typeof bind]; re
         each = job.each !== undefined ? name + ".each" : undefined
       reply(context, {
         event: done,
-        ...(typeof job.done === "string" && { gives: "result" as const }),
+        carries: options.unbound ? undefined : true,
         ...(job.match ? { by: job.by, match: job.match } : { choice: job.done }),
       })
-      reply(context, { event: fail, choice: job.fail })
-      if (each) reply(context, { event: each, choice: job.each! })
+      reply(context, { event: fail, carries: false, choice: job.fail })
+      if (each) reply(context, { event: each, carries: true, choice: job.each! })
       if (scope?.size) return
       jobs.push(
         Object.freeze({
@@ -623,6 +751,7 @@ export function request(spec: object, options: { bind: TaskPlan[typeof bind]; re
           kind: "task",
           [runtime]: manage,
           [bind]: options.bind,
+          ...options.service,
           ...(options.release && { release: name + ".release" }),
           input,
           when,
@@ -726,8 +855,12 @@ export type Bindings = {
   control: Control | undefined
 }
 
-export function takeTask(services: Map<string, unknown>, name: string) {
-  const service = services.get(name)
+export function takeTask(
+  services: Map<string, unknown>,
+  plan: Pick<TaskPlan, "name" | typeof implementation>,
+) {
+  const { name } = plan
+  const service = services.has(name) ? services.get(name) : plan[implementation]
   if (typeof service !== "function") invalid(`Missing task for "${name}"`)
   services.delete(name)
   return service
@@ -773,7 +906,7 @@ export async function invoke(
 
 function bindTask(this: TaskPlan, { services, control }: Bindings): Runner {
   const { name, input, done, fail, each } = this
-  const service = control ? undefined : takeTask(services, name)
+  const service = control ? undefined : takeTask(services, this)
   return {
     ...this,
     taskName: name,

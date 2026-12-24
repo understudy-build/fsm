@@ -1,6 +1,6 @@
 import type { MachineView } from "./binding.js"
-import type { Call, Moment, Sending, Sent, Waiter } from "./send.js"
-import { expose, observers, Trail } from "./ref.js"
+import type { Cursor, Inbox, Moment, Sent, Turn, Waiter } from "./send.js"
+import { expose, observers, receipt, sent } from "./ref.js"
 import { tree } from "./tree.js"
 import { render } from "./view.js"
 import type { Owner, Reply } from "./lifetime.js"
@@ -28,7 +28,7 @@ import {
   type VetoOf,
 } from "./model.js"
 import type { ChildRef, Children, Checked, Omitted } from "./child.js"
-import type { AutoTable, Machine, RequiredEvents, Strict } from "./machine.js"
+import type { Machine, RequiredEvents, Strict } from "./machine.js"
 import type { Clock, ServiceOptions, Control } from "./work.js"
 import type { Deliver, Send, Ways } from "./direct.js"
 import { deliver, type Batch, type Delivery } from "./edge.js"
@@ -84,13 +84,8 @@ export type Actions<
     T,
     Row[J],
     Named<E, J>,
-    Sent<
-      S,
-      T,
-      K,
-      Row[J],
-      Strict<S, K, Row[J], AutoTable<T>> | VetoOf<Named<E, J>> | typeof queued | typeof stale
-    >
+    Sent<S, T, K, Row[J], Strict<S, K, Row[J], T> | VetoOf<Named<E, J>> | typeof queued | typeof stale>,
+    K
   >
 }
 
@@ -130,33 +125,7 @@ interface Mail<E> extends Moment {
   readonly accept?: () => boolean
   readonly outcome?: Reply["outcome"]
   readonly actions?: object
-  readonly commit?: (accepted: boolean) => void
-}
-
-const idle = Object.freeze({})
-// Tasks already run side by side and none of these promises reject, so waiting in turn is enough.
-async function collect(tasks: Call["tasks"]) {
-  const outcomes: [string, Status][] = []
-  for (const name in tasks) outcomes.push([name, await tasks[name]!])
-  // A task can be called __proto__, which an assignment would lose.
-  return Object.fromEntries(outcomes)
-}
-// One getter serves every step: a getter per step would give each object a layout of its own.
-const settled = {
-  configurable: true,
-  // Read once per step: React's use() needs a stable promise.
-  get(this: { tasks: Call["tasks"] }) {
-    const value = collect(this.tasks)
-    Object.defineProperty(this, "settled", { value })
-    return value
-  },
-}
-// Pending outcomes stay out of enumeration, so a logged, stored or compared step is plain data.
-export function sent(source: object, mail: Sending) {
-  // Every send gets here, and one defineProperties call takes twice as long as these two.
-  const define = Object.defineProperty
-  const step = define({ ...source }, "tasks", { value: mail.request?.tasks ?? idle })
-  return new Trail(define(step, "settled", settled), mail)
+  readonly commit?: Reply["commit"]
 }
 
 type Run = {
@@ -222,24 +191,19 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   let state: S = snapshot<S>(entry)
   const get = () => state
   const internal = new Set<string>(model.internal)
-  const waiters = new Set<Waiter>()
   const listeners = new Set<(state: S) => void>()
   // Every send wraps its event in a fresh envelope, including repeated events.
   const queue = new Set<Mail<E>>()
+  const features = model[runtime]
   const maxSteps = opts?.maxSteps ?? 10_000
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) throw new RangeError("Invalid maxSteps")
-  const features = model[runtime]
-  // Kept only while the code that made a send still runs, so holding on to a step never holds on to
-  // everything the actor did after it.
-  let last: Moment | null = null
-  let sends = 0
-  let lifetime = 0
-  let closed = false
+  const [waiters, cursor, trace] = inbox()
+  // Detaching renews the lifetime. Closing revokes it for good.
+  let lifetime: object | undefined = {}
   let actions: object | undefined
   let view: (ReturnType<typeof render> & { children?: object }) | undefined
-  let seen: S | undefined
-  // A defined counter means the queue is already draining.
-  let steps: number | undefined
+  // Zero marks an idle queue. Otherwise this is the number of the next delivery.
+  let steps = 0
   const handles: Children<T> & Handles = Object.create(null)
   if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
     follow(handles, { model, get, waiters, owner, clock: opts?.clock, origin: !control && !owner })
@@ -250,6 +214,8 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     | undefined
   const work = manage?.(model.plans, {
     session,
+    inbox,
+    receipt,
     owner,
     entry,
     opts,
@@ -272,40 +238,48 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     invalid("Unknown binding")
   if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") placed(handles)
 
+  /** Actors and regions follow the same delivery order, including dropped messages. */
+  function inbox(): Inbox {
+    const waiters = new Set<Waiter>()
+    let turn: Turn | undefined
+
+    function cut() {
+      turn!.deliveries.length = 0
+      turn!.waiters = turn = undefined
+    }
+
+    function cursor(): Cursor {
+      // A long synchronous producer can make many turns. Never split one send from its replies.
+      if (!turn) queueMicrotask(cut)
+      else if (!steps && turn.deliveries.length >= maxSteps) cut()
+      return { turn: (turn ??= { waiters, deliveries: [] }) }
+    }
+
+    function trace<A extends NonNullable<Moment["step"]>>(step: A, moment: Moment = {}) {
+      if (turn && !moment.step) {
+        if (moment.cursor) moment.cursor.index = turn.deliveries.length
+        turn.deliveries.push(moment)
+      }
+      moment.step = step
+      if (!("state" in step)) moment.request?.end(step)
+      for (const visit of waiters) visit(step, moment)
+      return step
+    }
+    return [waiters, cursor, trace]
+  }
+
   function visit() {
     const from = state.state
     const current: object = model[bind](state, {
       internal,
       send(event, routes) {
-        const request = routes && features.open?.(routes, from)
-        const mail = { event: event as Public, actions: current, request, waiters }
-        // A loop that never yields would keep its whole past alive. Only a new send cuts the record,
-        // so a wait right after a send always finds what that send led to.
-        if (steps === undefined && sends++ > maxSteps) cut()
-        if (!last) {
-          last = {}
-          queueMicrotask(cut)
-        }
+        const request = routes && features.open?.(routes, { from, receipt })
+        const mail = { event: event as Public, actions: current, request, cursor: cursor() }
         return sent(current === actions ? drain(mail) : trace(stale, mail), mail)
       },
     })
     if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") bound(handles, current)
     return current
-  }
-
-  function cut() {
-    if (last) last = last.next = null
-    sends = 0
-  }
-
-  /** Tell everyone who waits what became of a message, or that none can arrive for now. */
-  function trace<A extends NonNullable<Moment["step"]>>(step: A, moment: Moment = {}) {
-    // A message that already ran can still fail, but it keeps its place.
-    if (last && !moment.step) last = last.next = moment
-    moment.step = step
-    if (!("state" in step)) moment.request?.end(step)
-    for (const visit of waiters) visit(step, moment)
-    return step
   }
 
   function report(cause: unknown, routed?: true) {
@@ -316,8 +290,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     }
     try {
       if (opts?.onError) return opts.onError(cause)
-      if (owner) return owner.report(cause, routed)
-      if (routed) return
+      if (owner || routed) return owner?.report(cause, routed)
     } catch (error) {
       cause = error
     }
@@ -336,27 +309,32 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     }
   }
 
-  function output(delivery: Entry<S> & Batch<O>, batch: number) {
+  function output(delivery: Entry<S> & Batch<O>, batch: typeof lifetime) {
     delivery[deliver]?.({ output: opts?.onOutput, notify, current: () => batch === lifetime })
     // Terminal children close after their last output and before any new work starts.
     if (owner && batch === lifetime) notify(owner.commit, state)
   }
 
   function dispatch(mail: Mail<E>) {
-    if ((mail.actions && mail.actions !== actions) || mail.accept?.() === false) {
-      trace(stale, mail)
-      return
-    }
     // A callback can stop and restart synchronously. An old batch must never resume.
     const batch = lifetime
+    if ((mail.actions && mail.actions !== actions) || mail.accept?.() === false || batch !== lifetime)
+      return trace(stale, mail)
     const prev = state
-    const step = (model as Model<S, E, O, R>).attempt(state, mail.event)
-    const accepted = step.status === "accepted"
+    const step = (model as Model<S, E, O, R>).attempt(prev, mail.event)
+    const accepted = "state" in step
     // A guard or key can still throw here, before anything changes.
-    const abort = accepted && work?.release(step, mail)
-    mail.commit?.(accepted)
+    const abort = accepted && batch === lifetime && work?.release(step, mail)
+    if (batch !== lifetime) {
+      // A guard can close the actor while the scheduler is choosing its jobs.
+      // Discard any reservations it made after the close.
+      stopWork()?.()
+      return trace(stale, mail)
+    }
+    mail.commit?.(step)
     if (accepted) {
       if (step.kind === "enter") actions = undefined
+      view = undefined
       state = snapshot<S>(step)
       if (abort) abort()
     }
@@ -379,11 +357,11 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   }
 
   function drain(message?: Mail<E> | Reply) {
-    if (closed) return trace(stale, message as Mail<E>)
+    if (!lifetime) return trace(stale, message as Mail<E>)
     if (message) queue.add(message as Mail<E>)
-    if (steps !== undefined) return queued
-    steps = 0
-    let first: Step<S, O, R> | undefined
+    if (steps) return queued
+    steps = 1
+    let first: Step<S, O, R> | typeof stale = stale
     try {
       if (entry) {
         const initial = entry
@@ -392,7 +370,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
       }
       do {
         for (const mail of queue) {
-          if (++steps > maxSteps) {
+          if (steps++ > maxSteps) {
             // The queue was interrupted before the surviving visit could start work.
             work?.interrupt()
             trace(cancelled)
@@ -417,33 +395,34 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
         if (listeners.size) work?.start(state)
       } while (queue.size)
       // The queue is empty now. A send without a step was dropped by a stop or by the end of its visit.
-      return first ?? stale
+      return first
     } finally {
       if (queue.size) discard()
-      steps = undefined
+      steps = 0
     }
-  }
-
-  function close() {
-    closed = true
-    return detach()
   }
 
   // Revoke access to the whole session now. Its owner runs cleanup after all
   // outgoing siblings have also detached.
-  function detach() {
-    lifetime++
+  function release(next?: object) {
+    if (!lifetime) return
+    lifetime = next
+    view = actions = undefined
     discard(stopped)
     listeners.clear()
-    actions = undefined
     trace(stopped)
+    return stopWork()
+  }
+
+  function stopWork() {
     return work?.release({ kind: "stop", ...state })
   }
 
-  function subscribe(listener: (state: S) => void) {
-    if (closed) return () => {}
+  // The actor itself subscribes at start. Its subscription ends only on close.
+  function subscribe(listener?: (state: S) => void) {
+    if (!lifetime) return () => {}
     // Each subscription to the same callback has an independent lifetime.
-    const entry = (state: S) => listener(state)
+    const entry = (state: S) => listener?.(state)
     listeners.add(entry)
     if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") resumed(handles)
     function remove() {
@@ -455,7 +434,8 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     try {
       drain()
     } catch (error) {
-      remove()
+      if (listener) remove()
+      else release()?.()
       throw error
     }
     return remove
@@ -463,33 +443,22 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
 
   return {
     get [observers]() {
-      return closed ? undefined : waiters
+      return lifetime && waiters
     },
     children: Object.freeze<Children<T>>(handles),
     internal,
     enqueue: drain,
-    // This listener keeps work active between subscriptions. A failed start leaves nothing behind.
-    start() {
-      listeners.add(() => {})
-      if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") resumed(handles)
-      try {
-        drain()
-      } catch (error) {
-        close()?.()
-        throw error
-      }
-    },
+    start: subscribe,
     get,
     // Repeated reads of one commit return the same view.
     view() {
-      const send = (actions ??= visit())
       const children = handles[tree]?.views.get()
-      if (!view || seen !== state || view.send !== send || view.children !== children)
-        view = render((seen = state), { send, children })
+      if (!view || view.children !== children)
+        view = render(state, { send: (actions ??= visit()), children })
       return view
     },
     subscribe,
-    detach,
-    close,
+    detach: () => release({}),
+    close: release,
   }
 }

@@ -1,3 +1,4 @@
+import type { Shape } from "./author.js"
 import type { Plan } from "./activity.js"
 import type { Target } from "./graph.js"
 import type { Model } from "./journal.js"
@@ -128,16 +129,34 @@ function routes(model: Model, { state, event }: { state: string; event: string }
   const list = targets ?? model.edges.filter((edge) => edge.from === state && edge.event === event)
   const past = targets?.find(({ resume }) => resume)?.resume
   if (past) return [`→ the last state of ${past}, or ${targets!.at(-1)!.to}`]
-  const texts = [...new Set(list.map((target) => move(model, { from: state, target })))]
+  const texts = [...new Set(list.map((target) => move(model, { from: state, target, event })))]
   return texts.length === 1 ? texts : texts.map((text, index) => `${index + 1}. ${text}`)
 }
 
-function move(model: Model, { from, target }: { from: string; target: Target & { kind?: string } }) {
+function move(
+  model: Model,
+  { from, target, event }: { from: string; target: Target & { kind?: string }; event: string },
+) {
   const { to, map } = target
   const stays = to === null || target.kind === "stay"
-  const rows = (model as unknown as { [shape]: Map<string, { [shape]?: object }> })[shape]
-  const holds = rows.get(to ?? from)?.[shape] && !regionsAt(model, to ?? from).length
-  const stores = holds && !map && target.kind === undefined ? ["stores the data of the event"] : []
+  const rows = (model as unknown as { [shape]: Map<string, { [shape]?: Shape }> })[shape]
+  const name = to ?? from
+  const fields = rows.get(name)?.[shape]
+  const holds = fields
+    ? !fields.discard && !fields.regions
+    : target.carries !== false && model[runtime].inferred.has(name)
+  const result = model.plans.some((plan) => plan.kind === "task" && plan.done === event)
+  const child = model.plans.some((plan) => plan.kind === "child" && plan.replies.includes(event))
+  const stores =
+    holds && !map && target.kind === undefined
+      ? [
+          result
+            ? "stores the task result"
+            : child
+              ? "keeps any data the child returns"
+              : "stores the data of the event",
+        ]
+      : []
   if (stays) return [`stays in ${from}`, ...(map ? ["changes its data"] : stores)].join(", ")
   const next = model.plans.flatMap((plan) => {
     if (plan.kind === "parallel") return []

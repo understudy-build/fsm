@@ -26,8 +26,8 @@ it("keeps a pending send when a different action throws before commit", async ()
 it("settles the workflow independently when its first state matches", async () => {
   const read = Promise.withResolvers<string>()
   const model = f.machine("idle", {
-    idle: { open: "busy" },
-    busy: { read: f.task<string>()({ done: "idle", fail: "idle" }) },
+    idle: f.on(f.discard, { open: "busy" }),
+    busy: { read: f.task(f.data<string>, { done: "idle", fail: "idle" }) },
   })
   const app = f.actor(model, { tasks: { read: () => read.promise } })
   const run = app.view.send.open!()
@@ -43,7 +43,7 @@ it("shares an activation before and after its reply, and starts fresh on re-entr
     pages: compose.group(
       { one: { next: "two" }, two: { back: "one", close: "idle" } },
       {
-        read: f.task<number>()({ done: f.stay(() => {}), fail: "idle" }),
+        read: f.task(f.data<number>, { done: f.stay(() => {}), fail: "idle" }),
       },
     ),
   })
@@ -95,7 +95,7 @@ it("infers direct task values from explicit contracts", async () => {
     states: {
       idle: { open: "busy" },
       busy: { read: f.task({ done: "ready", fail: "idle" }) },
-      ready: f.state<{ amount: number }>(),
+      ready: f.data<{ amount: number }>,
     },
   })
   const app = f.actor(model, { tasks: { read: async () => ({ amount: 42 }) } })
@@ -181,15 +181,15 @@ it("cancels a queued send when feedback interrupts entry before its task starts"
 })
 
 it("binds a sibling send to the retained task before subscribers can change its key", async () => {
-  const page = f.state<{ city: string }>()
+  const page = f.data<{ city: string }>
   const model = f.machine("idle", {
-    idle: { open: "one" },
+    idle: f.on(f.discard, { open: "one" }),
     pages: compose.group(
       {
-        one: page({ next: "two" }),
-        two: page({ edit: f.stay((_, { city }: { city: string }) => ({ city })) }),
+        one: f.on(page, { next: "two" }),
+        two: f.on(page, { edit: f.stay((_, { city }: { city: string }) => ({ city })) }),
       },
-      { read: f.task<string>()({ input: "city", done: "idle", fail: "idle" }) },
+      { read: f.task(f.data<string>, { input: "city", done: "idle", fail: "idle" }) },
     ),
   })
   const app = f.actor(model, { tasks: { read: async (city) => city } })
@@ -205,10 +205,10 @@ it("binds a sibling send to the retained task before subscribers can change its 
 
 it("cancels the original send when a subscriber rekeys work before startup", async () => {
   const model = f.machine("idle", {
-    idle: { open: "busy" },
-    busy: f.state<{ city: string }>()({
+    idle: f.on(f.discard, { open: "busy" }),
+    busy: f.on(f.data<{ city: string }>, {
       edit: f.stay((_, { city }: { city: string }) => ({ city })),
-      read: f.task<string>()({ input: "city", done: "idle", fail: "idle" }),
+      read: f.task(f.data<string>, { input: "city", done: "idle", fail: "idle" }),
     }),
   })
   const searches: string[] = []
@@ -231,23 +231,23 @@ it("cancels the original send when a subscriber rekeys work before startup", asy
 })
 
 it("answers the latest query, unless the author pins the first request", async () => {
-  const query = f.state<{ query: string }>()
+  const query = f.data<{ query: string }>
   const typing = f.stay((_, { query }: { query: string }) => ({ query }))
   const found = f.to("ready", ({ query }: { query: string }, hit: string) => ({ query, hit }))
-  const ready = f.state<{ query: string; hit: string }>()
+  const ready = f.data<{ query: string; hit: string }>
   const follow = f.machine("idle", {
     idle: { search: "loading" },
-    loading: query({
+    loading: f.on(query, {
       search: typing,
-      lookup: f.task<string>()({ input: "query", done: found, fail: "idle" }),
+      lookup: f.task(f.data<string>, { input: "query", done: found, fail: "idle" }),
     }),
     ready,
   })
   const pin = f.machine("idle", {
     idle: { search: "loading" },
-    loading: query({
+    loading: f.on(query, {
       search: typing,
-      lookup: f.task<string>()({ input: "query", key: () => 0, done: found, fail: "idle" }),
+      lookup: f.task(f.data<string>, { input: "query", key: () => 0, done: found, fail: "idle" }),
     }),
     ready,
   })
@@ -354,7 +354,7 @@ it("does not start a write when the guard lookup misses", async () => {
   const enabled: Record<string, boolean> = { admin: true }
   const model = f.machine("idle", {
     idle: { go: "busy" },
-    busy: f.state<{ user: string }>()({
+    busy: f.on(f.data<{ user: string }>, {
       write: f.task({ when: ({ user }) => enabled[user]!, done: "idle", fail: "idle" }),
     }),
   })
@@ -376,7 +376,7 @@ it("follows a shared task through an automatic sibling transition", async () => 
     idle: { open: "one" },
     pages: compose.group(
       { one: { next: "two" }, two: { redirect: when(() => true, "three") }, three: {} },
-      { read: f.task<number>()({ done: f.stay(() => {}), fail: "idle" }) },
+      { read: f.task(f.data<number>, { done: f.stay(() => {}), fail: "idle" }) },
     ),
   })
   let reads = 0

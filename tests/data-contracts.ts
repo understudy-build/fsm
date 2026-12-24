@@ -3,7 +3,7 @@ import { child, position } from "../src/compose.js"
 import { emit, type OutputOf } from "../src/workflow.js"
 import * as persist from "../src/persist.js"
 import { simulate } from "../src/verify.js"
-import { object, string } from "valibot"
+import { object, pipe, string, transform } from "valibot"
 
 // A state of unknown data hides neither the outputs nor the refusals of the other edges.
 const inbox = f.machine("idle", {
@@ -13,7 +13,7 @@ const inbox = f.machine("idle", {
     ring: f.to("done", () => emit(undefined, "rang")),
     drop: f.to("done", () => f.refuse("busy")),
   },
-  held: f.state<unknown>(),
+  held: f.data<unknown>,
   done: {},
 })
 export const reason: f.ReasonOf<typeof inbox> = "busy"
@@ -27,43 +27,43 @@ f.machine("a", {
   // @ts-expect-error go may carry no data
   a: { go: "text", next: "b" },
   b: { go: "maybe" },
-  text: f.state<string>(),
-  maybe: f.state<string | undefined>(),
+  text: f.data<string>,
+  maybe: f.data<string | undefined>,
 })
 f.machine("a", {
   // @ts-expect-error go may carry a string
   a: { go: "nothing", next: "b" },
   b: { go: "maybe" },
-  nothing: f.state<undefined>(),
-  maybe: f.state<string | undefined>(),
+  nothing: f.data<undefined>,
+  maybe: f.data<string | undefined>,
 })
 
 // A result that no mapper touched is data, so a refusal has to fit the destination too.
 f.machine("due", {
   // @ts-expect-error a refusal is not a number
-  due: { pay: f.task<number | f.Refusal<"no">>()({ done: "paid", fail: "due" }) },
-  paid: f.state<number>(),
+  due: { pay: f.task(f.data<number | f.Refusal<"no">>, { done: "paid", fail: "due" }) },
+  paid: f.data<number>,
 })
 
 // Untyped data enters only a state that promises nothing about it.
 const parse = (): any => JSON.parse("{}")
 f.machine("idle", {
   idle: { load: f.to("ready", parse), note: f.to("ready", () => emit(parse(), 1)) },
-  ready: f.state<unknown>(),
+  ready: f.data<unknown>,
 })
 f.machine("idle", {
   idle: { load: f.to("ready", parse), count: f.to("ready", () => 1), clear: f.to("ready", () => {}) },
-  ready: f.state<any>(),
+  ready: f.data<any>,
 })
 f.machine("idle", {
   // @ts-expect-error decode untyped data first
   idle: { load: f.to("ready", parse) },
-  ready: f.state<{ n: number }>(),
+  ready: f.data<{ n: number }>,
 })
 f.machine("idle", {
   // @ts-expect-error an output does not make the data typed
   idle: { load: f.to("ready", () => emit(parse(), 1)) },
-  ready: f.state<{ n: number }>(),
+  ready: f.data<{ n: number }>,
 })
 const untyped = f.machine<{ state: { empty: void; full: any }; event: { put: void } }>()({
   initial: { state: "full", data: { a: 1 } },
@@ -77,22 +77,22 @@ persist.snapshot(untyped)
 declare const names: readonly string[]
 f.machine("idle", {
   idle: { load: f.to("ready", () => names), add: f.to("ready", () => [...names, "Ada"]) },
-  ready: f.state<readonly string[]>(),
+  ready: f.data<readonly string[]>,
 })
 f.machine("idle", {
   // @ts-expect-error the state lets its readers change the list
   idle: { load: f.to("ready", () => names) },
-  ready: f.state<string[]>(),
+  ready: f.data<string[]>,
 })
 
 // A direct transition stores its data as it arrives, so it takes only the fields of its state.
 type Article = { title: string; kind?: "news"; author?: { name: string } }
 const article = { title: "Field notes", secret: 1 }
 declare const clean: Article
-const page = f.state<Article>()
+const page = f.data<Article>
 const doc = f.machine("idle", {
   idle: { open: "page", copy: f.to("page", (_, { title }: Article) => ({ title })) },
-  page: page({ open: f.to("page"), edit: f.stay(), close: "idle" }),
+  page: f.on(page, { open: f.to("page"), edit: f.stay(), close: "idle" }),
 })
 doc.next.open(clean)
 doc.next.open({ title: "", kind: "news", author: { name: "" } })
@@ -170,7 +170,10 @@ f.actor(doc, { initial: { state: "page", data: article } })
 const load = f.machine("busy", {
   busy: {
     raw: f.task({ done: "page", fail: "busy" }),
-    mapped: f.task<Article>()({ done: f.to("page", (_, { title }) => ({ title })), fail: "busy" }),
+    mapped: f.task(f.data<Article>, {
+      done: f.to("page", (_, { title }) => ({ title })),
+      fail: "busy",
+    }),
   },
   page,
 })
@@ -191,7 +194,7 @@ f.actor(parent, { children: { job: { tasks: { raw: fetchArticle, mapped: fetchCl
 type Shape = { kind: "circle"; radius: number } | { kind: "square"; side: number }
 declare const circle: { kind: "circle"; radius: number }
 declare const both: { kind: "circle"; radius: number; side: number }
-const shapes = f.machine("idle", { idle: { draw: "drawn" }, drawn: f.state<Shape>() })
+const shapes = f.machine("idle", { idle: { draw: "drawn" }, drawn: f.data<Shape> })
 shapes.next.draw(circle)
 // @ts-expect-error side belongs to a square
 shapes.next.draw(both)
@@ -208,8 +211,8 @@ class Price extends Money {
 }
 const wallet = f.machine("empty", {
   empty: { pay: "held", index: "listed" },
-  held: f.state<Money>(),
-  listed: f.state<ReadonlyMap<string, number>>(),
+  held: f.data<Money>,
+  listed: f.data<ReadonlyMap<string, number>>,
 })
 wallet.next.pay(new Price(1))
 wallet.next.index(new Map([["a", 1]]))
@@ -217,8 +220,107 @@ wallet.next.index(new Map([["a", 1]]))
 // A schema decides what happens to the other fields.
 const parsed = f.machine("idle", {
   idle: { open: "page" },
-  page: f.schema(object({ title: string() }))({ edit: f.stay() }),
+  page: f.on(f.schema(object({ title: string() })), { edit: f.stay() }),
 })
-parsed.next.open(article).next.edit(article)
-parsed.next.open(article)
+const openedArticle = parsed.next.open(article)
+if (openedArticle.status === "accepted") openedArticle.next.edit(article)
 f.actor(parsed).view.send.open?.(article)
+
+const reading = f.schema(pipe(string(), transform(Number)))
+
+// The event supplies the schema input. Both the service and its override see the parsed reading.
+export const report = f.machine("idle", {
+  idle: { submit: "sending" },
+  sending: f.on(reading, {
+    send: f.run(async (value) => ({ receipt: value.toFixed() }), { done: "sent", fail: "idle" }),
+  }),
+  sent: f.on(f.discard, { back: "idle" }),
+})
+const submitted = report.next.submit("0010")
+if (submitted.status === "accepted") submitted.data.toFixed()
+// @ts-expect-error the parsed number cannot bypass the schema
+report.next.submit(10)
+// @ts-expect-error an override never receives the raw text
+f.actor(report, { tasks: { send: async (value: string) => ({ receipt: value }) } })
+
+// A direct reply supplies the input to its destination, even when it stays in place.
+const meter = f.machine("off", {
+  off: { start: "starting" },
+  starting: { load: f.task({ done: f.to("live"), fail: "off" }) },
+  live: f.on(reading, { refresh: f.task({ done: f.stay(), fail: "off" }) }),
+})
+const live = meter.next.start().next["load.done"]("0010")
+if (live.status !== "accepted") throw Error()
+const refreshed = live.next["refresh.done"]("0002")
+if (refreshed.status === "accepted") refreshed.data.toFixed()
+// @ts-expect-error load resolves to the schema input
+meter.next.start().next["load.done"](10)
+// @ts-expect-error refresh sends a new reading through the same parser
+live.next["refresh.done"](2)
+const run = simulate(meter)
+run.send("start")
+// @ts-expect-error a simulated task supplies the same raw input as a real one
+run.job("load").resolve(10)
+f.actor(meter, { tasks: { load: async () => "10", refresh: async (amount) => amount.toFixed() } })
+// @ts-expect-error the service cannot return the stored value directly
+f.actor(meter, { tasks: { load: async () => 10, refresh: async (amount) => amount.toFixed() } })
+
+// Although the current string fits the schema, no reply carries that string implicitly.
+const pending = f.data<string>
+f.machine("off", {
+  off: { start: "pending" },
+  // @ts-expect-error the task result is a number
+  pending: f.on(pending, { load: f.task(f.data<number>, { done: "ready", fail: "off" }) }),
+  ready: reading,
+})
+f.machine("off", {
+  off: { start: "pending" },
+  // @ts-expect-error an arbitrary error needs decoding before it can enter a string schema
+  pending: f.on(pending, { load: f.task({ done: "off", fail: "ready" }) }),
+  ready: reading,
+})
+f.machine("off", {
+  off: { start: "pending" },
+  // @ts-expect-error a timer carries no reading
+  pending: f.on(pending, { tick: f.after(10, f.to("ready")) }),
+  ready: reading,
+})
+
+const inferredReceipt = f.machine("saving", {
+  saving: { save: f.run(async () => "receipt", { done: "saved", fail: "failed" }) },
+  saved: {},
+  failed: {},
+})
+// @ts-expect-error a persisted service result needs a decoder for stored data
+persist.snapshot(inferredReceipt)
+persist.snapshot(inferredReceipt, { states: { saved: string() } })
+
+const byCity = f.machine("idle", {
+  idle: { search: "loading" },
+  loading: {
+    read: f.run(async (city: string) => city.length, { input: "city", done: "done", fail: "idle" }),
+  },
+  done: f.discard,
+})
+// @ts-expect-error an inferred service parameter still needs a decoder when restoring loading
+persist.snapshot(byCity)
+persist.snapshot(byCity, { states: { loading: object({ city: string() }) } })
+
+const noReceipt = f.machine("saving", {
+  saving: { write: f.run(async () => {}, { done: "saved", fail: "failed" }) },
+  saved: {},
+  failed: {},
+})
+persist.snapshot(noReceipt)
+
+f.machine<{ state: { saving: void; saved: void }; event: { restore: string } }>()({
+  initial: "saving",
+  states: {
+    saving: {
+      // @ts-expect-error a public event cannot put a string into a state inferred from a void result
+      restore: "saved",
+      write: f.run(async () => {}, { done: "saved", fail: "saving" }),
+    },
+    saved: {},
+  },
+})

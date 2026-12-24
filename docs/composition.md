@@ -46,12 +46,10 @@ export function describe(view: f.ViewOf<typeof player>) {
       "active.seeking": () => "Seeking",
     })
   }
-  return view.match(
-    { paused: () => "Paused" },
-    {
-      otherwise: ({ state }) => state, // "ended" | "failed"
-    },
-  )
+  return view.match({
+    paused: () => "Paused",
+    otherwise: ({ state }) => state, // "ended" | "failed"
+  })
 }
 ```
 
@@ -117,20 +115,18 @@ import * as f from "@local/fsm"
 import { child } from "@local/fsm/compose"
 import { waitFor } from "@local/fsm/workflow"
 
-const price = f.state<number>()
 const approval = f.machine("asking", {
   asking: { approve: "approved", reject: "denied" },
-  approved: price,
+  approved: f.data<number>, // TypeScript infers approve(amount: number).
   denied: {},
 })
 
 const checkout = f.machine("review", {
   review: {
-    // When `approval` reaches `approved`, parent moves to `paid` with the child's number data.
     approval: child(approval, { done: { approved: "paid", denied: "closed" } }),
     cancel: "closed",
   },
-  paid: price,
+  paid: {}, // TypeScript infers number from the child’s approved state.
   closed: { retry: "review" },
 })
 
@@ -144,7 +140,8 @@ console.log(order.get()) // { state: "paid", data: 42 }
 order.stop()
 ```
 
-- Each `done` arm accepts a state name, `f.to`, `f.stay`, or an array of branches. A bare state name copies the child's final data into `f.state<T>()`, parses it into `f.schema(...)`, or drops it into `{}`.
+- Use `f.schema(validator)` on the parent state to parse a child's result or `f.discard` to ignore it.
+- When the parent also holds data, a mapper receives both values. Use `f.to("summary", (parent, amount) => ({ ...parent, amount }))` to combine them or `f.to("summary", data => data)` to keep just the parent's data. Each arm also accepts `f.stay` or an array of branches.
 - When a child finishes, it delivers its own final outputs before the parent transitions, and skips starting any tasks on its finishing state. If the parent refuses the result, the parent stays put and the child remains closed.
 - Children start in declaration order. If one starts already in a finishing state, the parent handles it before starting the next child.
 - Provide child services matching the tree shape (`children: { document: { initial, children: { draft: { tasks } } } }`). `f.actor` requires services for every declared child, even those not yet active.
@@ -166,17 +163,16 @@ import { join } from "@local/fsm/compose"
 
 const side = f.machine("open", {
   open: { finish: "closed" },
-  closed: f.state<number>(),
+  closed: f.data<number>,
 })
 
 const socket = f.machine("connected", {
   connected: {
-    // Runs `reader` and `writer` simultaneously; moves to `released` when both hit `"closed"`.
     io: join({ reader: [side, "closed"], writer: [side, "closed"] }, "released"),
     cancel: "cancelled",
   },
-  // Receives `{ reader: number; writer: number }` from the completed children.
-  released: f.state<{ reader: number; writer: number }>(),
+  // TypeScript infers { readonly reader: number; readonly writer: number } from the join.
+  released: {},
   cancelled: {},
 })
 
@@ -210,7 +206,7 @@ import * as f from "@local/fsm"
 import { parallel } from "@local/fsm/compose"
 
 type Clip = { at: number }
-const clip = f.state<Clip>()
+const clip = f.data<Clip>
 const keep = (current: Clip) => current
 const seek = f.stay((_: Clip, at: number) => ({ at }))
 const show = f.to("visible")
@@ -218,9 +214,9 @@ const show = f.to("visible")
 const playback = f.machine(
   { state: "paused", data: { at: 0 } },
   {
-    paused: clip({ play: f.to("playing", keep), seek }),
-    playing: clip({ pause: f.to("paused", keep), stall: f.to("buffering", keep), seek }),
-    buffering: clip({ pause: f.to("paused", keep), ready: f.to("playing", keep), seek }),
+    paused: f.on(clip, { play: f.to("playing", keep), seek }),
+    playing: f.on(clip, { pause: f.to("paused", keep), stall: f.to("buffering", keep), seek }),
+    buffering: f.on(clip, { pause: f.to("paused", keep), ready: f.to("playing", keep), seek }),
   },
 )
 
@@ -230,7 +226,6 @@ const controls = f.machine("pinned", {
   hidden: { move: "visible", seek: "visible", pause: "pinned" },
 })
 
-// `parallel(...)` works like `f.state<T>()`: use it alone, or call `parallel(...)({...})` to add parent events.
 const player = f.machine("on", { on: parallel({ playback, controls }) })
 
 const app = f.actor(player)
@@ -280,7 +275,7 @@ app.stop()
 
 ### How parallel regions behave
 
-- **Atomic commits**: regions evaluate an event in declaration order from their pre-event state. Uninvolved regions stay put (keeping their running timers/tasks). If any region refuses or throws, **no** region moves. Subscribers fire once per commit, and outputs fire in declaration order via the actor's `onOutput`.
+- **Atomic commits**: regions evaluate an event in declaration order from their pre-event state. The actor checks each affected region’s work conditions and keys once before commit. Uninvolved regions keep their running timers and tasks. If any region refuses or throws, **no** region moves. Subscribers fire once per commit, and outputs fire in declaration order via the actor's `onOutput`.
 - **Shared event payloads**: regions handling the same event name must agree on its payload type (a region that takes no payload can share an event with one that does).
 - **Reading and sending**: state `data` is `{ [region]: snapshot }` (`data.playback.state`). Region views and handles live at `view.children.<name>` and `app.children.<name>` (`useActor(app.children.playback)` re-renders for that region alone). `view.send.play()` stays valid across region moves; `view.children.playback.send.play()` goes stale when `playback` moves (not when a sibling moves). Both reach every region.
 - **Tasks and types**: await a region's task via its own send (`view.children.upload.send.start().tasks.save`). Bind services under `children: { playback: { tasks } }`. Type a region prop as `f.ViewOf<typeof player>["children"]["controls"]`.
@@ -297,13 +292,13 @@ import { child } from "@local/fsm/compose"
 
 const upload = f.machine("sending", {
   sending: { finish: "sent" },
-  sent: f.state<string>(),
+  sent: f.data<string>,
 })
 
 const album = f.machine(
   { state: "open", data: { files: ["pier.jpg", "beach.jpg"], urls: [] } },
   {
-    open: f.state<{ files: readonly string[]; urls: readonly string[] }>()({
+    open: f.on(f.data<{ files: readonly string[]; urls: readonly string[] }>, {
       // Maintains one `upload` child per item in `data.files`.
       // `done` receives `{ id, value }` when any keyed child finishes.
       uploads: child(upload).each("files", {

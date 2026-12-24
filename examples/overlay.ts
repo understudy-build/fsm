@@ -2,16 +2,16 @@ import * as f from "../src/index.js"
 import { parallel } from "../src/compose.js"
 
 type Clip = { at: number }
-const clip = f.state<Clip>()
+const clip = f.data<Clip>
 const keep = (current: Clip) => current
 const seek = f.stay((_: Clip, at: number) => ({ at }))
 
 export const playback = f.machine(
   { state: "paused", data: { at: 0 } },
   {
-    paused: clip({ play: f.to("playing", keep), seek }),
-    playing: clip({ pause: f.to("paused", keep), stall: f.to("buffering", keep), seek }),
-    buffering: clip({ pause: f.to("paused", keep), ready: f.to("playing", keep), seek }),
+    paused: f.on(clip, { play: f.to("playing", keep), seek }),
+    playing: f.on(clip, { pause: f.to("paused", keep), stall: f.to("buffering", keep), seek }),
+    buffering: f.on(clip, { pause: f.to("paused", keep), ready: f.to("playing", keep), seek }),
   },
 )
 

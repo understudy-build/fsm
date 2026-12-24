@@ -13,8 +13,8 @@ const build = f.machine("testing", {
     }),
   },
   idle: { run: "testing" },
-  ready: f.state<{ results: readonly Item<string, number>[] }>(),
-  failed: f.state<{ id: string }>(),
+  ready: f.data<{ results: readonly Item<string, number>[] }>,
+  failed: f.data<{ id: string }>,
 })
 test("batch settlements are independent and ordered by ID selection", () => {
   const sim = simulate(build)
@@ -69,7 +69,7 @@ test("empty batches settle without a service call", () => {
     done: {},
     error: {},
   })
-  expect(simulate(empty).get()).toEqual({ state: "done" })
+  expect(simulate(empty).get()).toEqual({ state: "done", data: [] })
   expect(() => batch(["a", "a"], { done: "done", fail: "error" })).toThrow("distinct")
 })
 
@@ -78,7 +78,7 @@ test("changing ordered IDs replaces the batch, an equal selection keeps each pen
   const checks = f.machine(
     { state: "testing", data: { ids: ["one", "two"] } },
     {
-      testing: f.state<{ ids: string[] }>()({
+      testing: f.on(f.data<{ ids: string[] }>, {
         edit: f.stay((_, { ids }: { ids: string[] }) => ({ ids })),
         check: batch<number>()(
           ({ ids }) => {
@@ -93,8 +93,8 @@ test("changing ordered IDs replaces the batch, an equal selection keeps each pen
           }),
         ),
       }),
-      done: f.state<{ total: number }>(),
-      failed: f.state<{ id: string }>(),
+      done: f.data<{ total: number }>,
+      failed: f.data<{ id: string }>,
     },
   )
   const sim = simulate(checks)
@@ -120,7 +120,7 @@ test("changing ordered IDs replaces the batch, an equal selection keeps each pen
 test("duplicate IDs cannot replace a live batch, even on re-entry", () => {
   const checks = f.machine("idle", {
     idle: { run: "busy" },
-    busy: f.state<{ ids: string[] }>()({
+    busy: f.on(f.data<{ ids: string[] }>, {
       run: f.to("busy"),
       check: batch<number>()("ids", {
         done: "done",
@@ -128,7 +128,7 @@ test("duplicate IDs cannot replace a live batch, even on re-entry", () => {
       }),
     }),
     done: {},
-    failed: f.state<{ id: string }>(),
+    failed: f.data<{ id: string }>,
   })
   const sim = simulate(checks)
   const bad = { ids: ["api", "api"] }

@@ -312,10 +312,11 @@ export function watch(first?: unknown, second?: unknown): unknown {
       if (each) {
         reply(context, {
           event: each,
+          carries: true,
           ...(job.match ? { by: job.by, match: job.match } : { choice: job.each! }),
         })
       }
-      if (fail) reply(context, { event: fail, choice: job.fail! })
+      if (fail) reply(context, { event: fail, carries: false, choice: job.fail! })
       if (scope?.size) return
       const {
         input,

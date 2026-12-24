@@ -2,7 +2,7 @@ type Callback = (...args: never[]) => unknown
 export type Settings = {
   readonly children?: Readonly<Record<string, Settings | undefined>> | undefined
   readonly initial?: unknown
-  readonly tasks?: Readonly<Record<string, Callback>> | undefined
+  readonly tasks?: Readonly<Partial<Record<string, Callback>>> | undefined
   readonly watch?: Readonly<Record<string, Callback>> | undefined
   readonly onOutput?: unknown
   readonly onError?: unknown

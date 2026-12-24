@@ -25,7 +25,7 @@ const ignored = freeze({ status: "ignored" } as const)
 const noOutputs = freeze([])
 
 export type Result = Step<Snapshot, unknown, unknown>
-type Dispatch<T = Result> = (state: Snapshot, payload: unknown) => T
+type Dispatch = (state: Snapshot, payload?: unknown) => Result
 
 export const expand = Symbol()
 export const compound = Symbol()
@@ -36,22 +36,26 @@ export type Definition = {
 }
 
 export function build(definition: Definition) {
-  const nest = Object.values(definition.states)
-    .map((row) => (row as Partial<Compound>)?.[compound])
-    .find(Boolean)
-  const made = (nest ?? compile)(definition)
+  const nest = Object.values(definition.states).find(
+    (row) => (row as Partial<Compound>)?.[compound],
+  ) as Partial<Compound> | undefined
+  const made = (nest?.[compound] ?? compile)(definition)
   return (rawBrowser ? "production" : process.env.NODE_ENV) === "production" ? made : born(made)
 }
 
 type Compound = { [compound]: (definition: Definition) => ReturnType<typeof compile> }
 
 export type Target = {
+  /** Whether a reply carries data. Public events and unbound tasks defer to the destination. */
+  carries?: boolean | undefined
   to: string | null
   automatic?: true
-  map?: (data: unknown, payload: unknown) => unknown
+  map?: ((data: unknown, payload: unknown) => unknown) | undefined
   /** Take the leaf that this group remembers, if it matches the destination. */
   resume?: string
 }
+
+export type Targets = readonly Target[] & { readonly pick?: (payload: unknown) => readonly Target[] }
 
 // Public transitions and private outcomes share the same ordered-choice checks.
 export function choices(choice: Outcome, location: string) {
@@ -59,7 +63,8 @@ export function choices(choice: Outcome, location: string) {
   const list: readonly Branch<unknown, unknown>[] = Array.isArray(choice) ? choice : [choice]
   if (!production && !list.length) invalid(`No targets at ${location}`)
   return Array.from(list, (branch, index) => {
-    const target: Target = typeof branch === "string" ? { to: branch } : (branch as Target)
+    const target: Target =
+      typeof branch === "string" ? { to: branch } : { to: branch?.to, map: branch?.map }
     if (!production && typeof target?.map !== "function") {
       if (target?.to === undefined || target.map) invalid(`Missing mapper at ${location}`)
       if (index + 1 < list.length) invalid(`Early fallback at ${location}`)
@@ -70,7 +75,11 @@ export function choices(choice: Outcome, location: string) {
 
 export function checkRow(row: unknown, name: string) {
   // A row without events can be the function that declares its data.
-  if (!row || !(typeof row === "object" || shape in (row as object)) || Array.isArray(row))
+  if (
+    !row ||
+    !(typeof row === "object" || (typeof row === "function" && shape in row)) ||
+    Array.isArray(row)
+  )
     invalid(`Expected an event table for "${name}"`)
 }
 
@@ -81,83 +90,51 @@ export function compile(
   const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
   const jobs: Context["jobs"] = []
   const timers: TimerPlan[] = []
-  const flow: Flow = { record }
-  const states = new Map(Object.entries(definitions))
+  const inferred = new Set<string>()
+  const flow: Flow = { record, inferred }
   const events = new Set<string>()
   const replies = new Map<string, object>()
   const edges: Edge<Snapshot, Event>[] = []
-  type Route = Dispatch & { targets?: readonly Target[] }
-  const rows = new Map<string, Map<string, Route>>()
-  for (const [from, row] of states) {
+  const rows = new Map<string, { [shape]: Row[typeof shape]; routes: Map<string, Targets> }>()
+  // Each transition has one ordered list. The actor, debugger, pure cursor and
+  // automatic rules all read it. Keep the table independent of the source objects.
+  for (const [from, row] of Object.entries(definitions)) {
     if (!production) checkRow(row, from)
-    const routes = new Map<string, Route>()
-    rows.set(from, routes)
-    const route = (event: string, branches: readonly Target[]): Dispatch => {
-      const location = production ? "" : from + "." + event
+    const routes = new Map<string, Targets>()
+    rows.set(from, { [shape]: row[shape], routes })
+    const add = (event: string, branches: Targets): Dispatch | void => {
       const targets = new Set<string | null>()
-      const compiled = branches.map<Dispatch<Result | undefined>>(
-        ({ to: dest, map, automatic, resume }) => {
-          const stay = dest === null
-          const to = stay ? from : dest
-          const kind = stay ? "stay" : "enter"
-          const target = states.get(to)
-          if (!target) invalid(production ? "FSM2" : `Unknown target "${to}" at ${location}`)
-          if (!targets.has(dest)) {
-            targets.add(dest)
-            edges.push(freeze({ from, event, to, kind, ...(automatic && { automatic }) }))
-          }
-          const data = target[shape]
-          // Most edges enter a state without data. They skip every check below.
-          if (!map && !data && !resume)
-            return () => ({ state: to, status: "accepted", kind, outputs: noOutputs })
-          return (state, payload) => {
-            if (resume) {
-              const leaf = state.history?.[resume]
-              // Saved data already passed its schema. A transform must not run twice.
-              return leaf?.state === to
-                ? { status: "accepted", kind, ...snapshot(leaf), outputs: noOutputs }
-                : undefined
-            }
-            // Only a row that declares data keeps the payload of a bare destination.
-            const next = map ? map(state.data, payload) : data && payload
-            if (map && next === skip) return
-            const enter = (value: unknown) =>
-              snapshot({
-                state: to,
-                data: data?.parse ? data.parse(value, stay ? state.data : undefined) : value,
-              })
-            const decide = map && (next as { [decision]?: unknown } | null | undefined)?.[decision]
-            return decide
-              ? (decide as (target: { kind: "stay" | "enter"; enter: typeof enter }) => Result)({
-                  kind,
-                  enter,
-                })
-              : { status: "accepted", kind, ...enter(next), outputs: noOutputs }
-          }
-        },
-      )
-      return (state, payload) => {
-        for (const choose of compiled) {
-          const step = choose(state, payload)
-          if (step) return step
-        }
-        invalid(production ? "FSM3" : `No matching edge at ${location}`)
+      for (const { to: dest, automatic, map, carries } of branches) {
+        // A public event can also enter a state whose input is defined elsewhere.
+        if (dest !== null && (map || carries)) inferred.add(dest)
+        if (targets.has(dest)) continue
+        targets.add(dest)
+        edges.push(
+          freeze({
+            from,
+            event,
+            to: dest === null ? from : dest,
+            kind: dest === null ? "stay" : "enter",
+            ...(automatic && { automatic }),
+          }),
+        )
       }
-    }
-    const add = (event: string, branches: readonly Target[]) => {
-      const run: Route = route(event, branches)
-      run.targets = branches
-      routes.set(event, run)
+      if (branches[0]?.automatic)
+        return (state) => decide(state, { event: { type: event }, targets: branches })
+      routes.set(event, branches)
     }
     for (const [name, value] of Object.entries(row)) {
       if (value?.[expand])
-        value[expand]({ state: from, name, jobs, timers, replies, states, events, add, route, flow })
+        value[expand]({ state: from, name, jobs, timers, replies, events, add, flow })
       else {
         if (!production) events.add(name)
         add(name, choices(value, production ? "" : from + "." + name))
       }
     }
   }
+  for (const edge of edges)
+    if (!rows.has(edge.to))
+      invalid(production ? "FSM2" : `Unknown target "${edge.to}" at ${edge.from}.${edge.event}`)
   if (!production) {
     for (const name of replies.keys())
       if (events.has(name)) invalid(`Event "${name}" conflicts with a reply`)
@@ -165,6 +142,36 @@ export function compile(
   }
   function rowFor(name: string) {
     return rows.get(name) ?? invalid(production ? "FSM4" : `Unknown state "${name}"`)
+  }
+  function decide(
+    state: Snapshot,
+    { event: { type, data }, targets }: { event: Event; targets: Targets },
+  ): Result {
+    for (const { to, map, resume, carries = true } of targets.pick?.(data) ?? targets) {
+      const name = to ?? state.state
+      const leaf = resume ? state.history?.[resume] : undefined
+      if (resume && leaf?.state !== name) continue
+      const fields = rowFor(name)[shape]
+      const value = map
+        ? map(state.data, data)
+        : fields || (carries && inferred.has(name))
+          ? data
+          : undefined
+      if (map && value === skip) continue
+      const enter = (data: unknown, outputs: readonly unknown[] = noOutputs) =>
+        ({
+          status: "accepted",
+          kind: to === null ? "stay" : "enter",
+          ...snapshot(leaf ?? { state: name, data }),
+          outputs,
+        }) as const
+      // Only a mapper can make a decision. A payload is always data.
+      const act = map && (value as { [decision]?: (accept: typeof enter) => Result } | null)?.[decision]
+      const step = act?.(enter) ?? enter(value)
+      // History already contains parsed data.
+      return !leaf && "state" in step ? (fields?.parse?.(step, state) ?? step) : step
+    }
+    return invalid(production ? "FSM3" : `No matching edge at ${state.state}.${type}`)
   }
   function settle(state: Snapshot) {
     rowFor(state.state)
@@ -174,15 +181,16 @@ export function compile(
   const finish = flow.finish ?? record
   function attempt(source: Snapshot | string, input: Event | string): Result {
     const state = typeof source === "string" ? snapshot(source) : source
-    const { type, data } = toEvent(input)
-    const step = rowFor(state.state).get(type)?.(state, data) ?? ignored
+    const event = toEvent(input)
+    const branches = rowFor(state.state).routes.get(event.type)
+    const step = branches ? decide(state, { event, targets: branches }) : ignored
     return finish?.(state, step) ?? step
   }
   // Pure, live and tree sends all build the same event.
   const actions: Bind = (state, { send, internal }) => {
     const methods: Record<string, (payload?: unknown) => unknown> = Object.create(null)
-    rowFor(state.state).forEach((route, type) => {
-      if (!internal?.has(type)) methods[type] = (payload) => send(message(type, payload), route.targets)
+    rowFor(state.state).routes.forEach((targets, type) => {
+      if (!internal?.has(type)) methods[type] = (payload) => send(message(type, payload), targets)
     })
     return freeze(methods)
   }
@@ -203,7 +211,7 @@ export function compile(
   }
   return freeze({
     initial: snapshot(first),
-    [shape]: states,
+    [shape]: rows,
     [startup]: (state?: Snapshot | string) => (state === undefined ? first : settle(snapshot(state))),
     [runtime]: flow,
     [bind]: actions,
@@ -213,17 +221,16 @@ export function compile(
     internal: freeze([...internal, ...replies.keys()]),
     // Arm deadlines before calling a service, preserving registration order within each kind.
     plans: freeze([...timers, ...jobs]),
-    states: freeze([...states.keys()]),
+    states: freeze([...rows.keys()]),
     edges: freeze(edges),
     attempt,
     step(source: Snapshot | string, input: Event | string) {
       const step = attempt(source, input)
       if (step.status === "ignored") {
-        const { state } = snapshot(source)
         invalid(
           production
             ? "FSM5"
-            : `"${state}" cannot handle "${toEvent(input).type}". Use attempt instead.`,
+            : `"${snapshot(source).state}" cannot handle "${toEvent(input).type}". Use attempt instead.`,
         )
       }
       return step

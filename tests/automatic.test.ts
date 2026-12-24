@@ -8,7 +8,7 @@ import { analyze, verify, simulate, replay } from "../src/verify.js"
 
 const model = f.machine("idle", {
   idle: { start: "checking" },
-  checking: f.state<{ amount: number }>()({
+  checking: f.on(f.data<{ amount: number }>, {
     discard: when(({ amount }) => amount < 0, "failed"),
     accept: when(
       ({ amount }) => amount > 0,
@@ -17,7 +17,7 @@ const model = f.machine("idle", {
     later: when(() => true, "failed"),
     job: f.task({ done: "ready", fail: "failed" }),
   }),
-  logging: f.state<{ amount: number }>()({ finish: when(() => true, "ready") }),
+  logging: f.on(f.data<{ amount: number }>, { finish: when(() => true, "ready") }),
   ready: {},
   failed: {},
 })
@@ -239,7 +239,7 @@ test("revisiting a state with symbol data can make progress", () => {
   const countdown = f.machine(
     { state: "active", data: { [remaining]: 3 } },
     {
-      active: f.state<{ [remaining]: number }>()({
+      active: f.on(f.data<{ [remaining]: number }>, {
         tick: when(
           (data) => data[remaining] > 0,
           f.stay((data) => ({ [remaining]: data[remaining] - 1 })),
@@ -254,7 +254,7 @@ test("a state can lose its data and regain them during one automatic chain", () 
   const model = f.machine(
     { state: "editing", data: { draft: "old" } },
     {
-      editing: f.state<{ draft: string } | undefined>()({
+      editing: f.on(f.data<{ draft: string } | undefined>, {
         clear: when(
           (data) => data?.draft === "old",
           f.stay(() => undefined),
@@ -274,7 +274,7 @@ test("a state can lose its data and regain them during one automatic chain", () 
 test("an intervening visit with data does not erase a bare cycle", () => {
   const model = f.machine("idle", {
     idle: { start: "editing" },
-    editing: f.state<{ draft: string } | undefined>()({
+    editing: f.on(f.data<{ draft: string } | undefined>, {
       toggle: when(
         () => true,
         f.stay((data) => (data ? undefined : { draft: "retry" })),

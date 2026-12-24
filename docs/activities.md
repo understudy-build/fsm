@@ -1,8 +1,8 @@
 # Specialized work
 
-`@local/fsm/activities` adds async patterns that `f.task` and `f.after` do not cover. Declare them directly inside a state, just like `f.task`:
+Use `@local/fsm/activities` for batches, resources, subscriptions and timers that depend on state data.
 
-- **[Named `f.task`s](work.md#await-a-subset-of-tasks)** — fixed set of independent promises.
+- [`f.run` and `f.task`](work.md#await-a-subset-of-tasks) cover a fixed set of independent promises in the core package.
 - **[`batch`](#batches)** — run the same async function across a dynamic list of IDs.
 - **[`resource`](#compensating-resource-cleanup)** — acquire something and guarantee a compensating release even if the user leaves before acquisition finishes.
 - **[`watch`](#streams-and-subscriptions)** — open-ended streams, sockets, DOM listeners, or per-key subscriptions (the equivalent of XState's `fromCallback`).
@@ -14,29 +14,30 @@ Run one async function for a list of IDs. A send that enters the state gets a si
 
 ```ts
 import * as f from "@local/fsm"
-import { batch, type Item } from "@local/fsm/activities"
+import { batch } from "@local/fsm/activities"
 import * as check from "@local/fsm/verify"
 
 const build = f.machine("testing", {
   testing: {
-    // Runs tasks.check once per ID in parallel; `done` receives results in the original ID order.
+    // The IDs give each job the inferred input type "unit" | "api".
     check: batch<number>()(["unit", "api"], {
       done: [
         // Each item is `{ id, value }`. Skip to `review` if any check reported failures (!== 0).
         f.to("passed", (_, counts) => (counts.some(({ value }) => value !== 0) ? f.skip : undefined)),
-        f.to("review", (_, counts) => counts),
+        "review",
       ],
       // First rejection aborts sibling jobs and passes `{ id, cause }` to `fail`.
       fail: f.to("failed", (_, { id }) => id),
     }),
   },
-  review: f.state<readonly Item<string, number>[]>()({ retry: "testing" }),
-  failed: f.state<string>()({ retry: "testing" }),
+  // TypeScript infers readonly Item<"unit" | "api", number>[] in input order.
+  review: { retry: "testing" },
+  failed: { retry: "testing" }, // The mapper keeps just the ID, "unit" | "api".
   passed: {},
 })
 
 const run = check.simulate(build)
-// Even if "api" finishes before "unit", `done` receives ["unit", "api"] in declaration order.
+// Even if "api" finishes first, the item for "unit" comes first in the result.
 run.job("check", "api").resolve(0)
 run.job("check", "unit").resolve(0)
 console.log(run.get().state) // passed
@@ -57,9 +58,9 @@ import { batch } from "@local/fsm/activities"
 
 type Job = { id: "unit" | "api"; enabled: boolean }
 
-const checks = f.machine("idle", {
+export const checks = f.machine("idle", {
   idle: { run: "testing" },
-  testing: f.state<{ jobs: readonly Job[] }>()({
+  testing: f.on(f.data<{ jobs: readonly Job[] }>, {
     check: batch<number>()(
       ({ jobs }) => jobs.filter((job) => job.enabled).map((job) => job.id),
       ({ to }) => ({
@@ -69,8 +70,8 @@ const checks = f.machine("idle", {
       }),
     ),
   }),
-  done: f.state<{ total: number }>(),
-  failed: f.state<{ id: Job["id"] }>(),
+  done: {}, // TypeScript infers { readonly total: number }.
+  failed: {}, // The failure mapper preserves { readonly id: "unit" | "api" }.
 })
 ```
 
@@ -85,7 +86,7 @@ import * as check from "@local/fsm/verify"
 
 const booking = f.machine("idle", {
   idle: { book: "open" },
-  open: f.state<{ room: string; receipt?: string }>()({
+  open: f.on(f.data<{ room: string; receipt?: string }>, {
     close: "idle",
     // Acquires via `tasks.reserve`, releases via `tasks["reserve.release"]` on exit, key change, pause, or stop.
     reserve: resource<string>()({
@@ -116,7 +117,7 @@ release.resolve()
 
 ## Streams and subscriptions
 
-`watch<Value>()` is the equivalent of XState's `fromCallback` actor: use it for sources that push multiple values over time (WebSockets, media events, store subscriptions, or one subscription per item in a list). For a single request that reports progress and then finishes, use [`f.task<Result, Progress>()` with `each`](work.md#choose-when-work-restarts) instead.
+Use `watch<Value>()` for sources that push multiple values over time, such as WebSockets, media events and store subscriptions. It serves the same role as XState's `fromCallback` actor. For a single request that reports progress and then finishes, declare [a task with progress](work.md#choose-when-work-restarts) using `f.task({ result: f.data<Result>, progress: f.data<Progress> }, { each, done, fail })`.
 
 ```ts
 import * as f from "@local/fsm"
@@ -125,10 +126,9 @@ import { watch } from "@local/fsm/activities"
 const scores = f.machine(
   { state: "live", data: { games: ["A", "B"], points: {} } },
   {
-    live: f.state<{ games: readonly string[]; points: Record<string, number> }>()({
+    live: f.on(f.data<{ games: readonly string[]; points: Record<string, number> }>, {
       show: f.stay(({ points }, { games }: { games: readonly string[] }) => ({ games, points })),
-      // Keyed watch: maintains one live subscription per ID in `data.games`.
-      // Removing a game runs its cleanup; adding a game starts a fresh subscription.
+      // TypeScript infers a string id from games and a number value from watch<number>().
       feed: watch<number>()("games", {
         each: f.stay(({ games, points }, { id, value }) => ({
           games,
@@ -142,7 +142,7 @@ const scores = f.machine(
 const pushers = new Map<string, (points: number) => void>()
 const app = f.actor(scores, {
   watch: {
-    // Runs once per active game ID. Return a cleanup function (like React useEffect / XState fromCallback).
+    // Each added game starts a subscription. Removing it runs its cleanup.
     feed: (game, { push }) => {
       pushers.set(game, push)
       return () => pushers.delete(game)
@@ -157,12 +157,13 @@ app.stop()
 
 - **Keyed watch** (`watch<Value>()("fieldName", ...)` or a selector function): keys must be distinct `string`, finite `number`, or `bigint`. `each` receives `{ id, value }` and `fail` receives `{ id, cause }`.
 - **Single watch** (`watch<Value>()({ each })`): runs one subscription and passes `value` directly. Like `f.task`, it [requires `input` or `key`](work.md#declare-input-or-key-when-the-data-can-change) when another edge can mutate the state's data (pass `key: () => 0` if the runner reads latest data via `get()`). For a tagged union of messages, use `by` and `match` instead of `each`.
+- A bare target such as `each: "ready"` forwards the pushed value. With `by`, a `match` arm forwards the whole narrowed message. A string label or raw failure selects a state without supplying data unless the destination declares it. For a keyed watch, the payload includes the ID as shown above. A destination with `f.schema` parses the payload, and `f.discard` ignores it.
 - The runner's second argument provides `{ push, signal, get, after, fail }`: `get()` reads the latest state data, `after(ms, value)` schedules a delayed push, and `fail(error)` triggers the `fail` route when declared.
 - To keep a subscription alive across multiple states, declare it on a [`group` or `nest`](composition.md#nest-states-and-restore-history).
 
 | Pattern                                | Example                                                                                                     |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| One-shot request with progress updates | [`examples/search.ts`](../examples/search.ts) (`f.task<readonly string[], number>()` with `each`)           |
+| One-shot request with progress updates | [`examples/search.ts`](../examples/search.ts) (`progress: f.data<number>` with `each`)                      |
 | Shared media listener across states    | [`examples/video.ts`](../examples/video.ts) (`watch` declared in `group`)                                   |
 | Subscription per visible item          | [`examples/scoreboards.ts`](../examples/scoreboards.ts) (keyed `watch<number>()("games", ...)`)             |
 | Queued edits behind an active write    | [`examples/documents.ts`](../examples/documents.ts) (conditional `when` on separate `f.after` and `f.task`) |

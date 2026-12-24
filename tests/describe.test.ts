@@ -7,7 +7,7 @@ import { when } from "../src/workflow.js"
 
 const search = f.machine("idle", {
   idle: { search: "loading" },
-  loading: f.state<{ city: string; note?: string }>()({
+  loading: f.on(f.data<{ city: string; note?: string }>, {
     search: f.to("loading"),
     cancel: "idle",
     note: f.stay((data, note: string) => ({ ...data, note })),
@@ -21,11 +21,11 @@ const search = f.machine("idle", {
       f.to("failed", ({ city }) => ({ city })),
     ),
   }),
-  ready: f.state<{ place: string }>()({
+  ready: f.on(f.data<{ place: string }>, {
     search: "loading",
     save: [f.to("saved", ({ place }) => (place ? undefined : f.skip)), f.stay(() => f.refuse("Empty"))],
   }),
-  failed: f.state<{ city: string }>()({ retry: f.to("loading", (data) => data) }),
+  failed: f.on(f.data<{ city: string }>, { retry: f.to("loading", (data) => data) }),
   saved: {},
 })
 
@@ -43,7 +43,7 @@ test("describes each state of a machine that never ran", () => {
       slow     timer, fires 5 s after entry
         after  → failed
       lookup   task, starts on entry with "city", and starts over when "city" changes
-        done   → ready
+        done   → ready, stores the task result
         fail   → failed
 
     ready
@@ -84,7 +84,7 @@ test("narrows the description to one event or one task", () => {
 
     loading
       lookup  task, starts on entry with "city", and starts over when "city" changes
-        done  → ready
+        done  → ready, stores the task result
         fail  → failed
 
     A state takes no event that it does not list.
@@ -112,7 +112,7 @@ test("quotes guards and keys, and names what each kind of work waits for", () =>
   const model = f.machine(
     { state: "open", data: { id: 1, tries: 0, at: 5000 } },
     {
-      open: f.state<{ id: number; tries: number; at: number }>()({
+      open: f.on(f.data<{ id: number; tries: number; at: number }>, {
         tick: f.stay((data) => ({ ...data, tries: data.tries + 1 })),
         read: f.task({
           when: ({ tries }) => tries < 3,
@@ -174,7 +174,7 @@ test("follows groups, children and regions", () => {
 
     shown
       player    child machine, starts on entry
-        paused  → gone
+        paused  → gone, keeps any data the child returns
 
     gone
       nothing leaves this state
@@ -220,4 +220,16 @@ test("follows groups, children and regions", () => {
     A state takes no event that it does not list.
     Leaving a state, or entering it again, stops its work. Late replies and clicks from before do nothing."
   `)
+})
+
+test("describes results kept by plain rows and omitted by discard", () => {
+  const model = f.machine("reading", {
+    reading: { read: f.run(async () => 1, { done: "ready", fail: "failed" }) },
+    ready: { save: f.run(async () => 2, { done: "saved", fail: "failed" }) },
+    saved: f.discard,
+    failed: {},
+  })
+  expect(explain(model, "read")).toContain("→ ready, stores the task result")
+  expect(explain(model, "read")).not.toContain("→ failed, stores")
+  expect(explain(model, "save")).not.toContain("→ saved, stores")
 })

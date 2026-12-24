@@ -39,20 +39,20 @@ const stream =
 
 const lookup = f.machine("idle", {
   idle: { search: f.to("loading", () => ({ city: "Paris" })) },
-  loading: f.state<{ city: string }>()({
+  loading: f.on(f.data<{ city: string }>, {
     search: f.to("loading"),
     cancel: "idle",
     find: f.task({ input: "city", done: "ready", fail: "failed" }),
     slow: f.after(500, "failed"),
   }),
-  ready: f.state<number>()({ search: "loading" }),
+  ready: f.on(f.data<number>, { search: "loading" }),
   failed: { search: f.to("loading", () => ({ city: "Lyon" })), idle: debounce(200, "idle") },
 })
 type Edit = { text: string; saved?: string }
 const editor = f.machine(
   { state: "editing", data: { text: "" } },
   {
-    editing: f.state<Edit>()({
+    editing: f.on(f.data<Edit>, {
       edit: f.stay((data, text: string) => ({ ...data, text: String(text) })),
       submit: [
         f.to("saving", (data) => (data.text.length > 1 ? data : f.skip)),
@@ -62,7 +62,7 @@ const editor = f.machine(
         throw new RangeError("no")
       }),
     }),
-    saving: f.state<Edit>()({
+    saving: f.on(f.data<Edit>, {
       edit: f.stay((data, text: string) => ({ ...data, text: String(text) })),
       save: f.task({
         input: "text",
@@ -88,22 +88,25 @@ const video = f.machine("closed", {
 const upload = f.machine(
   { state: "sending", data: { sent: 0 } },
   {
-    sending: f.state<{ sent: number }>()({
-      send: f.task<number, number>()({
-        done: "sent",
-        each: f.stay((_, sent) => ({ sent })),
-        fail: "failed",
-      }),
+    sending: f.on(f.data<{ sent: number }>, {
+      send: f.task(
+        { result: f.data<number>, progress: f.data<number> },
+        {
+          done: "sent",
+          each: f.stay((_, sent) => ({ sent })),
+          fail: "failed",
+        },
+      ),
       late: f.after(700, "failed"),
     }),
-    sent: f.state<number>(),
+    sent: f.data<number>,
     failed: { retry: f.to("sending", () => ({ sent: 0 })) },
   },
 )
 const files = f.machine(
   { state: "open", data: { ids: ["a"], total: 0 } },
   {
-    open: f.state<{ ids: readonly string[]; total: number }>()({
+    open: f.on(f.data<{ ids: readonly string[]; total: number }>, {
       add: f.stay((data, id: string) => ({
         ...data,
         ids: data.ids.includes(id) ? data.ids : [...data.ids, id],
@@ -134,18 +137,18 @@ const tour = f.machine("paused", {
     levels: watch<number>()({ each: "ended" }),
     draft: child(editor),
   }),
-  ended: { replay: "active" },
+  ended: f.on(f.discard, { replay: "active" }),
 })
 const all = f.machine("idle", {
   idle: { run: f.to("running", () => [1, 2]) },
-  running: f.state<readonly number[]>()({
+  running: f.on(f.data<readonly number[]>, {
     calls: batch<number>()((ids: readonly number[]) => ids, {
       done: f.to("held", (_, items) => items.map(({ value }) => value).join()),
       fail: "idle",
     }),
     more: f.stay((ids) => (ids.length < 4 ? [...ids, ids.length + 1] : ids)),
   }),
-  held: f.state<string>()({
+  held: f.on(f.data<string>, {
     lock: resource<string>()({
       key: () => 0,
       done: f.stay((text, receipt) => [text, receipt].join(":")),

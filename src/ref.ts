@@ -1,30 +1,35 @@
+import { match } from "./matching.js"
 import type { session } from "./actor.js"
 import type { MachineView } from "./binding.js"
 import type { ChildRef } from "./child.js"
 import type { Machine } from "./machine.js"
-import type { Sending } from "./send.js"
+import type { Moment, Call, Cursor } from "./send.js"
 import { invalid, toEvent, type Event, type Snapshot } from "./model.js"
 
 export const observers = Symbol()
 
-class Itself {
-  constructor(step: object) {
-    return step
-  }
+const idle: Call["tasks"] = Object.freeze({})
+const define = Object.defineProperty
+// Leave raw steps, shared stop signals and user data untouched.
+export function receipt<T extends object>(step: T) {
+  return define({ ...step }, "match", { value: match })
 }
-/**
- * Link a step to the message behind it, so `waitFor` can follow the step. A private field adds
- * nothing to a logged or compared step, and costs a send no time, unlike a hidden property.
- */
-export class Trail extends Itself {
-  #sent: Sending
-  constructor(step: object, sent: Sending) {
-    super(step)
-    this.#sent = sent
-  }
-  static of(step: object) {
-    return #sent in step && step.#sent
-  }
+
+type Send = Moment & { cursor: Cursor }
+// Only the original send can start a wait. A clone carries neither its cursor nor its methods.
+export const cursors = new WeakMap<object, Cursor>()
+export function sent(step: object, mail: Send) {
+  const tasks = mail.request?.tasks ?? idle
+  // Only allocate the aggregate promise if requested. Cache it for React's use().
+  let settled: Promise<Record<string, unknown>> | undefined
+  const result = define(define(receipt(step), "tasks", { value: tasks }), "settled", {
+    get: () =>
+      (settled ??= Promise.all(
+        Object.entries(tasks).map(async ([name, task]) => [name, await task]),
+      ).then(Object.fromEntries)),
+  })
+  cursors.set(result, mail.cursor)
+  return result
 }
 
 /** The handle of an actor or a child. Its session refuses every call once it closes. */

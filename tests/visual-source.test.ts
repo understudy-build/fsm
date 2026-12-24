@@ -76,8 +76,8 @@ describe.each(["typescript", "ts6", "ts5"])("with %s", (typescript) => {
     const upload = `import * as f from "../src/index.js"
 export const upload = f.machine("idle", {
   idle: { pick: "sending" },
-  sending: f.state<{ file: string }>()({ send: "sent", slow: f.after(1000, "idle") }),
-  sent: f.state<{ url: string }>()({ reset: "idle" }),
+  sending: f.on(f.data<{ file: string }>, { send: "sent", slow: f.after(1000, "idle") }),
+  sent: f.on(f.data<{ url: string }>, { reset: "idle" }),
 })
 `
     const shop = await workshop({ "upload.ts": upload }, { typescript })
@@ -102,11 +102,11 @@ export const upload = f.machine("idle", {
     const lookup = `import * as f from "../src/index.js"
 export const lookup = f.machine("idle", {
   idle: { find: "loading" },
-  loading: f.state<{ city: string }>()({
-    load: f.task<{ x: number }>()({ input: "city", done: "found", fail: "idle" }),
+  loading: f.on(f.data<{ city: string }>, {
+    load: f.task(f.data<{ x: number }>, { input: "city", done: "found", fail: "idle" }),
   }),
-  found: f.state<{ x: number }>()({ read: f.to("shown", ({ x }) => ({ text: String(x) })) }),
-  shown: f.state<{ text: string }>()({ again: "idle" }),
+  found: f.on(f.data<{ x: number }>, { read: f.to("shown", ({ x }) => ({ text: String(x) })) }),
+  shown: f.on(f.data<{ text: string }>, { again: "idle" }),
 })
 `
     const shop = await workshop({ "lookup.ts": lookup }, { typescript })
@@ -132,6 +132,123 @@ export const lookup = f.machine("idle", {
     expect(await faultsOf({ kind: "remove state", state: "found" })).toMatchObject([
       { ...load, message: "Unknown destination 'found' at loading.load" },
     ])
+  })
+
+  test("renames and retargets an inline result without changing its mapper", async () => {
+    const source = `import * as f from "../src/index.js"
+export const search = f.machine("idle", {
+  idle: { search: "loading", restore: "ready" },
+  loading: f.on(f.data<string>, {
+    lookup: f.run(async query => ({ title: query.trim() }), {
+      done: { to: "ready", map: (_, result) => result.title },
+      fail: "idle",
+    }),
+  }),
+  ready: {},
+})
+`
+    const shop = await workshop({ "search.ts": source }, { typescript })
+    const graph = await shop.load("search.ts", "search")
+    const draft = await save(shop, {
+      graph,
+      edits: [
+        { kind: "rename state", state: "ready", name: "shown" },
+        { kind: "retarget event", from: "loading", event: "lookup.done", to: "shown", next: "loading" },
+      ],
+    })
+    expect(draft.faults).toEqual([])
+    expect(shop.read("search.ts")).toBe(
+      source.replace('to: "ready"', 'to: "loading"').replaceAll("ready", "shown"),
+    )
+    expect(await shop.load("search.ts", "search")).toEqual(draft.graph)
+  })
+
+  test("adding a handler to a renamed state preserves its discard declaration", async () => {
+    const source = `import * as f from "../src/index.js"
+
+async function read() { return "ready" }
+export const lookup = f.machine("loading", {
+  loading: { load: f.run(read, { done: "ready", fail: "offline" }) },
+  ready: f.discard,
+  offline: {},
+})
+`
+    const shop = await workshop({ "lookup.ts": source }, { typescript })
+    const graph = await shop.load("lookup.ts", "lookup")
+    const draft = await save(shop, {
+      graph,
+      edits: [
+        { kind: "rename state", state: "ready", name: "shown" },
+        { kind: "add event", from: "shown", event: "reload", to: "loading" },
+      ],
+    })
+    expect(draft.faults).toEqual([])
+    expect(shop.read("lookup.ts")).toBe(
+      source
+        .replace('done: "ready"', 'done: "shown"')
+        .replace("ready: f.discard", 'shown: f.on(f.discard, { reload: "loading" })'),
+    )
+  })
+
+  test("the first event wraps just that use of a data declaration", async () => {
+    const source = `import * as f from "../src/index.js"
+import * as v from "valibot"
+
+const page = f.data<{ text: string }>
+export const book = f.machine("index", {
+  index: { open: "page", review: "preview", zoom: "size", count: "total" },
+  page,
+  preview: page,
+  size: f.data<number>,
+  total: f.schema(v.pipe(v.string(), v.transform(Number))),
+})
+`
+    const shop = await workshop({ "book.ts": source }, { typescript })
+    const graph = await shop.load("book.ts", "book")
+    const draft = await save(shop, {
+      graph,
+      edits: [
+        { kind: "add event", from: "page", event: "close", to: "index" },
+        { kind: "add event", from: "size", event: "reset", to: "size" },
+        { kind: "add event", from: "total", event: "clear", to: "index" },
+        { kind: "add event", from: "total", event: "back", to: "page" },
+      ],
+    })
+    expect(draft).toMatchObject({ written: true, faults: [] })
+    expect(shop.read("book.ts")).toBe(
+      source
+        .replace("  page,", '  page: f.on(page, { close: "index" }),')
+        .replace("size: f.data<number>", 'size: f.on(f.data<number>, { reset: f.to("size") })')
+        .replace(
+          "total: f.schema(v.pipe(v.string(), v.transform(Number)))",
+          'total: f.on(f.schema(v.pipe(v.string(), v.transform(Number))), { clear: "index", back: "page" })',
+        ),
+    )
+    expect(await shop.load("book.ts", "book")).toEqual(draft.graph)
+  })
+
+  test("adding an event uses only an `on` imported from the machine library", async () => {
+    const source = `import { machine, data, on } from "../src/index.js"
+export const lamp = machine("off", { off: { press: "lit" }, lit: data<number> })
+`
+    const other = source.replace("data, on", "data") + 'import { on } from "./switch.js"\n'
+    const shop = await workshop(
+      { "lamp.ts": other, "switch.ts": "export const on = true\n" },
+      { typescript },
+    )
+    const graph = await shop.load("lamp.ts", "lamp")
+    const edits: Edit[] = [{ kind: "add event", from: "lit", event: "stop", to: "off" }]
+    const blocked = opened(await shop.ask({ graph, edits }))
+    const why = "Import `on` alongside `machine` to add an event"
+    expect(blocked.source.rows.lit?.closed).toBe(why)
+    expect(blocked.refused?.why).toBe(why + ".")
+    expect(blocked.diff).toBe("")
+
+    shop.write("lamp.ts", source)
+    expect(await save(shop, { graph, edits })).toMatchObject({ written: true, faults: [] })
+    expect(shop.read("lamp.ts")).toBe(
+      source.replace("data<number>", 'on(data<number>, { stop: "off" })'),
+    )
   })
 
   test("edits files that no configuration lists", async () => {
@@ -163,18 +280,18 @@ export const lookup = f.machine("idle", {
 const letter = `\ufeff// The desk.
 import * as f from '../src/index.js'
 
-const page = f.state<{ text: string }>()
+const page = f.data<{ text: string }>
 
 /* prettier-ignore */
 export const desk = f.machine({ state: 'draft', data: { text: '' } }, {
-    draft : page({
+    draft : f.on(page, {
         // Typing keeps the state.
         write: f.stay((_, text: string) => ({ text })), // no trim
         send:   f.to('sent',   (page) => ({ text:page.text   }) ),
         drop: 'binned' /* for good */ },
     ),
     // Where it waits.
-    sent: page({ recall: f.to('draft', ({ text }) => ({ text })), drop: 'binned' }),
+    sent: f.on(page, { recall: f.to('draft', ({ text }) => ({ text })), drop: 'binned' }),
 
     binned: {}, // the end
 })

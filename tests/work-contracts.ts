@@ -14,8 +14,10 @@ import { simulate } from "../src/verify.js"
 
 export const count = f.machine("idle", {
   idle: { search: "loading" },
-  loading: f.state<string>()({ lookup: f.task({ key: (city) => city, done: "ready", fail: "idle" }) }),
-  ready: f.state<number>(),
+  loading: f.on(f.data<string>, {
+    lookup: f.task({ key: (city) => city, done: "ready", fail: "idle" }),
+  }),
+  ready: f.data<number>,
 })
 const city: f.InputOf<typeof count, "loading"> = "Paris"
 const size: f.DataOf<typeof count, "ready"> = 5
@@ -38,12 +40,12 @@ export const build = f.machine("checking", {
       fail: f.to("failed", (_, error) => ({ id: error.id })),
     }),
   },
-  review: f.state<{ items: readonly Item<string, number>[] }>()({
+  review: f.on(f.data<{ items: readonly Item<string, number>[] }>, {
     pass: when(({ items }) => items.every(({ value }) => value === 0), "passed"),
     expire: debounce(500, "passed"),
   }),
   passed: {},
-  failed: f.state<{ id: "api" | "ui" }>(),
+  failed: f.data<{ id: "api" | "ui" }>,
 })
 export const suite: f.TaskOf<typeof build, "suite"> = async (id, { signal }) => {
   signal.throwIfAborted()
@@ -61,7 +63,7 @@ export function batchChecks() {
 }
 export const booking = f.machine("idle", {
   idle: { book: "reserving" },
-  reserving: f.state<{ expires: number; receipt?: string }>()({
+  reserving: f.on(f.data<{ expires: number; receipt?: string }>, {
     timeout: deadline(({ expires }) => expires, "idle"),
     room: resource<string>()({
       done: f.stay(({ expires }, receipt) => ({ expires, receipt })),
@@ -86,9 +88,10 @@ deadline(() => "tomorrow", "idle")
 f.machine("idle", {
   idle: {
     // @ts-expect-error a release binding cannot shadow a task
-    room: resource<string>()({ done: "idle", fail: "idle" }),
+    room: resource<string>()({ done: "closed", fail: "idle" }),
     "room.release": f.task({ done: "idle", fail: "idle" }),
   },
+  closed: {},
 })
 // @ts-expect-error batches receive one ID per item
 batch(["a"], { input: "ignored", done: "idle", fail: "idle" })
@@ -129,13 +132,13 @@ export const completed: OutputOf<typeof pipeline> = { type: "finished" }
 type Suite = "lint" | "types"
 export const selected = f.machine("idle", {
   idle: { run: "testing", sample: "sampling" },
-  testing: f.state<{ ids: readonly Suite[] }>()({
+  testing: f.on(f.data<{ ids: readonly Suite[] }>, {
     check: batch<number>()("ids", {
       done: f.to("done", (_, items) => ({ counts: items.map((item) => item.value) })),
       fail: f.to("failed", (_, error) => ({ id: error.id })),
     }),
   }),
-  sampling: f.state<{ cases: readonly { label: Suite }[]; ids: number[] }>()({
+  sampling: f.on(f.data<{ cases: readonly { label: Suite }[]; ids: number[] }>, {
     sample: batch(
       ({ cases }) => cases.map(({ label }) => label),
       ({ to }) => ({
@@ -150,8 +153,8 @@ export const selected = f.machine("idle", {
       }),
     ),
   }),
-  done: f.state<{ counts: number[] }>(),
-  failed: f.state<{ id: Suite }>(),
+  done: f.data<{ counts: number[] }>,
+  failed: f.data<{ id: Suite }>,
 })
 export const check: f.TaskOf<typeof selected, "check"> = async (id) => {
   const key: Suite = id
@@ -159,7 +162,7 @@ export const check: f.TaskOf<typeof selected, "check"> = async (id) => {
 }
 export const run = simulate(selected)
 const watched = f.machine("idle", {
-  all: group({ idle: { next: "busy" }, busy: {} }, { feed: watch<number>()({ each: "busy" }) }),
+  all: group({ idle: { next: "busy" }, busy: f.discard }, { feed: watch<number>()({ each: "busy" }) }),
 })
 export const feedRunner: WatchOf<typeof watched, "feed"> = (_, { push }) => {
   push(1)
@@ -172,7 +175,7 @@ export function selectionChecks() {
   // @ts-expect-error an unchecked suite is not selected
   run.job("check", "other")
 }
-f.state<{ label: string }>()({
+f.on(f.data<{ label: string }>, {
   // @ts-expect-error the selected field must contain a list of IDs
   check: batch<number>()("label", { done: "ready", fail: "failed" }),
 })
@@ -216,7 +219,12 @@ export function taskProgress() {
   // @ts-expect-error the simulator offers the same capabilities as the task
   simulate(retry).job("load").push()
   const upload = f.machine("running", {
-    running: { send: f.task<void, number>()({ each: f.stay(() => {}), done: "end", fail: "end" }) },
+    running: {
+      send: f.task(
+        { result: f.data<void>, progress: f.data<number> },
+        { each: f.stay(() => {}), done: "end", fail: "end" },
+      ),
+    },
     end: {},
   })
   f.actor(upload, { tasks: { send: async (_, { push }) => push(1) } })
@@ -240,7 +248,7 @@ watch<Notice>()({
 })
 const byRevision = { each: "end", key: (s: { revision: number }) => s.revision } as const
 const byInput = { each: "end", input: "revision" } as const
-f.state<{ ids: string[]; revision: number }>()({
+f.on(f.data<{ ids: string[]; revision: number }>, {
   // @ts-expect-error the keyed watch already selects its restart keys
   events: watch<number>()("ids", byRevision),
   // @ts-expect-error the keyed runner takes the item ID as its input
@@ -259,42 +267,45 @@ f.machine("open", {
 // Without input or key, work keeps the data it read at the start. Another edge that can
 // change that data has to say what happens to the running request.
 type Query = { query: string }
-const query = f.state<Query>()
+const query = f.data<Query>
 const typing = f.stay((_, { query }: Query) => ({ query }))
-const answer = f.state<Query & { hit: string }>()
+const answer = f.data<Query & { hit: string }>
 const found = f.to("ready", ({ query }: Query, hit: string) => ({ query, hit }))
 const outcome = { done: found, fail: "idle" } as const
 f.machine("idle", {
   idle: { search: "loading" },
   // @ts-expect-error a late Rome answer could land on a Paris query
-  loading: query({ search: typing, lookup: f.task<string>()(outcome) }),
+  loading: f.on(query, { search: typing, lookup: f.task(f.data<string>, outcome) }),
   ready: answer,
 })
 f.machine("idle", {
   idle: { search: "loading" },
-  loading: query({ search: f.to("loading"), lookup: f.task<string>()(outcome) }),
+  loading: f.on(query, { search: f.to("loading"), lookup: f.task(f.data<string>, outcome) }),
   ready: answer,
 })
 const pinned = { key: () => 0, ...outcome } as const
 f.machine("idle", {
   idle: { search: "loading" },
-  loading: query({ search: typing, lookup: f.task<string>()(pinned) }),
+  loading: f.on(query, { search: typing, lookup: f.task(f.data<string>, pinned) }),
   ready: answer,
 })
 const same = f.stay(({ query }: Query) => ({ query }))
 f.machine("idle", {
   idle: { search: "loading" },
   // Its own replies cannot make a request stale, and a watch without replies stores nothing.
-  loading: query({
-    load: f.task<string, number>()({ each: same, done: same, fail: same }),
+  loading: f.on(query, {
+    load: f.task(
+      { result: f.data<string>, progress: f.data<number> },
+      { each: same, done: same, fail: same },
+    ),
     title: watch({}),
   }),
 })
 f.machine("idle", {
   idle: { search: "loading" },
   // @ts-expect-error a sibling task can change the query
-  loading: query({
-    lookup: f.task<string>()(outcome),
+  loading: f.on(query, {
+    lookup: f.task(f.data<string>, outcome),
     suggest: f.task({ input: "query", done: same, fail: "idle" }),
   }),
   ready: answer,
@@ -302,14 +313,14 @@ f.machine("idle", {
 f.machine("idle", {
   idle: { search: "loading" },
   // @ts-expect-error a timer can change the query
-  loading: query({ lookup: f.task<string>()(outcome), tick: f.after(10, same) }),
+  loading: f.on(query, { lookup: f.task(f.data<string>, outcome), tick: f.after(10, same) }),
   ready: answer,
 })
 f.machine("idle", {
   idle: { search: "loading" },
   // @ts-expect-error a stream can change the query
-  loading: query({
-    lookup: f.task<string>()(outcome),
+  loading: f.on(query, {
+    lookup: f.task(f.data<string>, outcome),
     feed: watch<string>()({ input: "query", each: same }),
   }),
   ready: answer,
@@ -317,8 +328,8 @@ f.machine("idle", {
 f.machine("idle", {
   idle: { search: "loading" },
   // @ts-expect-error a child result can change the query
-  loading: query({
-    lookup: f.task<string>()(outcome),
+  loading: f.on(query, {
+    lookup: f.task(f.data<string>, outcome),
     picker: child(retry, { done: { ready: same } }),
   }),
   ready: answer,
@@ -326,14 +337,14 @@ f.machine("idle", {
 f.machine("idle", {
   idle: { search: "loading" },
   // @ts-expect-error a resource keeps the receipt for its first query
-  loading: query({ search: typing, room: resource<string>()({ done: same, fail: "idle" }) }),
+  loading: f.on(query, { search: typing, room: resource<string>()({ done: same, fail: "idle" }) }),
 })
 f.machine("idle", {
   idle: { search: "loading" },
   // @ts-expect-error a subscription keeps reporting on its first query
-  loading: query({ search: typing, feed: watch<string>()({ each: same }) }),
+  loading: f.on(query, { search: typing, feed: watch<string>()({ each: same }) }),
 })
-const row = query({ lookup: f.task<string>()(outcome) })
+const row = f.on(query, { lookup: f.task(f.data<string>, outcome) })
 f.machine("idle", {
   idle: { search: "loading" },
   // @ts-expect-error the group's handler can change the query
@@ -343,19 +354,22 @@ f.machine("idle", {
 f.machine("idle", {
   idle: { search: "list" },
   // @ts-expect-error a shared task outlives the move to its sibling
-  results: group({ list: query({ map: "map" }), map: query }, { lookup: f.task<string>()(outcome) }),
+  results: group(
+    { list: f.on(query, { map: "map" }), map: query },
+    { lookup: f.task(f.data<string>, outcome) },
+  ),
   ready: answer,
 })
-const tabs = { list: query({ map: "map" }), map: query({ list: "list" }) }
+const tabs = { list: f.on(query, { map: "map" }), map: f.on(query, { list: "list" }) }
 f.machine("idle", {
   idle: { search: "results" },
   // @ts-expect-error a nested task outlives moves inside its group
-  results: nest("list", tabs)({ lookup: f.task<string>()(outcome) }),
+  results: nest("list", tabs)({ lookup: f.task(f.data<string>, outcome) }),
   ready: answer,
 })
 f.machine("idle", {
   idle: { search: "results" },
-  results: nest("list", tabs)({ lookup: f.task<string>()(pinned) }),
+  results: nest("list", tabs)({ lookup: f.task(f.data<string>, pinned) }),
   ready: answer,
 })
 f.machine<{
@@ -368,7 +382,7 @@ f.machine<{
     loading: {
       search: typing,
       // @ts-expect-error explicit contracts follow the same rule
-      lookup: f.task<string>()({ done: found, fail: "idle" }),
+      lookup: f.task(f.data<string>, { done: found, fail: "idle" }),
     },
     ready: {},
   },

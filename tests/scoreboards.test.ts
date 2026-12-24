@@ -1,5 +1,5 @@
 import { test, expect } from "vitest"
-import { actor, machine, state, stay } from "../src/index.js"
+import { actor, machine, on, data, stay } from "../src/index.js"
 import { watch } from "../src/activities.js"
 import { virtualClock } from "../src/verify.js"
 import { dashboard, liveScores } from "../examples/scoreboards.js"
@@ -13,7 +13,7 @@ function manualScores(follow: Parameters<typeof liveScores>[0]) {
       data: { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
     },
     {
-      live: state<Board>()({
+      live: on(data<Board>, {
         show: stay(({ scores }, { games }: { games: string[] }) => {
           const keep = new Set(games)
           return { games: [...games], scores: new Map([...scores].filter(([game]) => keep.has(game))) }
@@ -168,7 +168,7 @@ test("a synchronous member may remove a sibling before startup, and a late clean
   const clearable = machine(
     { state: "live", data: { games: ["A", "B"] as readonly string[] } },
     {
-      live: state<{ games: readonly string[] }>()({
+      live: on(data<{ games: readonly string[] }>, {
         scores: watch()("games", {
           each: stay(() => ({ games: [] })),
         }),
@@ -198,7 +198,7 @@ test("selector faults are atomic and settled keys stay spent", () => {
   const table = machine(
     { state: "live", data: { ids: [1] as readonly number[], received: [] as readonly number[] } },
     {
-      live: state<{ ids: readonly number[]; received: readonly number[] }>()({
+      live: on(data<{ ids: readonly number[]; received: readonly number[] }>, {
         set: stay(({ received }, { ids }: { ids: number[] }) => ({ ids, received })),
         feed: watch()("ids", {
           each: stay(({ ids, received }, { id }) => ({ ids, received: [...received, id] })),
@@ -229,7 +229,7 @@ test("a failing sibling selector cannot orphan a live subscription during rollba
       data: { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
     },
     {
-      live: state<Board>()({
+      live: on(data<Board>, {
         show: stay(({ scores }, { games }: { games: string[] }) => {
           const keep = new Set(games)
           return { games: [...games], scores: new Map([...scores].filter(([g]) => keep.has(g))) }

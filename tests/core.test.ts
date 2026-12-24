@@ -6,7 +6,7 @@ import {
   machine,
   refuse,
   skip,
-  state,
+  data,
   stay,
   to,
   type EventOf,
@@ -304,7 +304,7 @@ test("spread-copied refuse and emit decisions retain captured values", () => {
         return { ...step, data: { x: 2 }, outputs: [{ type: "pong" }] } as unknown as typeof step
       }),
     },
-    b: state<{ x: number }>(),
+    b: data<{ x: number }>,
   })
   expect(m.attempt("a", "deny")).toEqual({ status: "refused", reason: "old" })
   expect(m.attempt("a", "send")).toEqual({

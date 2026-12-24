@@ -1,5 +1,5 @@
-import type { StateRow } from "./author.js"
-import type { Behaves, DataOk, Emission, Keys, One } from "./edge.js"
+import type { State } from "./author.js"
+import type { Behaves, DataOk, Direct, Keys, One, Target } from "./edge.js"
 import type {
   Args,
   Event,
@@ -52,22 +52,16 @@ type Plain<Site, D> = D extends object
       : true
   : false
 // The input of a row with a schema, whose validator decides what happens to unknown fields.
-type Parsed<Row> = Row extends StateRow<unknown, infer I> ? I : never
-/**
- * Whether edge C stores its data as it arrives, and could store a field too many. A mapper or a schema
- * decides otherwise. No mapper returns an emission without outputs, so that type marks an edge
- * written without one.
- */
-export type Stores<T, C> =
+type Parsed<Row> = Row extends State<unknown, infer I> ? I : never
+/** Only a direct edge to a trusted record stores the payload without checking its fields. */
+export type Stores<T, C, F = never> =
   One<C> extends infer B
-    ? B extends { readonly to: infer K; map: (...args: never[]) => infer D }
-      ? IsKnown<B, D> extends true
-        ? D extends Emission<infer In, never>
-          ? IsNever<B, K extends keyof T ? Parsed<T[K]> : never> extends true
-            ? IsKnown<B, In> extends true
-              ? true extends Plain<B, In>
-                ? true
-                : false
+    ? B extends string | Direct<string | null>
+      ? Target<B, F> extends infer K extends keyof T
+        ? T[K] extends State<infer D, never>
+          ? IsKnown<B, D> extends true
+            ? true extends Plain<B, D>
+              ? true
               : false
             : false
           : false
@@ -89,14 +83,14 @@ export type Known<X> = unknown extends X ? never : X
  * these names, so machines whose other edges differ still compare.
  */
 export type Ways<T> = {
-  [F in keyof T as [StoredNames<T, T[F]>] extends [never] ? never : F]: StoredNames<T, T[F]>
+  [F in keyof T as [StoredNames<T, T[F], F>] extends [never] ? never : F]: StoredNames<T, T[F], F>
 }
-type StoredNames<T, R> = {
+type StoredNames<T, R, F> = {
   [K in keyof R & string]: R[K] extends { readonly spec: { readonly done: infer D } }
-    ? true extends Stores<T, D>
+    ? true extends Stores<T, D, F>
       ? `${K}.done`
       : never
-    : true extends Stores<T, R[K]>
+    : true extends Stores<T, R[K], F>
       ? K
       : never
 }[keyof R & string]
@@ -114,8 +108,8 @@ export type CheckMessage<Names, E extends Event, M, F = Fault<Names, E, M>> = [F
   : { readonly data: F }
 
 /** Deliver event E over edge C, passing its data. The same types always give the same send. */
-export type Send<T, C, E extends Event, A> =
-  true extends Stores<T, C> ? <Data>(...args: Payload<E, Data>) => A : (...args: Args<E>) => A
+export type Send<T, C, E extends Event, A, F> =
+  true extends Stores<T, C, F> ? <Data>(...args: Payload<E, Data>) => A : (...args: Args<E>) => A
 
 /** Name one event and pass its data, or pass a whole message whose type is known only at run time. */
 export type Deliver<E extends Event, in out W, out A> = {

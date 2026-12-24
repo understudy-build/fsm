@@ -43,8 +43,8 @@ export function resource<R>(): Declare<R>
 export function resource(): unknown {
   function bind(this: TaskPlan, { services, control }: Bindings): Runner {
     const { name, done, fail, release, input } = this
-    const acquire = control ? undefined : takeTask(services, name)
-    const refund = control ? undefined : takeTask(services, release!)
+    const acquire = control ? undefined : takeTask(services, this)
+    const refund = control ? undefined : takeTask(services, { name: release! })
     // Streams stay live after the acquisition reply, including a stay in the owner.
     return {
       ...lifetime(this),

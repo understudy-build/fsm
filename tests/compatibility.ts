@@ -1,7 +1,9 @@
 import {
   after,
   machine,
-  state,
+  on,
+  data,
+  discard,
   task,
   to,
   type Actor,
@@ -70,7 +72,7 @@ machine("x", {
     go: to(target, () => {}),
   },
   a: {},
-  b: state<{ amount: number }>(),
+  b: data<{ amount: number }>,
 })
 
 // Indexed hierarchical tables preserve group memberships and nested transitions.
@@ -99,7 +101,7 @@ const approveBare = machine("asking", {
 })
 const approveData = machine("asking", {
   asking: { approve: "approved", deny: "denied" },
-  approved: state<{ amount: number }>(),
+  approved: data<{ amount: number }>,
   denied: {},
 })
 export const explicitBareChild = machine<{ state: ExplicitS; event: ExplicitE }>()({
@@ -115,15 +117,15 @@ export const explicitDataChild = machine<{ state: ExplicitS; event: ExplicitE }>
   states: {
     idle: { go: "active" },
     active: { check: child(approveData, { done: { approved: "done", denied: "idle" } }) },
-    done: {},
+    done: discard,
   },
 })
 export const explicitTask = machine<{ state: ExplicitS; event: ExplicitE }>()({
   initial: "idle",
   states: {
     idle: { go: "active" },
-    active: { load: task<number>()({ done: "done", fail: "idle" }) },
-    done: {},
+    active: { load: task(data<number>, { done: "done", fail: "idle" }) },
+    done: discard,
   },
 })
 export const explicitAuto = machine<{ state: ExplicitS; event: ExplicitE }>()({
@@ -139,7 +141,7 @@ export const exportedNext = loop.next.go().next
 export const exportedStep = loop.next.go()
 const keyed = machine("idle", {
   idle: { start: "running" },
-  running: state<{ id: number }>()({ stop: "idle" }),
+  running: on(data<{ id: number }>, { stop: "idle" }),
 })
 export const exportedDataStep = keyed.next.start({ id: 1 })
 export const exportedJoin = machine("idle", {
@@ -148,7 +150,7 @@ export const exportedJoin = machine("idle", {
   done: {},
 })
 const nestedGroup = nest("draft", {
-  draft: state<{ text: string }>()({ finish: "done" }),
+  draft: on(data<{ text: string }>, { finish: "done" }),
   done: {},
 })({ close: "closed" })
 export const exportedHistory = machine("closed", {
@@ -158,8 +160,8 @@ export const exportedHistory = machine("closed", {
 export const exportedHistoryStep = exportedHistory.next.resume({ text: "hi" })
 const taskCursorModel = machine("idle", {
   idle: { start: "busy" },
-  busy: { run: task<number>()({ done: to("done", (_, value) => ({ value })), fail: "idle" }) },
-  done: state<{ value: number }>(),
+  busy: { run: task(data<number>, { done: to("done", (_, value) => ({ value })), fail: "idle" }) },
+  done: data<{ value: number }>,
 })
 export const exportedTaskStep = taskCursorModel.next.start()
 

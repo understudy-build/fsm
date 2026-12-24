@@ -142,7 +142,10 @@ test("exploration schedules both joined tasks by child even with identical servi
   })
   if (result.status !== "broken") throw Error("join never finished")
   expect(result.trace).toHaveLength(2)
-  expect(simulate(screen, result.trace).get()).toEqual({ state: "ready" })
+  expect(simulate(screen, result.trace).get()).toEqual({
+    state: "ready",
+    data: { a: undefined, b: undefined },
+  })
 })
 
 test("explore replays a paused grandchild with fresh work and preserves its latest state", () => {

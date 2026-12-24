@@ -8,8 +8,8 @@ const save = f.to("saving", ({ draft }: v.InferOutput<typeof fields>) => ({ curr
 
 export const drafts = f.machine("idle", {
   idle: { edit: "editing" },
-  editing: draft({ edit: f.to("editing"), debounce: f.after(1_500, save) }),
-  saving: saving({
+  editing: f.on(draft, { edit: f.to("editing"), debounce: f.after(1_500, save) }),
+  saving: f.on(saving, {
     edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({ current, queued: draft })),
     save: f.task({
       input: "current",
@@ -21,7 +21,7 @@ export const drafts = f.machine("idle", {
       fail: f.to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
     }),
   }),
-  failed: draft({ edit: "editing", retry: save }),
+  failed: f.on(draft, { edit: "editing", retry: save }),
 })
 
 type Save = (draft: string, signal: AbortSignal) => Promise<void>

@@ -13,9 +13,9 @@ const post = f.machine("draft", {
     ),
     discard: "gone",
   },
-  saving: f.state<{ title: string }>()({
+  saving: f.on(f.data<{ title: string }>, {
     rename: f.stay((_, { title }: { title: string }) => ({ title })),
-    save: f.task<number>()({ input: "title", done: "saved", fail: "failed" }),
+    save: f.task(f.data<number>, { input: "title", done: "saved", fail: "failed" }),
     audit: f.task({ input: "title", done: f.stay(({ title }) => ({ title })), fail: "failed" }),
   }),
   saved: {},
@@ -43,6 +43,30 @@ it("returns a plain step at once and hands out its tasks separately", async () =
   expect(structuredClone(step)).toEqual(step)
   expect(step).not.toHaveProperty("then")
   expect(await step.tasks.save).toEqual({ status: "done", value: 7 })
+  app.stop()
+})
+
+it("matches a send by status and passes its original handle to the selected arm", async () => {
+  const { app, draft } = open()
+  const step = draft.send.submit({ title: "A" })
+  const outcome = step.match({
+    accepted: (sent) => {
+      expect(sent).toBe(step)
+      return waitFor(sent, "saved")
+    },
+    otherwise: ({ status }) => {
+      throw Error(status)
+    },
+  })
+  expect(await outcome).toMatchObject({ status: "done", state: "saved" })
+  const value = await step.tasks.save
+  expect(value.match({ done: ({ value }) => value, otherwise: () => 0 })).toBe(7)
+  expect((await step.settled).save).toBe(value)
+  expect({ ...value }).toStrictEqual({ status: "done", value: 7 })
+  expect(structuredClone(value)).toStrictEqual({ status: "done", value: 7 })
+  const stale = draft.send.submit({ title: "B" })
+  expect(stale.match({ accepted: () => "sent", otherwise: ({ status }) => status })).toBe("stale")
+  expect((await stale.tasks.save).match({ otherwise: ({ status }) => status })).toBe("stale")
   app.stop()
 })
 
@@ -83,7 +107,7 @@ it("runs observed work only while someone subscribes", () => {
 it("answers a send made before anyone subscribes with what its task does later", async () => {
   const job = f.machine("idle", {
     idle: { start: "busy" },
-    busy: { retry: f.to("busy"), work: f.task<number>()({ done: "done", fail: "idle" }) },
+    busy: { retry: f.to("busy"), work: f.task(f.data<number>, { done: "done", fail: "idle" }) },
     done: {},
   })
   let runs = 0
@@ -95,7 +119,7 @@ it("answers a send made before anyone subscribes with what its task does later",
   expect(runs).toBe(0)
   app.subscribe(() => {})
   expect(await retry.tasks.work).toEqual({ status: "done", value: 1 })
-  expect(app.get()).toEqual({ state: "done" })
+  expect(app.get()).toEqual({ state: "done", data: 1 })
   app.stop()
 })
 
@@ -115,11 +139,23 @@ it("follows a send once a subscriber lets its work run", async () => {
 it("reads a refusal synchronously, and every task of the send reports it", async () => {
   const { app, draft } = open()
   const step = draft.send.submit({ title: "" })
-  if (step.status !== "refused") throw Error(step.status)
-  expectTypeOf(step.reason).toEqualTypeOf<"missing title">()
-  expect(step.reason).toBe("missing title")
-  const save = await draft.send.submit({ title: "" }).tasks.save
-  expect(save).toEqual({ status: "refused", reason: "missing title" })
+  const reason = step.match({
+    refused: ({ reason }) => reason,
+    otherwise: ({ status }) => {
+      throw Error(status)
+    },
+  })
+  expectTypeOf(reason).toEqualTypeOf<"missing title">()
+  expect(reason).toBe("missing title")
+  expect(app.view).toBe(draft)
+
+  // A refusal settles each task before the send returns.
+  const first = await Promise.race([step.tasks.save, "still pending"])
+  expect(first).toEqual({ status: "refused", reason })
+  const results = await step.settled
+  for (const result of Object.values(results)) {
+    expect(result.match({ refused: ({ reason }) => reason, otherwise: () => null })).toBe(reason)
+  }
   app.stop()
 })
 
@@ -136,6 +172,32 @@ it("resolves the tasks of a send from an ended visit as stale", async () => {
   app.stop()
 })
 
+it.each([
+  { selected: true, outcome: "stopped" },
+  { selected: false, outcome: "skipped" },
+])("can report a $outcome task when its guard stops the actor", async ({ selected, outcome }) => {
+  const form = f.machine("draft", {
+    draft: { submit: "saving" },
+    saving: {
+      save: f.task({
+        when: (): boolean => {
+          app.stop()
+          return selected
+        },
+        done: "saved",
+        fail: "draft",
+      }),
+    },
+    saved: {},
+  })
+  const app = f.actor(form, { tasks: { save: async () => {} } })
+  const step = app.view.send.submit!()
+  if (step.status !== "stale") throw Error(step.status)
+  const task = await step.tasks.save
+  expectTypeOf<"stopped" | "skipped">().toExtend<typeof task.status>()
+  expect(task.status).toBe(outcome)
+})
+
 it("settles every task by name without rejecting", async () => {
   const { app, draft } = open(() => Promise.reject("offline"))
   const { save, audit } = await draft.send.submit({ title: "A" }).settled
@@ -145,7 +207,7 @@ it("settles every task by name without rejecting", async () => {
   app.stop()
 })
 
-it("queues a nested send and reports its later refusal through the task", async () => {
+it("reports a queued send's refusal through both its task and waitFor", async () => {
   const model = f.machine("off", {
     off: { on: "on" },
     on: { load: f.to("loading", () => f.refuse("busy")) },
@@ -158,11 +220,12 @@ it("queues a nested send and reports its later refusal through the task", async 
     if (!lamp.view.is("on")) return
     const step = lamp.view.send.load()
     seen.push(step.status)
-    loads.push(step.tasks.read)
+    if (step.status === "queued") loads.push(step.tasks.read, waitFor(step, "loading"))
   })
   lamp.view.send.on!()
   expect(seen).toEqual(["queued"])
-  expect(await loads[0]).toEqual({ status: "refused", reason: "busy" })
+  const refused = { status: "refused", reason: "busy" }
+  expect(await Promise.all(loads)).toEqual([refused, refused])
   lamp.stop()
 })
 
@@ -170,10 +233,10 @@ it("offers a task on a route that can stay, and skips it when the task does not 
   const form = f.machine(
     { state: "edit", data: { tries: 0 } },
     {
-      edit: f.state<{ tries: number }>()({
+      edit: f.on(f.data<{ tries: number }>, {
         submit: [f.stay(({ tries }) => (tries ? f.skip : { tries: 1 })), "saving"],
       }),
-      saving: { save: f.task<void>()({ done: "saved", fail: "saved" }) },
+      saving: { save: f.task(f.data<void>, { done: "saved", fail: "saved" }) },
       saved: {},
     },
   )
@@ -342,7 +405,7 @@ it("ends a wait on entry even when nobody observes the actor", async () => {
 
 const toast = f.machine("hidden", {
   hidden: { show: "shown" },
-  shown: f.state<string>()({ show: f.to("shown"), next: "leaving", hide: f.after(100, "hidden") }),
+  shown: f.on(f.data<string>, { show: f.to("shown"), next: "leaving", hide: f.after(100, "hidden") }),
   leaving: { slide: "hidden", slid: f.after(50, "hidden") },
 })
 
@@ -465,26 +528,30 @@ it("cannot take an event after the actor stops", () => {
   expect(app.attempt("again")).toEqual({ status: "stale" })
 })
 
-it("answers a later send with the result its task already produced", async () => {
+it.each(["shut", "ready"] as const)("matches a shared task started from %s", async (initial) => {
   const page = f.machine("shut", {
     shut: { open: "ready" },
     ready: {
       touch: f.stay(() => {}),
-      read: f.task<number>()({ done: f.stay(() => {}), fail: "shut" }),
+      read: f.task(f.data<number>, { done: f.stay(() => {}), fail: "shut" }),
     },
   })
   let reads = 0
-  const app = f.actor(page, { tasks: { read: async () => ++reads } })
-  const done = { status: "done", value: 1 }
-  expect(await app.view.send.open!().tasks.read).toEqual(done)
-  expect(await app.view.send.touch!().tasks.read).toEqual(done)
+  const app = f.actor(page, { initial, tasks: { read: async () => ++reads } })
+  const { view } = app
+  const first = view.is("shut") ? view.send.open() : view.send.touch()
+  const original = await first.tasks.read
+  const shared = await app.view.send.touch!().tasks.read
+  expect(original).toEqual({ status: "done", value: 1 })
+  expect(shared).toBe(original)
+  expect(shared.match({ done: ({ value }) => value, otherwise: () => 0 })).toBe(1)
   app.stop()
 })
 
 it("delivers a message whose type is known only at run time", () => {
   const door = f.machine("shut", {
     shut: { open: "ajar", knock: f.to("shut") },
-    ajar: f.state<string>()({ close: "shut" }),
+    ajar: f.on(f.data<string>, { close: "shut" }),
   })
   const app = f.actor(door)
   const sim = simulate(door)

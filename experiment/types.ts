@@ -41,7 +41,11 @@ if (paid.status === "done" && paid.state === "redirecting") {
 if (paid.status === "done" && paid.state === "payFailed") {
   const _error: unknown = paid.data.error
 }
-const _ended: "done" | "cancelled" | "stale" | "stopped" = paid.status
+const _ended: "done" | "cancelled" | "stale" | "stopped" | "refused" = paid.status
+if (paid.status === "refused") {
+  const _target: "paying" = paid.reason.state
+  const _issues: readonly f.Issue[] = paid.reason.issues
+}
 declare const doc: f.ViewOf<typeof drafts>
 const saved = await waitFor(doc.send.flush(), flushed)
 if (saved.status === "done" && saved.state === "failed") {

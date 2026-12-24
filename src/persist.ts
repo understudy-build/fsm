@@ -1,7 +1,7 @@
 import { observers, type ActorOf, type Observable } from "./actor.js"
 import type { PersistBinding } from "./binding.js"
-import { validKey, type ChildModel, type ChildPlan, type Row } from "./activity.js"
-import type { Codable, StateRow } from "./author.js"
+import { validKey, type ChildModel, type ChildPlan } from "./activity.js"
+import type { Codable, Shape, State, InferredRow } from "./author.js"
 import type { Member, None, Parallel, RowsOf, TreeNames as ChildNames } from "./child.js"
 import { shape } from "./edge.js"
 import type { Waiter } from "./send.js"
@@ -216,7 +216,7 @@ function codec<S, I>(schema: Schema<S, I>, options: Options<I> & Partial<Encoder
 }
 
 type RuntimeModel = ChildModel & {
-  readonly [shape]?: ReadonlyMap<string, Row>
+  readonly [shape]?: ReadonlyMap<string, { readonly [shape]: Shape | undefined }>
   readonly groups?: Readonly<Record<string, { readonly names: readonly string[] }>> | undefined
 }
 
@@ -228,11 +228,13 @@ type DataAt<M, K extends string> = Variant<StateOf<M>, K>["data"]
 type AutoValidated<M, K extends string, T = RowsOf<M>> = K extends keyof T
   ? T[K] extends { readonly "(regions)": Parallel<infer P> }
     ? None<RegionStateKeys<P>>
-    : T[K] extends StateRow<infer S, infer I>
-      ? Fits<K, S, I>
-      : IsVoid<K, DataAt<M, K>> extends true
-        ? true
-        : false
+    : T[K] extends InferredRow<infer V>
+      ? IsVoid<K, V>
+      : T[K] extends State<infer S, infer I>
+        ? Fits<K, S, I>
+        : IsVoid<K, DataAt<M, K>> extends true
+          ? true
+          : false
   : false
 type NeedsStates<M> = None<RequiredStateKeys<M>> extends true ? false : true
 type RegionStateKeys<P> = {
@@ -305,7 +307,8 @@ function compileModelValidator(
       rules.set(name, rowShape.regions(compile))
       continue
     }
-    if (rowShape && !rowShape.schema) invalid(`Missing state schema "${within}${name}"`)
+    if (rowShape && !rowShape.discard && !rowShape.schema)
+      invalid(`Missing state schema "${within}${name}"`)
     rules.set(name, rowShape?.schema ? { schema: rowShape.schema } : {})
   }
 

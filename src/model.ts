@@ -14,11 +14,16 @@ export const rawBrowser = /* @__PURE__ */ (() => {
 export const cancelled = /* @__PURE__ */ Object.freeze({ status: "cancelled" })
 export const stopped = /* @__PURE__ */ Object.freeze({ status: "stopped" })
 
+/** A reply that fails validation has no direct caller to handle its refusal. */
+export const fault = Symbol()
 export type Status = { readonly status: string }
-export function deferred() {
+export type Receipt = (step: Status) => Status
+export function deferred(receipt: Receipt) {
   let complete!: (outcome: (Status & Record<string, unknown>) | Promise<Status>) => void
   const promise = new Promise<Status>((resolve) => {
-    complete = resolve
+    // A shared activation already produces a receipt. Resolve new outcomes
+    // directly so observing a task doesn't cost an extra promise turn.
+    complete = (result) => resolve(result instanceof Promise ? result : receipt(result))
   })
   return { promise, complete }
 }

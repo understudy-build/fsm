@@ -44,12 +44,34 @@ users.view.send.close?.()
 const cities = createPicker(findCities)
 if (cities.view.is("picked")) same<typeof cities.view.data, City>(true)
 
+export function searchBy<Key>(lookup: (key: Key) => Promise<User>) {
+  return f.machine("idle", {
+    idle: { search: "loading" },
+    loading: { lookup: f.run(lookup, { done: "ready", fail: "idle" }) },
+    ready: {},
+  })
+}
+declare const findUser: (city: City) => Promise<User>
+const byCity = searchBy(findUser)
+same<f.DataOf<typeof byCity, "loading">, City>(true)
+byCity.next.search(city)
+// @ts-expect-error the lookup takes a city
+byCity.next.search(user)
+
+export function lookupByKey<Key, Value>(read: (key: Key) => Promise<Value>) {
+  return f.machine("idle", {
+    idle: { open: "loading" },
+    loading: { read: f.run(read, { input: "key", done: "ready", fail: "idle" }) },
+    ready: {},
+  })
+}
+
 // A task result wrapped in an object, bound inside the function.
 export function remote<T extends { a: string }>(load: (id: string) => Promise<T>) {
   const m = f.machine("idle", {
     idle: { open: "loading" },
-    loading: f.state<string>()({ load: f.task({ done: "ready", fail: "failed" }) }),
-    ready: f.state<{ value: T }>()({ open: "loading" }),
+    loading: f.on(f.data<string>, { load: f.task({ done: "ready", fail: "failed" }) }),
+    ready: f.on(f.data<{ value: T }>, { open: "loading" }),
     failed: { open: "loading" },
   })
   return f.actor(m, { tasks: { load: async (id) => ({ value: await load(id) }) } })
@@ -62,7 +84,7 @@ export function pick<T>(first: T) {
   const m = f.machine(
     { state: "one", data: { item: first } },
     {
-      one: f.state<{ item: T }>()({
+      one: f.on(f.data<{ item: T }>, {
         choose: f.stay((_: { item: T }, item: T) => ({ item })),
         clear: "none",
       }),
@@ -98,10 +120,10 @@ export function contract<T>() {
     initial: "idle",
     states: {
       idle: { open: "loading" },
-      loading: f.state<string>()({
-        load: f.task<{ value: T }>()({ done: "ready", fail: "failed" }),
+      loading: f.on(f.data<string>, {
+        load: f.task(f.data<{ value: T }>, { done: "ready", fail: "failed" }),
       }),
-      ready: f.state<{ value: T }>()({ open: "loading", keep: f.to("last", ({ value }) => value) }),
+      ready: f.on(f.data<{ value: T }>, { open: "loading", keep: f.to("last", ({ value }) => value) }),
       last: { open: "loading" },
       failed: { open: "loading" },
     },
@@ -122,10 +144,10 @@ f.machine<{ state: { idle: void; loading: string }; event: { open: string } }>()
 export function mapped<T>(load: (id: string) => Promise<T>) {
   const m = f.machine("idle", {
     idle: { open: "loading" },
-    loading: f.state<string>()({
-      load: f.task<T>()({ done: f.to("ready", (_, value) => ({ value })), fail: "failed" }),
+    loading: f.on(f.data<string>, {
+      load: f.task(f.data<T>, { done: f.to("ready", (_, value) => ({ value })), fail: "failed" }),
     }),
-    ready: f.state<{ value: T }>()({ open: "loading" }),
+    ready: f.on(f.data<{ value: T }>, { open: "loading" }),
     failed: { open: "loading" },
   })
   return f.actor(m, { tasks: { load } })
@@ -137,10 +159,10 @@ if (mappedUser.view.is("ready")) same<typeof mappedUser.view.data, { value: User
 export function wrapped<T>() {
   return f.machine("idle", {
     idle: { open: "loading" },
-    loading: f.state<string>()({
-      load: f.task<{ value: T }>()({ done: "ready", fail: "failed" }),
+    loading: f.on(f.data<string>, {
+      load: f.task(f.data<{ value: T }>, { done: "ready", fail: "failed" }),
     }),
-    ready: f.state<{ value: T }>()({ open: "loading" }),
+    ready: f.on(f.data<{ value: T }>, { open: "loading" }),
     failed: { open: "loading" },
   })
 }
@@ -152,7 +174,7 @@ f.actor(wrapped<number>())
 
 export function toggle<T>(value: T) {
   const app = f.actor(
-    f.machine("off", { off: { on: "on" }, on: f.state<{ value: T }>()({ off: "off" }) }),
+    f.machine("off", { off: { on: "on" }, on: f.on(f.data<{ value: T }>, { off: "off" }) }),
   )
   app.view.send.on?.({ value })
   return app
@@ -166,18 +188,18 @@ export function useEverything<Item extends { id: string }, Reason>(
 ) {
   const m = f.machine("idle", {
     idle: { open: "loading" },
-    loading: f.state<string>()({
-      load: f.task<Item>()({ done: "ready", fail: f.to("failed", (_, cause) => cause) }),
+    loading: f.on(f.data<string>, {
+      load: f.task(f.data<Item>, { done: "ready", fail: f.to("failed", (_, cause) => cause) }),
     }),
-    ready: f.state<Item>()({
+    ready: f.on(f.data<Item>, {
       open: "loading",
       rename: f.stay((current, id: string) => ({ ...current, id })),
       replace: f.stay(),
       save: f.to("named", ({ id }) => ({ id })),
       report: f.to("failed", (_, reason: Reason): unknown => reason),
     }),
-    named: f.state<{ id: string }>(),
-    failed: f.state<unknown>()({ open: "loading" }),
+    named: f.data<{ id: string }>,
+    failed: f.on(f.data<unknown>, { open: "loading" }),
   })
   const ready = m.next.open("1").next["load.done"](item)
   const data: Item = ready.data
@@ -234,10 +256,7 @@ export function useEverything<Item extends { id: string }, Reason>(
     named: ({ data }) => data.id,
     failed: ({ data }) => String(data),
   })
-  const shown: Item | undefined = view.match(
-    { ready: ({ data }) => data },
-    { otherwise: () => undefined },
-  )
+  const shown: Item | undefined = view.match({ ready: ({ data }) => data, otherwise: () => undefined })
   // @ts-expect-error a state is missing
   view.match({ idle: () => 1 })
   app.attempt("open", "1")
@@ -284,8 +303,8 @@ export async function follow() {
 function box<T>(load: () => Promise<T>) {
   const m = f.machine("empty", {
     empty: { fill: "full", fetch: "loading" },
-    loading: { load: f.task<T>()({ done: "full", fail: "empty" }) },
-    full: f.state<T>()({ clear: "empty" }),
+    loading: { load: f.task(f.data<T>, { done: "full", fail: "empty" }) },
+    full: f.on(f.data<T>, { clear: "empty" }),
   })
   return f.actor(m, { tasks: { load } })
 }
@@ -314,21 +333,21 @@ if (anything.view.is("full")) same<typeof anything.view.data, unknown>(true)
 
 // Faults that do not depend on T.
 export function faults<T, U extends { id: string }>(value: T) {
-  const full = f.state<T>()
+  const full = f.data<T>
   // @ts-expect-error the destination is misspelled
   f.machine("empty", { empty: { fill: "ful" }, full })
   f.machine("empty", {
     // @ts-expect-error the destination of a task is misspelled
-    empty: { load: f.task<T>()({ done: "ful", fail: "empty" }) },
+    empty: { load: f.task(f.data<T>, { done: "ful", fail: "empty" }) },
   })
   // @ts-expect-error a string is not a T
-  f.machine("empty", { empty: { load: f.task<string>()({ done: "full", fail: "empty" }) }, full })
+  f.machine("empty", { empty: { load: f.task(f.data<string>, { done: "full", fail: "empty" }) }, full })
   // @ts-expect-error a string is not a T
   f.machine("empty", { empty: { fill: f.to("full", () => "a") }, full })
   f.machine("empty", {
     // @ts-expect-error a string is not a T
     empty: { fill: f.to("held", (_, value: string) => ({ value })) },
-    held: f.state<{ value: T }>(),
+    held: f.data<{ value: T }>,
   })
   f.machine("empty", {
     // @ts-expect-error one T is not the other
@@ -342,19 +361,19 @@ export function faults<T, U extends { id: string }>(value: T) {
   f.machine("empty", {
     // @ts-expect-error the mapper returns a field that held does not declare
     empty: { fill: f.to("held", (_, value: T) => ({ value, extra: 1 })) },
-    held: f.state<{ value: T }>(),
+    held: f.data<{ value: T }>,
   })
   f.machine("empty", {
     // @ts-expect-error extra is unknown even when the other field comes from an open type
     empty: { fill: f.to("held", (_, { id }: U) => ({ id, extra: 1 })) },
-    held: f.state<{ id: string }>(),
+    held: f.data<{ id: string }>,
   })
   // @ts-expect-error no event leads to lost
   f.machine("empty", { empty: { fill: "full" }, full, lost: {} })
   f.machine("empty", {
     empty: { fill: "full" },
     // @ts-expect-error a bare name leads to another state
-    full: full({ fill: "full" }),
+    full: f.on(full, { fill: "full" }),
   })
   // @ts-expect-error full starts with its data
   f.machine("full", { full })
@@ -364,12 +383,12 @@ export function faults<T, U extends { id: string }>(value: T) {
   f.machine("empty", {
     empty: { fill: "full" },
     // @ts-expect-error the T can change while the task runs
-    full: full({
+    full: f.on(full, {
       replace: f.stay(),
-      save: f.task<T>()({ done: f.stay((_, next) => next), fail: "empty" }),
+      save: f.task(f.data<T>, { done: f.stay((_, next) => next), fail: "empty" }),
     }),
   })
-  const held = f.machine("empty", { empty: { fill: "held" }, held: f.state<{ value: T }>() })
+  const held = f.machine("empty", { empty: { fill: "held" }, held: f.data<{ value: T }> })
   const extra = { value, extra: 1 }
   // @ts-expect-error the state would store extra
   held.next.fill(extra)
@@ -377,7 +396,7 @@ export function faults<T, U extends { id: string }>(value: T) {
   f.actor(held).attempt("fill", extra)
   const fetching = f.machine("loading", {
     loading: { load: f.task({ done: "held", fail: "loading" }) },
-    held: f.state<{ value: T }>(),
+    held: f.data<{ value: T }>,
   })
   f.actor(fetching, { tasks: { load: async () => ({ value }) } })
   // @ts-expect-error the state would store extra
@@ -392,7 +411,7 @@ export function decide<T>(accept: (value: T) => boolean) {
       ring: f.to("full", (_, value: T) => emit(value, { type: "rang", value })),
       try: [f.to("full", (_, value: T) => (accept(value) ? value : f.skip)), f.to("empty", () => {})],
     },
-    full: f.state<T>()({ check: when(accept, "empty"), wait: f.after(10, "empty") }),
+    full: f.on(f.data<T>, { check: when(accept, "empty"), wait: f.after(10, "empty") }),
   })
   // @ts-expect-error the machine reports outputs
   f.actor(m)
@@ -432,9 +451,11 @@ export function useVuePicker<Item extends { id: string }>(search: (query: string
 function pickerOf<Item>() {
   return f.machine("closed", {
     closed: { type: "searching" },
-    searching: f.state<string>()({ search: f.task<Item[]>()({ done: "open", fail: "closed" }) }),
-    open: f.state<Item[]>()({ pick: "picked" }),
-    picked: f.state<Item>(),
+    searching: f.on(f.data<string>, {
+      search: f.task(f.data<Item[]>, { done: "open", fail: "closed" }),
+    }),
+    open: f.on(f.data<Item[]>, { pick: "picked" }),
+    picked: f.data<Item>,
   })
 }
 export function useUsers() {
@@ -452,7 +473,7 @@ export function editor<T extends { id: string }>(value: T, save: (value: T) => P
   const flat = f.machine("closed", {
     closed: { open: "viewing" },
     page: group(
-      { viewing: f.state<T>()({ edit: "editing" }), editing: f.state<T>()({ change: f.stay() }) },
+      { viewing: f.on(f.data<T>, { edit: "editing" }), editing: f.on(f.data<T>, { change: f.stay() }) },
       {
         close: "closed",
         feed: watch<T>()({ key: () => 0, each: f.to("viewing", (_: T, next: T) => next) }),
@@ -468,9 +489,9 @@ export function editor<T extends { id: string }>(value: T, save: (value: T) => P
   const nested = f.machine("closed", {
     closed: { open: "page", resume: history("page") },
     page: nest("viewing", {
-      viewing: f.state<T>()({ edit: "editing" }),
-      editing: f.state<T>()({
-        save: f.task<void>()({ done: "viewed", fail: "viewed" }),
+      viewing: f.on(f.data<T>, { edit: "editing" }),
+      editing: f.on(f.data<T>, {
+        save: f.task(f.data<void>, { done: "viewed", fail: "viewed" }),
       }),
       viewed: {},
     })({ close: "closed" }),
@@ -480,13 +501,13 @@ export function editor<T extends { id: string }>(value: T, save: (value: T) => P
   const form = f.machine(
     { state: "draft", data: value },
     {
-      draft: f.state<T>()({ change: f.stay(), send: f.to("sent", (draft) => draft) }),
-      sent: f.state<T>(),
+      draft: f.on(f.data<T>, { change: f.stay(), send: f.to("sent", (draft) => draft) }),
+      sent: f.data<T>,
     },
   )
   const parent = f.machine("open", {
     open: { form: child(form, { done: { sent: f.to("saving", (_, sent) => sent) } }) },
-    saving: f.state<T>()({ save: f.task<void>()({ done: "closed", fail: "closed" }) }),
+    saving: f.on(f.data<T>, { save: f.task(f.data<void>, { done: "closed", fail: "closed" }) }),
     closed: {},
   })
   const owner = f.actor(parent, { tasks: { save } })
@@ -509,7 +530,7 @@ if (pages.owner.view.is("saving")) same<typeof pages.owner.view.data, User>(true
 export function work<T, P>(load: (id: string) => Promise<T>, progress: P) {
   const m = f.machine("idle", {
     idle: { many: "loading", hold: "holding" },
-    loading: f.state<{ ids: string[] }>()({
+    loading: f.on(f.data<{ ids: string[] }>, {
       load: batch<T>()("ids", {
         done: f.to("ready", (_, items) => items.map(({ value }) => value)),
         fail: "idle",
@@ -518,8 +539,11 @@ export function work<T, P>(load: (id: string) => Promise<T>, progress: P) {
     holding: {
       hold: resource<T>()({ done: f.to("ready", (_, value) => [value]), fail: "idle" }),
     },
-    ready: f.state<readonly T[]>()({
-      send: f.task<void, P>()({ key: () => 0, each: f.stay((all) => all), done: "idle", fail: "idle" }),
+    ready: f.on(f.data<readonly T[]>, {
+      send: f.task(
+        { result: f.data<void>, progress: f.data<P> },
+        { key: () => 0, each: f.stay((all) => all), done: "idle", fail: "idle" },
+      ),
     }),
   })
   const release = async (value: T) => void value
@@ -551,8 +575,8 @@ export function simulated<T>(value: T) {
 // The services and data of a child keep their open types.
 export function family<T>(value: T, load: () => Promise<T>) {
   const loader = f.machine("loading", {
-    loading: { fill: "full", load: f.task<T>()({ done: "full", fail: "loading" }) },
-    full: f.state<T>(),
+    loading: { fill: "full", load: f.task(f.data<T>, { done: "full", fail: "loading" }) },
+    full: f.data<T>,
   })
   const parent = f.machine("open", {
     open: { one: child(loader, { done: { full: f.to("closed", () => {}) } }) },
@@ -567,7 +591,7 @@ export function family<T>(value: T, load: () => Promise<T>) {
 
   const both = f.machine("open", {
     open: { pair: join({ a: [loader, "full"], b: [loader, "full"] }, "done") },
-    done: f.state<{ a: T; b: T }>(),
+    done: f.data<{ a: T; b: T }>,
   })
   const pair = f.actor(both, { children: { a: { tasks: { load } }, b: { tasks: { load } } } })
   if (pair.view.is("done")) pair.view.data.a satisfies T
@@ -576,7 +600,7 @@ export function family<T>(value: T, load: () => Promise<T>) {
   f.machine("open", {
     // @ts-expect-error done also expects c
     open: { pair: join({ a: [loader, "full"], b: [loader, "full"] }, "done") },
-    done: f.state<{ a: T; b: T; c: 1 }>(),
+    done: f.data<{ a: T; b: T; c: 1 }>,
   })
   return pair
 }
@@ -586,25 +610,25 @@ export function select<Item extends { id: string }>(first: Item, load: (id: stri
   const m = f.machine(
     { state: "loading", data: first },
     {
-      loading: f.state<Item>()({
-        load: f.task<Item>()({ input: "id", done: "ready", fail: "failed" }),
+      loading: f.on(f.data<Item>, {
+        load: f.task(f.data<Item>, { input: "id", done: "ready", fail: "failed" }),
       }),
-      ready: f.state<Item>(),
+      ready: f.data<Item>,
       failed: {},
     },
   )
-  const wrong = f.state<Item>()({
+  const wrong = f.on(f.data<Item>, {
     // @ts-expect-error an item may have no size
-    load: f.task<Item>()({ input: "size", done: "ready", fail: "failed" }),
+    load: f.task(f.data<Item>, { input: "size", done: "ready", fail: "failed" }),
   })
   void wrong
   f.machine("idle", {
     idle: { open: "listed" },
     // @ts-expect-error a list has no field to select
-    listed: f.state<Item[]>()({
-      load: f.task<Item>()({ input: "length", done: "ready", fail: "idle" }),
+    listed: f.on(f.data<Item[]>, {
+      load: f.task(f.data<Item>, { input: "length", done: "ready", fail: "idle" }),
     }),
-    ready: f.state<Item>(),
+    ready: f.data<Item>,
   })
   // @ts-expect-error the service receives a string
   f.actor(m, { tasks: { load: async (size: number) => (size ? first : first) } })
@@ -618,8 +642,8 @@ export function widen<Item extends { id: string }>(
 ) {
   const m = f.machine("empty", {
     empty: { fill: "full", put: f.to("full", (_, value: Item) => value) },
-    full: f.state<{ id: string }>()({ name: f.to("named", describe) }),
-    named: f.state<string>(),
+    full: f.on(f.data<{ id: string }>, { name: f.to("named", describe) }),
+    named: f.data<string>,
   })
   m.next.fill(item)
   const extra = { ...item, extra: 1 }
@@ -634,7 +658,7 @@ export function widen<Item extends { id: string }>(
 export function parsed<T, Raw>(validator: Schema<T, Raw>, raw: Raw) {
   const m = f.machine("empty", {
     empty: { fill: "full" },
-    full: f.schema(validator)({ clear: "empty" }),
+    full: f.on(f.schema(validator), { clear: "empty" }),
   })
   const app = f.actor(m)
   app.view.send.fill?.(raw)
@@ -645,7 +669,7 @@ export function parsed<T, Raw>(validator: Schema<T, Raw>, raw: Raw) {
 }
 
 export function tools<T>(value: T, codec: Schema<T, T>, storage: Storage) {
-  const m = f.machine("empty", { empty: { fill: "full" }, full: f.state<T>()({ clear: "empty" }) })
+  const m = f.machine("empty", { empty: { fill: "full" }, full: f.on(f.data<T>, { clear: "empty" }) })
   verify(m, { events: () => [{ type: "fill", data: value }, "clear"] })
   const [last] = replay(m, [{ type: "fill", data: value }, "clear"])
   if (last?.prev.state === "full") last.prev.data satisfies T
@@ -666,13 +690,13 @@ export function regions<T, Reason>(
 ) {
   const list = f.machine("empty", {
     empty: { choose: "chosen", fetch: "loading" },
-    loading: { load: f.task<T>()({ done: "chosen", fail: "empty" }) },
-    chosen: f.state<T>()({ clear: "empty" }),
+    loading: { load: f.task(f.data<T>, { done: "chosen", fail: "empty" }) },
+    chosen: f.on(f.data<T>, { clear: "empty" }),
   })
   const bar = f.machine("hidden", { hidden: { choose: "shown" }, shown: { clear: "hidden" } })
   const held = f.machine("none", {
     none: { put: "some", ask: f.stay((_, value: T) => f.refuse(check(value))) },
-    some: f.state<{ value: T }>()({ clear: "none" }),
+    some: f.on(f.data<{ value: T }>, { clear: "none" }),
   })
   const screen = f.machine("on", {
     on: parallel({ list, bar, held })({ leave: "off" }),
@@ -687,7 +711,7 @@ export function regions<T, Reason>(
       // @ts-expect-error the regions disagree on the data of choose
       list,
       // @ts-expect-error and both are named
-      count: f.machine("zero", { zero: { choose: "one" }, one: f.state<number>() }),
+      count: f.machine("zero", { zero: { choose: "one" }, one: f.data<number> }),
     }),
   })
   const app = f.actor(screen, { children: { list: { tasks: { load } } } })

@@ -1,43 +1,36 @@
 # Core API
 
-A **machine** defines the states of a workflow and the events each state accepts. An [**actor**](../README.md#run-a-search) runs that machine, holds the current state, and [manages its async tasks](work.md). Its `view` bundles the active state (`state`), its typed payload (`data`), and a `send` object containing only the events valid right now.
+A machine defines which events each state accepts. An [actor](../README.md#run-a-search) holds the current state and runs its [tasks](work.md). Read `actor.view` for the state name, its data and the events you can send now.
 
-This page covers everything `@local/fsm` exports, ordered from most common to least common. Start with [the README](../README.md) or [Coming from XState v5 / v6](from-xstate.md).
-
-| To                                | Use                                                                                                      |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Declare a machine and its states  | `f.machine`, `f.state<T>()`, [`f.schema`](persistence.md#validate-state-fields) for untrusted data       |
-| Transition on an event            | A state name, `f.to`, [`f.stay`](#re-enter-or-stay)                                                      |
-| Reject an event or chain branches | [`f.refuse`](#edit-data-and-refuse-events), or [`f.skip`](#try-branches-in-order) to try the next branch |
-| Run async work or timers on entry | [`f.task`, `f.after`](#start-work-on-entry)                                                              |
-| Run the machine                   | `f.actor`                                                                                                |
-| Catch runtime errors              | [`f.ValidationError`, `f.FeedbackLoop`](#diagnose-a-missing-update)                                      |
+| To                                | Use                                                                                                                                                                          |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Declare a machine and its states  | `f.machine`, `f.on`, `f.data<T>`, [`f.returns`, `f.discard`](work.md#infer-state-data-from-a-service), [`f.schema`](persistence.md#validate-state-fields) for untrusted data |
+| Transition on an event            | A state name, `f.to`, [`f.stay`](#re-enter-or-stay)                                                                                                                          |
+| Reject an event or chain branches | [`f.refuse`](#edit-data-and-refuse-events), or [`f.skip`](#try-branches-in-order) to try the next branch                                                                     |
+| Run async work or timers on entry | [`f.run`, `f.task`, `f.after`](#start-work-on-entry)                                                                                                                         |
+| Run the machine                   | `f.actor`                                                                                                                                                                    |
+| Catch runtime errors              | [`onError`, `f.ValidationError`, `f.FeedbackLoop`](#diagnose-a-missing-update)                                                                                               |
 
 ## Edit data and refuse events
 
-Unlike XState's shared `context`, each state owns its own `data`. Naming another state directly (`open: "draft"`) tells TypeScript the event carries that target state's data. `f.stay()` does the same for the current state. Pass a function `(currentData, eventPayload) => nextData` to compute the next data or reject the event with `f.refuse(reason)`.
+Use `f.stay()` to replace the current data with the event payload. Use a mapper when the next value depends on the current state or the event might be refused.
 
 ```ts
 import * as f from "@local/fsm"
 
-// Reuse a state data declaration across multiple states (still compile-time only).
-const article = f.state<{ title: string }>()
-
 const review = f.machine(
   { state: "draft", data: { title: "" } },
   {
-    draft: article({
-      // f.stay() with no function replaces draft's data with the event payload ({ title: string }).
-      edit: f.stay(),
-      // Return f.refuse(reason) to reject the transition without changing state.
+    draft: f.on(f.data<{ title: string }>, {
+      edit: f.stay(), // TypeScript infers { title: string } for edit from draft.
       submit: f.to("pending", (draft) => {
         const title = draft.title.trim()
         if (!title) return f.refuse("missing title")
         return { title }
       }),
     }),
-    // No events listed -> terminal state holding `{ title: string }`.
-    pending: article,
+    // The refusal adds no data. TypeScript infers { readonly title: string }.
+    pending: {},
   },
 )
 
@@ -49,15 +42,16 @@ if (view.is("draft")) {
   // actor.can also runs the transition function and any schema (like XState state.can).
   console.log(post.can("submit")) // false, the title is empty
 
+  // TypeScript preserves the literal "missing title" as the refusal reason.
   console.log(view.send.submit()) // { status: "refused", reason: "missing title" }
 }
 post.view.send.edit?.({ title: "Field notes" })
 console.log(post.view.send.submit?.().status) // accepted
 ```
 
-- A refusal changes nothing: `view.send` handles captured before it stay valid, and subscribers are not notified.
+- A refusal keeps existing `view.send` handles valid. Subscribers receive no update.
 - Use `view.accepts` to decide whether to show a control, and `actor.can` to decide whether to enable it. Because `can` runs your transition function and destination schema, keep both pure.
-- Transition functions replace the state's data rather than merging it (unlike XState `assign` shallow merges). Always return unchanged fields too, and return a new object so selectors and restart keys detect the change. When moving into a state with no data, return `undefined`.
+- Mappers replace the whole value. Return a new object with every field you want to keep. Return `undefined` to enter a state without data.
 
 ## Try branches in order
 
@@ -69,9 +63,9 @@ import * as f from "@local/fsm"
 const login = f.machine(
   { state: "password", data: { attempts: 0 } },
   {
-    password: f.state<{ attempts: number }>()({
+    password: f.on(f.data<{ attempts: number }>, {
       reject: [
-        // Return undefined when moving to a state that declares no data (`locked: {}`).
+        // Return undefined to enter locked without data.
         f.to("locked", ({ attempts }) => (attempts < 2 ? f.skip : undefined)),
         f.stay(({ attempts }) => ({ attempts: attempts + 1 })),
       ],
@@ -97,7 +91,7 @@ import * as f from "@local/fsm"
 
 const gallery = f.machine("grid", {
   grid: { open: "preview" },
-  preview: f.state<{ file: string }>()({
+  preview: f.on(f.data<{ file: string }>, {
     open: f.to("preview"), // re-enters preview -> invalidates previous views
     close: "grid",
   }),
@@ -136,7 +130,7 @@ import * as f from "@local/fsm"
 const note = f.machine(
   { state: "editing", data: { text: "" } },
   {
-    editing: f.state<{ text: string }>()({
+    editing: f.on(f.data<{ text: string }>, {
       replace: f.to("editing"), // restarts the 60s lock timer and invalidates old views
       append: f.stay(({ text }, more: string) => ({ text: text + more })), // keeps timer + view alive
       lock: f.after(60_000, "locked"),
@@ -171,40 +165,37 @@ Default to `f.stay` unless work should restart (as in [a debounced edit](timing.
 
 ## Start work on entry
 
-`f.task` runs an async function on state entry (like XState `invoke` + `fromPromise`), and `f.after` runs a timer (like XState `after`). Leaving or re-entering the state aborts the task's `AbortSignal` and clears the timer automatically — `cancel` needs no cleanup code.
+Pass an async function to `f.run`. By default it receives the state's data. Set `input` to select one field. Leaving or re-entering the state aborts the task's signal and clears its timer.
 
 ```ts
 import * as f from "@local/fsm"
 
+async function fetchReport(id: string, { signal }: f.TaskScope) {
+  signal.throwIfAborted()
+  if (id !== "may") throw new Error("No such report")
+  return { rows: 31 }
+}
+
 const report = f.machine("idle", {
-  idle: { open: "loading" },
-  loading: f.state<{ id: string }>()({
+  idle: { open: "loading" }, // TypeScript infers { id: string } for open.
+  loading: {
     cancel: "idle",
-    fetch: f.task({
-      input: "id", // passes data.id to tasks.fetch (omit to pass all of data)
-      done: "ready", // return type inferred from ready: { rows: number }
+    fetch: f.run(fetchReport, {
+      input: "id",
+      done: "ready",
+      // A rejection is unknown. The mapper turns it into a string for the screen.
       fail: f.to("failed", (_, error) => ({ message: String(error) })),
     }),
     timeout: f.after(
       5_000,
       f.to("failed", () => ({ message: "Timed out" })),
     ),
-  }),
-  ready: f.state<{ rows: number }>()({ close: "idle" }),
-  failed: f.state<{ message: string }>()({ retry: "idle" }),
-})
-
-const app = f.actor(report, {
-  tasks: {
-    async fetch(id, { signal }) {
-      signal.throwIfAborted()
-      if (id !== "may") throw new Error("No such report")
-      return { rows: 31 }
-    },
   },
+  ready: { close: "idle" }, // TypeScript infers { rows: number } from fetchReport.
+  failed: { retry: "loading" }, // Both mappers supply message. A retry needs { id: string }.
 })
 
-// Await the task started by this send. Task promises never reject.
+const app = f.actor(report)
 await app.view.send.open?.({ id: "may" }).tasks.fetch
 console.log(app.get()) // { state: "ready", data: { rows: 31 } }
 
@@ -214,11 +205,10 @@ console.log(app.get()) // { state: "failed", data: { message: "Error: No such re
 app.stop()
 ```
 
-- `done` and `fail` accept anything an event accepts: a state name, `f.to`, `f.stay`, or an array of branches.
+- A caller can override `fetch` with `f.actor(report, { tasks: { fetch: anotherFetch } })`. Use [`f.task`](work.md#read-a-task-outcome) to require an implementation from every caller.
+- `done` and `fail` accept a state name, `f.to`, `f.stay` or an array of branches. For `f.run`, use [`done: { to, map }`](work.md#map-a-service-result) to infer the result when both the service and mapper are inline.
 - If an `f.stay` can update data while a task runs, TypeScript requires `input` or `key` on the task so you decide [when it restarts](work.md#choose-when-work-restarts).
 - Task and timer replies are private: callers cannot forge them through `view.send`.
-
-Next: [task outcomes and cancellation](work.md#read-a-task-outcome), or [auto-save with a timer + task](timing.md#auto-save-while-the-user-keeps-typing).
 
 ## Narrow a live view
 
@@ -229,7 +219,7 @@ import * as f from "@local/fsm"
 
 const upload = f.machine("idle", {
   idle: { start: "uploading" },
-  uploading: f.state<{ file: string }>()({ cancel: "idle", fail: "failed" }),
+  uploading: f.on(f.data<{ file: string }>, { cancel: "idle", fail: "failed" }),
   failed: { start: "uploading" },
 })
 
@@ -240,14 +230,18 @@ const { view } = app
 // view.is narrows view.data and view.send (same as `if (view.state === "uploading")`).
 if (view.is("uploading")) console.log(view.data.file) // pier.jpg
 
-// Pass `{ otherwise }` when you only want to handle a subset of states.
+// Include `otherwise` when you only want to handle a subset of states.
 // Without `otherwise`, TypeScript requires an arm for every state.
-const label = view.match(
-  { uploading: ({ data }) => `Uploading ${data.file}` },
-  { otherwise: ({ state }) => state },
-)
+const label = view.match({
+  uploading: ({ data }) => `Uploading ${data.file}`,
+  otherwise: ({ state }) => state, // TypeScript infers "idle" | "failed".
+})
 console.log(label) // Uploading pier.jpg
 ```
+
+`match` takes one object. It returns the selected handler's value, even when that value is `undefined`. TypeScript infers the union of the handlers' return types.
+
+`otherwise` is reserved for the fallback. A state named `"otherwise"` shares that handler with every omitted state. Check `rest.state` inside the fallback if you need to distinguish it. Omitting `otherwise` makes a new state a compile error until you add its handler.
 
 On an unnarrowed `view`, events valid in only some states are typed as optional (`view.send.cancel?.()`), so a shared toolbar can write `disabled={!view.send.cancel}` without checking every state name.
 
@@ -257,7 +251,13 @@ On an unnarrowed `view`, events valid in only some states are typed as optional 
 
 ## Choose what enters state
 
-Because `f.state<T>()` exists only in TypeScript, a direct transition (bare state name, `f.to(name)`, or `f.stay()` with no function) stores whatever object you pass at runtime. To keep undeclared fields from leaking into state, TypeScript rejects excess properties even on variables — not just object literals. Use a transition function to pick the fields you want:
+A direct transition such as `open: "draft"` takes its payload type from the destination. TypeScript resolves the destination in this order.
+
+1. An explicit `f.data<T>`, `f.returns(fn)` or `f.schema(validator)` fixes the type. A schema accepts its input type and stores its parsed output. Use `f.discard` to keep the state empty.
+2. Otherwise, TypeScript combines incoming values from mappers, successful tasks, watches and child completions into a union. With `emit`, only the first argument becomes data. Neither `f.skip` nor `f.refuse` contributes a value.
+3. Without incoming values, the state must satisfy [all its `f.run` parameters](work.md#race-two-lookups). If nothing requires data, the event takes no argument.
+
+A timer carries no payload. A bare failure or string `match` label selects a state without supplying data unless the destination declares it. Use `f.to("ready", data => data)` to carry existing state data forward.
 
 ```ts
 import * as f from "@local/fsm"
@@ -265,10 +265,10 @@ import * as f from "@local/fsm"
 type Article = { title: string }
 const editor = f.machine("idle", {
   idle: {
-    open: "draft", // direct transition: rejects any object with extra fields
-    copy: f.to("draft", (_, { title }: Article) => ({ title })), // picks only `title`
+    open: "draft", // Requires exactly the fields stored in draft.
+    copy: f.to("draft", (_, { title }: Article) => ({ title })),
   },
-  draft: f.state<Article>(),
+  draft: {}, // TypeScript infers the title field from copy, so open requires it too.
 })
 
 const article = { title: "Field notes", revision: 3 }
@@ -312,25 +312,22 @@ app.stop()
 
 A state's `data` can be any JavaScript value: a plain object, primitive, array, `Date`, `Map`, or class instance. The library stores it by reference without cloning or freezing it.
 
-- State with no data: `closed: {}` (`data` is `undefined`).
-- State with data and no outgoing events: `ready: f.state<Report>()` (no second call).
-- Initial state that declares data: pass `{ state, data }` as the first argument to `f.machine` (and as `initial` to `f.actor`).
+A terminal state such as `ready: {}` can still hold an inferred result. For an initial state with data, pass `{ state, data }` to `f.machine` or to the `initial` option of `f.actor`.
 
 ```ts
 import * as f from "@local/fsm"
 
-const count = f.machine("idle", {
+const split = async (text: string) => text.split(" ")
+const words = f.machine("idle", {
   idle: { search: "loading" },
-  loading: f.state<string>()({
-    lookup: f.task({ done: "ready", fail: "idle" }),
-  }),
-  // Declare arrays `readonly` so [...words, word] satisfies the excess/mutability check.
-  ready: f.state<readonly string[]>()({
+  loading: { lookup: f.run(split, { done: "ready", fail: "idle" }) },
+  // Give the inline add handler a readonly list to update.
+  ready: f.on(f.data<readonly string[]>, {
     add: f.stay((words, word: string) => [...words, word]),
   }),
 })
 
-const app = f.actor(count, { tasks: { lookup: async (text) => text.split(" ") } })
+const app = f.actor(words)
 await app.view.send.search?.("Pont Neuf").tasks.lookup
 app.view.send.add?.("Paris")
 console.log(app.get()) // { state: "ready", data: ["Pont", "Neuf", "Paris"] }
@@ -338,7 +335,7 @@ app.stop()
 ```
 
 - Declare arrays `readonly` when updating them immutably (`[...words, word]`); a mutable `string[]` rejects readonly results.
-- Untyped values like `JSON.parse(...)` can enter only `f.state<unknown>()` or `f.state<any>()` unless you [parse them with a schema](persistence.md#validate-state-fields).
+- A service result typed `any` gives a plain destination `unknown` data. [Parse untrusted values with a schema](persistence.md#validate-state-fields) before reading their fields.
 
 ## Diagnose a missing update
 
@@ -348,12 +345,18 @@ In development, [`explain(view.send.save())`](inspection.md#follow-one-send) fro
 | ------------- | -------------------------------------------------------------------------------------------- |
 | `accepted`    | Transition committed. Step holds the new `state`, `data`, `kind`, and `outputs`.             |
 | `ignored`     | Current state does not list that event.                                                      |
-| `refused`     | Transition function returned `f.refuse(reason)`.                                             |
+| `refused`     | A mapper returned `f.refuse(reason)` or a destination schema rejected the input.             |
 | `stale`       | The `view` came from an older visit (the state was left or re-entered, or the child closed). |
 | `queued`      | Sent synchronously while another transition was already running (re-entrant send).           |
 
-- Queued sends run in order against whichever state is active when their turn comes. A queued send or task reply from a visit that has since ended is dropped. If a queued send is refused, only [its task promises](work.md#handle-interruptions) report the refusal.
-- Exceptions in a direct transition function or schema (`f.ValidationError`) throw synchronously to the caller and leave the state unchanged.
+Use [`step.match`](../README.md#validate-state-with-standard-schema) on the return value of `view.send` for the immediate status. An accepted step has both a `status` and a `state`. Its handler is `accepted` and receives the original step, so you can pass it to [`waitFor`](workflows.md#follow-a-payment-through-confirmation).
+
+Use [`result.match`](../README.md#build-a-form-in-react) on an awaited task for its [outcome](work.md#handle-interruptions). Both matchers require every possible status unless you include `otherwise`. Results from pure transitions, `actor.attempt` and `waitFor` are plain data.
+
+- Queued sends run in order against whichever state is active when their turn comes. A queued send or task reply from a visit that has since ended is dropped. For a queued send, [task promises](work.md#handle-interruptions) and [`waitFor`](workflows.md#follow-a-payment-through-confirmation) carry the eventual refusal.
+- A [schema refusal](persistence.md#validate-state-fields) carries `{ type: "invalid", state, issues }`. For a specific `view.send` or `machine.next` method, TypeScript includes only the schemas that event can reach. If the mapper can also refuse, TypeScript includes its reasons in the union.
+- If a schema refuses a task, watch, timer or child reply, the actor reports `f.ValidationError` to `onError` when provided. A [completed task](work.md#choose-where-the-result-goes) still returns its raw result.
+- Exceptions thrown by a mapper or validator during a direct send reach the caller synchronously and leave the state unchanged.
 - Exceptions in queued events, tasks, observers, or `onOutput` go to `onError` (if omitted, or if `onError` throws, the actor rethrows in a microtask and keeps running).
 - Failed tasks, watches, batches, and resources take their `fail` route AND report to `onError` before transitioning. Without `onError` they stay silent because the machine handled the failure. Cancellation is not an error.
 - An infinite synchronous send loop (e.g. a subscriber sending events back to the actor) throws `f.FeedbackLoop` after `maxSteps` steps (default `10_000`).
@@ -385,17 +388,32 @@ An accepted step has the same `{ state, data }` shape as a snapshot (plus `statu
 
 ## Reuse a machine for any type
 
-Wrap `f.machine(...)` inside a generic function and use `<T>` like any normal type — no casts or helper wrappers needed. [`examples/picker.ts`](../examples/picker.ts) builds a reusable async search picker for any item type:
+The [picker](../examples/picker.ts) uses one type parameter for the items returned by a search and the item a user can pick.
 
 ```ts
-import { createPicker } from "./picker.js"
+import * as f from "@local/fsm"
 
-// Caller's item type ({ title, year }) flows through the actor, view, and events.
+function createPicker<Item>(search: (query: string) => Promise<Item[]>) {
+  const picker = f.machine("closed", {
+    closed: { type: "searching" }, // TypeScript infers a string argument from search.
+    searching: {
+      type: f.to("searching"),
+      search: f.run(search, { done: "open", fail: "failed" }),
+    },
+    open: { type: "searching", pick: "picked" }, // TypeScript infers Item[] for open.
+    // The user supplies one item. Declaring it here also types pick(item).
+    picked: f.on(f.data<Item>, { type: "searching" }),
+    failed: { type: "searching" },
+  })
+  return f.actor(picker)
+}
+
+// TypeScript infers Item as { title: string; year: number }.
 const books = createPicker(async (query: string) => [{ title: query, year: 1998 }])
-await books.view.send.type?.("Paris").tasks.search
+await books.view.send.type("Paris").tasks.search
 
 const found = books.view
-if (found.is("open")) found.send.pick(found.data[0]!)
+if (found.is("open") && found.data[0]) found.send.pick(found.data[0])
 const chosen = books.view
 if (chosen.is("picked")) console.log(chosen.data.year) // 1998
 books.stop()
@@ -418,7 +436,8 @@ TypeScript checks the machine once while `T` is still generic (catching typos, m
 | `f.EventOf<M>`                   | Union of all `{ type, data }` events. `f.EventOf<typeof actor>` excludes `internal` events.                                             |
 | `f.DataOf<M, K>`                 | Stored `data` of state `K` (or union of member states for a group).                                                                     |
 | `f.InputOf<M, K>`                | Entry payload before any `f.schema` transform (`nest` uses its initial state; `group` uses any member).                                 |
-| `f.ReasonOf<M>`                  | Union of all `f.refuse(...)` reasons.                                                                                                   |
+| `f.Invalid<K>`                   | Schema refusal reason with `type: "invalid"`, destination `state: K` and `issues: readonly f.Issue[]`.                                  |
+| `f.ReasonOf<M>`                  | Union of domain refusals and schema validation reasons.                                                                                 |
 | `f.ViewOf<M, K>`                 | Live view type (omit `K` for all states).                                                                                               |
 | `f.ActorOf<M>`                   | Actor type returned by `f.actor(machine, ...)`.                                                                                         |
 | `f.TasksOf<M>`, `f.TaskOf<M, N>` | Object of all task functions, or one task by name. A [`resource`](activities.md#compensating-resource-cleanup) adds `"<name>.release"`. |
@@ -435,7 +454,7 @@ Subpath helper types:
 
 ## Use existing state and event types
 
-Most machines let TypeScript infer states and events from the table. When your codebase already defines explicit state and event types (like XState's `setup({ types: {} as { ... } })`), pass them as a contract to `f.machine<Contract>()({ ... })` (see [`examples/search.ts`](../examples/search.ts)). Use `void` for states or events without data; `output` is optional too:
+Most machines let TypeScript infer states and events from the table. When your codebase already defines explicit state and event types (like XState's `setup({ types: {} as { ... } })`), pass them as a contract to `f.machine<Contract>()({ ... })` (see [`benchmarks/table-payment.ts`](../benchmarks/table-payment.ts)). Use `void` for states or events without data; `output` is optional too:
 
 ```ts
 import * as f from "@local/fsm"
@@ -462,6 +481,6 @@ const desk = f.machine<Contract>()({
 console.log(f.actor(desk).view.send.buy?.()) // { status: "refused", reason: "no price" }
 ```
 
-- A bare target name stores the event payload only when the state declares data (`ready: f.state<Report>()`), or use `f.to("ready", mapper)`.
+- A bare target forwards the payload if the destination [accepts data](#choose-what-enters-state). Use `f.to("ready", mapper)` to compute the value.
 - Inferred machines also accept `internal` alongside `starts`: `f.machine({ initial, states, internal })`. Tasks, timers, watches, children, and joins automatically keep their own reply events private.
 - On schema states, `event` types the raw input and `state` types the parsed output.

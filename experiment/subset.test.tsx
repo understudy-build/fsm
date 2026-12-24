@@ -170,7 +170,7 @@ it("reports completed work even when its result transition is refused", async ()
   const model = f.machine("idle", {
     idle: { go: "busy" },
     busy: {
-      read: f.task<string>()({ done: f.to("ready", () => f.refuse("obsolete")), fail: "idle" }),
+      read: f.task(f.data<string>, { done: f.to("ready", () => f.refuse("obsolete")), fail: "idle" }),
     },
     ready: {},
   })
@@ -183,8 +183,12 @@ it("reports completed work even when its result transition is refused", async ()
 it("reports a completed task that changes its own restart key", async () => {
   const model = f.machine("idle", {
     idle: { go: "busy" },
-    busy: f.state<{ key: string }>()({
-      read: f.task<string>()({ input: "key", done: f.stay(() => ({ key: "next" })), fail: "idle" }),
+    busy: f.on(f.data<{ key: string }>, {
+      read: f.task(f.data<string>, {
+        input: "key",
+        done: f.stay(() => ({ key: "next" })),
+        fail: "idle",
+      }),
     }),
   })
   const app = f.actor(model, {
@@ -260,8 +264,8 @@ it("the aggregate shares each individual outcome", async () => {
 
 it("keys a lone task by name and hands out the same outcome", async () => {
   const model = f.machine("idle", {
-    idle: { go: "saving" },
-    saving: { save: f.task<number>()({ done: "idle", fail: "idle" }) },
+    idle: f.on(f.discard, { go: "saving" }),
+    saving: { save: f.task(f.data<number>, { done: "idle", fail: "idle" }) },
   })
   const app = f.actor(model, { tasks: { save: async () => 1 } })
   const run = app.view.send.go!()

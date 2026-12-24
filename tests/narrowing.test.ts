@@ -1,6 +1,6 @@
 import { at } from "./record.js"
 import { expect, expectTypeOf, test } from "vitest"
-import { actor, machine, refuse, state, stay, to, type StateOf, type ViewOf } from "../src/index.js"
+import { actor, machine, refuse, on, data, stay, to, type StateOf, type ViewOf } from "../src/index.js"
 import { child, group, nest, observe, position, type TreeOf } from "../src/compose.js"
 import { emit, when } from "../src/workflow.js"
 import { player } from "../examples/player.js"
@@ -97,7 +97,7 @@ test("view.hasChild narrows conditional and keyed children soundly without break
   const toggle = machine("off", { off: { flip: "on" }, on: { flip: "off" } })
   const panel = machine("idle", {
     idle: { enter: to("open", () => ({ show: false, tabs: ["a"] as readonly string[] })) },
-    open: state<{ show: boolean; tabs: readonly string[] }>()({
+    open: on(data<{ show: boolean; tabs: readonly string[] }>, {
       toggle: stay(({ show, tabs }) => ({ show: !show, tabs })),
       leave: "idle",
       detail: child(toggle, { when: ({ show }) => show }),
@@ -183,7 +183,7 @@ test("position enforces hasChild narrowing for conditional children before advan
   const panel = machine(
     { state: "open", data: { show: false } },
     {
-      open: state<{ show: boolean }>()({
+      open: on(data<{ show: boolean }>, {
         toggle: stay(({ show }) => ({ show: !show })),
         detail: child(toggle, { when: ({ show }) => show }),
       }),
@@ -232,10 +232,10 @@ test("position settles join completions, keyed children, and automatic when chai
   })
 
   // Keyed child completion
-  const match = state<{ points: number }>()
+  const match = data<{ points: number }>
   const game = machine("live", {
     live: { report: to("final", (_, { points }: { points: number }) => ({ points })) },
-    final: match({}),
+    final: on(match, {}),
   })
   type Board = { games: readonly string[]; scores: ReadonlyMap<string, number> }
   const boardModel = machine(
@@ -244,7 +244,7 @@ test("position settles join completions, keyed children, and automatic when chai
       data: { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
     },
     {
-      live: state<Board>()({
+      live: on(data<Board>, {
         games: child(game).each("games", {
           done: {
             final: stay(({ games, scores }, { id, value: { points } }) => ({
@@ -341,7 +341,7 @@ test("position settles stay/group completions once, keeps sibling completions, t
   const stayParent = machine(
     { state: "active", data: { count: 0 } },
     {
-      active: state<{ count: number }>()({
+      active: on(data<{ count: number }>, {
         transfer: child(upload, { done: { done: stay(({ count }) => ({ count: count + 1 })) } }),
       }),
     },
@@ -376,7 +376,7 @@ test("position settles stay/group completions once, keeps sibling completions, t
   const keyedParent = machine(
     { state: "open", data: { ids: [1, "1"] as readonly (string | number)[], count: 0 } },
     {
-      open: state<{ ids: readonly (string | number)[]; count: number }>()({
+      open: on(data<{ ids: readonly (string | number)[]; count: number }>, {
         items: child(alreadyDone).each("ids", {
           done: { done: stay(({ ids, count }) => ({ ids, count: count + 1 })) },
         }),
@@ -429,7 +429,7 @@ test("position startup and flat dotted-tag narrowing stay type-sound", () => {
   const counter = machine(
     { state: "open", data: { count: 0 } },
     {
-      open: state<{ count: number }>()({ close: "closed" }),
+      open: on(data<{ count: number }>, { close: "closed" }),
       closed: {},
     },
   )
@@ -464,7 +464,7 @@ test("position startup and flat dotted-tag narrowing stay type-sound", () => {
 
   // Flat machine with both "a" and "a.b" narrows is("a") to "a" | "a.b".
   const dotted = machine("a.b", {
-    a: state<{ onlyA: number }>(),
+    a: data<{ onlyA: number }>,
     "a.b": { go: "c" },
     c: { open: "a" },
   })
@@ -488,7 +488,7 @@ test("position() matches actor() on cancelled keyed completions, terminal child 
   const pruneKeyed = machine(
     { state: "open", data: { ids: ["a", "b"] as readonly string[], seen: "" } },
     {
-      open: state<{ ids: readonly string[]; seen: string }>()({
+      open: on(data<{ ids: readonly string[]; seen: string }>, {
         items: child(instantDone).each("ids", {
           done: {
             done: stay((s, { id }) => ({
@@ -590,7 +590,7 @@ test("position() matches actor() on cancelled keyed completions, terminal child 
   const manyKeyed = machine(
     { state: "open", data: { ids: manyIds as readonly string[], count: 0 } },
     {
-      open: state<{ ids: readonly string[]; count: number }>()({
+      open: on(data<{ ids: readonly string[]; count: number }>, {
         items: child(instantDone).each("ids", {
           done: { done: stay((s) => ({ ids: s.ids, count: s.count + 1 })) },
         }),

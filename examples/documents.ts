@@ -39,7 +39,7 @@ function flush(editor: Editor): Editor {
 export const documentQueue = f.machine(
   { state: "editing", data: initial },
   {
-    editing: f.state<Editor>()({
+    editing: f.on(f.data<Editor>, {
       edit: f.stay((editor, { text }: { text: string }) => {
         if (editor.sync.type === "failed" && editor.sync.reason === "uncertain")
           return f.refuse("reconcile")
@@ -83,7 +83,7 @@ export const documentQueue = f.machine(
           queue: editor.pending ? enqueue(editor, editor.pending) : editor.queue,
         })),
       }),
-      write: f.task<Receipt>()({
+      write: f.task(f.data<Receipt>, {
         when: ({ queue }) => queue.length > 0,
         key: ({ queue }) => queue[0]!.revision,
         done: f.stay((editor, result) => {

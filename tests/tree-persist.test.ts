@@ -55,13 +55,13 @@ test.each([
 
 const upload = f.machine("idle", {
   idle: { edit: "typing" },
-  typing: f.state<{ text: string }>()({
+  typing: f.on(f.data<{ text: string }>, {
     delay: f.after(
       5,
       f.to("saving", ({ text }) => ({ text })),
     ),
   }),
-  saving: f.state<{ text: string }>()({ write: f.task({ done: "idle", fail: "idle" }) }),
+  saving: f.on(f.data<{ text: string }>, { write: f.task({ done: "idle", fail: "idle" }) }),
 })
 const page = f.machine("open", { open: { upload: child(upload) } })
 const root = f.machine("view", { view: { page: child(page) } })
@@ -139,7 +139,10 @@ test("a completed child in a group remains absent across restore until the next 
 const side = f.machine("open", { open: { finish: "closed", delay: f.after(1, "closed") }, closed: {} })
 const pair = join({ reader: [side, "closed"], writer: [side, "closed"] }, "released")
 const grouped = f.machine("connected", {
-  linked: group({ connected: {}, released: { back: "connected" } }, { io: pair, leave: "away" }),
+  linked: group(
+    { connected: {}, released: f.on(f.discard, { back: "connected" }) },
+    { io: pair, leave: "away" },
+  ),
   away: { retry: "connected" },
 })
 const groupedStore = persist.tree(grouped)
@@ -394,7 +397,7 @@ test("tree checks missing, extra and malformed descendant schemas at constructio
     'Unknown child schema "typo"',
   )
   const missing = { states, children: { reader: side } }
-  // @ts-expect-error writer has a trusted f.state row so omitting it is a compile error
+  // @ts-expect-error writer has a trusted f.data row so omitting it is a compile error
   expect(() => persist.tree(panel, { children: { socket: missing } })).toThrow(
     'Missing state schema "closed"',
   )
@@ -484,7 +487,7 @@ test("tree persistence honors conditional when children and keyed children", asy
   const panel = f.machine(
     { state: "open", data: { show: false, tabs: ["a", "b"] as readonly string[] } },
     {
-      open: f.state<{ show: boolean; tabs: readonly string[] }>()({
+      open: f.on(f.data<{ show: boolean; tabs: readonly string[] }>, {
         toggle: f.stay(({ show, tabs }) => ({ show: !show, tabs })),
         detail: child(toggle, { when: ({ show }) => show }),
         tabs: child(toggle).each("tabs"),
@@ -538,7 +541,7 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
   const mixed = f.machine(
     { state: "open", data: { ids: [1, "1", 1n] as readonly (string | number | bigint)[] } },
     {
-      open: f.state<{ ids: readonly (string | number | bigint)[] }>()({
+      open: f.on(f.data<{ ids: readonly (string | number | bigint)[] }>, {
         set: f.stay((_, { ids }: { ids: readonly (string | number | bigint)[] }) => ({ ids })),
         items: child(toggle).each("ids", { done: { on: "done" } }),
       }),
@@ -555,7 +558,7 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
   const multi = f.machine(
     { state: "open", data: { ids: [1, "1", 1n] as readonly (string | number | bigint)[] } },
     {
-      open: f.state<{ ids: readonly (string | number | bigint)[] }>()({
+      open: f.on(f.data<{ ids: readonly (string | number | bigint)[] }>, {
         set: f.stay((_, { ids }: { ids: readonly (string | number | bigint)[] }) => ({ ids })),
         items: child(counter).each("ids"),
       }),
@@ -577,7 +580,7 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
   const jsonKeys = f.machine(
     { state: "open", data: { ids: [1, "1"] as readonly (string | number)[] } },
     {
-      open: f.state<{ ids: readonly (string | number)[] }>()({
+      open: f.on(f.data<{ ids: readonly (string | number)[] }>, {
         set: f.stay((_, { ids }: { ids: readonly (string | number)[] }) => ({ ids })),
         items: child(counter).each("ids"),
       }),
@@ -609,10 +612,10 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
   const exitMachine = f.machine(
     { state: "open", data: { ids: ["a"] as readonly string[] } },
     {
-      open: f.state<{ ids: readonly string[] }>()({
+      open: f.on(f.data<{ ids: readonly string[] }>, {
         items: child(toggle).each("ids", { done: { on: "done" } }),
       }),
-      done: {},
+      done: f.discard,
     },
   )
   const ids = v.strictObject({ ids: v.array(v.string()) })
@@ -641,7 +644,7 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
   const multiExit = f.machine(
     { state: "open", data: { ids: ["a"] as readonly string[] } },
     {
-      open: f.state<{ ids: readonly string[] }>()({
+      open: f.on(f.data<{ ids: readonly string[] }>, {
         items: child(toggle).each("ids", {
           done: {
             on: [f.to("doneA", (_, { id }) => (id === "a" ? undefined : f.skip)), "doneB"],
@@ -649,7 +652,7 @@ test("keyed tree persistence separates 1, '1', and 1n, allows empty families, an
         }),
       }),
       doneA: {},
-      doneB: {},
+      doneB: f.discard,
     },
   )
   const multiCodec = persist.tree(multiExit, { states: { open: ids } })
@@ -707,7 +710,7 @@ test("model-driven persist.tree works with zero boilerplate and round-trips pure
   // Undefined restore starts from initial position under exactOptionalPropertyTypes.
   expect(at(position(grouped, { restore: undefined }))).toEqual({ state: "connected" })
 
-  // Per-state schema overrides work on trees with f.state rows too.
+  // Per-state schema overrides work on trees with f.data rows too.
   const closed = v.strictObject({ bytes: v.pipe(v.number(), v.minValue(0)) })
   const closedTagged = v.strictObject({
     type: v.literal("closed"),

@@ -6,7 +6,7 @@ import { simulate, virtualClock } from "../src/verify.js"
 
 const offer = f.machine("idle", {
   idle: { open: "live" },
-  live: f.state<{ expires: number }>()({
+  live: f.on(f.data<{ expires: number }>, {
     amend: f.stay((_, fields: { expires: number }) => fields),
     cutoff: deadline(({ expires }) => expires, "closed"),
     cancel: "idle",
@@ -40,9 +40,9 @@ test("absolute cutoff follows a changed timestamp and handles an overdue entry o
 test("repeated identical edits reset debounce and private updates retain the latest public due time", () => {
   const m = f.machine("idle", {
     idle: { edit: "writing" },
-    writing: f.state<{ text: string; progress: number }>()({
+    writing: f.on(f.data<{ text: string; progress: number }>, {
       edit: f.stay((_, e: { text: string; progress: number }) => e),
-      report: f.task<number>()({
+      report: f.task(f.data<number>, {
         key: () => 0,
         done: f.stay(({ text }, progress) => ({ text, progress })),
         fail: "idle",
@@ -52,7 +52,7 @@ test("repeated identical edits reset debounce and private updates retain the lat
         f.to("saved", ({ text, progress }) => ({ text, progress })),
       ),
     }),
-    saved: f.state<{ text: string; progress: number }>(),
+    saved: f.data<{ text: string; progress: number }>,
   })
   const sim = simulate(m)
   const edit = { text: "A", progress: 0 }
@@ -72,7 +72,7 @@ test("a spent deadline stays spent until its timestamp changes", () => {
   const m = f.machine(
     { state: "open", data: { due: 5, n: 0 } },
     {
-      open: f.state<{ due: number; n: number }>()({
+      open: f.on(f.data<{ due: number; n: number }>, {
         tick: deadline(
           ({ due }) => {
             selections.push(due)
@@ -101,7 +101,7 @@ test("an invalid deadline rejects entry before publishing or replacing the curre
   const starts: AbortSignal[] = []
   const trackedOffer = f.machine("idle", {
     idle: { open: "live" },
-    live: f.state<{ expires: number }>()({
+    live: f.on(f.data<{ expires: number }>, {
       amend: f.stay((_, { expires }: { expires: number }) => ({ expires })),
       expire: deadline(({ expires }) => expires, "closed"),
       track: watch({}),
@@ -162,7 +162,7 @@ test("a timer reports an invalid destination key and leaves the previous visit u
         f.to("live", () => ({ expires: -1 })),
       ),
     },
-    live: f.state<{ expires: number }>()({
+    live: f.on(f.data<{ expires: number }>, {
       cutoff: deadline(({ expires }) => expires, "closed"),
     }),
     closed: {},

@@ -1,8 +1,8 @@
 import type { Machine } from "./machine.js"
 import type { Key } from "./actor.js"
 import type {
+  CellValues,
   Names,
-  RawNames,
   ServiceKinds,
   Source,
   Request,
@@ -46,15 +46,35 @@ type TaskFn<S extends Snapshot, T, N extends string, F extends string = Source<T
         : Task<Arg<J, Variant<S, F>["data"]>, V>
       : never
   : never
-type ReleaseNames<T, N extends string> = {
-  [K in N]: Service<T, K> extends { spec: Provider<{ release: unknown }> } ? K : never
-}[N]
+type Provided<T, N extends string, P> = [Extract<CellValues<T>, { spec: Provider<unknown> }>] extends [
+  never,
+]
+  ? never
+  : { [K in N]: Service<T, K> extends { spec: Provider<P> } ? K : never }[N]
+type ReleaseNames<T, N extends string> = Provided<T, N, { release: unknown }>
 type TasksFor<S extends Snapshot, E extends Event, T, N extends string> = [N] extends [never]
   ? {}
   : { readonly [K in N]: TaskFn<S, T, K> } & ([ReleaseNames<T, N>] extends [never]
       ? {}
       : { readonly [K in ReleaseNames<T, N> as `${K}.release`]: Task<Value<E, K>, void> })
 export type Tasks<S extends Snapshot, E extends Event, T> = TasksFor<S, E, T, Names<T>>
+// Service types stay total for simulation and named lookups. Only the actor's
+// options make a method with a built-in implementation optional.
+type Bound<T, N extends string> = Provided<T, N, { bound: true }>
+export type RequiredTasks<T, N extends string = Names<T>> = [Bound<T, N>] extends [never]
+  ? N
+  : Exclude<N, Bound<T, N>>
+export type TaskOptions<
+  S extends Snapshot,
+  E extends Event,
+  T,
+  N extends string = Names<T>,
+  B extends string = Bound<T, N>,
+> = [B] extends [never]
+  ? { readonly tasks: TasksFor<S, E, T, N> }
+  : [N] extends [B]
+    ? { readonly tasks?: { readonly [K in B]?: TaskFn<S, T, K> } }
+    : { readonly tasks: TasksFor<S, E, T, Exclude<N, B>> & { readonly [K in B]?: TaskFn<S, T, K> } }
 export type TasksOf<M> =
   M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer _P>
     ? Tasks<S, E, T>
@@ -103,7 +123,7 @@ export type OptionKeys =
   | "children"
   | "onOutput"
 type ChildOptionKeys = "tasks" | "watch" | "onOutput" | "children" | "initial" | "onError"
-type TaskKeyNames<T, N extends string = Names<T, "task">> = [N] extends [never]
+type TaskKeyNames<T, N extends string = Names<T>> = [N] extends [never]
   ? never
   : N | `${ReleaseNames<T, N>}.release`
 type CheckKeyProp<C, K extends keyof C, Allowed extends PropertyKey> =
@@ -184,16 +204,13 @@ export type ServiceOptions<
 > = [K] extends [never]
   ? { readonly tasks?: Empty; readonly watch?: never; readonly children?: never }
   : [K] extends ["task"]
-    ? {
-        readonly tasks: TasksFor<S, E, T, RawNames<T, "task">>
+    ? TaskOptions<S, E, T> & {
         readonly watch?: never
         readonly children?: never
       }
-    : ("task" extends K
-        ? { readonly tasks: TasksFor<S, E, T, RawNames<T, "task">> }
-        : { readonly tasks?: Empty }) &
+    : ("task" extends K ? TaskOptions<S, E, T> : { readonly tasks?: Empty }) &
         ("watch" extends K
-          ? { readonly watch: WatchesFor<S, T, RawNames<T, "watch">> }
+          ? { readonly watch: WatchesFor<S, T, Names<T, "watch">> }
           : { readonly watch?: never }) &
         ([Extract<K, "child" | "join" | "parallel">] extends [never]
           ? { readonly children?: never }

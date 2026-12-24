@@ -70,7 +70,7 @@ test("a timer that did not start names its guard", () => {
     f.machine(
       { state: "paying", data: { retries: 1 } },
       {
-        paying: f.state<{ retries: number }>()({
+        paying: f.on(f.data<{ retries: number }>, {
           timeout: f.after(8000, { when: ({ retries }) => retries === 0, next: "expired" }),
         }),
         expired: {},
@@ -167,7 +167,7 @@ test("several actors are listed, and one that stops stays readable", async () =>
 
 test("hundreds of steps open a page at a time", () => {
   const app = f.actor(
-    f.machine({ state: "on", data: 0 }, { on: f.state<number>()({ add: f.stay((n) => n + 1) }) }),
+    f.machine({ state: "on", data: 0 }, { on: f.on(f.data<number>, { add: f.stay((n) => n + 1) }) }),
   )
   onTestFinished(() => app.stop())
   open(app)
@@ -194,7 +194,7 @@ test("data opens part by part: circular, large, and secret or computed only on r
     f.machine(
       { state: "idle", data },
       {
-        idle: f.state<Record<string, unknown>>()({
+        idle: f.on(f.data<Record<string, unknown>>, {
           login: f.stay((_: object, { token }: { token: string }) =>
             f.refuse(token ? "busy" : "empty"),
           ),
@@ -338,7 +338,7 @@ test("the editor opens on the current state, and says where the changes will go"
 test("an edit in the diagram changes the source, once it is saved", async () => {
   const shop = await edit("checkout.ts")
   expect(changes().getByRole("link").getAttribute("href")).toBe(
-    `vscode://file${shop.root}/examples/checkout.ts:11`,
+    `vscode://file${shop.root}/examples/checkout.ts:10`,
   )
   fireEvent.click(button(/^cancel, leads to closed/))
   fireEvent.change(form().getByRole("combobox", { name: "Leads to" }), { target: { value: "paid" } })
@@ -434,7 +434,10 @@ test("a value that throws does not take the panel away", () => {
     },
   )
   const app = f.actor(
-    f.machine({ state: "idle", data }, { idle: f.state<{ name: string }>()({ go: "gone" }), gone: {} }),
+    f.machine(
+      { state: "idle", data },
+      { idle: f.on(f.data<{ name: string }>, { go: "gone" }), gone: {} },
+    ),
   )
   onTestFinished(() => app.stop())
   open(app)
@@ -445,7 +448,7 @@ test("a value that throws does not take the panel away", () => {
 })
 
 test("a secret that was shown for one actor stays hidden for the next", () => {
-  const model = f.machine({ state: "in", data: { token: "" } }, { in: f.state<{ token: string }>() })
+  const model = f.machine({ state: "in", data: { token: "" } }, { in: f.data<{ token: string }> })
   const [first, second] = ["abc-1", "abc-2"].map((token) =>
     f.actor(model, { initial: { state: "in", data: { token } } }),
   ) as [f.ActorOf<typeof model>, f.ActorOf<typeof model>]
@@ -597,14 +600,14 @@ test("actors of one machine are told apart by a number", () => {
 test("a simulated answer without the data that the machine reads says how to give it", () => {
   const model = f.machine("paying", {
     paying: {
-      pay: f.task<{ type: "paid" } | { type: "refused" }>()({
+      pay: f.task(f.data<{ type: "paid" } | { type: "refused" }>, {
         by: "type",
         match: { paid: "done", refused: "stuck" },
         fail: "stuck",
       }),
     },
     done: {},
-    stuck: {},
+    stuck: f.discard,
   })
   const app = f.actor(model, { tasks: { pay: () => new Promise<never>(() => {}) } })
   onTestFinished(app.subscribe(() => {}))

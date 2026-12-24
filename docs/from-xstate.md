@@ -4,11 +4,11 @@ If you already know XState, you know most of `@local/fsm`. Both model a workflow
 
 Five design differences explain almost everything else:
 
-1. **No global `context`.** Each state declares its own typed `data`. Data from `loading` disappears when you enter `ready`, so you do not carry optional fields across states.
-2. **No `on`, `invoke`, or `setup` wrappers.** Events, tasks, and timers sit flat inside each state object.
-3. **Sends are tied to the screen (`view`).** `view.send` only exposes events valid in the current state, and clicks from an older render return `{ status: "stale" }` instead of affecting a newer state.
-4. **Sends return awaitable task promises.** `await view.send.submit().tasks.save` waits for the task started by that click, with no callback plumbing.
-5. **No `entry` or `exit` action hooks.** Side effects live in scoped work (`f.task`, `watch`, `resource`), next to the `send` call, or in `emit` + `onOutput`.
+1. **Each state owns its data.** Plain rows infer data from successful work and mapped transitions, then fall back to the inputs of their `f.run` services. Declare a contract with `f.data<T>`, parse external values with `f.schema(validator)` or ignore results with `f.discard`.
+2. **Events, tasks and timers share a table.** Use a plain object for inferred data and `f.on` to attach handlers to a declaration.
+3. **Sends belong to a visit.** `view.send` exposes the current state's events. After leaving or re-entering that state, those sends return `{ status: "stale" }`.
+4. **Sends expose task promises.** `await view.send.submit().tasks.save` waits for the task started by that click.
+5. **The state owns the work it starts.** Use `f.run`, `f.task`, `watch` or `resource` for work that ends on exit. Handle other effects beside the `send` call or with `emit` and `onOutput`.
 
 ## Why `@local/fsm` over XState v5?
 
@@ -29,18 +29,19 @@ XState v5 is a full SCXML statechart engine. `@local/fsm` targets everyday TypeS
 | Missing or mistyped task implementation at startup | Requires manual `setup({ types, actors })` wiring                              |
 | Generic reusable machines (`createPicker<T>()`)    | `setup({ types })` cannot preserve an open type parameter `T` without casts    |
 
-Every `@ts-expect-error` below is checked by TypeScript 5.9, 6.0, and 7.0 with zero `setup()` or `types: {} as ...` boilerplate:
+Use `f.task` when each caller must supply a service. The [packed consumer tests](development.md#commands) check every `@ts-expect-error` below on TypeScript 5.9, 6.0 and 7.0.
 
 ```ts
 import * as f from "@local/fsm"
 
 const search = f.machine("idle", {
   idle: { search: "loading" },
-  loading: f.state<{ city: string }>()({
+  loading: f.on(f.data<{ city: string }>, {
     cancel: "idle",
+    // TypeScript infers the required lookup signature from loading.city and ready.
     lookup: f.task({ input: "city", done: "ready", fail: "failed" }),
   }),
-  ready: f.state<{ place: string }>()({ search: "loading" }),
+  ready: f.on(f.data<{ place: string }>, { search: "loading" }),
   failed: { search: "loading" },
 })
 
@@ -85,11 +86,11 @@ function compileTimeChecks(app: f.ActorOf<typeof search>, view: f.ViewOf<typeof 
   f.machine("idle", {
     idle: { search: "loading" },
     // @ts-expect-error Declare input or key at loading.lookup
-    loading: f.state<{ city: string }>()({
+    loading: f.on(f.data<{ city: string }>, {
       edit: f.stay(),
       lookup: f.task({ done: "ready", fail: "idle" }),
     }),
-    ready: f.state<string>(),
+    ready: f.data<string>,
   })
 }
 void compileTimeChecks
@@ -99,10 +100,10 @@ void compileTimeChecks
 
 XState v5 leaves runtime validation to user code inside guards and `assign`. `@local/fsm` accepts any synchronous [Standard Schema v1](https://standardschema.dev/schema) validator (`zod`, `valibot`, `arktype`, etc.) directly on a state via `f.schema(validator)`:
 
-- **Separate input and output types**: events take the schema's raw input type (e.g. `{ count: string }`), while `view.data` and outgoing transitions see the parsed output (`{ count: number }`).
-- **Reject before commit**: invalid data throws `f.ValidationError` with `error.issues` and leaves the actor in its previous state.
-- **Zero validator lock-in or bundle overhead**: `@local/fsm` ships no validator dependency, and `f.schema` tree-shakes completely out of bundles that only use `f.state<T>()`.
-- **Reused by persistence**: `persist.snapshot(machine)` automatically validates and restores snapshots using the same `f.schema` declarations.
+- Direct events and task results supply the schema's input type, such as `{ count: string }`. The state's handlers and `view.data` see the parsed output, such as `{ count: number }`.
+- Invalid input returns a typed refusal and leaves the current state active. Invalid task replies also reach `onError`.
+- You choose the validator. Bundles that use only `f.data<T>` omit `f.schema`.
+- `persist.snapshot(machine)` reuses state schemas. For transforms whose output cannot serve as input, [provide an encoder](persistence.md#migrate-versions-and-encode-non-json-values).
 
 ```ts
 import * as f from "@local/fsm"
@@ -119,7 +120,7 @@ const cart = f.machine("empty", {
   empty: { add: "filled" },
   // Input payload accepts `{ units: string; note?: string }`.
   // Stored state data is `{ units: number; note: string }`.
-  filled: f.schema(orderInput)({ clear: "empty" }),
+  filled: f.on(f.schema(orderInput), { clear: "empty" }),
 })
 
 const app = f.actor(cart)
@@ -127,11 +128,10 @@ app.view.send.add?.({ units: "3" })
 console.log(app.get()) // { state: "filled", data: { units: 3, note: "" } }
 
 app.view.send.clear?.()
-try {
-  // Invalid input throws f.ValidationError before committing and leaves `app` in `empty`.
-  app.view.send.add?.({ units: "abc" })
-} catch (error) {
-  if (error instanceof f.ValidationError) console.log(error.issues.length) // 1
+const step = app.view.send.add?.({ units: "abc" })
+if (step?.status === "refused") {
+  // TypeScript infers f.Invalid<"filled"> from the Valibot schema.
+  console.log(step.reason.issues.length) // 1
 }
 console.log(app.get().state) // empty
 ```
@@ -147,11 +147,11 @@ In `@local/fsm`, every feature is tree-shaken by subpath and verified in both es
 | What you import                                                | Minified |   Gzip | What stays out of your bundle                                        |
 | -------------------------------------------------------------- | -------: | -----: | -------------------------------------------------------------------- |
 | `machine` (pure transitions, no actor)                         |   2.6 kB | 1.3 kB | Actor runtime, task scheduler, schemas, groups, children, parallel   |
-| `machine` + `actor` (sync state + live view)                   |   6.6 kB | 3.1 kB | Async task/timer scheduler, schemas, all subpaths                    |
-| `machine` + `useMachine` (`@local/fsm/react`, sync)            |   7.6 kB | 3.5 kB | Async scheduler (`useActor` alone is **0.3 kB gzip**)                |
+| `machine` + `actor` (sync state + live view)                   |   6.5 kB | 3.1 kB | Async task/timer scheduler, schemas, all subpaths                    |
+| `machine` + `useMachine` (`@local/fsm/react`, sync)            |   7.5 kB | 3.5 kB | Async scheduler (`useActor` alone is **0.3 kB gzip**)                |
 | `machine` + `actor` + `f.task` + `f.after` (full async screen) |  12.0 kB | 5.6 kB | Schemas, `group`/`nest`/`child`/`parallel`, `watch`/`batch`, persist |
-| All `@local/fsm` core exports                                  |  13.8 kB | 6.2 kB | All optional subpaths                                                |
-| `machine` + `actor` + `parallel` (`@local/fsm/compose`)        |  18.0 kB | 8.0 kB | `child`/`join`, `persist`, `inspect`, `visual`                       |
+| All `@local/fsm` core exports                                  |  14.5 kB | 6.5 kB | All optional subpaths                                                |
+| `machine` + `actor` + `parallel` (`@local/fsm/compose`)        |  18.3 kB | 8.1 kB | `child`/`join`, `persist`, `inspect`, `visual`                       |
 
 Dev tools (`@local/fsm/inspect` and `@local/fsm/visual`) add **0 B** to production bundles unless imported directly.
 
@@ -160,12 +160,12 @@ Dev tools (`@local/fsm/inspect` and `@local/fsm/visual`) add **0 B** to producti
 | XState v5 / v6                                       | `@local/fsm`                                                        | Notes                                                                          |
 | ---------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `setup({ ... }).createMachine({ ... })`              | `f.machine(initial, states)`                                        | No separate `setup()` call or `types: {} as ...` block                         |
-| Shared `context`                                     | `f.state<Data>()({ ... })` per state                                | Each state owns its own `data`; states without data are plain `{ ... }`        |
-| `on: { CANCEL: "idle" }`                             | `cancel: "idle"`                                                    | Flat keys on the state; bare target copies event payload into target's `data`  |
-| Targetless `assign(...)`                             | `f.stay((data, payload) => nextData)`                               | Updates data without restarting running tasks or timers                        |
+| Shared `context`                                     | [Inferred data per state](work.md#infer-state-data-from-a-service)  | Use `f.on(f.data<Data>, handlers)` to specify a type                           |
+| `on: { CANCEL: "idle" }`                             | `cancel: "idle"`                                                    | A bare target forwards the payload. Use `f.discard` to ignore it               |
+| Targetless `assign(...)`                             | `f.stay((data, payload) => nextData)`                               | Keeps the visit. Work can restart when its key or condition changes            |
 | `{ target: "loading", reenter: true }`               | `f.to("loading", ...)`                                              | Re-entering the same state must use `f.to(...)` so restarts are always visible |
 | Guarded array `[{ guard, target }, ...]`             | `[f.to("next", (d) => ok ? val : f.skip), ...]`                     | Return `f.skip` to try the next branch; return `f.refuse(reason)` to stop      |
-| `invoke: { src: fromPromise(...), onDone, onError }` | `f.task({ input, done, fail })`                                     | Pass plain async functions in `tasks: { ... }`; aborted via `AbortSignal`      |
+| `invoke: { src: fromPromise(...), onDone, onError }` | `f.run(service, { input, done, fail })`                             | Use `f.task({ input, done, fail })` to require a binding from the actor        |
 | `after: { 5000: "failed" }`                          | `f.after(5_000, "failed")`                                          | Cancels automatically when leaving or re-entering the state                    |
 | `invoke: { src: fromCallback(...) }`                 | `watch` (`@local/fsm/activities`)                                   | Open-ended streams, sockets, or per-key subscriptions                          |
 | `always: [{ guard, target }]`                        | `when(predicate, next)` (`@local/fsm/workflow`)                     | Runs automatically on entry; skipped states never start tasks                  |
@@ -228,50 +228,40 @@ const search = setup({
 })
 ```
 
-In `@local/fsm`, each state declares only the data it holds. When `ready` is active, `view.data` is `{ place: string }` and nothing else:
+With `@local/fsm`, the service signature and the error mapper supply the types for all three states. Keep the same object payload for `search` by selecting `input: "city"`.
 
 ```ts
 import * as f from "@local/fsm"
 
-const search = f.machine("idle", {
-  // Bare target "loading" accepts loading's data type ({ city: string }) as the event payload.
-  idle: { search: "loading" },
+async function lookup(city: string, { signal }: f.TaskScope) {
+  signal.throwIfAborted()
+  return { place: `${city} center` }
+}
 
-  // Double call ()() is a TypeScript workaround so TS checks state names inside the object.
-  loading: f.state<{ city: string }>()({
-    // Re-entering the same state requires f.to(...) (XState's reenter: true).
-    // A bare "loading" here is a compile error so you cannot restart work by accident.
-    search: f.to("loading"),
+const search = f.machine("idle", {
+  idle: { search: "loading" },
+  // TypeScript infers { city: string } for loading and every search event.
+  loading: {
+    search: f.to("loading"), // Like reenter: true, this restarts the lookup.
     cancel: "idle",
-    // Like XState invoke + fromPromise. Aborts automatically when leaving or re-entering loading.
-    lookup: f.task({
-      input: "city", // passes data.city to the lookup function
-      done: "ready", // return type is inferred from ready: { place: string }
+    lookup: f.run(lookup, {
+      input: "city",
+      done: "ready",
       fail: f.to("failed", (_, error) => ({ error: String(error) })),
     }),
-  }),
-
-  ready: f.state<{ place: string }>()({ search: "loading" }),
-  failed: f.state<{ error: string }>()({ search: "loading" }),
-})
-
-// Starts running immediately — no .start() call.
-// TypeScript requires every task declared in the machine.
-const app = f.actor(search, {
-  tasks: {
-    async lookup(city, { signal }) {
-      signal.throwIfAborted()
-      return { place: `${city} center` }
-    },
   },
+  ready: { search: "loading" }, // The result supplies { place: string }.
+  failed: { search: "loading" }, // The mapper supplies { readonly error: string }.
 })
 
-// Every send returns a step with awaitable promises for tasks it can start.
+const app = f.actor(search)
 const result = await app.view.send.search({ city: "Lyon" }).tasks.lookup
 console.log(result) // { status: "done", value: { place: "Lyon center" } }
 console.log(app.get()) // { state: "ready", data: { place: "Lyon center" } }
 app.stop()
 ```
+
+A bare `done` target stores the service result. To keep the original city alongside the place, [use a mapper](work.md#give-an-inline-handler-its-data-type) that returns both fields.
 
 ## 2. `f.stay`, `f.skip`, and `f.refuse` instead of `assign` and `guards`
 
@@ -279,7 +269,7 @@ In XState, an event checks named `guards` before running `actions: assign(...)`,
 
 In `@local/fsm`, the transition function decides directly:
 
-- **`f.stay(...)`** updates the current state's data without restarting its tasks or timers (like XState's targetless `assign`).
+- **`f.stay(...)`** updates data within the same visit. Tasks keep running while their keys and conditions stay the same.
 - **`f.skip`** inside an array `[branch1, branch2]` falls through to the next branch (like a false XState guard).
 - **`f.refuse(reason)`** rejects the event without changing state and returns `{ status: "refused", reason }` to the caller.
 
@@ -289,8 +279,8 @@ import * as f from "@local/fsm"
 const form = f.machine(
   { state: "draft", data: { title: "", attempts: 0 } },
   {
-    draft: f.state<{ title: string; attempts: number }>()({
-      // f.stay((currentData, eventPayload) => nextData) keeps timers/tasks running.
+    draft: f.on(f.data<{ title: string; attempts: number }>, {
+      // f.stay((currentData, eventPayload) => nextData) updates the same visit.
       edit: f.stay((data, title: string) => ({ ...data, title })),
 
       // Branches run top to bottom until one returns data or f.refuse(...).
@@ -302,7 +292,7 @@ const form = f.machine(
         f.stay(({ title, attempts }) => ({ title, attempts: attempts + 1 })),
       ],
     }),
-    submitted: f.state<{ title: string }>(),
+    submitted: {}, // TypeScript infers { readonly title: string } from the successful branch.
   },
 )
 
@@ -327,7 +317,7 @@ import * as f from "@local/fsm"
 
 const editor = f.machine("idle", {
   idle: { open: "editing" },
-  editing: f.state<{ doc: string }>()({
+  editing: f.on(f.data<{ doc: string }>, {
     open: f.to("editing"), // re-enters editing -> starts a new visit
     close: "idle",
   }),
@@ -355,7 +345,7 @@ console.log(app.get()) // { state: "idle" }
 
 | Side effect in XState                                | Pattern in `@local/fsm`                                                                                                                |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Fetch data, start a timer, or subscribe on `entry`   | `f.task`, `f.after`, `watch`, or `resource` on the state (auto-cleaned on exit)                                                        |
+| Fetch data, start a timer, or subscribe on `entry`   | `f.run`, `f.task`, `f.after`, `watch` or `resource` on the state                                                                       |
 | Navigate, close a modal, or toast after a click      | `const res = await view.send.submit().tasks.save; if (res.status === "done") ...`                                                      |
 | Notify the app when a timer or background task fires | `emit(nextData, event)` inside a transition + `onOutput` on `f.actor` ([workflows](workflows.md#report-a-transition-without-a-caller)) |
 | Update UI state on `entry`                           | Compute the target state's `data` inside `f.to("next", (prev, input) => ...)`                                                          |
@@ -368,24 +358,24 @@ In `@xstate/react`, you get `[state, send]` and check `state.matches(...)` and `
 import * as f from "@local/fsm"
 import { useMachine } from "@local/fsm/react"
 
+async function loadText(url: string, { signal }: f.TaskScope) {
+  const response = await fetch(url, { signal })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return response.text()
+}
+
 const loader = f.machine("idle", {
   idle: { load: "loading" },
-  loading: f.state<{ url: string }>()({
+  loading: {
     cancel: "idle",
-    fetch: f.task({ input: "url", done: "ready", fail: "idle" }),
-  }),
-  ready: f.state<string>()({ load: "loading" }),
+    fetch: f.run(loadText, { input: "url", done: "ready", fail: "idle" }),
+  },
+  ready: { load: "loading" },
 })
 
 export function Preview({ url }: { url: string }) {
-  const view = useMachine(loader, {
-    tasks: {
-      // Inline functions stay up to date across renders without restarting running work.
-      fetch: async (target, { signal }) => (await fetch(target, { signal })).text(),
-    },
-  })
-
-  // Exhaustive match replaces chains of state.matches(...) checks.
+  // The hook infers load's { url: string } payload and the string data in ready.
+  const view = useMachine(loader)
   return view.match({
     idle: ({ send }) => <button onClick={() => send.load({ url })}>Load</button>,
     loading: ({ send }) => <button onClick={() => send.cancel()}>Cancel</button>,
@@ -394,4 +384,4 @@ export function Preview({ url }: { url: string }) {
 }
 ```
 
-Ready to go deeper? Continue with [the Core API](api.md), [Tasks and cancellation](work.md), or [Composition (`group`, `nest`, `child`, `parallel`)](composition.md).
+For a service passed as a prop, see [the React form](../README.md#build-a-form-in-react).

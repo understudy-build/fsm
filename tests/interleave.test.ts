@@ -1,7 +1,7 @@
 import { at } from "./record.js"
 import { checkout, desk } from "../examples/quote.js"
 import { test, expect } from "vitest"
-import { state, machine, refuse, stay, to } from "../src/index.js"
+import { on, data, machine, refuse, stay, to } from "../src/index.js"
 import { emit } from "../src/workflow.js"
 import { interleave, replay } from "../src/verify.js"
 import { pipeline } from "../examples/release.js"
@@ -26,11 +26,11 @@ test("discovery and compile can race. Both results replay, and expanding depende
 })
 
 test("insertion order alone does not make concurrent map and set updates a race", () => {
-  const collection = state<{ names: Set<string>; ids: Map<string, number> }>()
+  const collection = data<{ names: Set<string>; ids: Map<string, number> }>
   const store = machine(
     { state: "open", data: { names: new Set<string>(), ids: new Map<string, number>() } },
     {
-      open: collection({
+      open: on(collection, {
         add: stay(({ names, ids }, { name }: { name: string }) => ({
           names: new Set(names).add(name),
           ids: new Map(ids).set(name, name.length),
@@ -84,7 +84,7 @@ test("within-feed order is fixed, even with empty feeds and a fixed setup", () =
   const ledger = machine(
     { state: "open", data: { sequence: "" } },
     {
-      open: state<{ sequence: string }>()({
+      open: on(data<{ sequence: string }>, {
         record: stay(({ sequence }, { text }: { text: string }) => ({ sequence: sequence + text })),
       }),
     },
@@ -148,7 +148,7 @@ test("a throwing branch returns exactly its failing prefix", () => {
   const m = machine(
     { state: "gate", data: { ok: false } },
     {
-      gate: state<{ ok: boolean }>()({
+      gate: on(data<{ ok: boolean }>, {
         open: stay(() => ({ ok: true })),
         read: stay(({ ok }) => {
           if (!ok) throw Error("closed")

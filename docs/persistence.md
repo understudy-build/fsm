@@ -1,6 +1,6 @@
 # Schemas and persistence
 
-`f.schema` is the runtime-validated counterpart to `f.state<T>()`: it parses untrusted data on entry into a state. `@local/fsm/persist` serializes states (and child trees) to versioned, schema-checked JSON and restores them safely — like XState's `getPersistedSnapshot()`, with built-in validation, byte limits, and version migrations.
+TypeScript checks inferred state data at compile time. Use `f.schema` to parse untrusted values on entry and `@local/fsm/persist` to validate versioned JSON on restore.
 
 | I want to                                     | Use                                                                    |
 | --------------------------------------------- | ---------------------------------------------------------------------- |
@@ -25,29 +25,32 @@ const quantity = z.strictObject({
 })
 
 const cart = f.machine("empty", {
-  empty: { add: "filled" },
-  // Input type is `{ units: string; gift?: boolean }`; stored state data is `{ units: number; gift: boolean }`.
-  filled: f.schema(quantity)({ clear: "empty" }),
+  empty: { add: "filled" }, // TypeScript infers that units is a string and gift is optional.
+  // After parsing, the inferred data has a numeric units field and a required boolean gift.
+  filled: f.on(f.schema(quantity), { clear: "empty" }),
 })
 
 const added = cart.next.add({ units: "3" })
-console.log(added.data) // { units: 3, gift: false }
+if (added.status === "accepted") console.log(added.data) // { units: 3, gift: false }
 
 const basket = f.actor(cart)
-try {
-  // Invalid data throws f.ValidationError synchronously and leaves the actor unchanged.
-  basket.view.send.add?.({ units: "many" })
-} catch (error) {
-  if (!(error instanceof f.ValidationError)) throw error
-  console.log(error.issues[0]?.path) // ["units"]
+const step = basket.view.send.add?.({ units: "many" })
+if (step?.status === "refused") {
+  // TypeScript infers f.Invalid<"filled"> for this event.
+  console.log(step.reason.type) // invalid
+  console.log(step.reason.issues[0]?.path) // ["units"]
 }
 console.log(basket.get()) // { state: "empty" }
+basket.stop()
 ```
 
-- `f.schema` parses whatever enters the state (the event payload or a transition function's return value). To validate a [task result](work.md#choose-where-the-result-goes), map it through `f.to("ready", (_, result) => ...)`.
-- Direct sends that fail validation throw `f.ValidationError` without changing state or notifying subscribers; [queued sends](api.md#diagnose-a-missing-update) report to `onError`.
+- A bare [`done: "ready"`](work.md#choose-where-the-result-goes) also parses the task result if `ready` declares a schema.
+- A mapper supplies the input instead. Use `f.to("ready", data => data)` to parse the source state's data when it already matches the schema's input type.
+- When a validator returns issues, the step is `{ status: "refused", reason: { type: "invalid", state, issues } }`. The reason names the state that rejected the input. On a refused send, the actor keeps its current data, work and send handles. It emits no outputs and sends no subscriber update.
+- `can` returns `false` for invalid input. If the validator itself throws, the exception [follows the same rules as a mapper exception](api.md#diagnose-a-missing-update).
+- If a schema rejects an asynchronous reply, `onError` receives an `f.ValidationError` with the same issues. The [task outcome](work.md#choose-where-the-result-goes) still describes what the service returned.
 - Validators must be synchronous and pure (they also run in `actor.can`, `replay`, and `verify`; async validators throw `TypeError`). For async validation, run `await persist.decode(schema, raw)` before sending.
-- `initial` and restored snapshots are already parsed output — transforms never run twice on them.
+- `initial` and restored snapshots already contain parsed output. Entering them skips the transform.
 
 ## Save and restore a snapshot
 
@@ -71,8 +74,8 @@ const app = f.actor(door, { initial: restored.value })
 console.log(app.get()) // { state: "open" }
 ```
 
-- States declared with compile-time `f.state<T>()` have no runtime validator, so supply one via `persist.snapshot(machine, { states: { open: schema } })`. States whose `f.schema` transforms input (e.g. `string -> number`) need [an output schema and `encode`](#migrate-versions-and-encode-non-json-values).
-- States with [parallel regions](composition.md#run-regions-that-share-events) reuse each region's own schemas; if any region uses `f.state<T>()`, pass one schema for the whole parallel state (`states: { on: schema }`).
+- States with inferred data or an explicit `f.data<T>` have no runtime validator, so supply one via `persist.snapshot(machine, { states: { open: schema } })`. States whose `f.schema` transforms input (e.g. `string -> number`) need [an output schema and `encode`](#migrate-versions-and-encode-non-json-values).
+- States with [parallel regions](composition.md#run-regions-that-share-events) reuse each region's own schemas; if any region holds inferred data or uses `f.data<T>`, pass one schema for the whole parallel state (`states: { on: schema }`).
 - Snapshot schemas must be synchronous (a promise produces `{ status: "schemaError" }`). `maxBytes` caps UTF-8 JSON size (default `1_048_576`, 1 MiB). You can also pass your own union schema in place of `machine`.
 
 Bad JSON, failed validation, and storage errors **never throw** — check `result.status`:
@@ -100,8 +103,8 @@ import { z } from "zod"
 const wizard = f.machine(
   { state: "name", data: "" },
   {
-    name: f.schema(z.string())({ rename: f.stay(), next: "email" }),
-    email: f.schema(z.string())({ rename: f.stay() }),
+    name: f.on(f.schema(z.string()), { rename: f.stay(), next: "email" }),
+    email: f.on(f.schema(z.string()), { rename: f.stay() }),
   },
 )
 
@@ -149,9 +152,9 @@ const step = z.strictObject({ name: z.string() })
 const wizard = f.machine(
   { state: "step", data: { name: "" } },
   {
-    step: f.schema(step)({
+    step: f.on(f.schema(step), {
       rename: f.stay(),
-      finish: f.to("done", ({ name }) => ({ name })),
+      finish: f.to("done", (data) => data),
     }),
     done: f.schema(step),
   },
@@ -191,7 +194,7 @@ import { z } from "zod"
 const notes = f.machine(
   { state: "editing", data: "" },
   {
-    editing: f.schema(z.string())({ type: f.stay() }),
+    editing: f.on(f.schema(z.string()), { type: f.stay() }),
   },
 )
 
@@ -235,7 +238,7 @@ const total = z.strictObject({ cents: z.number().int().nonnegative() })
 const order = f.machine(
   { state: "draft", data: { cents: 0 } },
   {
-    draft: f.schema(total)({
+    draft: f.on(f.schema(total), {
       add: f.stay(({ cents }, item: { cents: number }) => ({ cents: cents + item.cents })),
       submit: f.to("submitted", ({ cents }) =>
         cents ? emit({ cents }, { charge: cents }) : f.refuse("empty order"),
@@ -305,7 +308,7 @@ import { z } from "zod"
 
 const reminder = f.machine("idle", {
   idle: { schedule: "scheduled" },
-  scheduled: f.state<Date>()({ clear: "idle" }),
+  scheduled: f.on(f.data<Date>, { clear: "idle" }),
 })
 
 const codec = persist.snapshot(reminder, {
@@ -338,7 +341,7 @@ TypeScript requires `encode` whenever a schema's output type is not valid input 
 
 ## Save a child tree and resume a partial join
 
-`persist.tree(machine)` captures a parent, all active children, and any already-completed `join` members in one versioned JSON string. Like `snapshot`, supply schemas only for states that use `f.state<T>()` (give each node its `states`, or `snapshot` for a single union schema).
+`persist.tree(machine)` captures a parent, all active children, and any already-completed `join` members in one versioned JSON string. Each node follows the [same rules as `snapshot`](#save-and-restore-a-snapshot). Give it `states` for individual schemas and encoders, or `snapshot` for a single union schema.
 
 This example uses [`socket.ts`](../examples/socket.ts) and [`socket-store.ts`](../examples/socket-store.ts) (requires Valibot: `pnpm add valibot`; in a separate app, [copy both files first](development.md#run-guide-examples-in-a-sibling-app)):
 

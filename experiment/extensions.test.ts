@@ -34,7 +34,7 @@ it("delivers startup and timer outputs without a public send", () => {
 
 it("preserves the batch item ID on failed sends", async () => {
   const model = f.machine("idle", {
-    idle: { go: "busy" },
+    idle: f.on(f.discard, { go: "busy" }),
     busy: { check: batch<string>()(["a", "b"], { done: "idle", fail: "idle" }) },
   })
   const app = f.actor(model, {

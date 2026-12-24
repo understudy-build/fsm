@@ -1,4 +1,4 @@
-import { at } from "./record.js"
+import { accepted, at } from "./record.js"
 import { expect, expectTypeOf, it } from "vitest"
 import * as v from "valibot"
 import { z } from "zod"
@@ -273,7 +273,7 @@ it("derives a snapshot codec directly from a machine using f.schema and dataless
   const wizard = f.machine(
     { state: "step", data: { index: 1, name: "" } },
     {
-      step: f.schema(stepFields)({
+      step: f.on(f.schema(stepFields), {
         rename: f.stay(({ index }, { name }: { name: string }) => ({ index, name })),
         finish: "done",
       }),
@@ -281,7 +281,7 @@ it("derives a snapshot codec directly from a machine using f.schema and dataless
     },
   )
   const codec = snapshot(wizard)
-  const moved = at(wizard.next.rename({ name: "Ada" }))
+  const moved = at(accepted(wizard.next.rename({ name: "Ada" })))
   const saved = codec.save(moved)
   if (saved.status !== "ok") throw new Error(saved.status)
   const restored = codec.restore(saved.value)
@@ -296,13 +296,13 @@ it("derives a snapshot codec directly from a machine using f.schema and dataless
   expect(codec.restore(file({ state: "ghost" }))).toMatchObject({ status: "invalid" })
 })
 
-it("requires per-state overrides for f.state and entry-transforming f.schema rows, and supports per-state encode", () => {
+it("requires per-state overrides for f.data and entry-transforming f.schema rows, and supports per-state encode", () => {
   const cart = f.machine("empty", {
     empty: { add: "filled", schedule: "scheduled" },
-    filled: f.schema(z.strictObject({ units: z.string().regex(/^\d+$/).transform(Number) }))({
+    filled: f.on(f.schema(z.strictObject({ units: z.string().regex(/^\d+$/).transform(Number) })), {
       clear: "empty",
     }),
-    scheduled: f.state<{ at: Date }>()({ clear: "empty" }),
+    scheduled: f.on(f.data<{ at: Date }>, { clear: "empty" }),
   })
   // @ts-expect-error filled (transforming) and scheduled (trusted) both require state schemas
   expect(() => snapshot(cart)).toThrow('Missing state schema "scheduled"')
@@ -354,12 +354,12 @@ it("automatically validates and normalizes history on nested history machines", 
     open: compose.nest("cover", {
       cover: { read: "reading" },
       reading: compose.nest("page", {
-        page: f.schema(pageSchema)({ turn: f.to("page") }),
+        page: f.on(f.schema(pageSchema), { turn: f.to("page") }),
       })(),
     })({ close: "closed" }),
   })
   const codec = snapshot(book)
-  const closed = at(book.next.reset().next.read({ page: 5 }).next.close())
+  const closed = at(accepted(book.next.reset().next.read({ page: 5 })).next.close())
   const saved = codec.save(closed)
   if (saved.status !== "ok") throw new Error(saved.status)
   const restored = codec.restore(saved.value)
@@ -386,9 +386,9 @@ it("sync persister loads, saves, removes, handles storage errors, and attaches p
   let runs = 0
   const model = f.machine("idle", {
     idle: { start: "busy" },
-    busy: f.schema(z.strictObject({ query: z.string() }))({
+    busy: f.on(f.schema(z.strictObject({ query: z.string() })), {
       edit: f.stay((_, { query }: { query: string }) => ({ query })),
-      fetch: f.task<number>()({
+      fetch: f.task(f.data<number>, {
         input: "query",
         done: f.to("done", (_, hits) => ({ hits })),
         fail: "idle",
@@ -469,7 +469,7 @@ it("asyncPersister serializes concurrent writes, coalesces throttled edits, and 
   const model = f.machine(
     { state: "edit", data: { text: "" } },
     {
-      edit: f.schema(z.strictObject({ text: z.string() }))({
+      edit: f.on(f.schema(z.strictObject({ text: z.string() })), {
         type: f.stay((_, { text }: { text: string }) => ({ text })),
       }),
     },
@@ -567,7 +567,9 @@ it("saves what the actor committed while it was being created", async () => {
   const count = f.machine(
     { state: "n", data: 0 },
     {
-      n: f.schema(z.number())({ read: watch<number>()({ each: f.stay((_, n) => n), key: () => 0 }) }),
+      n: f.on(f.schema(z.number()), {
+        read: watch<number>()({ each: f.stay((_, n) => n), key: () => 0 }),
+      }),
     },
   )
   const app = f.actor(count, { watch: { read: (_, { push }) => push(5) } })
@@ -581,7 +583,7 @@ it("saves what the actor committed while it was being created", async () => {
 })
 
 it("asks for a schema for every state that declares data, even undefined", () => {
-  const model = f.machine({ state: "empty", data: undefined }, { empty: f.state<undefined>() })
+  const model = f.machine({ state: "empty", data: undefined }, { empty: f.data<undefined> })
   // @ts-expect-error a declared state has no schema of its own
   expect(() => snapshot(model)).toThrow('Missing state schema "empty"')
   const codec = snapshot(model, { states: { empty: z.undefined() } })
@@ -594,7 +596,7 @@ it("a codec made from a union schema saves the state of a step or a view", () =>
   const editor = f.machine(
     { state: "editing", data: draft().data },
     {
-      editing: f.state<Draft["data"]>()({
+      editing: f.on(f.data<Draft["data"]>, {
         type: f.stay(({ revision }, text: string) => ({ text, revision: revision + 1 })),
       }),
     },

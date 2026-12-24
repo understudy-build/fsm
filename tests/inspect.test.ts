@@ -15,7 +15,7 @@ afterEach(() => {
 type Order = { city: string; note?: string }
 const search = f.machine("idle", {
   idle: { search: "loading" },
-  loading: f.state<Order>()({
+  loading: f.on(f.data<Order>, {
     search: f.to("loading"),
     cancel: "idle",
     note: f.stay((data, note: string) => ({ ...data, note })),
@@ -25,7 +25,7 @@ const search = f.machine("idle", {
       f.to("failed", ({ city }) => ({ city })),
     ),
   }),
-  ready: f.state<{ place: string }>()({
+  ready: f.on(f.data<{ place: string }>, {
     search: "loading",
     save: [
       f.to("saved", ({ place }) => (place ? undefined : f.skip)),
@@ -33,7 +33,7 @@ const search = f.machine("idle", {
     ],
     rename: f.stay((_, name: { value: string }) => ({ place: name.value })),
   }),
-  failed: f.state<Order>()({ search: "loading", retry: f.to("loading", (data) => data) }),
+  failed: f.on(f.data<Order>, { search: "loading", retry: f.to("loading", (data) => data) }),
   saved: {},
 })
 
@@ -167,7 +167,7 @@ test("work that does not run gives its reason", () => {
   const model = f.machine(
     { state: "open", data: { live: false, count: 0 } },
     {
-      open: f.state<{ live: boolean; count: number }>()({
+      open: f.on(f.data<{ live: boolean; count: number }>, {
         go: f.stay((data) => ({ ...data, live: true })),
         prices: watch<number>()({
           key: ({ live }) => live,
@@ -203,7 +203,7 @@ test("an acquired resource has replied, although its owner still holds it", asyn
   const rooms = f.machine(
     { state: "open", data: { room: "A" } },
     {
-      open: f.state<{ room: string; receipt?: string }>()({
+      open: f.on(f.data<{ room: string; receipt?: string }>, {
         close: "idle",
         reserve: resource<string>()({
           input: "room",
@@ -317,7 +317,7 @@ test("a group keeps its work, and the answer says so", () => {
 test("hostile values are cut short and never run code", () => {
   const model = f.machine("empty", {
     empty: { set: "full" },
-    full: f.state<unknown>()({ set: f.stay() }),
+    full: f.on(f.data<unknown>, { set: f.stay() }),
   })
   const app = f.actor(model)
   const set = (data: unknown) => app.attempt("set", data)
@@ -391,7 +391,7 @@ test("a long session keeps its recent past, from a point that can run again", ()
   const clock = virtualClock()
   const model = f.machine(
     { state: "on", data: 0 },
-    { on: f.state<number>()({ add: f.stay((n) => n + 1) }) },
+    { on: f.on(f.data<number>, { add: f.stay((n) => n + 1) }) },
   )
   const app = f.actor(model, { clock })
   const tape = record(app, { limit: 100 })
@@ -418,16 +418,16 @@ test("a fixed machine names the first step that changed", async () => {
   if (app.view.state === "ready") app.view.send.save()
   const report = JSON.stringify(record(app))
   const fixed = f.machine("idle", {
-    idle: { search: "loading" },
-    loading: f.state<Order>()({
+    idle: f.on(f.discard, { search: "loading" }),
+    loading: f.on(f.data<Order>, {
       search: f.to("loading"),
-      lookup: f.task<{ place: string }>()({
+      lookup: f.task(f.data<{ place: string }>, {
         input: "city",
         done: [f.to("ready", (_, found) => (found.place ? found : f.skip)), "idle"],
         fail: "idle",
       }),
     }),
-    ready: f.state<{ place: string }>()({ search: "loading" }),
+    ready: f.on(f.data<{ place: string }>, { search: "loading" }),
   })
   const result = reproduce(fixed, JSON.parse(report))
   expect(result).toMatchObject({
@@ -454,7 +454,7 @@ test("thousands of children take one line of history", () => {
   const model = f.machine(
     { state: "all", data: Array.from({ length: 3000 }, (_, i) => i) },
     {
-      all: f.state<readonly number[]>()({
+      all: f.on(f.data<readonly number[]>, {
         rows: child(f.machine("on", { on: {} })).each((ids: readonly number[]) => ids, {}),
       }),
     },

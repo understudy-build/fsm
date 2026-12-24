@@ -1,5 +1,5 @@
 import { reply, type Context, type Local, type ParallelPlan } from "./activity.js"
-import type { Shape, StateRow } from "./author.js"
+import type { ReasonsFor, Shape, StateRow } from "./author.js"
 import type { Flow } from "./automatic.js"
 import type { Decision, Parallel } from "./child.js"
 import { decision, deliver, shape, type Batch, type Quiet, type Route } from "./edge.js"
@@ -50,7 +50,6 @@ export type Site = {
 }
 
 const ignored = Object.freeze({ status: "ignored" } as const)
-const settled = new WeakSet<Data>()
 
 // Ask every region before any of them moves. The first refusal answers for all, and a
 // throwing mapper leaves with the previous data still in place.
@@ -77,14 +76,13 @@ function route(choose: Decide) {
   return {
     to: null,
     map: (data: unknown, payload: unknown) => ({
-      [decision]({ kind, enter }: { kind: "stay"; enter: (data: Data) => Snapshot }) {
+      [decision](enter: (data: Data, outputs: readonly unknown[]) => Accepted) {
         const result = choose(data as Data, payload)
         if (result.status !== "accepted") return result
         const next: Record<string, Snapshot> = { ...(data as Data) }
         for (const [name, { state }] of result.moves) next[name] = state
-        settled.add(next)
-        decided.set(data as Data, result.moves)
-        const step = { status: "accepted", kind, ...enter(next), outputs: result.outputs }
+        const step = enter(next, result.outputs)
+        decided.set(step, result.moves)
         return result.send ? Object.defineProperty(step, deliver, { value: result.send }) : step
       },
     }),
@@ -103,8 +101,8 @@ function storage(members: readonly Member[]): NonNullable<Shape["regions"]> {
   return (compile) => {
     const parts = members.map(({ name, model }) => ({ name, ...compile(name, model) }))
     function validate(input: unknown) {
-      const rest: Record<string, unknown> = { ...(input as object) }
-      const value: Record<string, unknown> = {}
+      const rest: Record<string, unknown> = { __proto__: null, ...(input as object) }
+      const value: Record<string, unknown> = Object.create(null)
       for (const { name, schema } of parts) {
         const result = schema["~standard"].validate(rest[name]) as { value: unknown; issues?: Issue[] }
         if (result.issues)
@@ -133,12 +131,25 @@ function install(flow: Flow): Map<string, Site> {
   if (known) return known
   const found = new Map<string, Site>()
   sites.set(flow, found)
-  let { mount: inner, start } = flow
+  let { mount: inner, start, finish = flow.record } = flow
   Object.defineProperties(flow, {
     mount: {
       get: () => mount(found, inner),
       set(next: Flow["mount"]) {
         inner = next
+      },
+    },
+    // History and automatic rules can replace an accepted step. Keep the
+    // original region moves even when the parent immediately leaves this state.
+    finish: {
+      get: () => (from: Snapshot, step: Result) => {
+        const next = finish?.(from, step) ?? step
+        const moves = next !== step && decided.get(step)
+        if (moves) decided.set(next, moves)
+        return next
+      },
+      set(next: Flow["finish"]) {
+        finish = next
       },
     },
     start: {
@@ -177,7 +188,12 @@ type EachData<P, J extends string> = { [N in keyof P]: DataAt<P[N], J> }[Handler
 type Needs<P, J extends string> = {
   [N in keyof P]: Holds<J, Named<EventsOf<P[N]>, J>["data"]> extends "some" ? N : never
 }[Handlers<P, J>]
-type ReasonsAt<P, J> = Is<P[Handlers<P, J>]>["reason"]
+type RegionReasons<T, J> = {
+  [K in keyof T & string]: J extends keyof T[K] ? ReasonsFor<T, K, T[K][J]> : never
+}[keyof T & string]
+type ReasonsAt<P, J> = {
+  [N in Handlers<P, J>]: RegionReasons<Is<P[N]>["rows"], J>
+}[Handlers<P, J>]
 /** Each event of the regions is a stay on their state, and is ignored when none can handle it. */
 export type RegionEvents<P> = {
   readonly [J in PublicNames<P>]: Quiet &
@@ -280,44 +296,43 @@ export function parallel<const P extends object>(
 export function parallel(regions: Record<string, RuntimeModel>): unknown {
   const members: Member[] = Object.entries(regions).map(([name, model]) => ({ name, model }))
   if (!members.length) invalid("Expected named regions")
-  const events: Site["events"] = Object.create(null)
+  const listeners: Record<string, Member[]> = Object.create(null)
   const outcomes: Site["events"] = Object.create(null)
   for (const member of members) {
     const { name, model } = member
     if (model.plans.some((plan) => plan.kind === "child"))
       invalid(`Declare the children of region "${name}" on the state that runs the regions`)
+    // Register a member once per public event. A private reply in one region
+    // can have the same spelling as a public event in another.
+    const internal = new Set<string>(model.internal)
+    const seen = new Set<string>()
     for (const { event, automatic } of model.edges) {
-      if (automatic) continue
-      if ((model.internal as readonly string[]).includes(event))
-        outcomes[name + "." + event] = decide([member], event)
-      else
-        events[event] ??= decide(
-          members.filter(({ model }) => model.edges.some((edge) => edge.event === event)),
-          event,
-        )
+      if (automatic || seen.has(event)) continue
+      seen.add(event)
+      if (internal.has(event)) outcomes[name + "." + event] = decide([member], event)
+      else (listeners[event] ??= []).push(member)
     }
   }
+  const events: Site["events"] = Object.create(null)
   const site: Site = {
     members,
-    events: Object.assign(Object.create(null), events, outcomes),
+    events,
     fill(seeds, previous) {
       if (previous && (seeds === undefined || seeds === previous)) return previous
       const given = (seeds ?? {}) as Record<string, Input<Snapshot> | undefined>
-      if (settled.has(given as Data)) return given as Data
-      const data: Record<string, Snapshot> = {}
-      for (const member of members) {
-        const { name } = member
-        const kept = previous?.[name]
-        data[name] =
-          kept && (given[name] === undefined || given[name] === kept)
-            ? kept
-            : begin(member, given[name])
-      }
-      return data
+      return Object.fromEntries(
+        members.map((member) => {
+          const { name } = member
+          const seed = Object.hasOwn(given, name) ? given[name] : undefined
+          const kept = previous?.[name]
+          return [name, kept && (seed === undefined || seed === kept) ? kept : begin(member, seed)]
+        }),
+      )
     },
   }
   const plan: ParallelPlan = Object.freeze({ kind: "parallel", members })
   const row: Record<PropertyKey, unknown> = {
+    __proto__: null,
     "(regions)": {
       kind: "parallel",
       [expand](context: Context) {
@@ -334,9 +349,21 @@ export function parallel(regions: Record<string, RuntimeModel>): unknown {
         jobs.push(plan)
       },
     },
-    [shape]: { parse: site.fill, regions: storage(members) },
+    [shape]: {
+      parse(step, source) {
+        // A region move already contains parsed snapshots. Only new seeds need filling.
+        if (!decided.has(step))
+          step.data = site.fill(step.data, step.kind === "stay" ? (source.data as Data) : undefined)
+        return step
+      },
+      regions: storage(members),
+    } satisfies Shape,
   }
-  for (const [event, choose] of Object.entries(events)) row[event] = route(choose)
+  for (const [event, owners] of Object.entries(listeners)) {
+    const choose = decide(owners, event)
+    events[event] = choose
+    row[event] = route(choose)
+  }
   // An event can share its name with a property of every function, such as "name".
   const own = (local: object) => {
     for (const name of Object.keys(local))

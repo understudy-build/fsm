@@ -1,4 +1,4 @@
-import { at } from "./record.js"
+import { accepted, at } from "./record.js"
 import {} from "../src/index.js"
 import { waitFor } from "../src/workflow.js"
 import { expect, expectTypeOf, it } from "vitest"
@@ -99,19 +99,23 @@ for (const phase of ["pay", "confirm"] as const) {
 }
 
 it("replays an exact bank result with only that branch's destination and outputs", () => {
-  const started = paymentMachine.next.pay({ invoice: "inv-42" })
-  const challenge = paymentMachine.step(at(started), {
-    type: "pay.done",
-    data: "challenged",
-  })
+  const started = accepted(paymentMachine.next.pay({ invoice: "inv-42" }))
+  const challenge = accepted(
+    paymentMachine.step(at(started), {
+      type: "pay.done",
+      data: "challenged",
+    }),
+  )
   expectTypeOf(challenge.state).toEqualTypeOf<"confirming">()
-  const redirect = paymentMachine.step(at(challenge), {
-    type: "confirm.done",
-    data: { type: "redirect", url },
-  })
+  const redirect = accepted(
+    paymentMachine.step(at(challenge), {
+      type: "confirm.done",
+      data: { type: "redirect", url },
+    }),
+  )
   expectTypeOf(redirect.state).toEqualTypeOf<"redirecting">()
-  const bank = started.next["pay.done"]("challenged")
-  const redirected = bank.next["confirm.done"]({ type: "redirect", url })
+  const bank = accepted(started.next["pay.done"]("challenged"))
+  const redirected = accepted(bank.next["confirm.done"]({ type: "redirect", url }))
   expectTypeOf(redirected.state).toEqualTypeOf<"redirecting">()
   expect(at(redirected)).toEqual(at(redirect))
   expect(at(redirected.next["reset.after"]())).toEqual({ state: "idle" })

@@ -24,6 +24,8 @@ export type Arrow = {
   /** The state it leads to, or undefined to stay. */
   readonly to?: string
   readonly mention?: Mention
+  /** A bare state name needs wrapping in `to` if an edit makes it a self transition. */
+  readonly bare?: boolean
   /** Why its destination cannot change. */
   readonly fixed?: string
 }
@@ -44,8 +46,8 @@ export type Row = {
   readonly table: Object
   /** The events of the row, when they are written in place. */
   readonly body?: Object
-  /** A declaration without events, such as `f.state<T>()`. */
-  readonly bare?: Node
+  /** A declaration without events, such as `f.discard`, `f.data<T>` or a shared schema. */
+  readonly bare?: { readonly value: Node; readonly shorthand: boolean; readonly on: string }
   readonly cells: readonly Cell[]
   /** Why its events cannot change, or are not all known. */
   readonly fixed?: string
@@ -91,13 +93,17 @@ export function read(compiler: Compiler, source: SourceFile): Found[] {
   return found
 }
 
-/** `task` for `f.task(...)`, `task(...)` and `f.task<T>()(...)`. */
-function calleeOf(is: Syntax, { expression }: Call): string | undefined {
+/** Read the same name in `f.data<T>` and `data<T>`, or in a call. */
+function reference(is: Syntax, expression: Node): string | undefined {
   if (is.isIdentifier(expression)) return expression.text
   if (is.isPropertyAccessExpression(expression)) return expression.name.text
+  return undefined
+}
+
+function calleeOf(is: Syntax, { expression }: Call): string | undefined {
   return is.isCallExpression(expression) && !expression.arguments.length
     ? calleeOf(is, expression)
-    : undefined
+    : reference(is, expression)
 }
 
 function strip(is: Syntax, node: Node): Node {
@@ -116,11 +122,18 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
   const line = (node: Node) => lineOf(source, node.getStart(source))
   const mentions: Mention[] = []
   const uses = usage(is, source)
+  const factory = callRoot(is, call)
+  const helper = is.isPropertyAccessExpression(factory)
+    ? (name: string) => factory.getText(source).replace(/machine$/, name)
+    : namedHelper(is, source)
+  const to = helper("to")
+  const on = helper("on")
+  const discard = helper("discard")
 
   /** The value of a constant of this file, followed through its name. */
   function follow(node: Node): Followed | undefined {
     const inner = strip(is, node)
-    if (!is.isIdentifier(inner)) return { node: inner, via: [] }
+    if (!is.isIdentifier(inner) || inner.text === discard) return { node: inner, via: [] }
     const declaration = declared(is, inner)
     const value = declaration && is.isVariableDeclaration(declaration) && declaration.initializer
     if (!value) return undefined
@@ -135,6 +148,8 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
   }
   const unknown = (node: Node) =>
     `The diagram cannot read \`${node.getText(source).replace(/\s+/g, " ").slice(0, 40)}\``
+  const spread = (object: Object) =>
+    object.properties.some((item) => keyOf(is, item) === undefined) ? unknown(object) : undefined
 
   function propertyOf(object: Object, name: string) {
     const property = object.properties.find((item) => keyOf(is, item) === name)
@@ -157,19 +172,16 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
     const { node } = found
     const origin = through(from, found)
     const { shared: fixed, via } = origin
-    const why = fixed && { fixed }
-    if (is.isStringLiteral(node)) {
-      const to = mention(node, scope, via)
-      return { arrows: [{ event, kind: "enter", to: to.path, mention: to, ...why }] }
-    }
     if (is.isArrayLiteralExpression(node)) {
       const parts = node.elements.map((item) => choice(item, { event, scope, from: origin }))
       const partial = parts.find((part) => part.partial)?.partial
       return { arrows: parts.flatMap(({ arrows }) => arrows), ...(partial && { partial }) }
     }
-    if (is.isCallExpression(node)) {
+    let target: Node | undefined
+    if (is.isStringLiteral(node)) target = node
+    else if (is.isObjectLiteralExpression(node) && !spread(node)) target = propertyOf(node, "to")
+    else if (is.isCallExpression(node)) {
       const callee = calleeOf(is, node)
-      const [target] = node.arguments
       if (callee === "stay")
         return {
           arrows: [
@@ -180,9 +192,13 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
             },
           ],
         }
-      if (callee === "to" && target && is.isStringLiteral(target)) {
-        const to = mention(target, scope, via)
-        return { arrows: [{ event, kind: "enter", to: to.path, mention: to, ...why }] }
+      if (callee === "to") target = node.arguments[0]
+    }
+    if (target && is.isStringLiteral(target)) {
+      const to = mention(target, scope, via)
+      const bare = target === node
+      return {
+        arrows: [{ event, kind: "enter", to: to.path, mention: to, bare, ...(fixed && { fixed }) }],
       }
     }
     return { arrows: [], partial: unknown(node) }
@@ -202,8 +218,6 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
       const partial = rest ?? parts.find((part) => part.partial)?.partial
       return { arrows: parts.flatMap(({ arrows }) => arrows), ...(partial && { partial }) }
     }
-    const spread = (object: Object) =>
-      object.properties.some((item) => keyOf(is, item) === undefined) ? unknown(object) : undefined
     const [first, second] = args
     switch (callee) {
       case "after":
@@ -239,6 +253,7 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
           spread(done),
         )
       }
+      case "run":
       case "task":
       case "resource":
       case "batch":
@@ -303,11 +318,25 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
     const fixed = origin.shared && { fixed: origin.shared }
     if (is.isObjectLiteralExpression(node))
       return { ...base, body: node, ...cells(node, scope, origin), ...fixed }
+    if (
+      node.getText(source) === discard ||
+      (is.isExpressionWithTypeArguments(node) && reference(is, node.expression) === "data") ||
+      (is.isCallExpression(node) &&
+        ["schema", "returns"].includes(calleeOf(is, node) ?? "") &&
+        node.arguments.length === 1)
+    ) {
+      if (!on) return { ...base, cells: [], fixed: "Import `on` alongside `machine` to add an event" }
+      // Wrap only this occurrence. The declaration itself can serve any number of rows.
+      return {
+        ...base,
+        bare: { value, shorthand: is.isShorthandPropertyAssignment(property), on },
+        cells: [],
+        ...(from.shared && { fixed: from.shared }),
+      }
+    }
     if (!is.isCallExpression(node)) return { ...base, cells: [], ...locked(unknown(value)) }
     const callee = calleeOf(is, node)
     const [first, second] = node.arguments
-    if ((callee === "state" && !first) || (callee === "schema" && first))
-      return { ...base, bare: value, cells: [] }
     if (callee === "group" && first) {
       const common = second && strip(is, second)
       const states = strip(is, first)
@@ -347,10 +376,11 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
     }
     if (callee === "parallel")
       return { ...base, cells: [], ...locked("Its events belong to the machines of its regions") }
-    const body = first && node.arguments.length === 1 ? strip(is, first) : undefined
+    const regions = is.isCallExpression(node.expression) && calleeOf(is, node.expression) === "parallel"
+    const events = callee === "on" ? second : regions ? first : undefined
+    const body = events && strip(is, events)
     if (!body || !is.isObjectLiteralExpression(body))
       return { ...base, cells: [], ...locked(unknown(value)) }
-    const regions = is.isCallExpression(node.expression) && calleeOf(is, node.expression) === "parallel"
     const own = cells(body, scope, origin)
     return {
       ...base,
@@ -411,13 +441,6 @@ function machine(is: Syntax, source: SourceFile, call: Call): Found[] {
     })),
     ...(item.rows && { rows: { ...item.rows, list: item.rows.list.map(settle) } }),
   })
-  const to = is.isPropertyAccessExpression(callRoot(is, call))
-    ? callRoot(is, call)
-        .getText(source)
-        .replace(/machine$/, "to")
-    : imports(source.text, "to")
-      ? "to"
-      : undefined
   return [
     {
       source,
@@ -447,8 +470,21 @@ const through = (from: Origin, { shared, via }: Followed): Origin => ({
 })
 
 const root: Scope = { prefix: "", resolve: (name) => name }
-const imports = (text: string, name: string) =>
-  new RegExp(`import\\s*{[^}]*\\b${name}\\b[^}]*}\\s*from`).test(text)
+/** Never generate a call to a same-named import from another package. */
+function namedHelper(is: Syntax, source: SourceFile) {
+  const modules = new Map<string, string>()
+  for (const statement of source.statements) {
+    if (!is.isImportDeclaration(statement) || !is.isStringLiteral(statement.moduleSpecifier)) continue
+    const clause = statement.importClause
+    const names = clause?.namedBindings
+    if (!names || clause.phaseModifier || !is.isNamedImports(names)) continue
+    for (const item of names.elements)
+      if (!item.isTypeOnly && !item.propertyName)
+        modules.set(item.name.text, statement.moduleSpecifier.text)
+  }
+  const from = modules.get("machine")
+  return (name: string) => (from && modules.get(name) === from ? name : undefined)
+}
 const callRoot = (is: Syntax, { expression }: Call): Node =>
   is.isCallExpression(expression) ? callRoot(is, expression) : expression
 

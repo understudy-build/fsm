@@ -400,7 +400,10 @@ function write(found: Found, graph: Graph, edit: Edit): Splice[] {
     const property = `${key(event)}: ${value}`
     if (row.body) return insert(source, row.body, property)
     if (!row.bare) return refuse((row.partial ?? "Its events cannot be read") + ".")
-    return [{ start: row.bare.end, end: row.bare.end, text: `({ ${property} })` }]
+    const { value: declaration, shorthand, on } = row.bare
+    const data = declaration.getText(source)
+    const text = `${shorthand ? data + ": " : ""}${on}(${data}, { ${property} })`
+    return [{ start: declaration.getStart(source), end: declaration.end, text }]
   }
 
   switch (edit.kind) {
@@ -491,15 +494,14 @@ function write(found: Found, graph: Graph, edit: Edit): Splice[] {
           cell?.partial ? cell.partial + "." : `${edit.from} does not declare ${edit.event} itself.`,
         )
       inherited(row, edit.event, { own: false })
-      const [{ mention, fixed }] = arrows as [Arrow]
+      const [{ mention, fixed, bare }] = arrows as [Arrow]
       if (arrows.length > 1) refuse(`Several of its branches lead to ${edit.to}.`)
       const why = fixed ?? row.fixed ?? cell!.partial
       if (why) refuse(why + ".")
       if (!graph.states.includes(edit.next) && !(edit.next in graph.groups))
         refuse(`There is no state ${edit.next}.`)
       const { literal } = mention!
-      const inside = /\bto\s*\(\s*$/.test(source.text.slice(0, literal.getStart(source)))
-      const text = inside ? string(call(edit.next, speaker(row))) : destination(row, edit.next)
+      const text = bare ? destination(row, edit.next) : string(call(edit.next, speaker(row)))
       return [{ start: literal.getStart(source), end: literal.end, text }]
     }
   }

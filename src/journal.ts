@@ -2,7 +2,7 @@ import type { Plan } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { Machine } from "./machine.js"
 import { stopped, trail, type Edge, type Event, type Path, type Snapshot } from "./model.js"
-import type { Moment, Waiter } from "./send.js"
+import type { Cursor, Moment, Waiter } from "./send.js"
 import { capture, tree, type Handles, type Node } from "./tree.js"
 
 // The runtime calls this module in development only, so a production bundle holds none of it.
@@ -84,7 +84,7 @@ export type Log = {
 
 const scopes = /* @__PURE__ */ new WeakMap<object, Scope>()
 const reads = /* @__PURE__ */ new WeakMap<object, { scope: Scope; visit: Visit }>()
-const told = /* @__PURE__ */ new WeakMap<Moment, Entry>()
+const told = /* @__PURE__ */ new WeakMap<Cursor, Entry>()
 const owners = /* @__PURE__ */ new WeakMap<object, Pick<Scope, "name" | "id" | "above">>()
 /** Actors that run now, for `explain()` without arguments. */
 const roots = /* @__PURE__ */ new Set<WeakRef<Scope>>()
@@ -97,7 +97,7 @@ export function scopeOf(handles: object) {
   return scope?.log.closed ? undefined : scope
 }
 export const readOf = (send: object) => reads.get(send)
-export const entryOf = (moment: Moment) => told.get(moment)
+export const entryOf = (cursor: Cursor) => told.get(cursor)
 
 /** Every root that is still in memory, stopped ones included. */
 export function running(): Scope[] {
@@ -361,10 +361,10 @@ function note(scope: Scope, step: NonNullable<Moment["step"]>, moment: Moment) {
     read: step.status === "stale" && actions ? reads.get(actions)?.visit : undefined,
     stops,
   })
-  told.set(moment, entry)
+  if (moment.cursor) told.set(moment.cursor, entry)
   // A send from the view of a region arrives in an envelope of its own.
   const { moment: inner } = moment as { moment?: Moment }
-  if (inner) told.set(inner, entry)
+  if (inner?.cursor) told.set(inner.cursor, entry)
   for (const visit of scope.closing.splice(0)) visit.by = entry
   if (!accepted) return
   if (step.kind === "enter") turn(scope, to!, entry)

@@ -4,31 +4,31 @@ type Profile = { name: string }
 export type Permissions = readonly ("read" | "write")[]
 type Account = { user: string; team: string }
 type Loading = Account & { profile?: Profile; permissions?: Permissions; slow: boolean }
-type Failure = { reason: "profile" | "permissions" | "timeout" }
 
 const load = f.to("loading", (_, { user, team }: Account) => ({ user, team, slow: false }))
 
 export const account = f.machine("idle", {
   idle: { load },
-  loading: f.state<Loading>()({
+  // Declare partial results here so either completion handler can read the other result.
+  loading: f.on(f.data<Loading>, {
     load,
     cancel: "idle",
     switchTeam: f.stay(({ user, profile, slow, team: current }, { team }: { team: string }) =>
       team === current ? f.refuse("current team") : { user, team, slow, ...(profile && { profile }) },
     ),
-    profile: f.task<Profile>()({
+    profile: f.task(f.data<Profile>, {
       input: "user",
       done: [
         f.to("ready", ({ permissions }, profile) => (permissions ? { profile, permissions } : f.skip)),
-        f.stay(({ user, team, slow }, profile) => ({ user, team, slow, profile })),
+        f.stay((data, profile) => ({ ...data, profile })),
       ],
       fail: f.to("failed", () => ({ reason: "profile" })),
     }),
-    permissions: f.task<Permissions>()({
+    permissions: f.task(f.data<Permissions>, {
       input: "team",
       done: [
         f.to("ready", ({ profile }, permissions) => (profile ? { profile, permissions } : f.skip)),
-        f.stay(({ user, team, slow }, permissions) => ({ user, team, slow, permissions })),
+        f.stay((data, permissions) => ({ ...data, permissions })),
       ],
       fail: f.to("failed", () => ({ reason: "permissions" })),
     }),
@@ -41,8 +41,10 @@ export const account = f.machine("idle", {
       f.to("failed", () => ({ reason: "timeout" })),
     ),
   }),
-  ready: f.state<{ profile: Profile; permissions: Permissions }>()({ load }),
-  failed: f.state<Failure>()({ load }),
+  // TypeScript infers both fields as required. The f.skip branches never enter ready.
+  ready: { load },
+  // TypeScript infers "profile" | "permissions" | "timeout" for reason across all three routes.
+  failed: { load },
 })
 
 export function loadAccount(tasks: f.TasksOf<typeof account>, options: { clock?: f.Clock } = {}) {

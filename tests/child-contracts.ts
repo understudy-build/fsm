@@ -8,7 +8,7 @@ import { simulate } from "../src/verify.js"
 const panel = f.machine("visible", { visible: { hide: "hidden" }, hidden: { move: "visible" } })
 const tab = f.machine("shown", { shown: { rename: "edited" }, edited: { save: "shown" } })
 const player = f.machine("paused", {
-  paused: { play: "playing" },
+  paused: f.on(f.discard, { play: "playing" }),
   playing: {
     pause: "paused",
     single: child(panel),

@@ -16,12 +16,16 @@ const type = (value: string) => fireEvent.change(title(), { target: { value } })
 
 afterEach(() => document.body.replaceChildren())
 
-it("asks for a title, clears the error on edit, then saves and tells the caller", async () => {
+it("keeps a blank draft, clears the schema error on edit and saves the trimmed title", async () => {
   const titles: string[] = []
   const { onSaved } = open(async (title) => void titles.push(title))
+  type("   ")
   press()
-  expect(status()).toBe("Add a title")
-  type("Field notes")
+  await vi.waitFor(() => expect(status()).toBe("Add a title"))
+  expect(title().value).toBe("   ")
+  expect(titles).toEqual([])
+  expect(onSaved).not.toHaveBeenCalled()
+  type("  Field notes  ")
   expect(status()).toBe("")
   press()
   expect(status()).toBe("saving")

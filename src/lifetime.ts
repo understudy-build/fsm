@@ -5,11 +5,13 @@ import {
   cancelled,
   stopped,
   deferred,
+  fault,
   rawBrowser,
   invalid,
   trail,
   type Entry,
   type Path,
+  type Receipt,
   type Event,
   type Snapshot,
 } from "./model.js"
@@ -36,7 +38,7 @@ export type Reply = {
   outcome?: Activation["outcome"]
   event: Event
   accept: () => boolean
-  commit?: (accepted: boolean) => void
+  commit?: (step: { readonly status: string; readonly [fault]?: (report: Report) => void }) => void
 }
 export type Owner = {
   terminal: (state: Snapshot) => boolean
@@ -44,7 +46,7 @@ export type Owner = {
   commit: (state: Snapshot) => void
   report: Report
 }
-/** A routed cause already moved the machine. Without a listener it needs no rethrow. */
+/** The machine handled a routed cause, even if it refused the reply. A missing listener is safe. */
 export type Report = (cause: unknown, routed?: true) => void
 export type Host = {
   owner: Owner | undefined
@@ -52,6 +54,8 @@ export type Host = {
   opts: Settings | undefined
   handles: Handles
   session: typeof import("./actor.js").session
+  inbox: () => import("./send.js").Inbox
+  receipt: Receipt
   control: Control | undefined
   report: Report
   notify: Notify
@@ -62,12 +66,16 @@ export type Host = {
   listeners: ReadonlySet<unknown>
 }
 type Exit = Snapshot & ({ kind: "pause" } | { kind: "stop" } | { kind: "enter" | "stay" })
+// One transaction spanning every region that will run work after the commit.
+// A region omitted from a plan has left, even if it moved on its way out.
+export type Schedule = Map<Work, Selection>
 export type Work = {
+  prepare?(step: Exit & Path, schedule?: Schedule): void
   start(state: Snapshot, index?: number): void
   interrupt(): void
   release(
     step: Exit & Path,
-    mail?: { event: Event; request?: import("./send.js").Call | undefined },
+    mail?: { event: Event; request?: import("./send.js").Call | undefined; schedule?: Schedule },
   ): () => void
 }
 
@@ -120,7 +128,7 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
     }
     activation.controller = new AbortController()
     activation.status = job.onUnsubscribe
-    if (name != null) activation.outcome ??= deferred()
+    if (name != null) activation.outcome ??= deferred(host.receipt)
     live.set(job, activation)
     if (!production) began(host.handles, plans[jobs.indexOf(job)]!, activation)
     const current = () => live.get(job) === activation
@@ -138,6 +146,9 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
             host.send({
               event,
               outcome: stream ? undefined : activation.outcome,
+              commit(step) {
+                step[fault]?.(report)
+              },
               accept() {
                 if (!current() || activation.status === "spent" || guard?.() === false) return false
                 if (!stream) {
@@ -164,6 +175,10 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
   }
 
   return {
+    prepare(state, schedule) {
+      if (schedule) schedule.set(this, select(state))
+      else selection ??= select(state)
+    },
     start(state: Snapshot, index?: number) {
       selection ??= select(state)
       for (const job of index == null ? jobs : [jobs[index]!]) begin(job)
@@ -177,8 +192,8 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
     },
     release(next, mail) {
       const { kind, [trail]: chain } = next
-      const { event, request } = mail ?? {}
-      const selected = event && select(next)
+      const { event, request, schedule } = mail ?? {}
+      const selected = schedule ? schedule.get(this) : event && select(next)
       const aborts: (() => void)[] = []
       // Revoke every scope before firing any abort listener. Listeners can resubscribe.
       for (const [job, activation] of live) {

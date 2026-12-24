@@ -70,7 +70,7 @@ export function batch(
   const key = typeof read === "function" ? (data: unknown) => distinct(read(data)) : undefined
   function bind(this: TaskPlan, { services, control }: Bindings): Runner {
     const { name, done, fail } = this
-    const service = control ? undefined : takeTask(services, name)
+    const service = control ? undefined : takeTask(services, this)
     return {
       ...lifetime(this),
       taskName: name,

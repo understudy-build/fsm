@@ -8,7 +8,7 @@ import { virtualClock } from "@local/fsm/verify"
 
 const toast = f.machine("hidden", {
   hidden: { show: "visible" },
-  visible: f.state<string>()({
+  visible: f.on(f.data<string>, {
     show: f.to("visible"), // re-enters visible -> resets the 3s hide timer
     close: "hidden", // leaving visible cancels the timer automatically
     hide: f.after(3_000, "hidden"),
@@ -29,6 +29,8 @@ clock.advance(1_000)
 console.log(app.get()) // { state: "hidden" }
 app.stop()
 ```
+
+A timer carries no payload. If the destination needs the current state's data, pass it explicitly with `f.after(3_000, f.to("next", data => data))`. The auto-save example below maps the draft into the shape that `saving` expects.
 
 For an absolute expiry timestamp or a quiet-period debounce that does not require re-entering the state, see [`deadline` and `debounce`](#absolute-deadlines-and-debounce).
 
@@ -74,11 +76,11 @@ const save = f.to("saving", ({ draft }: v.InferOutput<typeof fields>) => ({ curr
 
 export const drafts = f.machine("idle", {
   idle: { edit: "editing" },
-  editing: draft({
+  editing: f.on(draft, {
     edit: f.to("editing"), // re-enters editing -> resets the 1.5s debounce timer
     debounce: f.after(1_500, save),
   }),
-  saving: saving({
+  saving: f.on(saving, {
     // f.stay keeps the in-flight save alive because `current` does not change.
     edit: f.stay(({ current }, { draft }: v.InferInput<typeof fields>) => ({ current, queued: draft })),
     save: f.task({
@@ -93,7 +95,7 @@ export const drafts = f.machine("idle", {
       fail: f.to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
     }),
   }),
-  failed: draft({ edit: "editing", retry: save }),
+  failed: f.on(draft, { edit: "editing", retry: save }),
 })
 ```
 
@@ -138,7 +140,7 @@ import * as check from "@local/fsm/verify"
 
 const quote = f.machine("idle", {
   idle: { open: "editing" },
-  editing: f.state<{ expires: number; text: string }>()({
+  editing: f.on(f.data<{ expires: number; text: string }>, {
     // f.stay resets `submit` (debounce) but leaves `expire` (deadline) untouched.
     edit: f.stay(({ expires }, { text }: { text: string }) => ({ expires, text })),
     expire: deadline(({ expires }) => expires, "closed"),

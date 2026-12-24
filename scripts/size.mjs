@@ -181,11 +181,11 @@ for (const [feature, file] of Object.entries(optional)) {
 // Exercise the compiled public package with direct and mapped trusted transitions.
 const trusted = `
   import * as f from "@local/fsm"
-  const selection = f.state<{ id: string }>()
+  const selection = f.data<{ id: string }>
   export const model = f.machine("idle", {
     idle: { select: "selected" },
-    selected: selection({ accept: f.to("accepted", ({ id }) => ({ id })) }),
-    accepted: f.state<{ id: string }>(),
+    selected: f.on(selection,{ accept: f.to("accepted", ({ id }) => ({ id })) }),
+    accepted: f.data<{ id: string }>,
   })
 `
 const plain = await bundle(trusted, { loader: "ts" })
@@ -202,6 +202,30 @@ for (const source of [plain.code, await roll(trusted)]) {
   assert.deepEqual(selected.next.accept().data, { id: "1" })
 }
 
+// A bound service resolves separately in every production session.
+const withService = `
+  import { machine, actor, run } from "@local/fsm"
+  const search = machine("idle", {
+    idle: { find: "loading" },
+    loading: { lookup: run(async () => "default", { done: "ready", fail: "idle" }) },
+    ready: {}
+  })
+  export const start = options => actor(search, options)
+`
+const bound = await measure("bound task", withService)
+for (const source of [bound.code, await roll(withService)]) {
+  const { start } = await import(
+    "data:text/javascript;base64," + Buffer.from(source).toString("base64")
+  )
+  const app = start()
+  const other = start({ tasks: { lookup: async () => "local" } })
+  await Promise.all([app.view.send.find().tasks.lookup, other.view.send.find().tasks.lookup])
+  assert.deepEqual(app.get(), { state: "ready", data: "default" })
+  assert.deepEqual(other.get(), { state: "ready", data: "local" })
+  app.stop()
+  other.stop()
+}
+
 // These diagnostics belong to the implementations, so they also catch accidental
 // retention of one optional feature by another in the same source module.
 const features = {
@@ -214,11 +238,11 @@ const features = {
 for (const names of [
   "actor",
   "machine,actor",
-  "machine,actor,state",
+  "machine,actor,data,on",
   ...Object.keys(features).map((name) => "machine,actor," + name),
   "machine,after,task,actor",
   "machine,actor,task,waitFor",
-  "machine,actor,to,schema,emit,refuse,ValidationError",
+  "machine,actor,on,to,schema,emit,refuse",
 ]) {
   const contents = exportsFor(names)
   const { code, modules } = await measure(names, contents)
@@ -289,12 +313,12 @@ for (const names of [
       })
     }
     if (imports.has("refuse")) {
-      const { machine, actor, to, schema, emit, refuse, ValidationError } = await import(
+      const { machine, actor, on, to, schema, emit, refuse } = await import(
         "data:text/javascript;base64," + Buffer.from(source).toString("base64")
       )
       const model = machine("idle", {
         idle: { edit: "editing" },
-        editing: schema(v.object({ draft: v.string() }))({
+        editing: on(schema(v.object({ draft: v.string() })), {
           save: to("idle", ({ draft }) =>
             draft ? emit(undefined, { type: "save", draft }, { type: "close" }) : refuse("empty"),
           ),
@@ -302,10 +326,12 @@ for (const names of [
       })
       const seen = []
       const app = actor(model, { onOutput: (item) => seen.push(item) })
-      assert.throws(
-        () => app.attempt("edit", { draft: 1 }),
-        (error) => error instanceof ValidationError && error.issues[0].path[0].key === "draft",
-      )
+      const rejected = app.attempt("edit", { draft: 1 })
+      assert.equal(rejected.status, "refused")
+      assert.equal(rejected.reason.type, "invalid")
+      assert.equal(rejected.reason.state, "editing")
+      assert.equal(rejected.reason.issues[0].path[0].key, "draft")
+      assert.equal(app.get().state, "idle")
       app.view.send.edit({ draft: "" })
       assert.deepEqual(app.view.send.save(), { status: "refused", reason: "empty" })
       assert.deepEqual(seen, [])

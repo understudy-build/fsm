@@ -3,8 +3,8 @@ import * as f from "../src/index.js"
 import * as compose from "../src/compose.js"
 const m = f.machine("idle", {
   idle: { go: "loading" },
-  loading: f.state<string>()({ stop: "idle", lookup: f.task({ done: "ready", fail: "failed" }) }),
-  ready: f.state<string>(),
+  loading: f.on(f.data<string>, { stop: "idle", lookup: f.task({ done: "ready", fail: "failed" }) }),
+  ready: f.data<string>,
   failed: {},
 })
 const tick = () => new Promise((r) => setTimeout(r, 5))
@@ -96,7 +96,7 @@ test("two edits captured from one view both land with stay", () => {
   ] as const) {
     const doc = f.machine(
       { state: "draft", data: { title: "" } },
-      { draft: f.state<{ title: string }>()({ edit }) },
+      { draft: f.on(f.data<{ title: string }>, { edit }) },
     )
     const { send } = f.actor(doc).view
     send.edit({ title: "a" })
@@ -104,12 +104,15 @@ test("two edits captured from one view both land with stay", () => {
   }
 })
 test("a bare name cannot name its own state", () => {
-  const draft = f.state<{ title: string }>()
+  const draft = f.data<{ title: string }>
   f.machine(
     { state: "draft", data: { title: "" } },
     {
       // @ts-expect-error say f.stay() or f.to("draft")
-      draft: draft({ edit: "draft", save: f.task({ input: "title", done: "saved", fail: "saved" }) }),
+      draft: f.on(draft, {
+        edit: "draft",
+        save: f.task({ input: "title", done: "saved", fail: "saved" }),
+      }),
       saved: {},
     },
   )
@@ -117,7 +120,7 @@ test("a bare name cannot name its own state", () => {
     { state: "draft", data: { title: "" } },
     {
       // @ts-expect-error also as the last branch of a list
-      draft: draft({ edit: [f.to("saved", () => f.skip), "draft"] }),
+      draft: f.on(draft, { edit: [f.to("saved", () => f.skip), "draft"] }),
       saved: {},
     },
   )

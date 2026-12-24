@@ -1,7 +1,19 @@
 import type { Rule } from "./automatic.js"
-import type { CheckReach, Data, Definition, EventNames, Inferred, Valid } from "./author.js"
+import type {
+  CheckReach,
+  Data,
+  DataType,
+  State,
+  StateRow,
+  Discard,
+  ResolveResults,
+  Definition,
+  EventNames,
+  Inferred,
+  Valid,
+} from "./author.js"
 import type { Child, Join, DeclarationOf } from "./child.js"
-import type { Declaration, Request, Timer } from "./activity.js"
+import type { Bound, Declaration, Local, Request, Timer } from "./activity.js"
 import type { Stream } from "./watch.js"
 import type { Direct, Route } from "./edge.js"
 import type { Single, Snapshot, StateAt, Variant } from "./model.js"
@@ -33,9 +45,22 @@ export type GroupCheck<K extends string, Input = never> = {
   }
 }
 
-/** What a state stores. A group stores what any of its states can. */
-export type Stored<R> = R extends Group<infer T, unknown> ? Stored<T[keyof T]> : Data<R>
-type Inherit<Row, Common> = [keyof Common] extends [never] ? Row : Row & Omit<Common, keyof Row>
+// Shared work is declared before the surrounding machine can infer a plain
+// leaf's data. The flattened table checks each leaf against the shared handler.
+export type Common<T, S = Stored<T[keyof T]>> = unknown extends S
+  ? Record<string, Local<S>[string] | Bound>
+  : Local<S>
+type Stored<R> =
+  R extends Group<infer T, unknown>
+    ? Stored<T[keyof T]>
+    : R extends Discard
+      ? void
+      : R extends State<infer S, unknown>
+        ? S
+        : unknown
+type Inherit<Row, Common> = [keyof Common] extends [never]
+  ? Row
+  : Row & Omit<Common, keyof Row & string>
 type Path<P extends string, K extends string> = P extends "" ? K : `${P}.${K}`
 type First<Row, P extends string> =
   Row extends Compound<infer I extends string, infer T, unknown> ? First<At<T, I>, Path<P, I>> : P
@@ -148,11 +173,18 @@ export type Shared<T, F extends keyof T, J, Kind extends string> = J extends key
       : false
     : false
   : false
-type Row<R, A, G> = [keyof R] extends [never]
-  ? {}
-  : [keyof A | keyof G] extends [never]
-    ? R
-    : { [J in keyof R]: J extends string ? Cell<R[J], A, G> : R[J] }
+type Row<R, A, G> =
+  R extends DataType<infer S, infer I>
+    ? StateRow<S, I>
+    : [keyof R & string] extends [never]
+      ? R
+      : [keyof A | keyof G] extends [never]
+        ? R
+        : { [J in keyof R & string]: Cell<R[J], A, G> } & (R extends StateRow<infer S, infer I>
+            ? StateRow<S, I>
+            : R extends Discard
+              ? Discard
+              : {})
 // A shared handler names its destination for every member, including the destination itself.
 type Shareable<C> = C extends string ? Direct<C> : C
 type Owned<R, P extends string> = {
@@ -170,18 +202,21 @@ type Leaves<T, G, P extends string = "", A = {}, Common = {}> = {
       : never
     : { name: Path<P, K>; row: Inherit<Row<T[K], A, G>, Common> }
 }[keyof T & string]
-type Flat<T> = { [L in Leaves<T, Entries<T>> as L["name"]]: L["row"] }
+type LeavesByName<T> = { [L in Leaves<T, Entries<T>> as L["name"]]: L["row"] }
+type Flat<T> = ResolveResults<LeavesByName<T>>
 type Nested<T> = Extract<T[keyof T], { readonly [compound]: unknown }>
-export type Table<T> = [Nested<T>] extends [never] ? T : Flat<T>
+export type DeclaredRows<T> = [Nested<T>] extends [never] ? T : LeavesByName<T>
+export type Table<T> = [Nested<T>] extends [never] ? ResolveResults<T> : Flat<T>
 /** Every state or group a machine can start in. */
 export type Initial<T> =
   | (keyof Table<T> & string)
   | ([Nested<T>] extends [never] ? never : keyof Entries<T> & string)
-type Leaf<T, I> = [Nested<T>] extends [never] ? I : Enter<I, Entries<T>>
 /** The stored data of the state where the machine starts. */
 export type InitialData<T, I> =
   InitialRow<T, I> extends { readonly "(regions)": unknown } ? void : Data<InitialRow<T, I>>
-export type InitialRow<T, I> = Table<T>[Leaf<T, I> & keyof Table<T>]
+export type InitialRow<T, I> = [Nested<T>] extends [never]
+  ? ResolveResults<T>[I & keyof T]
+  : Flat<T>[Enter<I, Entries<T>> & keyof Flat<T>]
 export type Names<T> = EventNames<Table<T>>
 type Conflicts<Row, Parent> = {
   [K in keyof Row & keyof Parent & string]: Extract<Row[K] | Parent[K], Declaration> extends never
@@ -266,7 +301,7 @@ type CheckLayout<T, I> = {
   readonly [K in keyof T & string]: CheckEntry<T, K, Valid<Flat<T>, Enter<I, Entries<T>>>>
 }
 /** Check a table whose actors start in I. */
-export type CheckTree<T, I> = [Nested<T>] extends [never] ? Valid<T, I> : CheckLayout<T, I>
+export type CheckTree<T, I> = [Nested<T>] extends [never] ? Valid<Table<T>, I> : CheckLayout<T, I>
 type Saved<C> = C extends readonly [History<infer P>, unknown] ? P : never
 type HistoryNames<R> = { [K in keyof R]: Saved<R[K][keyof R[K]]> }[keyof R]
 // Declared here, not imported: an exported alias would appear in the declarations an app emits,
@@ -313,5 +348,5 @@ export type Chart<T, I, P extends string> = Inferred<
   Memberships<T>
 >
 export type Built<T, I, P extends string = never> = [Nested<T>] extends [never]
-  ? Inferred<T, I, P>
+  ? Inferred<Table<T>, I, P>
   : Chart<T, I, P>

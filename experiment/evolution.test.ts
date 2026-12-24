@@ -67,7 +67,7 @@ it("settles the service even when its result mapper throws", async () => {
   const model = f.machine("idle", {
     idle: { load: "busy" },
     busy: {
-      read: f.task<string>()({
+      read: f.task(f.data<string>, {
         done: f.to("idle", () => {
           throw problem
         }),

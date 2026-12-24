@@ -6,10 +6,18 @@ import type {
   InitialData,
   InitialRow,
   CheckTree,
-  Table as Rows,
+  DeclaredRows,
   GroupsOf,
 } from "./hierarchy.js"
-import type { Outcomes, Definition as Layout, Exact, WithShapes } from "./author.js"
+import type {
+  ResolveResults,
+  Outcomes,
+  Definition as Layout,
+  Exact,
+  WithShapes,
+  ValidationOf,
+  Validations,
+} from "./author.js"
 import type {
   bind,
   Bind,
@@ -59,14 +67,9 @@ type EventName<T> = T extends string
   : T extends { readonly type: infer K extends string }
     ? K
     : never
-export type RequiredEvents<Row> = [
-  string extends keyof Row ? true : Extract<Row[keyof Row & string], Declaration | undefined>,
-] extends [never]
-  ? keyof Row & string
-  : {
-      [K in keyof Row]-?: undefined extends Row[K] ? never : Row[K] extends Declaration ? never : K
-    }[keyof Row] &
-      string
+export type RequiredEvents<Row> = {
+  [K in keyof Row & string]-?: undefined extends Row[K] ? never : Row[K] extends Declaration ? never : K
+}[keyof Row & string]
 type Denied<C, R = Reasons<C>> = C extends string
   ? never
   : | (IsNever<C, R> extends true ? never : { readonly status: "refused"; readonly reason: R })
@@ -106,15 +109,17 @@ type Taken<
   : Automatic<T, D> extends infer W
     ? Accepted<Variant<S, D>, Outputs<C | W>> & { readonly kind: Kind<C | W> }
     : never
-export type Strict<S extends Snapshot, F extends string, C, T = {}> = [keyof T] extends [never]
-  ? [C] extends [string]
-    ? Accepted<Variant<S, C & string>, never> & { readonly kind: "enter" }
-    : TakenSimple<S, F, C> | Denied<C>
-  : Taken<S, F, C, T> | Denied<C>
+export type Strict<S extends Snapshot, F extends string, C, T, A = AutoTable<T>> =
+  | ValidationOf<T, F, C>
+  | ([keyof A] extends [never]
+      ? [C] extends [string]
+        ? Accepted<Variant<S, C & string>, never> & { readonly kind: "enter" }
+        : TakenSimple<S, F, C> | Denied<C>
+      : Taken<S, F, C, A> | Denied<C>)
 
 type Follow<S extends Snapshot, E extends Event, T, F extends string, C, A> =
   Reach<A, Destinations<C, F>> extends infer D extends string
-    ? Denied<C> | (Taken<S, F, C, A, D> & { readonly next: Next<S, E, T, D> })
+    ? ValidationOf<T, F, C> | Denied<C> | (Taken<S, F, C, A, D> & { readonly next: Next<S, E, T, D> })
     : never
 
 type TaskKeysAt<T, F extends string> = F extends keyof T ? Keys<T[F], "task"> : never
@@ -130,11 +135,11 @@ type Method<
   ? N extends TaskKeysAt<T, F>
     ? Named<E, J> extends { readonly data: infer V }
       ? <const Value extends V>(
-          value: Value & NoInfer<true extends Stores<T, C> ? Exactly<J, V, Value> : unknown>,
+          value: Value & NoInfer<true extends Stores<T, C, F> ? Exactly<J, V, Value> : unknown>,
         ) => Follow<S, E, T, F, Selected<T[F & keyof T], N, "task", Value, C>, A>
       : (...args: Args<Named<E, J>>) => Follow<S, E, T, F, C, A>
-    : Send<T, C, Named<E, J>, Follow<S, E, T, F, C, A>>
-  : Send<T, C, Named<E, J>, Follow<S, E, T, F, C, A>>
+    : Send<T, C, Named<E, J>, Follow<S, E, T, F, C, A>, F>
+  : Send<T, C, Named<E, J>, Follow<S, E, T, F, C, A>, F>
 
 /** A pure cursor. Each method computes one step, retaining its exact possible destinations. */
 export type Next<out S extends Snapshot, E extends Event, in out T, in out F extends string> = {
@@ -192,7 +197,7 @@ export interface Machine<
           : never
         : never
     >,
-    AutoTable<T>
+    T
   >
   readonly attempt: Dispatch<S, E, Ways<T>, Step<S, O, R>>
   readonly can: Dispatch<S, E, Ways<T>, boolean>
@@ -225,6 +230,7 @@ type Place<Row, D, I, V> =
   IsVoid<I, D> extends true
     ? { readonly state: I; readonly data?: undefined }
     : { readonly state: I & OneName<NoInfer<I>>; readonly data: Stored<NoInfer<Row>, NoInfer<D>, V> }
+type Rows<T, S extends Snapshot> = ResolveResults<DeclaredRows<T>, S>
 type Define<
   A extends Spec,
   S extends Snapshot = Snapshots<A["state"]>,
@@ -238,25 +244,26 @@ type Define<
 >(definition: {
   readonly initial:
     | (I & NoInfer<NeedsData<A["state"][I], I>>)
-    | Place<Rows<T>[I & keyof Rows<T>], A["state"][I], I, D>
+    | Place<Rows<T, S>[I & keyof Rows<T, S>], A["state"][I], I, D>
   readonly states: T &
     NoInfer<
-      CheckContract<T, Table<S, E>, Exact<Rows<T>, S, E, Out<A>, Reason<A>>, I | X> &
+      CheckContract<T, Table<S, E>, Exact<Rows<T, S>, S, E, Out<A>, Reason<A>>, I | X> &
         ([Extract<E["type"], `${string}.${string}`>] extends [never]
           ? unknown
-          : Record<Extract<E["type"], ReplyNames<Rows<T>>>, never>)
+          : Record<Extract<E["type"], ReplyNames<Rows<T, S>>>, never>)
     >
   readonly internal?: readonly (P & NoInfer<TreeNames<T>>)[]
   /** Other states an actor can start in. No event has to lead to them. */
   readonly starts?: readonly X[]
 }) => Machine<
   S,
-  E | Outcomes<Rows<T>>,
-  A extends { output: infer O } ? O : Outputs<AllBranches<WithShapes<Rows<T>>, true>>,
-  A extends { reason: infer R } ? R : Refusals<WithShapes<Rows<T>>>,
-  WithShapes<Rows<T>>,
+  E | Outcomes<Rows<T, S>>,
+  A extends { output: infer O } ? O : Outputs<AllBranches<WithShapes<Rows<T, S>>, true>>,
+  | (A extends { reason: infer R } ? R : Refusals<WithShapes<Rows<T, S>>>)
+  | Validations<WithShapes<Rows<T, S>>>,
+  WithShapes<Rows<T, S>>,
   I,
-  P | ReplyNames<Rows<T>>,
+  P | ReplyNames<Rows<T, S>>,
   GroupsOf<T>
 >
 // A group holds some of the declared states, so the table alone need not list them all.
@@ -292,10 +299,9 @@ export function machine<
 /** Declare the states and events up front. The table still determines each edge and its result. */
 export function machine<A extends Spec>(): Define<A> & Function
 export function machine(
-  ...args: [] | [Definition] | [Definition["initial"], Definition["states"]]
+  initial?: Definition | Definition["initial"],
+  states?: Definition["states"],
 ): unknown {
-  if (!args.length) return build
-  if (args.length === 1) return build(args[0])
-  const [initial, states] = args
-  return build({ initial, states })
+  if (initial === undefined) return build
+  return build((states ? { initial, states } : initial) as Definition)
 }

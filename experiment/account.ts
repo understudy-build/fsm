@@ -12,13 +12,13 @@ export const loaded = ["ready", "failed", "idle"] as const
 
 export const account = f.machine("idle", {
   idle: { load },
-  loading: f.state<Loading>()({
+  loading: f.on(f.data<Loading>, {
     load,
     cancel: "idle",
     switchTeam: f.stay(({ user, profile, slow, team: current }, { team }: { team: string }) =>
       team === current ? f.refuse("current team") : { user, team, slow, ...(profile && { profile }) },
     ),
-    profile: f.task<Profile>()({
+    profile: f.task(f.data<Profile>, {
       input: "user",
       done: [
         f.to("ready", ({ permissions }, profile) => (permissions ? { profile, permissions } : f.skip)),
@@ -26,7 +26,7 @@ export const account = f.machine("idle", {
       ],
       fail: f.to("failed", () => ({ reason: "profile" })),
     }),
-    permissions: f.task<Permissions>()({
+    permissions: f.task(f.data<Permissions>, {
       input: "team",
       done: [
         f.to("ready", ({ profile }, permissions) => (profile ? { profile, permissions } : f.skip)),
@@ -43,8 +43,8 @@ export const account = f.machine("idle", {
       f.to("failed", () => ({ reason: "timeout" })),
     ),
   }),
-  ready: f.state<{ profile: Profile; permissions: Permissions }>()({ load }),
-  failed: f.state<Failure>()({ load }),
+  ready: f.on(f.data<{ profile: Profile; permissions: Permissions }>, { load }),
+  failed: f.on(f.data<Failure>, { load }),
 })
 
 export function loadAccount(tasks: f.TasksOf<typeof account>, options: { clock?: f.Clock } = {}) {

@@ -1,10 +1,23 @@
 import { at } from "./record.js"
 import { record } from "./record.js"
-import { expect, expectTypeOf, test } from "vitest"
+import { expect, expectTypeOf, onTestFinished, test } from "vitest"
 import * as f from "../src/index.js"
 import { waitFor } from "../src/workflow.js"
 import { replay, simulate } from "../src/verify.js"
 import { search } from "../examples/city.js"
+
+test("the ready view gets its data from the lookup and can search again", async () => {
+  const app = f.actor(search)
+  onTestFinished(() => app.stop())
+  const result = await app.view.send.search!({ city: "Paris" }).tasks.lookup
+  const { view } = app
+  if (view.state !== "ready" || result.status !== "done") throw new Error("Lookup did not finish")
+  expectTypeOf(view.data).toEqualTypeOf<{ place: string }>()
+  expect(view.data).toBe(result.value)
+  expect(view.data.place).toBe("Eiffel Tower")
+  await view.send.search({ city: "Lyon" }).settled
+  expect(app.get()).toEqual({ state: "ready", data: { place: "Fourvière" } })
+})
 
 test("the latest city owns the only live lookup and its plain outcome replays", async () => {
   const events: f.EventOf<typeof search>[] = []
@@ -51,7 +64,7 @@ test("the latest city owns the only live lookup and its plain outcome replays", 
   app.stop()
 })
 
-test("trusted rows store what they receive, keep their name apart and never fill plain rows", () => {
+test("the loading and ready states keep the original values and a bare failure stores nothing", () => {
   const input = { city: "Paris", extra: true }
   // @ts-expect-error loading declares no extra field
   const loading = search.next.search(input)
@@ -68,7 +81,7 @@ test("trusted rows store what they receive, keep their name apart and never fill
 test("a bare task result supplies data even when it looks like a reducer decision", () => {
   const request = f.machine("busy", {
     busy: { load: f.task({ done: "complete", fail: "failed" }) },
-    complete: f.state<{ reason: string }>(),
+    complete: f.data<{ reason: string }>,
     failed: {},
   })
   const value = f.refuse("unavailable")

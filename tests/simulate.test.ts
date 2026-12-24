@@ -2,7 +2,7 @@ import { expect, expectTypeOf, test } from "vitest"
 import { checkout } from "../examples/quote.js"
 import { drafts } from "../examples/auto-save.js"
 import { paymentMachine } from "../examples/payment.js"
-import { actor, after, machine, state, stay, task } from "../src/index.js"
+import { actor, after, machine, on, data, stay, task } from "../src/index.js"
 import { child } from "../src/compose.js"
 import { watch } from "../src/activities.js"
 import { emit, waitFor } from "../src/workflow.js"
@@ -375,7 +375,7 @@ test.each([5, 8])(
     const deadlines = machine(
       { state: "busy", data: { bad: false } },
       {
-        busy: state<{ bad: boolean }>()({
+        busy: on(data<{ bad: boolean }>, {
           first: after(
             5,
             stay(() => emit({ bad: true }, { type: "warning" })),
@@ -454,7 +454,7 @@ test("explore searches declared watch streams and replays counterexamples", () =
   const model = machine(
     { state: "open", data: { total: 0 } },
     {
-      open: state<{ total: number }>()({
+      open: on(data<{ total: number }>, {
         feed: watch<number>()({
           each: stay(({ total }, delta) => ({ total: total + delta })),
         }),
@@ -477,12 +477,15 @@ test("explore searches task progress samples and replays counterexamples", () =>
   const model = machine(
     { state: "busy", data: { ticks: 0 } },
     {
-      busy: state<{ ticks: number }>()({
-        work: task<void, number>()({
-          each: stay(({ ticks }, n) => ({ ticks: ticks + n })),
-          done: "done",
-          fail: "done",
-        }),
+      busy: on(data<{ ticks: number }>, {
+        work: task(
+          { result: data<void>, progress: data<number> },
+          {
+            each: stay(({ ticks }, n) => ({ ticks: ticks + n })),
+            done: "done",
+            fail: "done",
+          },
+        ),
       }),
       done: {},
     },

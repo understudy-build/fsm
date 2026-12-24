@@ -1,6 +1,19 @@
-export { schema, ValidationError, type Issue } from "./schema.js"
-export { state, type Inferred, type StateRow, type State, type Outcomes } from "./author.js"
-export { after, task, type Request, type Timer, type Provider } from "./activity.js"
+export { schema, ValidationError, type Invalid, type Issue } from "./schema.js"
+export {
+  on,
+  data,
+  returns,
+  discard,
+  type Discard,
+  type Marker,
+  type DataType,
+  type Inferred,
+  type InferredRow,
+  type StateRow,
+  type State,
+  type Outcomes,
+} from "./author.js"
+export { after, task, run, type Request, type Timer, type Provider } from "./activity.js"
 export { machine, type Machine, type Next } from "./machine.js"
 export { refuse, skip, stay, to, type Direct, type Route, type Refusal, type Emission } from "./edge.js"
 export type {
@@ -34,3 +47,4 @@ export type { Followed } from "./send.js"
 export type { ViewOf } from "./binding.js"
 export type { View, ViewMethods } from "./view.js"
 export type { DataOf, InputOf, TaskOf } from "./derive.js"
+export type { Matched } from "./matching.js"

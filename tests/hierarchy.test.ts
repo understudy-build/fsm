@@ -1,4 +1,4 @@
-import { at } from "./record.js"
+import { accepted, at } from "./record.js"
 import * as v from "valibot"
 import * as persist from "../src/persist.js"
 import { expect, expectTypeOf, test } from "vitest"
@@ -137,7 +137,7 @@ const book = f.machine("closed", {
   open: nest("cover", {
     cover: { read: "reading" },
     reading: nest("page", {
-      page: f.state<{ page: number }>()({ turn: f.to("page") }),
+      page: f.on(f.data<{ page: number }>, { turn: f.to("page") }),
     })(),
   })({ close: "closed" }),
 })
@@ -158,16 +158,16 @@ test("deep history belongs to the plain state and preserves the exact leaf and f
 })
 
 test("parent requests use the entry fields once and route their result from the latest sibling", () => {
-  const doc = f.state<{ id: string }>()
+  const doc = f.data<{ id: string }>
   const model = f.machine("closed", {
     closed: { open: "editor" },
     editor: nest("writing", {
-      writing: doc({ preview: f.to("preview", ({ id }) => ({ id })) }),
+      writing: f.on(doc, { preview: f.to("preview", ({ id }) => ({ id })) }),
       preview: doc,
     })({
       lookup: f.task({ input: "id", done: "ready", fail: "closed" }),
     }),
-    ready: f.state<{ title: string }>(),
+    ready: f.data<{ title: string }>,
   })
   const sim = simulate(model)
   sim.send("open", { id: "42" })
@@ -184,7 +184,7 @@ test("history and a partially completed join round-trip through the tree codec",
     active: nest("first", {
       first: { next: "second" },
       second: {},
-      ready: {},
+      ready: f.discard,
     })({ join: join({ left: [dialog, "on"], right: [dialog, "on"] }, "ready"), close: "closed" }),
     closed: { resume: history("active") },
   })
@@ -248,23 +248,26 @@ test("history restores schema outputs without reapplying the input transform", (
     })({ close: "closed" }),
     closed: { resume: history("active") },
   })
-  const closed = model.next.open({ raw: "12" }).next.close()
-  expect(at(closed.next.resume())).toMatchObject({ state: "active.article", data: { id: 12 } })
+  const closed = accepted(model.next.open({ raw: "12" })).next.close()
+  expect(at(accepted(closed.next.resume()))).toMatchObject({
+    state: "active.article",
+    data: { id: 12 },
+  })
 })
 
 test("history is stored beside the data, so a mapper and a schema only see their own data", () => {
   const seen: unknown[] = []
   const model = f.machine("open", {
     open: nest("edit", { edit: { close: "closed" } })(),
-    closed: nest("waiting", { waiting: f.state<{ history: number }>() })({
+    closed: nest("waiting", { waiting: f.data<{ history: number }> })({
       save: f.to("idle", (data) => {
         seen.push(data)
         return data
       }),
     }),
-    idle: f.schema(v.strictObject({ history: v.number() }))({ resume: history("open") }),
+    idle: f.on(f.schema(v.strictObject({ history: v.number() })), { resume: history("open") }),
   })
-  const idle = model.next.close({ history: 1 }).next.save()
+  const idle = accepted(model.next.close({ history: 1 }).next.save())
   expect(seen).toEqual([{ history: 1 }])
   expect(at(idle)).toEqual({
     state: "idle",
@@ -286,9 +289,9 @@ test("nested work leaves the inner scope independently and rekeys on sibling inp
     closed: { open: "account" },
     account: nest("details", {
       details: nest("info", {
-        info: f.state<{ team: string }>()({ back: "home" }),
+        info: f.on(f.data<{ team: string }>, { back: "home" }),
       })({ detail: f.task({ done: "closed", fail: "closed" }) }),
-      home: f.state<{ team: string }>()({ edit: "details" }),
+      home: f.on(f.data<{ team: string }>, { edit: "details" }),
     })({ close: "closed", profile: f.task({ input: "team", done: "closed", fail: "closed" }) }),
   })
   const profiles: [string, AbortSignal][] = []

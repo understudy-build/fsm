@@ -9,7 +9,7 @@ import { analyze, explore, interleave, mermaid, simulate, verify, virtualClock }
 const upload = f.machine("idle", {
   idle: { start: "sending" },
   sending: {
-    send: f.task<string>()({ done: f.to("sent", (_, name) => name), fail: "idle" }),
+    send: f.task(f.data<string>, { done: f.to("sent", (_, name) => name), fail: "idle" }),
     cancel: "idle",
   },
   sent: f.schema(v.string()),

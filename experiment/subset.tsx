@@ -10,15 +10,15 @@ const load = f.to("loading", (_, { user, team }: Account) =>
 )
 export const directory = f.machine("idle", {
   idle: { load },
-  loading: f.state<Account>()({
+  loading: f.on(f.data<Account>, {
     load,
     cancel: "idle",
-    profile: f.task<Profile>()({
+    profile: f.task(f.data<Profile>, {
       input: "user",
       done: f.stay(({ user, team }) => ({ user, team })),
       fail: "failed",
     }),
-    permissions: f.task<Permissions>()({
+    permissions: f.task(f.data<Permissions>, {
       input: "team",
       done: f.stay(({ user, team }) => ({ user, team })),
       fail: "failed",

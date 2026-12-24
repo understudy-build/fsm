@@ -1,7 +1,7 @@
 import type { Plan } from "./activity.js"
 import type { Key } from "./actor.js"
 import { decision, skip } from "./edge.js"
-import type { Target } from "./graph.js"
+import type { Targets } from "./graph.js"
 import {
   label,
   readOf,
@@ -520,13 +520,15 @@ function branches(scope: Scope, event: Event): Choice[] {
   const { model } = scope
   if (!model) return []
   const { state, data, history } = scope.read()
-  let targets: readonly Target[] | undefined
+  let targets: Targets | undefined
   const methods = model[bind]({ state, data }, { send: (_, routes) => void (targets = routes) })
   ;(methods as Record<string, (() => void) | undefined>)[event.type]?.()
   if (!targets || targets.length < 2) return []
   const rows: Choice["rows"][number][] = []
   let decided = false
-  for (const { to, map, resume } of targets) {
+  let selected: readonly Targets[number][] | undefined
+  for (const target of targets) {
+    const { to, map, resume } = target
     const name = to === null ? "stay" : `to ${to}`
     let result = "not tried"
     if (!decided && resume !== undefined) {
@@ -534,6 +536,11 @@ function branches(scope: Scope, event: Event): Choice[] {
       result = decided ? "chosen: the group remembers it" : "skipped: the group remembers another state"
     } else if (!decided)
       try {
+        selected ??= targets.pick?.(event.data) ?? targets
+        if (selected !== targets && !selected.includes(target)) {
+          rows.push({ name, result: "skipped: the result belongs to another branch" })
+          continue
+        }
         const value = map?.(data, event.data)
         const verdict = (value as { [decision]?: unknown } | null | undefined)?.[decision]
         decided = value !== skip

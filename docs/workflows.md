@@ -18,25 +18,26 @@ A single user click (`pay`) might finish in `paying` OR pass through a second `c
 import * as f from "@local/fsm"
 import { waitFor } from "@local/fsm/workflow"
 
-const invoice = f.state<string>()
 const paymentMachine = f.machine("idle", {
   idle: { pay: "paying" },
-  paying: invoice({
+  paying: f.on(f.data<string>, {
     cancel: "idle",
     deadline: f.after(10_000, "expired"), // ends as soon as paying moves to confirming
     // `match` routes a union return value to different states (like XState guarded onDone).
-    charge: f.task<"paid" | "challenged">()({
+    charge: f.task(f.data<"paid" | "challenged">, {
       match: {
         paid: "paid",
+        // A string label only selects a plain state. Carry the invoice ID explicitly.
         challenged: f.to("confirming", (invoice) => invoice),
       },
       fail: "declined",
     }),
   }),
-  confirming: invoice({
+  // The challenged mapper gives confirming its string data and types the confirm task.
+  confirming: {
     cancel: "idle",
     confirm: f.task({ done: "paid", fail: "declined" }),
-  }),
+  },
   paid: {},
   declined: {},
   expired: {},
@@ -54,13 +55,12 @@ const checkout = f.actor(paymentMachine, {
 const { view } = checkout
 if (view.state === "idle") {
   const payment = view.send.pay("inv-42")
-  // MUST be called synchronously right after send, before any await.
-  // List every terminal/exit state (`idle` catches user cancel).
+  // Register before the first await. Include idle for cancellation.
   const finished = waitFor(payment, ["paid", "declined", "expired", "idle"])
 
-  // payment.tasks only contains tasks of the first target state (`paying`), not `confirming`.
+  // TypeScript infers only charge on payment.tasks. Confirm starts on a later step.
   console.log(await payment.tasks.charge) // { status: "done", value: "challenged" }
-  // `finished` follows the payment all the way through `confirming` -> `paid`.
+  // When status is "done", TypeScript narrows state to "paid" | "declined" | "expired" | "idle".
   console.log(await finished) // { status: "done", state: "paid" }
 }
 checkout.stop()
@@ -68,8 +68,9 @@ checkout.stop()
 
 The resolved object carries `state` and `data`. Every listed state resolves with `status: "done"`, so inspect `result.state` to distinguish success (`"paid"`) from cancellation (`"idle"`).
 
-- Call `waitFor(send, states)` synchronously right after `send`, before awaiting anything else — otherwise the actor has already closed its short-lived link to that send and `waitFor` throws. Also pass the original step directly (not a cloned object or a Vue `ref` proxy).
-- Never rejects: resolves as `"refused"`, `"stale"`, or `"stopped"` [just like a task promise](work.md#handle-interruptions), or `"cancelled"` if a later send takes over and enters a state outside your list that starts a task or has its own `waitFor`.
+- Call `waitFor(send, states)` synchronously right after `send`, before awaiting anything else. Passing a clone, a Vue `ref` proxy or a step from a previous turn throws.
+- `waitFor` on a send never rejects. A refused, ignored or stale send resolves with that status. A queued send can still reach any of its declared outcomes, including a [typed refusal](work.md#refused-and-stale-sends).
+- After an accepted send, TypeScript narrows the possible statuses to `"done"`, `"stopped"` and `"cancelled"`. A later send cancels the wait if it enters a state outside your list that starts a task or has its own `waitFor`.
 - On a `run: "observed"` actor, a wait started before any subscriber arrives stays pending until a subscriber starts the work, and resolves as `"cancelled"` if the last subscriber leaves.
 
 ## Observe a state reached elsewhere
@@ -110,7 +111,7 @@ import { when } from "@local/fsm/workflow"
 
 const signup = f.machine("form", {
   form: { submit: "terms" },
-  terms: f.state<{ accepted: boolean }>()({
+  terms: f.on(f.data<{ accepted: boolean }>, {
     // Runs immediately on entry: if already accepted, jumps straight to `ready`.
     skip: when(({ accepted }) => accepted, "ready"),
     accept: "ready",
@@ -122,6 +123,7 @@ console.log(signup.next.submit({ accepted: false }).state) // terms
 console.log(signup.next.submit({ accepted: true }).state) // ready
 ```
 
+- A `when` rule has no event payload. Use `when(predicate, f.to("next", data => data))` to carry the current state's data forward.
 - Multiple `when` rules run in declaration order and chain across states until none matches. A refusal inside a `when` destination falls through to the next rule.
 - An automatic cycle throws `RangeError` before committing (returning to a dataless state, or exceeding 1,000 chained automatic transitions).
 - If only one event needs the shortcut, an [ordered branch array](api.md#try-branches-in-order) on that event is simpler.
@@ -139,7 +141,7 @@ const reservation = f.machine("held", {
   held: {
     expire: f.after(
       60_000,
-      // 1st arg is destination data (`undefined` because `released` stores none); remaining args are emitted outputs.
+      // The first argument leaves released empty. The second types the output.
       f.to("released", () => emit(undefined, "holdExpired")),
     ),
   },
@@ -147,7 +149,7 @@ const reservation = f.machine("held", {
 })
 
 const clock = virtualClock()
-// TypeScript requires `onOutput` whenever a machine calls `emit(...)`.
+// TypeScript requires onOutput and infers the literal "holdExpired" for output.
 const app = f.actor(reservation, {
   clock,
   onOutput: (output) => console.log(output),

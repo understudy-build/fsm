@@ -6,7 +6,7 @@ import { record } from "./record.js"
 import { player } from "../examples/player.js"
 import { socket } from "../examples/socket.js"
 import { store } from "../examples/socket-store.js"
-import { actor, after, state, task, to, machine, stay, type ViewOf } from "../src/index.js"
+import { actor, after, on, data, task, run, to, machine, stay, type ViewOf } from "../src/index.js"
 import { editor, openEditor } from "../examples/editor.js"
 import { virtualClock } from "../src/verify.js"
 import { act, fireEvent, render, waitFor } from "@testing-library/react"
@@ -54,29 +54,30 @@ it("caches an allocating selector for repeated reads of the same snapshot", () =
   screen.unmount()
 })
 
-it("matches a state named otherwise and uses the fallback for an omitted handler", () => {
-  const door = machine("closed", { closed: { open: "otherwise" }, otherwise: { close: "closed" } })
+it("routes a state named otherwise and other omitted states through the fallback", () => {
+  const door = machine("closed", {
+    closed: { open: "otherwise" },
+    otherwise: { close: "locked" },
+    locked: {},
+  })
   function Door() {
     const view = useMachine(door)
-    const result = view.match({ closed: () => undefined }, { otherwise: () => "other" })
+    const result = view.match({ closed: () => undefined, otherwise: () => "other" })
     if (view.is("closed") && result !== undefined) throw new Error("fallback ran after a handler")
-    return view.match(
-      {
-        closed: ({ send }) => <button onClick={() => send.open()}>Open</button>,
-        otherwise: undefined,
-      },
-      {
-        otherwise: (rest) =>
-          rest.match({
-            otherwise: ({ send }) => <button onClick={() => send.close()}>Close</button>,
-          }),
-      },
-    )
+    return view.match({
+      closed: ({ send }) => <button onClick={() => send.open()}>Open</button>,
+      otherwise: (rest) =>
+        rest.is("otherwise") ? (
+          <button onClick={() => rest.send.close()}>Close</button>
+        ) : (
+          <output>{rest.state}</output>
+        ),
+    })
   }
   const screen = render(<Door />)
   fireEvent.click(screen.getByRole("button", { name: "Open" }))
   fireEvent.click(screen.getByRole("button", { name: "Close" }))
-  expect(screen.getByRole("button", { name: "Open" })).toBeDefined()
+  expect(screen.getByRole("status").textContent).toBe("locked")
   screen.unmount()
 })
 
@@ -298,7 +299,7 @@ it("reports a changed machine key requirement when a later render removes a task
         fail: to("failed", (_, cause) => ({ message: String(cause) })),
       }),
     },
-    failed: state<{ message: string }>(),
+    failed: data<{ message: string }>,
   })
   function Screen({ enabled }: { enabled: boolean }) {
     const tasks = { fetch: async () => {} }
@@ -365,7 +366,7 @@ it("exposes a keyed view per game and revokes the old buttons on removal", () =>
   const boardModel = machine(
     { state: "live", data: { games: ["A", "B"] as readonly string[] } },
     {
-      live: state<{ games: readonly string[] }>()({
+      live: on(data<{ games: readonly string[] }>, {
         show: stay((_, { games }: { games: string[] }) => ({ games: [...games] })),
         games: child(match).each("games"),
       }),
@@ -686,7 +687,7 @@ it("a keyed watch restarts when its key changes while a keyless watch stays acti
   const panel = machine(
     { state: "open", data: { room: "A" } },
     {
-      open: state<{ room: string }>()({
+      open: on(data<{ room: string }>, {
         refresh: stay((_, { room }: { room: string }) => ({ room })),
         panel: watch({}),
         room: watch({ key: ({ room }) => room }),
@@ -719,7 +720,7 @@ it("a keyed watch restarts when its key changes while a keyless watch stays acti
 
 const page = machine("idle", {
   idle: { load: "loading" },
-  loading: { read: task<string>()({ done: "ready", fail: "idle" }) },
+  loading: { read: task(data<string>, { done: "ready", fail: "idle" }) },
   ready: {},
 })
 type PageProps = { read: () => Promise<string>; onRead: (text: string) => void }
@@ -786,5 +787,29 @@ it("reports a task sent from a hidden Activity once it is shown", async () => {
   expect(read).not.toHaveBeenCalled()
   await act(async () => screen.rerender(display("visible")))
   expect(texts).toEqual(["Hello"])
+  screen.unmount()
+})
+
+it("a component can run a complete machine without wiring its services again", async () => {
+  const meter = machine("off", {
+    off: { measure: "reading" },
+    reading: on(data<number>, {
+      convert: run(async (miles) => Math.round(miles * 1.609344), { done: "ready", fail: "off" }),
+    }),
+    ready: data<number>,
+  })
+  function Distance() {
+    const view = useMachine(meter)
+    if (view.is("ready")) return <output>{view.data} km</output>
+    if (view.is("reading")) return <output>Reading</output>
+    return <button onClick={() => view.send.measure(10)}>Measure</button>
+  }
+  const screen = render(
+    <StrictMode>
+      <Distance />
+    </StrictMode>,
+  )
+  fireEvent.click(screen.getByRole("button", { name: "Measure" }))
+  expect((await screen.findByText("16 km")).tagName).toBe("OUTPUT")
   screen.unmount()
 })

@@ -12,7 +12,7 @@ export const dashboard = f.machine(
     data: { games: ["A", "B"] as readonly string[], scores: new Map<string, number>() },
   },
   {
-    live: f.state<Board>()({
+    live: f.on(f.data<Board>, {
       show: f.stay(({ scores }, { games }: { games: string[] }) => {
         const keep = new Set(games)
         return { games: [...games], scores: new Map([...scores].filter(([game]) => keep.has(game))) }

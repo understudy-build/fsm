@@ -1,6 +1,6 @@
 import { observers, type Observable } from "./actor.js"
-import { Trail } from "./ref.js"
-import type { Followed, Moment, Sending, Waiter } from "./send.js"
+import { cursors } from "./ref.js"
+import type { Cursor, Followed, Waiter } from "./send.js"
 import { cancelled, invalid, snapshot, stopped, trail, type Snapshot, type Variant } from "./model.js"
 
 export class Stopped extends Error {
@@ -11,13 +11,16 @@ export class Stopped extends Error {
 }
 
 type Names<K> = K | readonly [K, ...K[]]
+type Later<Step> = Step extends Followed<Snapshot, infer D> ? D : never
 /** How a send ended: in one of the states K, or before it could reach any. */
-export type Waited<S extends Snapshot, K, Step> =
-  | ({ status: "done" } & Variant<S, K & string>)
-  | { status: "cancelled" }
-  | { status: "stopped" }
-  | { status: "stale" }
-  | Extract<Step, { status: "refused" }>
+export type Waited<S extends Snapshot, K, Step> = Step extends { status: "refused"; reason: infer R }
+  ? { readonly status: "refused"; readonly reason: R }
+  : Step extends { status: "stale" | "ignored" }
+    ? { readonly status: Step["status"] }
+    : | ({ status: "done" } & Variant<S, K & string>)
+      | { status: "cancelled" }
+      | { status: "stopped" }
+      | (Step extends { status: "queued" } ? { status: "stale" } | Later<Step> : never)
 
 /**
  * Follow a send to the first of these states that it reaches, across every task and timer it leads
@@ -41,54 +44,51 @@ export function waitFor(
   const { state, signal } =
     typeof target === "string" || !("state" in target) ? { state: target, signal: undefined } : target
   const names = typeof state === "string" ? [state] : [...state]
-  const sent = Trail.of(source)
+  const sent = cursors.get(source)
   if (sent) return trackSend(sent, names)
   if (!("get" in source)) invalid("Pass waitFor the send itself, not a copy or a proxy of it")
   return observe(source, { names, signal })
 }
 
-/** The message behind every wait on a send. */
-const follows = new WeakMap<Waiter, Moment>()
+/** A wait can claim a send after earlier waits have already seen it. */
+const follows = new WeakMap<Waiter, Cursor>()
 
-/** Search the record after a moment. Its end is null when the record has closed. */
-function seek(from: Moment, to?: Moment) {
-  let moment: Moment | null | undefined = from
-  while (moment && moment !== to) moment = moment.next
-  return moment
-}
-
-function trackSend(sent: Sending, names: readonly string[]) {
-  // The record has closed, so what followed this send is lost.
-  if (seek(sent) === null) invalid("Call waitFor right after its send")
+function trackSend(sent: Cursor, names: readonly string[]) {
+  const { waiters, deliveries } = sent.turn
+  if (!waiters) invalid("Call waitFor right after its send")
   sent.waited = true
-  const { waiters } = sent
   return new Promise<unknown>((resolve) => {
-    function settle(result: unknown) {
+    const settle = (result: unknown) => {
       waiters.delete(visit)
       resolve(result)
     }
     function visit(...[step, moment]: Parameters<Waiter>) {
       if (!moment.event) return settle(step)
-      if (!sent.step) return
-      if (!("state" in step)) return moment === sent && settle(step)
+      if (sent.index === undefined) return
+      if (!("state" in step)) return moment.cursor === sent && settle(step)
       if (names.includes(step.state)) return settle({ status: "done", ...snapshot<Snapshot>(step) })
       const landed = step[trail]?.path[0]?.from ?? step.state
-      // Work that a later send starts belongs to that send, even when it ends in one of these states.
-      if (moment !== sent && step.kind === "enter" && (moment.waited || moment.request?.owns(landed)))
+      if (
+        moment.cursor !== sent &&
+        step.kind === "enter" &&
+        (moment.cursor?.waited || moment.request?.owns(landed))
+      )
         settle(cancelled)
     }
     waiters.add(visit)
-    let moment: Moment | null | undefined = sent
-    while (moment?.step && waiters.has(visit)) {
-      visit(moment.step, moment)
-      moment = moment.next
-    }
-    // Earlier waits saw this send before anyone waited for it. Now it can end them.
-    for (const wait of waiters) {
-      const earlier = follows.get(wait)
-      if (sent.step && earlier?.step && !seek(sent, earlier)) wait(sent.step, sent)
-    }
     follows.set(visit, sent)
+    const start = sent.index
+    if (start === undefined) return
+    for (let i = start; i < deliveries.length && waiters.has(visit); i++) {
+      const moment = deliveries[i]!
+      visit(moment.step!, moment)
+    }
+    // A queued or later send cannot lose its wait to this one.
+    for (const wait of waiters) {
+      const previous = follows.get(wait)
+      if (previous?.index !== undefined && (previous.turn !== sent.turn || previous.index < start))
+        wait(deliveries[start]!.step!, deliveries[start]!)
+    }
   })
 }
 

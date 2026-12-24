@@ -14,7 +14,7 @@ export const guarded = f.machine("idle", {
   idle: {
     search: f.to("busy", (_, { city }: { city: string }) => (city ? { city } : f.refuse("empty"))),
   },
-  busy: f.state<{ city: string }>()({
+  busy: f.on(f.data<{ city: string }>, {
     change: f.stay((_, { city }: { city: string }) => ({ city })),
     lookup: f.task({ input: "city", done: "ready", fail: "failed" }),
   }),

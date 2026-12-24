@@ -3,17 +3,17 @@ import { observe } from "@local/fsm/compose"
 
 export const search = f.machine("idle", {
   idle: { search: "loading" },
-  loading: f.state<{ query: string }>()({
+  loading: f.on(f.data<{ query: string }>, {
     search: f.to("loading"),
     cancel: "idle",
-    lookup: f.task<string[]>()({
+    lookup: f.task(f.data<string[]>, {
       input: "query",
       done: f.to("ready", ({ query }, results) => ({ query, results })),
       fail: f.to("failed", ({ query }, cause) => ({ query, cause })),
     }),
   }),
-  ready: f.state<{ query: string; results: string[] }>()({ search: "loading" }),
-  failed: f.state<{ query: string; cause: unknown }>()({
+  ready: f.on(f.data<{ query: string; results: string[] }>, { search: "loading" }),
+  failed: f.on(f.data<{ query: string; cause: unknown }>, {
     search: "loading",
     retry: f.to("loading", ({ query }) => ({ query })),
   }),

@@ -1,5 +1,7 @@
-import { row, type State } from "./author.js"
-import { invalid, plain } from "./model.js"
+import type { DataType, Shape } from "./author.js"
+import type { Report } from "./lifetime.js"
+import { shape } from "./edge.js"
+import { fault, invalid, plain } from "./model.js"
 
 /** Standard Schema validation issue, including the path supplied by the validator. */
 export type Issue = {
@@ -19,7 +21,14 @@ export type Schema<A, I = unknown> = {
   }
 }
 
-/** A Standard Schema rejected the proposed data before a transition committed. */
+/** A transition that could not enter the named state. */
+export type Invalid<K extends string = string> = {
+  readonly type: "invalid"
+  readonly state: K
+  readonly issues: readonly Issue[]
+}
+
+/** A service, timer or child supplied invalid data to a state schema. */
 export class ValidationError extends TypeError {
   override readonly name = "ValidationError"
   declare readonly issues: readonly Issue[]
@@ -67,24 +76,41 @@ function cloned(input: unknown, output: unknown) {
   return same(input, output)
 }
 
-/** Bare transitions take the schema input. State readers see its parsed output. */
-export function schema<I, S>(validator: Schema<S, I>): State<S, I>
+/**
+ * Bare transitions take the schema input. State readers see its parsed output.
+ * Issues refuse the transition with Invalid<K> and leave the current visit intact.
+ */
+export function schema<I, S>(validator: Schema<S, I>): DataType<S, I>
 export function schema(validator: Schema<unknown>): unknown {
   const standard = validator["~standard"]
   if (standard.version !== 1) invalid("Expected Standard Schema v1")
-  return row({
+  const rule: Shape = {
     schema: validator,
-    parse(data, previous) {
+    parse(step, source) {
+      const { data } = step
       const result = standard.validate(data)
       if ("then" in result) {
         // The running validator may reject after the synchronous caller has already failed.
         void Promise.resolve(result).catch(() => {})
         invalid("State schemas must validate synchronously. Use decode for async validation.")
       }
-      if (result.issues) throw new ValidationError(result.issues)
-      return share(result.value, { data, previous })
+      if (result.issues) {
+        const { issues } = result
+        const reason: Invalid = { type: "invalid", state: step.state, issues }
+        return Object.defineProperty({ status: "refused" as const, reason }, fault, {
+          value: (report: Report) => report(new ValidationError(issues), true),
+        })
+      }
+      const value = share(result.value, {
+        data,
+        previous: step.kind === "stay" ? source.data : undefined,
+      })
+      if (value === undefined) delete step.data
+      else step.data = value
+      return step
     },
-  })
+  }
+  return Object.assign((value: unknown) => value, { [shape]: rule })
 }
 
 /** Keep the references that a stay passed on unchanged, for the whole value or for each field. */
