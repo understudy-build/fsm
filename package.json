@@ -1,6 +1,6 @@
 {
   "name": "@understudy-build/fsm",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Typed TypeScript state machines with visit-bound actions, scoped work, and React, Vue, Solid and Svelte adapters.",
   "keywords": [
     "fsm",
