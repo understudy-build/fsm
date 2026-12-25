@@ -188,7 +188,10 @@ async function native(require: NodeJS.Require, root: string): Promise<Compiler> 
 type Classic = Syntax & {
   readonly ScriptTarget: { readonly Latest: number }
   readonly ScriptSnapshot: { readonly fromString: (text: string) => unknown }
-  readonly sys: object & { readonly readDirectory: unknown }
+  readonly sys: object & {
+    readonly readDirectory: unknown
+    readonly useCaseSensitiveFileNames: boolean
+  }
   readonly createSourceFile: (
     file: string,
     text: string,
@@ -260,6 +263,7 @@ function classic(ts: Classic): Compiler {
     const roots = new Set([...fileNames, file])
     const made = ts.createLanguageService({
       ...ts.sys,
+      useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
       getCompilationSettings: () => options,
       getCurrentDirectory: () => dirname(path || file),
       getDefaultLibFileName: ts.getDefaultLibFilePath,

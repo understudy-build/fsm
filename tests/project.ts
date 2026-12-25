@@ -35,7 +35,7 @@ const config = {
 /** An app of its own on disk, with the examples it names, and the editor that listens for it. */
 export async function workshop(
   files: Readonly<Record<string, string>> | readonly string[],
-  { typescript = "typescript", include = ["examples"] } = {},
+  { typescript = "typescript", include = ["examples"], caseSensitive = false } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "fsm-visual-")))
   const path = (name: string) => join(root, name)
@@ -47,7 +47,19 @@ export async function workshop(
   writeFileSync(path("tsconfig.json"), JSON.stringify({ ...config, include }))
   mkdirSync(path("examples"))
   link("src", "src")
-  link("node_modules/" + typescript, "node_modules/typescript")
+  if (caseSensitive) {
+    mkdirSync(path("node_modules/typescript"), { recursive: true })
+    writeFileSync(
+      path("node_modules/typescript/package.json"),
+      JSON.stringify({ name: "typescript", main: "./index.cjs" }),
+    )
+    writeFileSync(
+      path("node_modules/typescript/index.cjs"),
+      `const ts = require(${JSON.stringify(resolve("node_modules", typescript))})\nmodule.exports = { ...ts, sys: { ...ts.sys, useCaseSensitiveFileNames: true } }\n`,
+    )
+  } else {
+    link("node_modules/" + typescript, "node_modules/typescript")
+  }
   link("node_modules/valibot", "node_modules/valibot")
   if (Array.isArray(files))
     for (const name of files as string[]) cpSync(join("examples", name), path("examples/" + name))

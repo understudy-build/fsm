@@ -293,6 +293,17 @@ export const lamp = machine("off", { off: { press: "lit" }, lit: data<number> })
   })
 })
 
+test.each(["ts6", "ts5"])("checks edits on a case-sensitive host with %s", async (typescript) => {
+  const shop = await workshop(["checkout.ts"], { typescript, caseSensitive: true })
+  const graph = await shop.load("checkout.ts", "checkout")
+  const draft = await save(shop, {
+    graph,
+    edits: [{ kind: "rename state", state: "closed", name: "cancelled" }],
+  })
+  expect(draft).toMatchObject({ written: true, faults: [], file: "examples/checkout.ts" })
+  expect(await shop.load("checkout.ts", "checkout")).toEqual(draft.graph)
+})
+
 const letter = `\ufeff// The desk.
 import * as f from '../src/index.js'
 
