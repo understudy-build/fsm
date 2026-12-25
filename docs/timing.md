@@ -123,8 +123,6 @@ export function draftWork(id: string): f.TasksOf<typeof drafts> {
 }
 ```
 
-In this repository, `pnpm run demo` writes `artifacts/autosave.html`, an offline interactive demo for trying retries, delays, and cancellation.
-
 ## Absolute deadlines and debounce
 
 XState only has relative `after` delays. `@understudy-build/fsm/activities` adds `deadline` (fixed timestamp) and `debounce` (resets on every accepted event while staying in the same state):

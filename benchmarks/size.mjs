@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { basename, resolve } from "node:path"
+import { setImmediate } from "node:timers/promises"
 import { runInNewContext } from "node:vm"
 
 import { version } from "esbuild"
@@ -29,6 +31,9 @@ const budgets = new Map(
     "machine,parallel": 5510,
     "live parallel": 8220,
     visual: 43 * 1024,
+    "toggle consumer": 1576,
+    "actor consumer": 3190,
+    "request consumer": 5300,
   }),
 )
 
@@ -39,8 +44,8 @@ function checkRegions(modules, contents) {
     assert.equal(modules.includes(id), expected, id + " in " + contents)
 }
 
-async function measure(name, contents) {
-  const result = await bundle(contents)
+async function measure(name, contents, options) {
+  const result = await bundle(contents, options)
   checkRegions(result.modules, contents)
   // Development builds remember events for `explain`. No other bundle pays for it.
   const inspects = /@understudy-build\/fsm\/(inspect|visual)/.test(contents)
@@ -498,8 +503,149 @@ for (const framework of ["react", "vue", "svelte", "solid"]) {
     adapter + " pulled in actor creation",
   )
 }
-for (const name of ["payment", "auto-save", "search", "scoreboards", "editor", "checkout"])
-  await measure(name, 'export * from "./examples/' + name + '.ts"')
+async function exerciseRequest(start) {
+  for (const outcome of ["ready", "failed"]) {
+    const calls = []
+    const app = start((signal) => {
+      const job = Promise.withResolvers()
+      calls.push({ ...job, signal })
+      return job.promise
+    })
+    assert.equal(app.get().state, "idle")
+    app.view.send.load()
+    assert.equal(calls.length, 1)
+    assert.equal(app.get().state, "loading")
+    app.view.send.cancel()
+    assert.equal(calls[0].signal.aborted, true)
+    assert.equal(app.get().state, "idle")
+    app.view.send.load()
+    assert.equal(calls.length, 2)
+    calls[0].resolve("old")
+    await setImmediate()
+    assert.equal(app.get().state, "loading")
+    assert.equal(calls[1].signal.aborted, false)
+    if (outcome === "ready") calls[1].resolve("new")
+    else calls[1].reject(new Error("offline"))
+    await setImmediate()
+    assert.deepEqual(
+      app.get(),
+      outcome === "ready" ? { state: "ready", data: { body: "new" } } : { state: "failed" },
+    )
+    app.stop()
+  }
+}
+
+async function exercisePayment(createPayment) {
+  const calls = []
+  const app = createPayment(
+    {
+      async pay(invoice) {
+        calls.push(invoice)
+        return "challenged"
+      },
+      async confirm(invoice) {
+        calls.push(invoice)
+        return { type: "redirect", url: "/bank" }
+      },
+    },
+    { redirect: (url) => calls.push(url), payFailed: (error) => calls.push(error) },
+  )
+  try {
+    app.view.send.pay({ invoice: "invoice" })
+    await setImmediate()
+    assert.deepEqual(calls, ["invoice", "invoice", "/bank"])
+    assert.equal(app.get().state, "redirecting")
+  } finally {
+    app.stop()
+  }
+}
+
+async function exerciseAutosave(autoSave) {
+  const calls = []
+  const first = Promise.withResolvers()
+  let timer
+  const clock = {
+    schedule(ms, fire) {
+      timer = { ms, fire }
+      return () => {
+        timer = undefined
+      }
+    },
+  }
+  const app = autoSave(
+    (draft) => {
+      calls.push(draft)
+      return first.promise
+    },
+    { clock, run: "observed" },
+  )
+  const leave = app.subscribe(() => {})
+  app.view.send.edit({ draft: "A" })
+  assert.equal(timer.ms, 1500)
+  timer.fire()
+  app.view.send.edit({ draft: "B" })
+  leave()
+  first.resolve()
+  await setImmediate()
+  assert.deepEqual(calls, ["A"])
+  app.subscribe(() => {})
+  await setImmediate()
+  assert.deepEqual(calls, ["A", "B"])
+  assert.equal(app.get().state, "idle")
+  app.stop()
+}
+
+const toggle =
+  'import * as f from "@understudy-build/fsm";const m=f.machine("off",{off:{flip:"on"},on:{flip:"off"}});'
+const consumers = [
+  ["toggle consumer", toggle + 'export const initial=m.initial,flip=s=>m.step(s,"flip");'],
+  [
+    "actor consumer",
+    toggle + "export const a=f.actor(m),read=()=>a.get(),flip=()=>a.view.send.flip();",
+  ],
+  ["request consumer", readFileSync("benchmarks/request.ts", "utf8"), { loader: "ts" }],
+]
+for (const [name, source, options] of consumers) {
+  const { code, modules, validators } = await measure(name, source, options)
+  assert.deepEqual(validators, [], name)
+  assert.equal(modules.includes("schema.js"), false, name)
+  if (name === "request consumer") {
+    for (const id of ["workers", "wait", "work", "child", "binding", "simulate", "verify"])
+      assert(!modules.includes(id + ".js"), id + " included in request")
+    assert.doesNotMatch(
+      code,
+      /setTimeout|waitFor|Missing output handler|~standard|ValidationError|~run|ZodError/,
+    )
+  }
+  // Identical bundles still need independent module-level actors in Node's ESM cache.
+  const url = "data:text/javascript;base64," + Buffer.from(code).toString("base64")
+  const api = await import(`${url}#${encodeURIComponent(name)}`)
+  if (name === "request consumer") {
+    await exerciseRequest(api.start)
+  } else {
+    let state = api.initial
+    for (const expected of ["off", "on", "off"]) {
+      assert.equal((api.a ? api.read() : state).state, expected)
+      state = api.flip(state)
+    }
+    api.a?.stop()
+  }
+}
+
+for (const name of ["payment", "auto-save", "search", "scoreboards", "editor", "checkout"]) {
+  const { code, modules, validators } = await measure(
+    name,
+    'export * from "./examples/' + name + '.ts"',
+  )
+  if (name === "payment" || name === "auto-save") {
+    assert.deepEqual(validators, ["valibot"], name)
+    assert.equal(modules.includes("schema.js"), true, name)
+    const url = "data:text/javascript;base64," + Buffer.from(code).toString("base64")
+    const api = await import(`${url}#${name}`)
+    if (name === "payment") await exercisePayment(api.createPayment)
+    else await exerciseAutosave(api.autoSave)
+  }
+}
 const socket = await measure("joined children", 'export {socket} from "./examples/socket.ts"')
 assert(!socket.modules.includes("persist.js") && !socket.modules.includes("simulate.js"))
 await measure("joined children + storage", 'export {store} from "./examples/socket-store.ts"')

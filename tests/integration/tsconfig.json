@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "noUnusedLocals": false,
+    "paths": {
+      "@understudy-build/fsm": ["../../src/index.ts"],
+      "@understudy-build/fsm/*": ["../../src/*.ts"]
+    }
+  },
+  "include": ["./*.ts", "./*.tsx"],
+  "exclude": []
+}

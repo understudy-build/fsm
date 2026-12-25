@@ -53,7 +53,6 @@ export const pipeline = f.machine<{ state: { building: Build }; event: Event }>(
         exclude: [...build.exclude, test],
       })),
       pass: f.stay((build, { test }) => scan({ ...build, passed: [...build.passed, test] })),
-      // The corpus reads this output under the tag that its source document gives it.
       fail: f.stay((build, { test }) =>
         emit({ ...build, failed: [...build.failed, test] }, { _tag: "failure", test }),
       ),

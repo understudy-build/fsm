@@ -3,5 +3,5 @@
   "semi": false,
   "printWidth": 100,
   "sortImports": true,
-  "ignorePatterns": ["pnpm-lock.yaml", "dist/**", "artifacts/**", ".tmp/**"]
+  "ignorePatterns": ["pnpm-lock.yaml", "dist/**", "artifacts/**"]
 }

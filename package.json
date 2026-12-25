@@ -84,19 +84,15 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node -e 'require(\"node:fs\").rmSync(\"dist\", { recursive: true, force: true })' && tsrs -p tsconfig.build.json && tsrs -p tsconfig.tool.json && node scripts/visual.mjs && node scripts/compact.mjs",
-    "typecheck": "tsrs --noEmit && tsrs -p experiment/tests.json",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsrs --noEmit && tsrs -p tests/integration/tsconfig.json",
     "test": "pnpm build && vitest run && vitest run --mode dist tests/visual.test.ts tests/visual-source.test.ts",
+    "test:package": "pnpm build && node tests/package/check.mjs",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "lint": "oxlint --deny-warnings",
-    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && node scripts/consumer.mjs && node scripts/size.mjs && node scripts/benchmark.mjs && node scripts/authoring.mjs && pnpm demo",
-    "consumer": "pnpm build && node scripts/consumer.mjs",
-    "size": "pnpm build && node scripts/size.mjs && node scripts/authoring.mjs",
-    "benchmark": "pnpm build && node scripts/benchmark.mjs",
-    "compare": "node scripts/compare.mjs",
-    "corpus": "vitest run tests/corpus.test.ts && node scripts/corpus.mjs && node scripts/inspect-corpus.mjs",
-    "demo": "node scripts/demo.mjs"
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm test:package && pnpm bench:size",
+    "bench:size": "pnpm build && node benchmarks/size.mjs && node benchmarks/authoring.mjs"
   },
   "devDependencies": {
     "@changesets/changelog-github": "2.0.1",

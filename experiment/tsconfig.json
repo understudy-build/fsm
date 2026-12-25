@@ -1,5 +1,0 @@
-{
-  "extends": "../tsconfig.json",
-  "compilerOptions": { "types": [], "noUnusedLocals": false },
-  "include": ["./cases.ts", "./types.ts", "./consumer.tsx"]
-}

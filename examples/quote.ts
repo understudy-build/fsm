@@ -1,6 +1,6 @@
 import * as f from "../src/index.js"
 
-// The corpus version keeps one empty price slot. Zero is a valid quote.
+// The single-row version keeps one empty price slot. Zero is a valid quote.
 export const desk = f.machine<{
   state: { open: { price: number | null; receipt: number | null } }
   event: { quote: { amount: number }; timeout: void; checkout: void }

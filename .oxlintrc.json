@@ -38,7 +38,7 @@
     "unicorn/prefer-array-find": "off",
     "unicorn/prefer-add-event-listener": "off"
   },
-  "ignorePatterns": ["dist/**", "artifacts/**", ".tmp/**"],
+  "ignorePatterns": ["dist/**", "artifacts/**"],
   "overrides": [
     {
       "files": ["src/matching.ts"],
@@ -53,7 +53,7 @@
       }
     },
     {
-      "files": ["tests/**", "experiment/**", "corpus/**"],
+      "files": ["tests/**"],
       "rules": {
         "no-underscore-dangle": "off",
         "typescript/await-thenable": "off",

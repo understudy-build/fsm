@@ -148,4 +148,4 @@ Because `verify` tests pure transitions without an actor, it treats task/timer r
 
 `check.interleave` tests every valid merge of two or more ordered event streams (`lanes`), preserving the order inside each stream while trying every interleaving across them. If two orderings produce different states or outputs, it stops with `status: "different"` and returns both witness traces (optional `before` and `after` events bracket every run; defaults: `maxSchedules: 10_000`, `maxSteps: 100_000`).
 
-See [a release pipeline bug found with `interleave`](corpus.md#callback-order-needs-a-witness).
+See [`examples/release.ts`](../examples/release.ts) and [`tests/interleave.test.ts`](../tests/interleave.test.ts) for a release pipeline bug caught with `interleave`.

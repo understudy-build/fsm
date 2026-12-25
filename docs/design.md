@@ -168,7 +168,7 @@ The actor checks work guards and restart keys once before committing a transitio
 
 ### What each import includes
 
-`pnpm run size` bundles compiled ESM for ES2022 browsers (`esbuild` 0.28.2, production minification, gzip level 9, framework peers external) and verifies tree-shaking boundaries in both esbuild and Vite (Rolldown).
+`pnpm run bench:size` bundles compiled ESM for ES2022 browsers (`esbuild` 0.28.2, production minification, gzip level 9, framework peers external) and verifies tree-shaking boundaries in both esbuild and Vite (Rolldown).
 
 | Consumer                         | Included modules and boundaries                                                                                                                                                                                      |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -178,10 +178,10 @@ The actor checks work guards and restart keys once before committing a transitio
 | Trusted `data<Fields>`           | Separate from `schema`; keeps Standard Schema adapter and `ValidationError` out of trusted bundles.                                                                                                                  |
 | Core and its subpaths            | `@understudy-build/fsm` never loads [`compose`](composition.md), [`activities`](activities.md) or [`workflow`](workflows.md). Each helper in a subpath tree-shakes on its own, so `batch` does not bring in `watch`. |
 | `child` with `position`          | Includes child declarations, the live adapter and view helpers. A child-only tree omits the actor session and task scheduler.                                                                                        |
-| `parallel`                       | Adds `parallel.js`, the region adapter `regions.js` and the view. Bundles that use only the core, `group` or `child` contain neither file, which `scripts/size.mjs` checks in esbuild and Vite.                      |
+| `parallel`                       | Adds `parallel.js`, the region adapter `regions.js` and the view. Bundles that use only the core, `group` or `child` contain neither file, which `benchmarks/size.mjs` checks in esbuild and Vite.                   |
 | Framework `useActor`             | Observes an existing actor without pulling in actor creation or work scheduling.                                                                                                                                     |
 | React `useMachine`               | Adds committed-render callback forwarding (`follow.js`); Vue, Svelte, and Solid omit it.                                                                                                                             |
-| `@understudy-build/fsm/inspect`  | The only import that brings `journal.js` into a production bundle. `verify` reads recordings without it. `scripts/size.mjs` checks both.                                                                             |
+| `@understudy-build/fsm/inspect`  | The only import that brings `journal.js` into a production bundle. `verify` reads recordings without it. `benchmarks/size.mjs` checks both.                                                                          |
 | `@understudy-build/fsm/visual`   | One bundled file with the panel, its styles and the drawing code of `figure`. It shares the other modules with the app. `fsm-visual` never enters a page. No other import loads it.                                  |
 | `@understudy-build/fsm/persist`  | `snapshot`, `tree`, `persister`, `asyncPersister`, and `decode` each tree-shake independently; framework adapters never import `persist.js`.                                                                         |
 
@@ -232,7 +232,7 @@ Each row measures a separate production bundle. The optional helper rows include
 | `@understudy-build/fsm/persist` `snapshot` + `persister`                    |   6,574 B |  2,692 B |  2,451 B |
 | All `@understudy-build/fsm/persist` exports                                 |  12,058 B |  4,461 B |  4,034 B |
 
-The [review child fixture](../scripts/size.mjs) finishes one child and reads the resulting parent state. The size check limits either API alone to about 6 KiB gzip and both to about 7 KiB. It also sets an upper bound on the gzip size of each flat machine, actor, task and timer bundle.
+The [review child fixture](../benchmarks/size.mjs) finishes one child and reads the resulting parent state. The size check limits either API alone to about 6 KiB gzip and both to about 7 KiB. It also sets an upper bound on the gzip size of each flat machine, actor, task and timer bundle.
 
 The flat player weighs 3,660 B gzip. The nested player adds 721 B for `nest` and `history`. A flat `group` excludes `scope.js`.
 
@@ -252,7 +252,7 @@ The synchronous actor excludes the scheduler. Keyed watches use `family.js`, whi
 
 ### Authoring cost
 
-`node scripts/authoring.mjs --baseline` counts non-whitespace characters across the complete `payment` and `auto-save` modules (imports, services, and outputs included). Inferred tables (`examples/`) take 2,347 combined characters and 7,886 gzip bytes. Explicit contract tables (`benchmarks/table-*`) take 2,422 characters and 6,290 gzip bytes.
+`node benchmarks/authoring.mjs --baseline` counts non-whitespace characters across the complete `payment` and `auto-save` modules (imports, services, and outputs included). Inferred tables (`examples/`) take 2,347 combined characters and 7,886 gzip bytes. Explicit contract tables (`benchmarks/table-*`) take 2,422 characters and 6,290 gzip bytes.
 
 | Field declaration style           | Payment | Auto-save | Combined |
 | --------------------------------- | ------: | --------: | -------: |
@@ -266,7 +266,7 @@ The synchronous actor excludes the scheduler. Keyed watches use `family.js`, whi
 
 ### Type checking cost
 
-[`benchmarks/types.ts`](../benchmarks/types.ts) declares a search machine, starts an actor and matches its view. `pnpm run consumer` counts its type instantiations against the packed declarations with `skipLibCheck`, and fails when a compiler exceeds its budget. TypeScript 7 counts with `--singleThreaded`, since parallel checkers repeat work.
+[`benchmarks/types.ts`](../benchmarks/types.ts) declares a search machine, starts an actor and matches its view. `pnpm run test:package` counts its type instantiations against the packed declarations with `skipLibCheck`, and fails when a compiler exceeds its budget. TypeScript 7 counts with `--singleThreaded`, since parallel checkers repeat work.
 
 | Compiler       | `f25379a` | Current | Budget |
 | -------------- | --------: | ------: | -----: |
@@ -276,7 +276,7 @@ The synchronous actor excludes the scheduler. Keyed watches use `family.js`, whi
 
 TypeScript compares every member of a generic type twice per parameter to learn how it varies. For `Machine`, that expanded the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` now carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members. `observe` and the `useActor` hooks infer from the type of `actor.view` alone, which spares the compiler from taking the whole actor type apart to rebuild the same view.
 
-Run `pnpm run consumer` after changing public types. It measures the packed declarations and compiles the declarations emitted by a second package.
+Run `pnpm run test:package` after changing public types. It measures the packed declarations and compiles the declarations emitted by a second package.
 
 `f.task` and the other calls that take settings infer the type of what you wrote, then check it against what the call accepts (`Settings` in `src/activity.ts`). Checking it as the constraint of the type parameter would lose it: after one misspelled setting, TypeScript infers the constraint instead, and `done` and `fail` get blamed for a mistake in `input`.
 
@@ -287,20 +287,3 @@ Run `pnpm run consumer` after changing public types. It measures the packed decl
 - Both carry the name of the state, event or edge that asks. TypeScript would otherwise settle the question once, for the library's own type parameters.
 
 Against the same player written as plain rows, one flat group adds about 7,000 instantiations and one `nest` about 9,000. Groups travel in a type parameter of `Machine`: a chart type that extended `Machine` made the compiler infer an actor through every member. The checks on a table are mapped over its keys, so a table without groups never evaluates the checks for groups.
-
-## Design comparisons
-
-Source, tests, adapters, and packaging started from local Turn v1 revision `98964e1` and evolved independently; no external application has been migrated. Paths below are relative to the original `understudy-build` workspace.
-
-| Prior prototype                                                             | Kept                                                                                                                   | Trade-off accepted                                                                                                             |
-| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `turn-v1/src/edge.ts`, `machine.ts`, `verify.ts`                            | One static target per branch; joint narrowing of source, event, result, refusal, and output; private replay events.    | Literal tables must survive inference (`Model` at generic boundaries, `ActorOf<typeof model>` at concrete sites).              |
-| `turn-v2/src/model.ts`, `run.ts`                                            | Editor completion of legal next methods; visit-bound live actions.                                                     | Keep methods on a separate view rather than attaching them to serializable state snapshots.                                    |
-| `waystate/src/machine.ts`, `run.ts`                                         | Actions bound to a visit; reusable pure input branching.                                                               | Separate `skip` from `refuse` so business refusals stop ordered fallback chains.                                               |
-| `mini-fsm/src/actor.ts`, `tests/core/invoke.test.ts`                        | Finish an active mutation on unmount and pause the next; typed outputs, schema boundaries, and optional UI adapters.   | Drop redundant row-level target lists; distinguish accepted no-ops from refusals explicitly instead of via reference equality. |
-| `detent/src/tasks.ts`, `actor.ts`                                           | Tasks reporting events or releasing resources; unified timeout and reply path.                                         | Do not auto-restart streams on every state change (avoids reconnect loops when stream messages update state).                  |
-| `detent-v2/src/actor.ts`, `explore.ts`, `simulate.ts`                       | Independent work tracking, spent settled jobs, deterministic virtual time, and goal-reachability checks.               | Keep declared graph edges explicit instead of deriving graphs solely from samples.                                             |
-| `stator/src/actor.ts`, `examples/session.ts`                                | Shared scopes owning connections across states; narrowed state reads and typed `waitFor`.                              | Explicit membership instead of parsing dots in flat state names; private replies off the public actor.                         |
-| `latch/src/transitions.ts`, `graph.ts`, `actor.ts`                          | Structural graph inspection without executing mappers; shared test clock; release of late-acquired resources.          | Keep flat models free of layered parent-data and LCA-exit overhead.                                                            |
-| `latch-v2/src/actor.ts`, `clock.ts`, `tests/hostile.test.ts`                | Separate `stay` from re-entry; single serialized send queue; explicit exception and cancellation tests.                | Keep nested groups and history behind explicit `nest`/`history` imports; prefer child machines for independent work.           |
-| `openfacts/packages/machine/src/Machine.ts`, `apps/web/src/explore/drag.ts` | Re-check ownership at mailbox delivery; separate outputs from state; distinct contracts for streams vs one-shot tasks. | Expose ignored attempts rather than forcing every row to list every ignored event; no Effect runtime requirement.              |

@@ -4,16 +4,12 @@ Use Node 24 and pnpm 12 from the repository root. The packed tarball ships `dist
 
 ## Commands
 
-| Command               | What it does                                                                                                                                                                                                                                                                                                                                                            |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm run check`      | Everything below except `corpus` and `compare`, after format, lint, typecheck and tests. Run it before a commit.                                                                                                                                                                                                                                                        |
-| `pnpm run consumer`   | Packs the library, then typechecks every TS and TSX snippet in `README.md` and `docs/`, runs every TS snippet and compares its output, runs the packed `fsm-visual`, checks that a module importing only `@understudy-build/fsm` can emit its declarations, and enforces the [type instantiation budget](design.md#type-checking-cost), on TypeScript 5.9, 6.0 and 7.1. |
-| `pnpm run size`       | Measures [bundle sizes](design.md#bundle-costs) against their budgets and checks tree-shaking in esbuild and Vite.                                                                                                                                                                                                                                                      |
-| `pnpm run benchmark`  | Bundles and runs five consumers: toggle, actor, request, payment and auto-save. The first three have size budgets.                                                                                                                                                                                                                                                      |
-| `pnpm run demo`       | Writes `artifacts/autosave.html`, an offline page for debounce, retries, delays and cancellation.                                                                                                                                                                                                                                                                       |
-| `pnpm exec changeset` | Records a changeset. Add one to any pull request that changes what the package publishes.                                                                                                                                                                                                                                                                               |
-| `pnpm run corpus`     | Checks source digests and replays [725 corpus runs](corpus.md#reproduce-a-case) into `artifacts/corpus.html`. Needs the sibling corpus.                                                                                                                                                                                                                                 |
-| `pnpm run compare`    | [Compares behavior](#behavioral-comparisons) with sibling checkouts. Set `FSM_PROJECTS` if they are not in the parent directory.                                                                                                                                                                                                                                        |
+| Command                 | What it does                                                                                                                                                                                                                                                                                                                                                            |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm run check`        | Runs all checks below after format, lint, typecheck and tests. Run it before a commit.                                                                                                                                                                                                                                                                                  |
+| `pnpm run test:package` | Packs the library, then typechecks every TS and TSX snippet in `README.md` and `docs/`, runs every TS snippet and compares its output, runs the packed `fsm-visual`, checks that a module importing only `@understudy-build/fsm` can emit its declarations, and enforces the [type instantiation budget](design.md#type-checking-cost), on TypeScript 5.9, 6.0 and 7.1. |
+| `pnpm run bench:size`   | Measures [bundle sizes](design.md#bundle-costs) against their budgets, checks tree-shaking in esbuild and Vite, and runs the minified consumer bundles.                                                                                                                                                                                                                 |
+| `pnpm exec changeset`   | Records a changeset. Add one to any pull request that changes what the package publishes.                                                                                                                                                                                                                                                                               |
 
 The [inference tests](../tests/inference-contracts.ts) check the same calls against the machine definitions and the declarations they emit. When changing inference, cover the exact type a caller gets and a call TypeScript must reject. Keep inferred types in comments near the relevant expression in the guides.
 
@@ -21,7 +17,7 @@ The snippet check compares what each `console.log` prints with the comment besid
 
 ### Compare dispatch throughput
 
-Build both revisions with the same compiler, then run `node scripts/dispatch.mjs /path/to/reference/dist` from the current checkout on an idle machine, and not alongside `pnpm run check`. The reference must have the current API, because both builds run the same consumer. The script reports the median of 15 samples after four warmups and fails if throughput falls by more than 5%.
+Build both revisions with the same compiler, then run `node benchmarks/dispatch.mjs /path/to/reference/dist` from the current checkout on an idle machine, and not alongside `pnpm run check`. The reference must have the current API, because both builds run the same consumer. The script reports the median of 15 samples after four warmups and fails if throughput falls by more than 5%.
 
 ### Work on the inspector
 
@@ -82,13 +78,6 @@ Some guides import a local file such as `./quote.js`. Copy [`examples/quote.ts`]
 | [`examples/release.ts`](../examples/release.ts)                                                                                                                         | Listener ordering race witnessed by `interleave`                                                       |
 | [`examples/auto-save-react.tsx`](../examples/auto-save-react.tsx), [`editor-react.tsx`](../examples/editor-react.tsx), [`video-react.tsx`](../examples/video-react.tsx) | React `useMachine` / `useActor` ownership, child views, and media callbacks                            |
 
-## Behavioral comparisons
-
-`pnpm run compare` runs the same scenario against `mini-fsm`, `blog`, `turn-v1`, `turn-v2` and `waystate`:
-
-1. Unmount during auto-save (begin A, queue B, drop last subscriber of a `run: "observed"` actor, resolve A, resubscribe): Turn v1 aborts A and sends A, A, B; `mini-fsm` and `@understudy-build/fsm` send A, B without revision counters.
-2. Cancel and repeat with identical input, delivering the old reply first: Waystate, Turn v2, and `@understudy-build/fsm` keep only the fresh reply; in `@understudy-build/fsm` the old cancel send also turns stale and reply events stay private.
-
 ## Production bundles
 
 Set `process.env.NODE_ENV` to `"production"` when bundling. A browser import without a `process` global also runs in production mode. Production skips the checks for declaration mistakes that TypeScript already reports, such as a malformed table, a duplicate activity or an extra service. It keeps schema parsing, service lookup and the feedback limit. Four errors carry a code instead of a message:
@@ -100,4 +89,4 @@ Set `process.env.NODE_ENV` to `"production"` when bundling. A browser import wit
 | FSM4             | The source state does not exist.   |
 | FSM5             | The state cannot handle the event. |
 
-The build shortens the private property names listed in [`scripts/compact.mjs`](../scripts/compact.mjs). Never add a public property to that list. The bundle checks run esbuild and Vite output with user-defined names that collide with the shortened ones.
+The build shortens the private property names listed in [`scripts/build.mjs`](../scripts/build.mjs). Never add a public property to that list. The bundle checks run esbuild and Vite output with user-defined names that collide with the shortened ones.

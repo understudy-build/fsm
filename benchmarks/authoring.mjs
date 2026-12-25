@@ -4,7 +4,10 @@ import { readFileSync } from "node:fs"
 
 import { version } from "esbuild"
 
-import { baselines, bundle } from "./bundle.mjs"
+import { bundle } from "./bundle.mjs"
+
+// Original ranking, reviewed rows, string projector and the first Standard Schema API.
+const baselines = ["14b14d6", "c746100", "e298929", "ceb6286"]
 
 console.log("esbuild", version, "browser ESM, ES2022, gzip -9")
 const flows = ["payment", "auto-save"]

@@ -432,7 +432,7 @@ See [awaiting parallel tasks](docs/work.md#await-a-subset-of-tasks) or [waiting 
 | Inspect live diagrams, try events on a copy, and edit TypeScript visually     | `@understudy-build/fsm/visual`                              | [See, try and edit a machine](docs/visual.md)                |
 | Reproduce race conditions, explore schedules, or check reachability           | `@understudy-build/fsm/verify`                              | [Testing and verification](docs/testing.md)                  |
 
-For library development, see the [commands](docs/development.md), [design and bundle costs](docs/design.md) and [corpus lessons](docs/corpus.md).
+For library development, see the [commands](docs/development.md) and [design and bundle costs](docs/design.md).
 
 ## License
 

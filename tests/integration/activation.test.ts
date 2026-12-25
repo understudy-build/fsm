@@ -3,7 +3,7 @@ import * as compose from "@understudy-build/fsm/compose"
 import { waitFor, when } from "@understudy-build/fsm/workflow"
 import { expect, expectTypeOf, it } from "vitest"
 
-import { at } from "../tests/record.js"
+import { at } from "../record.js"
 
 it("keeps a pending send when a different action throws before commit", async () => {
   const model = f.machine("idle", {

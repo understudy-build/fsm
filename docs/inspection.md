@@ -249,4 +249,4 @@ export function Toggle({ report }: { report: (json: string) => void }) {
 
 ## What it costs
 
-Production bundles include zero inspection code unless they explicitly import `@understudy-build/fsm/inspect` (enforced by `pnpm run size`). In development (`NODE_ENV !== "production"` in Node), each actor buffers its last 100–400 steps in memory.
+Production bundles include zero inspection code unless they explicitly import `@understudy-build/fsm/inspect` (enforced by `pnpm run bench:size`). In development (`NODE_ENV !== "production"` in Node), each actor buffers its last 100–400 steps in memory.

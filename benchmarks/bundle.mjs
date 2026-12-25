@@ -5,15 +5,10 @@ import { build } from "esbuild"
 
 const peers = ["react", "vue", "solid-js", "svelte", "@solidjs/web"]
 export const target = "es2022"
-// Original ranking, reviewed rows, string projector and the first Standard Schema API.
-export const baselines = ["14b14d6", "c746100", "e298929", "ceb6286"]
 
-export async function bundle(
-  contents,
-  { root = process.cwd(), loader = "js", mode = "production" } = {},
-) {
+export async function bundle(contents, { loader = "js", mode = "production" } = {}) {
   const result = await build({
-    stdin: { contents, resolveDir: root, loader },
+    stdin: { contents, resolveDir: process.cwd(), loader },
     bundle: true,
     format: "esm",
     minify: true,
@@ -31,7 +26,7 @@ export async function bundle(
         name: "compiled-examples",
         setup(builder) {
           builder.onResolve({ filter: /^\.\.\/src\// }, ({ path }) => ({
-            path: resolve(root, "dist", basename(path)),
+            path: resolve("dist", basename(path)),
           }))
         },
       },

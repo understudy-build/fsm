@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import {
   mkdirSync,
   mkdtempSync,
@@ -320,6 +320,28 @@ const mistakes = {
 // Names of internal types, then the machine definition and Promise signatures they expand to.
 const internals = /\b(Inferred|States|Cases|Arms|GroupCheck)<|readonly search:|onfulfilled/
 const run = (binary, args) => execFileSync(binary, args, { cwd: dir, stdio: "inherit" })
+const execAsync = (binary, args) =>
+  new Promise((done) => {
+    execFile(
+      binary,
+      args,
+      { cwd: dir, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        done({
+          status: error ? (typeof error.code === "number" ? error.code : 1) : 0,
+          stdout,
+          stderr,
+        })
+      },
+    )
+  })
+const runAsync = async (binary, args) => {
+  const result = await execAsync(binary, args)
+  if (result.status !== 0) {
+    throw Error(`${binary} ${args.join(" ")} failed:\n${result.stdout}${result.stderr}`)
+  }
+  return result.stdout
+}
 
 try {
   execFileSync("pnpm", ["pack", "--pack-destination", dir])
@@ -366,40 +388,10 @@ try {
   for (const name of readdirSync("examples").filter((name) => /\.tsx?$/.test(name))) {
     write(name, consumerSource("examples/" + name))
   }
-  // Compile every model against the installed declarations, then execute only the tarball runtime.
-  mkdirSync(join(dir, "corpus"))
-  for (const name of readdirSync("corpus").filter((name) => name.endsWith(".ts"))) {
-    write(
-      "corpus/" + name,
-      read("corpus/" + name)
-        .replaceAll("../src/index.js", "@understudy-build/fsm")
-        .replaceAll("../src/workflow.js", "@understudy-build/fsm/workflow")
-        .replaceAll("../examples/", "../"),
-    )
-  }
-  write(
-    "check-corpus.mjs",
-    `
-    import assert from "node:assert/strict"
-    import {corpus} from "./lib/corpus/index.js"
-    let runs=0,rows=0
-    for(const example of corpus) for(const run of example.runs){
-      runs++
-      rows+=run.rows
-      for(const frame of run.play())for(const {actual,expected,field} of frame.checks){
-        assert.deepStrictEqual(actual,expected,example.path+" / "+run.name+" / "+field)
-      }
-    }
-    const index=${read("corpus/source.json")}
-    const counts=Object.values(index).flatMap(entry=>Object.values(entry.runs))
-    assert.deepStrictEqual([corpus.length,runs,rows],[Object.keys(index).length,counts.length,counts.reduce((sum,n)=>sum+n,0)])
-    console.log("Packed corpus",corpus.length,"cases,",runs,"runs,",rows,"observations")
-  `,
-  )
   mkdirSync(join(dir, "requests"))
-  for (const name of readdirSync("experiment")) {
+  for (const name of readdirSync("tests/integration")) {
     if (/\.tsx?$/.test(name) && !name.includes(".test."))
-      write("requests/" + name, read("experiment/" + name))
+      write("requests/" + name, read("tests/integration/" + name))
   }
   write("request.ts", read("benchmarks/request.ts"))
   write("contracts.ts", consumerSource("tests/contracts.ts"))
@@ -417,7 +409,6 @@ try {
   write(
     "consumer.ts",
     `
-    import "./corpus/index.js"
     import {searchBox} from "./search.js"
     import {drafts} from "./auto-save.js"
     import {waitFor} from "@understudy-build/fsm/workflow"
@@ -903,39 +894,36 @@ try {
   if (!snippets.length) throw Error("No TypeScript examples found in docs")
   for (const compiler of ["ts5", "ts6", "typescript"]) {
     const tsc = resolve("node_modules", compiler, "bin/tsc")
+    // An app with strict alone gets the same types from the library and from its emitted declarations.
+    const plain = ["--exactOptionalPropertyTypes", "false", "--noUncheckedIndexedAccess", "false"]
+    // Parallel checkers repeat work, so TypeScript 7 counts with one.
+    const serial = compiler === "typescript" ? ["--singleThreaded"] : []
     run(process.execPath, [tsc, "--version"])
-    run(process.execPath, [tsc, "--project", "."])
+    const [, , , , , cost, bad, wrong] = await Promise.all([
+      runAsync(process.execPath, [tsc, "--project", "."]),
+      runAsync(process.execPath, [tsc, "--project", "core"]),
+      runAsync(process.execPath, [tsc, "--project", "loose"]),
+      runAsync(process.execPath, [tsc, "--project", "optional"]),
+      runAsync(process.execPath, [tsc, "--project", ".", "--noEmit", ...plain]),
+      runAsync(process.execPath, [
+        tsc,
+        "--project",
+        "types",
+        "--skipLibCheck",
+        "--extendedDiagnostics",
+        ...serial,
+      ]),
+      execAsync(process.execPath, [tsc, "--project", "diagnostics", "--pretty", "false"]),
+      execAsync(process.execPath, [tsc, "--project", "messages", "--pretty", "false"]),
+    ])
     const emitted = read(join(dir, "lib/compatibility.d.ts"))
     if (/\/\*elided\*\/|\bany\b/.test(emitted)) {
       throw Error("Unexpected elided/any in compatibility.d.ts:\n" + emitted)
     }
-    run(process.execPath, [tsc, "--project", "downstream"])
-    run(process.execPath, [tsc, "--project", "core"])
-    run(process.execPath, [tsc, "--project", "loose"])
-    run(process.execPath, [tsc, "--project", "optional"])
-    // An app with strict alone gets the same types from the library and from its emitted declarations.
-    const plain = ["--exactOptionalPropertyTypes", "false", "--noUncheckedIndexedAccess", "false"]
-    run(process.execPath, [tsc, "--project", ".", "--noEmit", ...plain])
-    run(process.execPath, [tsc, "--project", "downstream", ...plain])
-    // Parallel checkers repeat work, so TypeScript 7 counts with one.
-    const serial = compiler === "typescript" ? ["--singleThreaded"] : []
-    const cost = execFileSync(
-      process.execPath,
-      [tsc, "--project", "types", "--skipLibCheck", "--extendedDiagnostics", ...serial],
-      { cwd: dir, encoding: "utf8" },
-    )
     const count = Number(/Instantiations:\s+(\d+)/.exec(cost)?.[1])
     console.log("Search workflow", count, "type instantiations")
     if (!(count <= budgets[compiler]))
       throw Error(count + " type instantiations exceed " + budgets[compiler] + " on " + compiler)
-    const bad = spawnSync(
-      process.execPath,
-      [tsc, "--project", "diagnostics", "--pretty", "false"],
-      {
-        cwd: dir,
-        encoding: "utf8",
-      },
-    )
     if (
       bad.status === 0 ||
       !/Unknown destination.*pyaing.*at idle.pay/.test(bad.stdout) ||
@@ -957,10 +945,6 @@ try {
     ) {
       throw Error("Missing edge diagnostic: " + bad.stdout + bad.stderr)
     }
-    const wrong = spawnSync(process.execPath, [tsc, "--project", "messages", "--pretty", "false"], {
-      cwd: dir,
-      encoding: "utf8",
-    })
     const messages = wrong.stdout.split(/^(?=messages\/wrong\.ts\()/m)
     const reported = (code) => {
       const at = `messages/wrong.ts(${lines.indexOf(code) + 1},`
@@ -984,16 +968,18 @@ try {
     if (!wrong.stdout.includes("Did you mean 'search'?")) {
       throw Error("Missing event suggestion on " + compiler)
     }
+    const [, , , ...printedOutputs] = await Promise.all([
+      runAsync(process.execPath, [tsc, "--project", "downstream"]),
+      runAsync(process.execPath, [tsc, "--project", "downstream", ...plain]),
+      runAsync(process.execPath, ["lib/consumer.js"]),
+      ...snippets.map(({ name }) => runAsync(process.execPath, ["lib/" + name + ".js"])),
+    ])
     console.log("Downstream declarations, 320-state workflow and targeted diagnostics passed")
-    run(process.execPath, ["lib/consumer.js"])
-    run(process.execPath, ["check-corpus.mjs"])
-    const wrongOutputs = snippets.flatMap(({ name, doc, source, below }) => {
-      const printed = execFileSync(process.execPath, ["lib/" + name + ".js"], {
-        cwd: dir,
-        encoding: "utf8",
-      })
-      return differences(source, { printed, below }).map((text) => doc + " " + text)
-    })
+    const wrongOutputs = snippets.flatMap(({ doc, source, below }, index) =>
+      differences(source, { printed: printedOutputs[index], below }).map(
+        (text) => doc + " " + text,
+      ),
+    )
     if (wrongOutputs.length) throw Error("Wrong output in docs\n" + wrongOutputs.join("\n"))
     console.log(
       "Declarations, negative cases and",
