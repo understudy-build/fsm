@@ -7,9 +7,9 @@
   fsm
 </h1>
 
-`@understudy-build/fsm` is a typed TypeScript state machine library with visit-bound actions and scoped async work that stop late replies and stale clicks from overwriting active state.
+`@understudy-build/fsm` is a TypeScript state machine library.
 
-- [Small](docs/design.md#bundle-costs): starts at 1.3 kB gzipped for pure transitions (3.1 kB with an actor, zero runtime dependencies), with a full per-feature bundle size table verified in esbuild and Vite.
+- [Small](docs/design.md#bundle-costs): starts at 1.3 kB gzipped for pure transitions (3.1 kB with an actor).
 - [Composable](#beyond-the-core): a minimal core for one async screen plus opt-in subpath modules for activities, workflows, composition, persistence, UI frameworks, inspection, and verification.
 - [Type inference](#type-inference): infers state data, event payloads, task signatures, and refusal reasons with minimal explicit types, and narrows every `view.send` call to that state's legal events, reachable refusals, and task promises.
 - [Standard Schema integration](#validate-state-with-standard-schema): parses untrusted data on state entry with any synchronous Standard Schema v1 validator (Zod, Valibot, ArkType), typing raw input and parsed output separately.
