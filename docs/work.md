@@ -365,7 +365,7 @@ app.stop()
 
 ## Handle interruptions
 
-Read `result.status` or use [`result.match`](../README.md#build-a-form-in-react) on a single task result or any entry in `await step.settled`. TypeScript includes `skipped` for guarded tasks and conditional branches, and `refused` when a transition can refuse the event.
+Read `result.status` or use [`result.match`](../README.md#pattern-matching) on a single task result or any entry in `await step.settled`. TypeScript includes `skipped` for guarded tasks and conditional branches, and `refused` when a transition can refuse the event.
 
 | `status`    | Meaning                                                                                         |
 | ----------- | ----------------------------------------------------------------------------------------------- |

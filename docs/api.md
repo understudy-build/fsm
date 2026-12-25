@@ -349,9 +349,9 @@ In development, [`explain(view.send.save())`](inspection.md#follow-one-send) fro
 | `stale`       | The `view` came from an older visit (the state was left or re-entered, or the child closed). |
 | `queued`      | Sent synchronously while another transition was already running (re-entrant send).           |
 
-Use [`step.match`](../README.md#validate-state-with-standard-schema) on the return value of `view.send` for the immediate status. An accepted step has both a `status` and a `state`. Its handler is `accepted` and receives the original step, so you can pass it to [`waitFor`](workflows.md#follow-a-payment-through-confirmation).
+Use [`step.match`](../README.md#pattern-matching) on the return value of `view.send` for the immediate status. An accepted step has both a `status` and a `state`. Its handler is `accepted` and receives the original step, so you can pass it to [`waitFor`](workflows.md#follow-a-payment-through-confirmation).
 
-Use [`result.match`](../README.md#build-a-form-in-react) on an awaited task for its [outcome](work.md#handle-interruptions). Both matchers require every possible status unless you include `otherwise`. Results from pure transitions, `actor.attempt` and `waitFor` are plain data.
+Use [`result.match`](../README.md#pattern-matching) on an awaited task for its [outcome](work.md#handle-interruptions). Both matchers require every possible status unless you include `otherwise`. Results from pure transitions, `actor.attempt` and `waitFor` are plain data.
 
 - Queued sends run in order against whichever state is active when their turn comes. A queued send or task reply from a visit that has since ended is dropped. For a queued send, [task promises](work.md#handle-interruptions) and [`waitFor`](workflows.md#follow-a-payment-through-confirmation) carry the eventual refusal.
 - A [schema refusal](persistence.md#validate-state-fields) carries `{ type: "invalid", state, issues }`. For a specific `view.send` or `machine.next` method, TypeScript includes only the schemas that event can reach. If the mapper can also refuse, TypeScript includes its reasons in the union.
