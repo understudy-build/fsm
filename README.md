@@ -47,7 +47,7 @@ console.log(light.view.state) // off
 
 ## Async tasks and cancellation
 
-Save this offline example as `search.mts` in the repository root and run `node search.mts`. Start two searches in a row to see which reply reaches the screen.
+Entering a state starts its tasks (`f.run`) and timers (`f.after`); leaving or re-entering it cancels the previous visit, aborts its `AbortSignal`, and discards late replies even if the service ignores the signal.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -96,8 +96,6 @@ console.log(app.get()) // { state: "idle" }
 
 app.stop()
 ```
-
-Each call to `search` starts a new visit to `loading`. The actor cancels the previous lookup and aborts its signal. Even if it ignores the signal, its reply cannot replace the newer result.
 
 ```mermaid
 stateDiagram-v2
@@ -218,7 +216,7 @@ On `f.stay`, unchanged plain objects keep their references so keyed tasks can ke
 
 ## Pattern matching
 
-Live views, send steps, and task outcomes all expose an exhaustive `.match(...)` method, and `f.task` / `f.run` can route finite or tagged-union results declaratively. Omitting `otherwise` turns a missing state or status into a compile error; adding `otherwise` narrows its argument to the unhandled variants.
+Omitting `otherwise` in `.match(...)` turns a missing state or status into a compile error; adding `otherwise` narrows its argument to the unhandled variants. `f.task` and `f.run` enforce the same exhaustiveness on finite or tagged-union results via `match`.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -291,7 +289,7 @@ app.stop()
 
 ## Verify a machine
 
-`@understudy-build/fsm/verify` tests state machines deterministically with no sleeps or flaky mocks. Check pure transitions for dead ends and edge coverage with `verify`, or search across events, task outcomes, and virtual-clock timers with `explore` to get a shortest replayable trace whenever an invariant breaks:
+`@understudy-build/fsm/verify` checks pure transitions (`verify`) or runs schedules on a virtual clock (`explore`, `simulate`) without calling real services or sleeping. Every failure returns a shortest replayable `trace`.
 
 ```ts
 import * as f from "@understudy-build/fsm"
