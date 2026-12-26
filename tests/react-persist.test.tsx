@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { fireEvent, render } from "@testing-library/react"
 import { Component, StrictMode, useLayoutEffect, type ReactNode } from "react"
-import { expect, it } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 import { z } from "zod"
 
 import { store } from "../examples/socket-store.js"
@@ -308,6 +308,8 @@ it("detaches the persister of a component whose machine fails to start", () => {
     })
     return null
   }
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+  onTestFinished(() => errors.mockRestore())
   const screen = render(
     <Boundary>
       <Loop />

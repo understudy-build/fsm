@@ -98,6 +98,7 @@ export function panel({ port, scope: first }: Options) {
   let resumed = left()
   /** Edits that are not saved outlive a visit to another mode or actor. */
   const desks = new WeakMap<Model, Desk>()
+  const closing = new AbortController()
   /** The data to send with an event, as a reader typed it. */
   const typed = new Map<string, string>()
   let notice: string | undefined
@@ -1045,7 +1046,12 @@ export function panel({ port, scope: first }: Options) {
     const { model } = scope
     if (!model) return
     const known =
-      desks.get(model) ?? desk(outline(model), { url: `http://127.0.0.1:${port}/`, changed: later })
+      desks.get(model) ??
+      desk(outline(model), {
+        url: `http://127.0.0.1:${port}/`,
+        changed: later,
+        signal: closing.signal,
+      })
     desks.set(model, known)
     editing = { desk: known, fresh: false }
     picked = { path: pathOf(scope), spot: { card: scope.read().state } }
@@ -1188,6 +1194,7 @@ export function panel({ port, scope: first }: Options) {
   return {
     play,
     close() {
+      closing.abort()
       watchers.delete(later)
       clearInterval(clock)
       cancelAnimationFrame(frame)

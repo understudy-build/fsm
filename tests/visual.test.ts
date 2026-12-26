@@ -322,13 +322,16 @@ const settled = () =>
   )
 
 test("editing without the tool says how to start it", async () => {
-  // The page reports the refused connection by itself.
-  const reports = vi.spyOn(console, "error").mockImplementation(() => {})
-  onTestFinished(() => reports.mockRestore())
+  const offline = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"))
+  onTestFinished(() => offline.mockRestore())
   open(start(), { port: 1 })
   fireEvent.click(button("Edit"))
   await waitFor(() => expect(form().getByText("npx fsm-visual --port 1")).toBeTruthy())
   expect(form().getByRole("button", { name: "Connect" })).toBeTruthy()
+  expect(offline).toHaveBeenCalledWith(
+    "http://127.0.0.1:1/",
+    expect.objectContaining({ method: "POST" }),
+  )
 })
 
 test("the editor opens on the current state, and says where the changes will go", async () => {
@@ -433,6 +436,7 @@ test("hiding the panel or leaving Edit keeps the edits that are not saved yet", 
   expect(button("State paid")).toBeTruthy()
   fireEvent.click(button("Edit"))
   expect(changes().getByRole("heading", { name: "1 not saved" })).toBeTruthy()
+  await settled()
 })
 
 test("a value that throws does not take the panel away", () => {

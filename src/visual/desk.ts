@@ -23,7 +23,10 @@ export type Desk = {
   readonly pick: (id: string) => void
 }
 
-export function desk(first: Graph, { url, changed }: { url: string; changed: () => void }): Desk {
+export function desk(
+  first: Graph,
+  { url, changed, signal }: { url: string; changed: () => void; signal?: AbortSignal },
+): Desk {
   let graph = first
   let edits: readonly Edit[] = []
   let picked: string | undefined
@@ -34,9 +37,15 @@ export function desk(first: Graph, { url, changed }: { url: string; changed: () 
   let saved = false
   let asked = 0
   let busy = false
+  let pending: AbortController | undefined
+  signal?.addEventListener("abort", () => pending?.abort(), { once: true })
 
   async function ask(write?: string) {
+    if (signal?.aborted) return
     const turn = ++asked
+    pending?.abort()
+    const current = new AbortController()
+    pending = current
     busy = true
     changed()
     const request: Request = {
@@ -45,9 +54,10 @@ export function desk(first: Graph, { url, changed }: { url: string; changed: () 
       ...(picked !== undefined && { pick: picked }),
       ...(write !== undefined && { write }),
     }
-    const next = await post(url, request)
+    const next = await post(url, { request, signal: current.signal })
+    if (pending === current) pending = undefined
     // An answer to an older request would bring back edits that are gone.
-    if (turn !== asked) return
+    if (turn !== asked || signal?.aborted) return
     busy = false
     away = next === undefined
     answer = next
@@ -115,18 +125,23 @@ export function desk(first: Graph, { url, changed }: { url: string; changed: () 
 }
 
 /** Undefined when nobody answers. */
-async function post(url: string, request: Request): Promise<Response | undefined> {
+async function post(
+  url: string,
+  { request, signal }: { request: Request; signal?: AbortSignal },
+): Promise<Response | undefined> {
   let reply: globalThis.Response
+  let text: string
   try {
     reply = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(request),
+      ...(signal && { signal }),
     })
+    text = await reply.text()
   } catch {
     return undefined
   }
-  const text = await reply.text()
   if (!reply.ok) return { status: "failed", why: text.slice(0, 300) }
   try {
     const answer = JSON.parse(text) as Response

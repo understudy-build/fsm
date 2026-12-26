@@ -15,3 +15,8 @@ allowBuilds:
 # Published within the 24h release-age window. npm SLSA provenance verified.
 minimumReleaseAgeExclude:
   - vite@8.4.6
+permissions:
+  "@solidjs/web":
+    skills: false
+  solid-js:
+    skills: false
