@@ -1,5 +1,5 @@
-import { child } from "../src/compose.js"
-import * as f from "../src/index.js"
+import * as f from "@understudy-build/fsm"
+import { child } from "@understudy-build/fsm/compose"
 
 const approval = f.machine("asking", {
   asking: { approve: "approved", reject: "denied" },

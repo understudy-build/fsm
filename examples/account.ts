@@ -1,4 +1,4 @@
-import * as f from "../src/index.js"
+import * as f from "@understudy-build/fsm"
 
 type Profile = { name: string }
 export type Permissions = readonly ("read" | "write")[]

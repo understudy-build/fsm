@@ -1,4 +1,5 @@
-import type * as f from "../src/index.js"
+import type * as f from "@understudy-build/fsm"
+
 import type { drafts } from "./auto-save.js"
 
 export function draftWork(id: string): f.TasksOf<typeof drafts> {

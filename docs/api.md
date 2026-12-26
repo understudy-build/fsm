@@ -2,14 +2,39 @@
 
 A machine defines which events each state accepts. An [actor](../README.md#async-tasks-and-cancellation) holds the current state and runs its [tasks](work.md). Read `actor.view` for the state name, its data and the events you can send now.
 
-| To                                | Use                                                                                                                                                                          |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Declare a machine and its states  | `f.machine`, `f.on`, `f.data<T>`, [`f.returns`, `f.discard`](work.md#infer-state-data-from-a-service), [`f.schema`](persistence.md#validate-state-fields) for untrusted data |
-| Transition on an event            | A state name, `f.to`, [`f.stay`](#re-enter-or-stay)                                                                                                                          |
-| Reject an event or chain branches | [`f.refuse`](#edit-data-and-refuse-events), or [`f.skip`](#try-branches-in-order) to try the next branch                                                                     |
-| Run async work or timers on entry | [`f.run`, `f.task`, `f.after`](#start-work-on-entry)                                                                                                                         |
-| Run the machine                   | `f.actor`                                                                                                                                                                    |
-| Catch runtime errors              | [`onError`, `f.ValidationError`, `f.FeedbackLoop`](#diagnose-a-missing-update)                                                                                               |
+| To                                          | Use                                                                                                                                                                          |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Declare a machine and its states            | `f.machine`, `f.on`, `f.data<T>`, [`f.returns`, `f.discard`](work.md#infer-state-data-from-a-service), [`f.schema`](persistence.md#validate-state-fields) for untrusted data |
+| Transition on an event                      | A state name, `f.to`, [`f.stay`](#re-enter-or-stay)                                                                                                                          |
+| Reject an event or chain branches           | [`f.refuse`](#edit-data-and-refuse-events), or [`f.skip`](#try-branches-in-order) to try the next branch                                                                     |
+| Run async work or timers on entry           | [`f.run`, `f.task`, `f.after`](#start-work-on-entry)                                                                                                                         |
+| Run a machine                               | [`f.actor`](#run-an-actor)                                                                                                                                                   |
+| Handle errors                               | [`onError`, `f.ValidationError`, `f.FeedbackLoop`](reference/errors.md)                                                                                                      |
+| Derive types or supply an explicit contract | [Type inference](reference/types.md)                                                                                                                                         |
+
+## Run an actor
+
+Call `f.actor(machine, options)` once per session. By default the actor starts its work before the call returns. `app.get()` reads a snapshot. `app.view` pairs that snapshot with actions. `app.subscribe(listener)` returns an unsubscribe function. Call `app.stop()` when the session ends.
+
+| When you need to                              | Use                                                                | Effect                                                                          |
+| --------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| Handle a UI interaction                       | [`view.send.save()`](#reject-stale-clicks)                         | Belongs to the captured visit. The step includes task promises.                 |
+| Deliver a decoded socket message              | `app.attempt(event)`                                               | Tries the active state at delivery. Returns a plain step without task promises. |
+| Check whether a control belongs here          | `view.accepts("save")`                                             | Checks for a handler without running it.                                        |
+| Check whether a payload can pass              | `app.can("save", data)`                                            | Evaluates transition logic and schemas without committing.                      |
+| Calculate the next state without running work | [`machine.step(state, event)`](#test-transitions-without-an-actor) | Requires a legal event. Use `machine.attempt` if the state might ignore it.     |
+
+### Actor options
+
+| Option                       | When to set it                                                                                                                                                                                                                                 |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `initial` or `restore`       | Start at a [snapshot](persistence.md#save-and-restore-a-snapshot) or resume a [child tree](persistence.md#save-a-child-tree-and-resume-a-partial-join). Omit both to use the machine’s initial state.                                          |
+| `tasks`, `watch`, `children` | [Provide services](work.md#read-a-task-outcome), [subscribe to streams](activities.md#streams-and-subscriptions) or [configure children](composition.md#return-a-child-result-to-its-parent). TypeScript requires each missing implementation. |
+| `run: "observed"`            | [Run work while subscribed](frameworks.md#choose-what-survives-unmount). Unsubscribing pauses the actor, while `stop()` ends it permanently.                                                                                                   |
+| `onOutput`                   | [Handle outputs](workflows.md#report-a-transition-without-a-caller). Required when the machine emits.                                                                                                                                          |
+| `onError`                    | [Report failures](reference/errors.md#exceptions-and-recovery) including service rejections handled by `fail`.                                                                                                                                 |
+| `clock`                      | Use a [virtual clock](testing.md#reproduce-a-race) in place of real time.                                                                                                                                                                      |
+| `maxSteps`                   | Bound synchronous feedback per turn. Defaults to `10_000`.                                                                                                                                                                                     |
 
 ## Edit data and refuse events
 
@@ -39,7 +64,7 @@ const { view } = post
 if (view.is("draft")) {
   // view.accepts checks whether this state lists the event (fast, does not run guards).
   console.log(view.accepts("submit")) // true, a draft accepts submit
-  // actor.can also runs the transition function and any schema (like XState state.can).
+  // actor.can also runs the transition function and any schema.
   console.log(post.can("submit")) // false, the title is empty
 
   // TypeScript preserves the literal "missing title" as the refusal reason.
@@ -55,7 +80,7 @@ console.log(post.view.send.submit?.().status) // accepted
 
 ## Try branches in order
 
-An array of transitions works like XState's guarded transition array: branches run top to bottom. Return `f.skip` to fall through to the next branch. Returning `f.refuse(reason)` stops immediately instead of falling through, and the last branch must decide.
+An array tries each branch in order. Return `f.skip` to fall through to the next branch. Returning `f.refuse(reason)` stops immediately instead of falling through, and the last branch must decide.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -113,14 +138,14 @@ viewer.view.send.close?.()
 console.log(viewer.get()) // { state: "grid" }
 ```
 
-External messages from a WebSocket or queue do not belong to a UI view. Deliver them to whichever state is currently active with `actor.attempt("open", { file })` — or `actor.attempt(message)` when the event object is built dynamically (the equivalent of XState's `actor.send`).
+External messages from a WebSocket or queue do not belong to a UI view. Deliver them to whichever state is currently active with `actor.attempt("open", { file })` — or `actor.attempt(message)` when the event object is built dynamically.
 
 ## Re-enter or stay
 
 When an event keeps the same state name, you must explicitly choose whether to update in place or restart the state:
 
-- **`f.stay(...)`** updates `data` and keeps running tasks, timers, and `view.send` handles alive (like an XState internal/targetless `assign`).
-- **`f.to("editing")`** exits and re-enters `editing`, restarting its tasks and timers and invalidating older `view.send` handles (like XState `reenter: true`).
+- **`f.stay(...)`** updates `data` within the visit. Actions stay valid. A change to a task’s key or condition can still restart or stop it.
+- **`f.to("editing")`** exits and re-enters `editing`, restarting its tasks and timers and invalidating older `view.send` handles.
 
 Writing a bare `"editing"` inside `editing` is a compile error because it is easy to confuse the two.
 
@@ -153,13 +178,13 @@ console.log(app.get()) // { state: "editing", data: { text: "Beach" } }
 app.stop()
 ```
 
-| What happens to                   | Re-enter (`f.to("editing")`)                              | `f.stay`                                                                                                                                                                  |
-| --------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Event payload type                | Target state's data, or the function's 2nd parameter      | Current state's data, or the function's 2nd parameter                                                                                                                     |
-| Previously captured `view.send`   | Returns `{ status: "stale" }`                             | Keeps working                                                                                                                                                             |
-| Tasks, timers, watches, children  | Restart; in-flight task promises resolve as `"cancelled"` | Continue, unless [their `input` or `key` changes](work.md#choose-when-work-restarts). Any accepted event resets a [`debounce`](timing.md#absolute-deadlines-and-debounce) |
-| Work declared on a shared `group` | Continues, unless its key changes                         | Continues, unless its key changes                                                                                                                                         |
-| `step.kind`                       | `"enter"`                                                 | `"stay"`                                                                                                                                                                  |
+| What happens to                   | Re-enter (`f.to("editing")`)                              | `f.stay`                                                                                                                                                                      |
+| --------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Event payload type                | Target state's data, or the function's 2nd parameter      | Current state's data, or the function's 2nd parameter                                                                                                                         |
+| Previously captured `view.send`   | Returns `{ status: "stale" }`                             | Keeps working                                                                                                                                                                 |
+| Tasks, timers, watches, children  | Restart; in-flight task promises resolve as `"cancelled"` | Continue while [keys and conditions](work.md#choose-when-work-restarts) stay the same. Accepted public events reset a [`debounce`](timing.md#absolute-deadlines-and-debounce) |
+| Work declared on a shared `group` | Continues while its key and condition stay the same       | Continues while its key and condition stay the same                                                                                                                           |
+| `step.kind`                       | `"enter"`                                                 | `"stay"`                                                                                                                                                                      |
 
 Default to `f.stay` unless work should restart (as in [a debounced edit](timing.md#auto-save-while-the-user-keeps-typing)). Shared events on a [`group`](composition.md#share-a-child-across-states) allow bare member names because they usually fire from sibling states.
 
@@ -279,7 +304,7 @@ editor.next.open(article)
 
 - This excess-field check applies to every direct transition: `send`, `attempt`, `can`, `step`, initial data, and tasks whose `done` is a bare state name.
 - On an actor, `attempt` and `can` check an event against every state that accepts it directly, because the active state is unknown at compile time.
-- Types with methods (classes, `ReadonlyMap`) allow subtypes, and `any` is unchecked. Inside a [generic function](#reuse-a-machine-for-any-type), an open `T extends Article` is not excess-checked because `T`'s fields are unknown.
+- Types with methods (classes, `ReadonlyMap`) allow subtypes, and `any` is unchecked. Inside a [generic function](reference/types.md#reuse-a-machine-for-any-type), an open `T extends Article` is not excess-checked because `T`'s fields are unknown.
 - For untrusted input (forms, API responses, `JSON.parse`), declare the state with [`f.schema(validator)`](persistence.md#validate-state-fields) so your validator parses and strips or rejects unknown keys at runtime.
 
 ### Reach every state
@@ -339,7 +364,7 @@ app.stop()
 
 ## Diagnose a missing update
 
-In development, [`explain(view.send.save())`](inspection.md#follow-one-send) from `@understudy-build/fsm/inspect` tells you in plain English why a click did nothing, and `explain(app)` explains what an actor is waiting for. In code, inspect `step.status`:
+In development, [`explain(step)`](inspection.md#follow-one-send) from `@understudy-build/fsm/inspect` tells you in plain English why a click did nothing, and `explain(app)` explains what an actor is waiting for. In code, inspect `step.status`:
 
 | `step.status` | Cause                                                                                        |
 | ------------- | -------------------------------------------------------------------------------------------- |
@@ -349,17 +374,13 @@ In development, [`explain(view.send.save())`](inspection.md#follow-one-send) fro
 | `stale`       | The `view` came from an older visit (the state was left or re-entered, or the child closed). |
 | `queued`      | Sent synchronously while another transition was already running (re-entrant send).           |
 
-Use [`step.match`](../README.md#pattern-matching) on the return value of `view.send` for the immediate status. An accepted step has both a `status` and a `state`. Its handler is `accepted` and receives the original step, so you can pass it to [`waitFor`](workflows.md#follow-a-payment-through-confirmation).
+Use [`step.match`](reference/matching.md) on the return value of `view.send` for the immediate status. An accepted step has both a `status` and a `state`. Its handler is `accepted` and receives the original step, so you can pass it to [`waitFor`](workflows.md#follow-a-payment-through-confirmation).
 
-Use [`result.match`](../README.md#pattern-matching) on an awaited task for its [outcome](work.md#handle-interruptions). Both matchers require every possible status unless you include `otherwise`. Results from pure transitions, `actor.attempt` and `waitFor` are plain data.
+Use [`result.match`](reference/matching.md) on an awaited task for its [outcome](work.md#handle-interruptions). Both matchers require every possible status unless you include `otherwise`. Results from pure transitions, `actor.attempt` and `waitFor` are plain data.
 
 - Queued sends run in order against whichever state is active when their turn comes. A queued send or task reply from a visit that has since ended is dropped. For a queued send, [task promises](work.md#handle-interruptions) and [`waitFor`](workflows.md#follow-a-payment-through-confirmation) carry the eventual refusal.
 - A [schema refusal](persistence.md#validate-state-fields) carries `{ type: "invalid", state, issues }`. For a specific `view.send` or `machine.next` method, TypeScript includes only the schemas that event can reach. If the mapper can also refuse, TypeScript includes its reasons in the union.
-- If a schema refuses a task, watch, timer or child reply, the actor reports `f.ValidationError` to `onError` when provided. A [completed task](work.md#choose-where-the-result-goes) still returns its raw result.
-- Exceptions thrown by a mapper or validator during a direct send reach the caller synchronously and leave the state unchanged.
-- Exceptions in queued events, tasks, observers, or `onOutput` go to `onError` (if omitted, or if `onError` throws, the actor rethrows in a microtask and keeps running).
-- Failed tasks, watches, batches, and resources take their `fail` route AND report to `onError` before transitioning. Without `onError` they stay silent because the machine handled the failure. Cancellation is not an error.
-- An infinite synchronous send loop (e.g. a subscriber sending events back to the actor) throws `f.FeedbackLoop` after `maxSteps` steps (default `10_000`).
+- See [error handling](reference/errors.md) for failed tasks, invalid replies, thrown exceptions and compiler diagnostics.
 
 ## Test transitions without an actor
 
@@ -385,102 +406,3 @@ console.log(door.attempt(opened, "unlock")) // { status: "ignored" }
 ```
 
 An accepted step has the same `{ state, data }` shape as a snapshot (plus `status`, `kind`, and `outputs`), so you can pass it directly into the next `step` or `attempt`. Events with payloads pass `{ type: "open", data: { file } }` — the same shape used by `replay`, `verify`, and recorded traces.
-
-## Reuse a machine for any type
-
-The [picker](../examples/picker.ts) uses one type parameter for the items returned by a search and the item a user can pick.
-
-```ts
-import * as f from "@understudy-build/fsm"
-
-function createPicker<Item>(search: (query: string) => Promise<Item[]>) {
-  const picker = f.machine("closed", {
-    closed: { type: "searching" }, // TypeScript infers a string argument from search.
-    searching: {
-      type: f.to("searching"),
-      search: f.run(search, { done: "open", fail: "failed" }),
-    },
-    open: { type: "searching", pick: "picked" }, // TypeScript infers Item[] for open.
-    // The user supplies one item. Declaring it here also types pick(item).
-    picked: f.on(f.data<Item>, { type: "searching" }),
-    failed: { type: "searching" },
-  })
-  return f.actor(picker)
-}
-
-// TypeScript infers Item as { title: string; year: number }.
-const books = createPicker(async (query: string) => [{ title: query, year: 1998 }])
-await books.view.send.type("Paris").tasks.search
-
-const found = books.view
-if (found.is("open") && found.data[0]) found.send.pick(found.data[0])
-const chosen = books.view
-if (chosen.is("picked")) console.log(chosen.data.year) // 1998
-books.stop()
-```
-
-TypeScript checks the machine once while `T` is still generic (catching typos, missing tasks, and type mismatches immediately). Generic caveats:
-
-- Records containing `T` (like `{ value: T }`) still get excess-property checks; a bare `T` only checks assignability.
-- A state or event typed `T` always requires an argument inside the generic function (pass `undefined` if `T` can be `undefined`); callers instantiating `T = void` can omit it.
-- Helpers that inspect literal keys or union tags (`match` on a task result, or string field names on `batch`, keyed `watch`, or keyed `child`) reject an open `T`. Use `done` and selector functions (`batch<Row>()(({ ids }) => ids, routes)`) instead. Task `input` accepts any field of `T`'s constraint.
-- `f.TaskScope<P>` omits `push` while `P` is generic. Declare the task inline or type the scope parameter as `{ push: (value: P) => void }`.
-
-## Derive types from a machine
-
-`M` is `typeof myMachine` (for example `f.TaskOf<typeof drafts, "save">`), and `K` is a state or group name:
-
-| Type                             | Resolves to                                                                                                                             |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `f.StateOf<M>`                   | Union of all `{ state, data }` snapshots.                                                                                               |
-| `f.EventOf<M>`                   | Union of all `{ type, data }` events. `f.EventOf<typeof actor>` excludes `internal` events.                                             |
-| `f.DataOf<M, K>`                 | Stored `data` of state `K` (or union of member states for a group).                                                                     |
-| `f.InputOf<M, K>`                | Entry payload before any `f.schema` transform (`nest` uses its initial state; `group` uses any member).                                 |
-| `f.Invalid<K>`                   | Schema refusal reason with `type: "invalid"`, destination `state: K` and `issues: readonly f.Issue[]`.                                  |
-| `f.ReasonOf<M>`                  | Union of domain refusals and schema validation reasons.                                                                                 |
-| `f.ViewOf<M, K>`                 | Live view type (omit `K` for all states).                                                                                               |
-| `f.ActorOf<M>`                   | Actor type returned by `f.actor(machine, ...)`.                                                                                         |
-| `f.TasksOf<M>`, `f.TaskOf<M, N>` | Object of all task functions, or one task by name. A [`resource`](activities.md#compensating-resource-cleanup) adds `"<name>.release"`. |
-
-Subpath helper types:
-
-| Type                                                                       | Import from                        | Resolves to                                                      |
-| -------------------------------------------------------------------------- | ---------------------------------- | ---------------------------------------------------------------- |
-| [`OutputOf<M>`](workflows.md#report-a-transition-without-a-caller)         | `@understudy-build/fsm/workflow`   | Union of `emit(...)` outputs.                                    |
-| [`WatchesOf<M>`, `WatchOf<M, N>`](activities.md#streams-and-subscriptions) | `@understudy-build/fsm/activities` | All watch runners, or one by name.                               |
-| [`ChildOf<M>`](composition.md#share-a-child-across-states)                 | `@understudy-build/fsm/compose`    | Child actor handle (same as an actor, without `stop`).           |
-| [`TreeOf<M>`](composition.md#step-a-child-tree-without-an-actor)           | `@understudy-build/fsm/compose`    | Immutable parent + children tree returned by `position(model)`.  |
-| [`RegionData<P>`](composition.md#run-regions-that-share-events)            | `@understudy-build/fsm/compose`    | Snapshot record of a `parallel` state (`{ door: typeof door }`). |
-
-## Use existing state and event types
-
-Most machines let TypeScript infer states and events from the table. When your codebase already defines explicit state and event types (like XState's `setup({ types: {} as { ... } })`), pass them as a contract to `f.machine<Contract>()({ ... })` (see [`benchmarks/table-payment.ts`](../benchmarks/table-payment.ts)). Use `void` for states or events without data; `output` is optional too:
-
-```ts
-import * as f from "@understudy-build/fsm"
-
-type Contract = {
-  state: { open: { price: number | null }; sold: { price: number } }
-  event: { quote: number; buy: void }
-  reason: "no price"
-}
-
-const desk = f.machine<Contract>()({
-  initial: { state: "open", data: { price: null } },
-  // `internal` events work in pure steps and replay, but actors hide them from view.send and reject them in attempt.
-  internal: ["quote"],
-  states: {
-    open: {
-      quote: f.stay((_, price) => ({ price })),
-      buy: f.to("sold", ({ price }) => (price === null ? f.refuse("no price") : { price })),
-    },
-    sold: {},
-  },
-})
-
-console.log(f.actor(desk).view.send.buy?.()) // { status: "refused", reason: "no price" }
-```
-
-- A bare target forwards the payload if the destination [accepts data](#choose-what-enters-state). Use `f.to("ready", mapper)` to compute the value.
-- Inferred machines also accept `internal` alongside `starts`: `f.machine({ initial, states, internal })`. Tasks, timers, watches, children, and joins automatically keep their own reply events private.
-- On schema states, `event` types the raw input and `state` types the parsed output.

@@ -1,17 +1,17 @@
 # Ask a machine or an actor
 
-`@understudy-build/fsm/inspect` answers debugging questions in plain English — what a machine does, why an actor is stuck, and why a click was ignored. You do not need to wire up logging before a bug happens: development builds automatically remember recent history for every actor.
+Use `explain` from `@understudy-build/fsm/inspect` to see what a machine does, why an actor is stuck or why a click was ignored. Development builds keep recent history for every actor.
 
 | Question                                                     | Call                                                           |
 | ------------------------------------------------------------ | -------------------------------------------------------------- |
 | What does this machine do in every state?                    | [`explain(machine)`](#read-a-machine)                          |
 | Why is the screen stuck? What tasks/timers is it waiting on? | [`explain(app)`](#read-the-state-of-an-actor)                  |
-| Why did this click do nothing?                               | [`explain(view.send.save())`](#follow-one-send)                |
+| Why did this click do nothing?                               | [`explain(step)`](#follow-one-send) on the original send       |
 | What would happen if I sent this event right now?            | [`explain(app, "save", data)`](#ask-before-you-send)           |
 | Which actors are currently alive and where were they made?   | `explain()`                                                    |
 | How do I turn a user's bug report into a deterministic test? | [`record` + `check.reproduce`](#turn-a-bug-report-into-a-test) |
 
-Want an interactive diagram over your running app instead of text? See [`@understudy-build/fsm/visual`](visual.md) (similar to Stately Inspector, running locally in your browser).
+The [visual inspector](visual.md) shows the same history on a live diagram over your app.
 
 `explain` returns a plain string so you can print it in DevTools, a failed test, or an error log. Pass whatever you have: a machine, an actor, a child, a `useMachine` view, `view.send`, the return value of a send, or a [simulation](testing.md).
 
@@ -224,29 +224,42 @@ In development, `record(view)` can be called **after** a bug occurs (because dev
 import * as f from "@understudy-build/fsm"
 import { record, type Recorder } from "@understudy-build/fsm/inspect"
 import { useMachine } from "@understudy-build/fsm/react"
+import { useRef } from "react"
 
 const toggle = f.machine("off", { off: { press: "on" }, on: { press: "off" } })
-let tape: Recorder | undefined
 
 export function Toggle({ report }: { report: (json: string) => void }) {
+  const tape = useRef<Recorder | null>(null)
   const view = useMachine(toggle, {
-    // Attaches record(app) in production without changing persistence behavior.
-    persist: { key: "toggle", attach: (app) => (tape = record(app)).stop },
+    persist: {
+      key: "toggle",
+      attach(app) {
+        const recording = record(app)
+        tape.current = recording
+        return () => {
+          recording.stop()
+          tape.current = null
+        }
+      },
+    },
   })
+  function reportBug() {
+    if (tape.current) report(JSON.stringify(tape.current))
+  }
   return (
     <>
       <button onClick={() => view.send.press()}>{view.state}</button>
-      <button onClick={() => report(JSON.stringify(tape))}>Report a bug</button>
+      <button onClick={reportBug}>Report a bug</button>
     </>
   )
 }
 ```
 
-- **Sanitize secrets**: recordings contain every event and state payload. Strip sensitive keys before sending them off the device: `JSON.stringify(tape, (key, value) => (key === "password" ? undefined : value))`.
+- **Sanitize secrets**: recordings contain every event and state payload. Strip sensitive keys before sending them off the device: `JSON.stringify(tape.current, (key, value) => (key === "password" ? undefined : value))`.
 - **Serialization limits**: JSON keeps `Error` names and messages, but drops `Map`, `Set`, and class prototypes (in-memory recordings preserve them). Outputs are not recorded (read them on `sim.outputs`).
 - **Retention & timing**: `record(app, { limit })` retains at least `limit` steps (default `1000`), dropping older batches from a saved checkpoint (`dropped` counts trimmed steps; timers running at the cut point restart). `reproduce` tolerates timers firing up to 100 ms late in busy browsers.
 - You can also [open any recording inside the visual inspector](visual.md#open-a-recording).
 
 ## What it costs
 
-Production bundles include zero inspection code unless they explicitly import `@understudy-build/fsm/inspect` (enforced by `pnpm run bench:size`). In development (`NODE_ENV !== "production"` in Node), each actor buffers its last 100–400 steps in memory.
+Production bundles include the event journal only when you import `@understudy-build/fsm/inspect` or `@understudy-build/fsm/visual`. The bundle check verifies this with `pnpm run bench:size`. In development (`NODE_ENV !== "production"` in Node), each actor buffers its last 100–400 steps in memory.

@@ -1,5 +1,5 @@
-import { watch } from "../src/activities.js"
-import * as f from "../src/index.js"
+import * as f from "@understudy-build/fsm"
+import { watch } from "@understudy-build/fsm/activities"
 
 type Board = {
   games: readonly string[]

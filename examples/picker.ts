@@ -1,4 +1,4 @@
-import * as f from "../src/index.js"
+import * as f from "@understudy-build/fsm"
 
 /** Search for items of any type and pick one. The search decides what an item is. */
 export function createPicker<Item>(search: (query: string) => Promise<Item[]>) {

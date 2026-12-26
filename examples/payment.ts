@@ -1,7 +1,6 @@
+import * as f from "@understudy-build/fsm"
+import { emit, match } from "@understudy-build/fsm/workflow"
 import * as v from "valibot"
-
-import * as f from "../src/index.js"
-import { emit, match } from "../src/workflow.js"
 
 const charge = f.data<"paid" | "challenged">
 const confirm = f.data<{ type: "paid" } | { type: "redirect"; url: string }>

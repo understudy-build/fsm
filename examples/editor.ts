@@ -1,5 +1,6 @@
-import { child, group } from "../src/compose.js"
-import * as f from "../src/index.js"
+import * as f from "@understudy-build/fsm"
+import { child, group } from "@understudy-build/fsm/compose"
+
 import { drafts } from "./auto-save.js"
 
 export const pages = {

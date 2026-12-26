@@ -1,12 +1,17 @@
 # Specialized work
 
-Use `@understudy-build/fsm/activities` for batches, resources, subscriptions and timers that depend on state data.
+Start with one task per request. Choose the declaration by how the work ends and who provides it.
 
-- [`f.run` and `f.task`](work.md#await-a-subset-of-tasks) cover a fixed set of independent promises in the core package.
-- **[`batch`](#batches)** — run the same async function across a dynamic list of IDs.
-- **[`resource`](#compensating-resource-cleanup)** — acquire something and guarantee a compensating release even if the user leaves before acquisition finishes.
-- **[`watch`](#streams-and-subscriptions)** — open-ended streams, sockets, DOM listeners, or per-key subscriptions (the equivalent of XState's `fromCallback`).
-- **[`deadline` / `debounce`](timing.md#absolute-deadlines-and-debounce)** — absolute timestamps and quiet-period timers.
+| Work                                                        | Declare                                                               | Import from                        |
+| ----------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------- |
+| One promise with a default service                          | [`f.run`](work.md#infer-state-data-from-a-service)                    | `@understudy-build/fsm`            |
+| One promise with a required implementation                  | [`f.task`](work.md#read-a-task-outcome)                               | `@understudy-build/fsm`            |
+| The same request for a changing list of IDs                 | [`batch`](#batches)                                                   | `@understudy-build/fsm/activities` |
+| An acquisition that needs cleanup even after a late success | [`resource`](#compensating-resource-cleanup)                          | `@understudy-build/fsm/activities` |
+| A stream or subscription with repeated updates              | [`watch`](#streams-and-subscriptions)                                 | `@understudy-build/fsm/activities` |
+| A fixed expiry or a quiet period                            | [`deadline` or `debounce`](timing.md#absolute-deadlines-and-debounce) | `@understudy-build/fsm/activities` |
+
+For several known requests, [declare each task on the same state](work.md#await-a-subset-of-tasks). A batch collects one ordered result for the whole list.
 
 ## Batches
 
@@ -119,7 +124,7 @@ release.resolve()
 
 ## Streams and subscriptions
 
-Use `watch<Value>()` for sources that push multiple values over time, such as WebSockets, media events and store subscriptions. It serves the same role as XState's `fromCallback` actor. For a single request that reports progress and then finishes, declare [a task with progress](work.md#choose-when-work-restarts) using `f.task({ result: f.data<Result>, progress: f.data<Progress> }, { each, done, fail })`.
+Use `watch<Value>()` for sources that push multiple values over time, such as WebSockets, media events and store subscriptions. For a single request that reports progress and then finishes, declare [a task with progress](work.md#choose-when-work-restarts) using `f.task({ result: f.data<Result>, progress: f.data<Progress> }, { each, done, fail })`.
 
 ```ts
 import * as f from "@understudy-build/fsm"

@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
+import { guides } from "./guides.mjs"
 import { differences, mark } from "./outputs.mjs"
 
 const dir = mkdtempSync(join(tmpdir(), "fsm-consumer-"))
@@ -348,13 +349,24 @@ try {
   const file = readdirSync(dir).find((name) => name.endsWith(".tgz"))
   write("package.json", JSON.stringify({ name: "consumer", private: true, type: "module" }))
   run("npm", ["install", "--offline", "--no-audit", "--no-fund", "--ignore-scripts", "./" + file])
+  const installed = join(dir, "node_modules/@understudy-build/fsm")
   const help = execFileSync(join(dir, "node_modules/.bin/fsm-visual"), ["--help"], {
     encoding: "utf8",
   })
   if (!help.startsWith("Usage: fsm-visual")) throw Error("Packed editor does not start: " + help)
   // The consumer provides its own validators and optional framework peers.
   mkdirSync(join(dir, "node_modules/@types"), { recursive: true })
-  for (const peer of ["react", "@types/react", "vue", "solid-js", "svelte", "valibot", "zod"]) {
+  mkdirSync(join(dir, "node_modules/@solidjs"), { recursive: true })
+  for (const peer of [
+    "@solidjs/web",
+    "react",
+    "@types/react",
+    "vue",
+    "solid-js",
+    "svelte",
+    "valibot",
+    "zod",
+  ]) {
     symlinkSync(resolve("node_modules", peer), join(dir, "node_modules", peer), "dir")
   }
   const consumerSource = (file) =>
@@ -386,7 +398,7 @@ try {
     }),
   )
   for (const name of readdirSync("examples").filter((name) => /\.tsx?$/.test(name))) {
-    write(name, consumerSource("examples/" + name))
+    write(name, read(join(installed, "examples", name)))
   }
   mkdirSync(join(dir, "requests"))
   for (const name of readdirSync("tests/integration")) {
@@ -693,8 +705,8 @@ try {
     "core/tsconfig.json",
     read(join(dir, "tsconfig.json")).replace(/"include":\[.*?\]/, '"include":["*.ts"]'),
   )
-  write("core/city.ts", consumerSource("examples/city.ts"))
-  write("core/account.ts", consumerSource("examples/account.ts"))
+  write("core/city.ts", read(join(installed, "examples/city.ts")))
+  write("core/account.ts", read(join(installed, "examples/account.ts")))
   write(
     "core/index.ts",
     `
@@ -866,23 +878,22 @@ try {
       },
     }),
   )
-  const docFiles = [
-    "README.md",
-    ...readdirSync("docs")
-      .filter((name) => name.endsWith(".md"))
-      .sort()
-      .map((name) => "docs/" + name),
-  ]
   const snippets = []
   let components = 0
-  for (const doc of docFiles) {
-    const markdown = read(doc)
+  for (const [doc, markdown] of guides(installed)) {
     for (const [, source, below] of markdown.matchAll(
       /```ts\n([\s\S]*?)```(?:\n+```text\n([\s\S]*?)```)?/g,
     )) {
       const name = "snippet" + snippets.length
       write(name + ".ts", mark(source))
       snippets.push({ name, doc, source, below })
+    }
+    // Typecheck the setup code of Vue and Svelte single-file components.
+    for (const [, script] of markdown.matchAll(
+      /```(?:vue|svelte)\n<script[^>]*>([\s\S]*?)<\/script>/g,
+    )) {
+      write("component" + components + ".ts", script)
+      components++
     }
     for (const [, source] of markdown.matchAll(/```tsx\n([\s\S]*?)```/g)) {
       // A first line such as "// post-form.tsx" names a file that another example imports.

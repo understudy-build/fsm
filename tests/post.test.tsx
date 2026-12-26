@@ -57,8 +57,6 @@ it("is the form that the frameworks guide shows", () => {
     readFileSync("docs/frameworks.md", "utf8"),
   )!
   const source = readFileSync("examples/post-form.tsx", "utf8")
-    .replace("../src/index.js", "@understudy-build/fsm")
-    .replace("../src/react.js", "@understudy-build/fsm/react")
   const split = (text: string) => {
     const [imports, ...rest] = text.split("\n\nconst ")
     return {

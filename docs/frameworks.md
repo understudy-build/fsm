@@ -1,24 +1,21 @@
 # UI frameworks
 
-Every UI adapter exports the same two hooks:
+Use `useMachine(machine, options)` for work owned by one component. Unmounting the component stops its actor. Use [`useActor(actor, selector?)`](#share-an-actor-across-screens) to read an existing actor that another owner will stop.
 
-- **`useMachine(machine, options)`** creates an actor owned by the component (stops when the component unmounts). Compare to `@xstate/react`'s `useMachine`, except it returns one `view` (`state`, `data`, visit-bound `send`) instead of `[state, send]`.
-- **[`useActor(actor, selector?)`](#share-an-actor-across-screens)** subscribes to an actor owned outside the component (combines XState's `useActorRef` + `useSelector`).
+Install your framework separately. Each adapter exposes the same [view](api.md#narrow-a-live-view) through its framework’s reactive API.
 
-Install your framework separately. All four adapters return the exact same [`view`](api.md#narrow-a-live-view):
+| Import                                               | Read view                                     | Send an event                         | Work starts on                                             |
+| ---------------------------------------------------- | --------------------------------------------- | ------------------------------------- | ---------------------------------------------------------- |
+| `@understudy-build/fsm/react` (React 18 or later)    | `editor`                                      | `editor.send.edit({ draft })`         | First committed subscription                               |
+| `@understudy-build/fsm/vue` (Vue 3.3 or later)       | `editor.value` in setup, `editor` in template | `editor.value.send.edit({ draft })`   | `onMounted` (or immediately in standalone `effectScope()`) |
+| `@understudy-build/fsm/svelte` (Svelte 5.7 or later) | `editor.current`                              | `editor.current.send.edit({ draft })` | `onMount`                                                  |
+| `@understudy-build/fsm/solid` (Solid 2)              | `editor()`                                    | `editor().send.edit({ draft })`       | `onSettled`                                                |
 
-| Import                                            | Read view                                     | Send an event                         | Work starts on                                             |
-| ------------------------------------------------- | --------------------------------------------- | ------------------------------------- | ---------------------------------------------------------- |
-| `@understudy-build/fsm/react` (React 18 or later) | `editor`                                      | `editor.send.edit({ draft })`         | First committed subscription                               |
-| `@understudy-build/fsm/vue` (Vue 3.5)             | `editor.value` in setup, `editor` in template | `editor.value.send.edit({ draft })`   | `onMounted` (or immediately in standalone `effectScope()`) |
-| `@understudy-build/fsm/svelte` (Svelte 5)         | `editor.current`                              | `editor.current.send.edit({ draft })` | `onMount`                                                  |
-| `@understudy-build/fsm/solid` (Solid 2)           | `editor()`                                    | `editor().send.edit({ draft })`       | `onSettled`                                                |
-
-Server-side rendering starts no tasks, timers, or watches in any framework.
+Server rendering a component with `useMachine` starts no tasks, timers or watches. Jump to [React](#build-a-form-in-react), [Vue](#vue), [Svelte](#svelte) or [Solid](#solid).
 
 ## Build a form in React
 
-`useMachine` starts an actor on mount and stops it on unmount. Try submitting a title made of spaces. The schema rejects it before `save` starts, so the form can show the error and keep the draft.
+Install Zod with `pnpm add zod@4`. Save this component as [`post-form.tsx`](../examples/post-form.tsx). Try submitting a title made of spaces. The schema rejects it before `save` starts, so the form can show the error and keep the draft.
 
 ```tsx
 // post-form.tsx
@@ -83,7 +80,7 @@ export function PostForm({ save, onSaved }: Props) {
 }
 ```
 
-A refusal keeps the draft active and resolves the save promise with the same reason. Matching the task outcome handles both an immediate refusal and one that arrives after a [queued send](api.md#diagnose-a-missing-update). The next edit clears the error. For several fields, use [`reason.issues`](../README.md#validate-state-with-standard-schema) to find each field's path.
+A refusal keeps the draft active and resolves the save promise with the same reason. Matching the task outcome handles both an immediate refusal and one that arrives after a [queued send](api.md#diagnose-a-missing-update). The next edit clears the error. For several fields, use [`reason.issues`](persistence.md#display-a-field-error) to find each field's path.
 
 Once validation succeeds, `save` receives the trimmed title. A rejected save takes the `fail` route back to `draft`.
 
@@ -105,11 +102,88 @@ export function PostStatus({ view }: { view: f.ViewOf<typeof post> }) {
 
 To keep work alive after a component unmounts, [create a shared actor and read it with `useActor`](#share-an-actor-across-screens).
 
+## Vue
+
+In a Vue component, read the view through `.value` in setup code. Vue unwraps it in the template. This button shows a hint for five seconds. Pressing it again hides the hint early and cancels the timer.
+
+```vue
+<script setup lang="ts">
+import * as f from "@understudy-build/fsm"
+import { useMachine } from "@understudy-build/fsm/vue"
+
+const hint = f.machine("hidden", {
+  hidden: { toggle: "visible" },
+  visible: { toggle: "hidden", expire: f.after(5_000, "hidden") },
+})
+
+const view = useMachine(hint)
+</script>
+
+<template>
+  <button type="button" @click="view.send.toggle()">
+    {{ view.state === "visible" ? "Hide hint" : "Show hint" }}
+  </button>
+  <p v-if="view.state === 'visible'">Press / to search.</p>
+</template>
+```
+
+## Svelte
+
+Read `view.current` inside the template or event handler so each interaction uses the latest visit. The timer stops if the component unmounts while the hint is visible.
+
+```svelte
+<script lang="ts">
+  import * as f from "@understudy-build/fsm"
+  import { useMachine } from "@understudy-build/fsm/svelte"
+
+  const hint = f.machine("hidden", {
+    hidden: { toggle: "visible" },
+    visible: { toggle: "hidden", expire: f.after(5_000, "hidden") },
+  })
+
+  const view = useMachine(hint)
+</script>
+
+<button type="button" onclick={() => view.current.send.toggle()}>
+  {view.current.state === "visible" ? "Hide hint" : "Show hint"}
+</button>
+{#if view.current.state === "visible"}
+  <p>Press / to search.</p>
+{/if}
+```
+
+## Solid
+
+Use Solid 2 with `@solidjs/web` 2. Call the accessor inside JSX and the click handler. Reading it once at the top of the component would capture the initial visit.
+
+```tsx
+/** @jsxImportSource @solidjs/web */
+import * as f from "@understudy-build/fsm"
+import { useMachine } from "@understudy-build/fsm/solid"
+
+const hint = f.machine("hidden", {
+  hidden: { toggle: "visible" },
+  visible: { toggle: "hidden", expire: f.after(5_000, "hidden") },
+})
+
+export function Hint() {
+  const view = useMachine(hint)
+  return (
+    <>
+      <button type="button" onClick={() => view().send.toggle()}>
+        {view().state === "visible" ? "Hide hint" : "Show hint"}
+      </button>
+      {view().state === "visible" && <p>Press / to search.</p>}
+    </>
+  )
+}
+```
+
 ## Choose who owns the work
 
-The React examples below use [the two auto-save modules](timing.md#auto-save-while-the-user-keeps-typing) saved beside the component as `auto-save.ts` and `auto-save-http.ts`.
+Copy [`auto-save.ts`](../examples/auto-save.ts) and [`auto-save-http.ts`](../examples/auto-save-http.ts) beside the component and install Valibot with `pnpm add valibot`. The [auto-save guide](timing.md#auto-save-while-the-user-keeps-typing) explains how the machine queues edits.
 
-Always define the `f.machine(...)` outside the component — passing a new machine reference resets the actor. Pass `key` in React when a prop change should start a fresh session:
+In React, define the machine outside the component. A new machine reference resets the actor. Pass `key` when a prop change should start a fresh session.
 
 ```tsx
 import { useMachine } from "@understudy-build/fsm/react"
@@ -190,7 +264,7 @@ Suppose write `A` is in flight and a newer edit `C` is queued when the last UI c
 
 ## Read a child from `useMachine`
 
-Save the [shared editor machine](composition.md#share-a-child-across-states) in `editor.ts` alongside `auto-save.ts` and `auto-save-http.ts` (copy imports and `export const editor = ...`). Child and parallel region views live on `view.children.<name>` (and keyed children are a `ReadonlyMap` of views):
+Copy [`editor.ts`](../examples/editor.ts) alongside [the two auto-save files](#choose-who-owns-the-work). The editor [shares a child across states](composition.md#share-a-child-across-states). Read each child or parallel region at `view.children.<name>`. Keyed children expose a `ReadonlyMap` of views.
 
 ```tsx
 import { useMachine } from "@understudy-build/fsm/react"

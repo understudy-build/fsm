@@ -11,6 +11,11 @@
     "noUnusedParameters": true,
     "verbatimModuleSyntax": true,
     "types": ["node"],
+    "paths": {
+      "@understudy-build/fsm": ["./src/index.ts"],
+      "@understudy-build/fsm/visual": ["./src/visual/index.ts"],
+      "@understudy-build/fsm/*": ["./src/*.ts"]
+    },
     "skipLibCheck": true,
     "jsx": "react-jsx",
     "noEmit": true

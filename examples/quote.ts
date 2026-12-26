@@ -1,4 +1,4 @@
-import * as f from "../src/index.js"
+import * as f from "@understudy-build/fsm"
 
 // The single-row version keeps one empty price slot. Zero is a valid quote.
 export const desk = f.machine<{

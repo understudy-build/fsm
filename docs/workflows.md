@@ -2,13 +2,13 @@
 
 To wait for a single task, await [`send.<event>().tasks.<name>`](work.md). Import from `@understudy-build/fsm/workflow` when a flow spans multiple states, skips states automatically, or notifies observers outside the caller:
 
-| What you need                                                     | Helper                                                            | XState v5 equivalent  |
-| ----------------------------------------------------------------- | ----------------------------------------------------------------- | --------------------- |
-| Wait until **this specific click/send** reaches a final state     | [`waitFor(send, states)`](#follow-a-payment-through-confirmation) | _(none built-in)_     |
-| Wait until an actor reaches a state (regardless of who sent it)   | [`waitFor(actor, state)`](#observe-a-state-reached-elsewhere)     | `waitFor(actor, ...)` |
-| Leave a state immediately on entry when a condition already holds | [`when(predicate, next)`](#skip-a-state-that-has-nothing-to-do)   | `always: [...]`       |
-| Emit a typed event from a transition (e.g. a timer expiry)        | [`emit(data, output)`](#report-a-transition-without-a-caller)     | `emit(...)`           |
-| Exhaustively handle every member of a tagged union                | [`match(value, { by, match })`](#handle-each-kind-of-output)      | _(TS helper)_         |
+| What you need                                                     | Helper                                                            |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Wait until **this specific click/send** reaches a final state     | [`waitFor(send, states)`](#follow-a-payment-through-confirmation) |
+| Wait until an actor reaches a state (regardless of who sent it)   | [`waitFor(actor, state)`](#observe-a-state-reached-elsewhere)     |
+| Leave a state immediately on entry when a condition already holds | [`when(predicate, next)`](#skip-a-state-that-has-nothing-to-do)   |
+| Emit a typed event from a transition (e.g. a timer expiry)        | [`emit(data, output)`](#report-a-transition-without-a-caller)     |
+| Exhaustively handle every member of a tagged union                | [`match(value, { by, match })`](#handle-each-kind-of-output)      |
 
 ## Follow a payment through confirmation
 
@@ -23,7 +23,7 @@ const paymentMachine = f.machine("idle", {
   paying: f.on(f.data<string>, {
     cancel: "idle",
     deadline: f.after(10_000, "expired"), // ends as soon as paying moves to confirming
-    // `match` routes a union return value to different states (like XState guarded onDone).
+    // `match` routes a union return value to different states.
     charge: f.task(f.data<"paid" | "challenged">, {
       match: {
         paid: "paid",
@@ -75,7 +75,7 @@ The resolved object carries `state` and `data`. Every listed state resolves with
 
 ## Observe a state reached elsewhere
 
-Pass the actor itself (like XState's `waitFor`) when you did not trigger the send. Resolves immediately if the actor is already in that state; otherwise waits for the next entry:
+Pass the actor itself when you did not trigger the send. Resolves immediately if the actor is already in that state; otherwise waits for the next entry:
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -103,7 +103,7 @@ try {
 
 ## Skip a state that has nothing to do
 
-`when` is the `@understudy-build/fsm` equivalent of XState's `always` (eventless) transition: as soon as the state is entered, if the predicate returns `true`, the machine leaves immediately before any subscribers see the state or any tasks start.
+On entry, `when` evaluates its predicate. If it returns `true`, the machine leaves before subscribers see the state or any tasks start.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -130,7 +130,7 @@ console.log(signup.next.submit({ accepted: true }).state) // ready
 
 ## Report a transition without a caller
 
-When a click triggers work, react right next to `await send.submit().tasks.save` ([example](frameworks.md#build-a-form-in-react)). Use `emit` (like XState's `emit`) when the **machine itself** originates something the app must hear — such as a timer expiring or a background stream pushing an alert:
+When a click triggers work, react right next to `await send.submit().tasks.save` ([example](frameworks.md#build-a-form-in-react)). Use `emit` when the **machine itself** originates something the app must hear — such as a timer expiring or a background stream pushing an alert:
 
 ```ts
 import * as f from "@understudy-build/fsm"

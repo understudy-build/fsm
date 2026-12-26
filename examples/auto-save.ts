@@ -1,6 +1,5 @@
+import * as f from "@understudy-build/fsm"
 import * as v from "valibot"
-
-import * as f from "../src/index.js"
 
 const fields = v.object({ draft: v.string() })
 const draft = f.schema(fields)

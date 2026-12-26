@@ -1,6 +1,6 @@
-import { watch, type WatchOf } from "../src/activities.js"
-import { child, group } from "../src/compose.js"
-import * as f from "../src/index.js"
+import * as f from "@understudy-build/fsm"
+import { watch, type WatchOf } from "@understudy-build/fsm/activities"
+import { child, group } from "@understudy-build/fsm/compose"
 
 export const controls = f.machine("visible", {
   visible: { wake: f.to("visible"), focus: "pinned", hide: f.after(2_500, "hidden") },

@@ -26,6 +26,7 @@
     "dist",
     "README.md",
     "docs",
+    "examples",
     "LICENSE.md"
   ],
   "type": "module",

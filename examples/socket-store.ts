@@ -1,6 +1,6 @@
+import * as persist from "@understudy-build/fsm/persist"
 import * as v from "valibot"
 
-import * as persist from "../src/persist.js"
 import { socket } from "./socket.js"
 
 const closed = v.strictObject({ bytes: v.pipe(v.number(), v.minValue(0)) })

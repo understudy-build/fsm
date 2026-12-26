@@ -1,5 +1,5 @@
-import { nest } from "../src/compose.js"
-import * as f from "../src/index.js"
+import * as f from "@understudy-build/fsm"
+import { nest } from "@understudy-build/fsm/compose"
 
 export const player = f.machine("paused", {
   paused: { play: "active" },

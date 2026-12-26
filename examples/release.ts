@@ -1,5 +1,5 @@
-import * as f from "../src/index.js"
-import { emit } from "../src/workflow.js"
+import * as f from "@understudy-build/fsm"
+import { emit } from "@understudy-build/fsm/workflow"
 
 type Build = {
   compiled: boolean

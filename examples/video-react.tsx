@@ -1,6 +1,6 @@
+import { useMachine } from "@understudy-build/fsm/react"
 import { useRef, useState } from "react"
 
-import { useMachine } from "../src/react.js"
 import { play, player } from "./video.js"
 
 type Video = { src: string; title: string }

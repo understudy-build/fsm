@@ -29,6 +29,10 @@ const config = {
     noEmit: true,
     skipLibCheck: true,
     types: [],
+    paths: {
+      "@understudy-build/fsm": ["./src/index.ts"],
+      "@understudy-build/fsm/*": ["./src/*.ts"],
+    },
   },
 }
 
@@ -47,6 +51,7 @@ export async function workshop(
   writeFileSync(path("tsconfig.json"), JSON.stringify({ ...config, include }))
   mkdirSync(path("examples"))
   link("src", "src")
+  link(".", "node_modules/@understudy-build/fsm")
   if (caseSensitive) {
     mkdirSync(path("node_modules/typescript"), { recursive: true })
     writeFileSync(

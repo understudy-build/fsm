@@ -1,4 +1,4 @@
-import * as f from "../src/index.js"
+import * as f from "@understudy-build/fsm"
 
 type Visibility = "private" | "public"
 type Draft = { text: string; visibility: Visibility }

@@ -2,6 +2,21 @@
 
 An actor starts a state's tasks on entry and aborts them on exit. Use `f.run` when you have the async function and [`f.task`](#read-a-task-outcome) when the caller supplies it.
 
+## Choose what to await
+
+Send once and keep the step, for example `const step = view.send.load(account)`. Every task promise resolves to an [outcome](#handle-interruptions), including when the task fails.
+
+| What you need                                 | Expression                                                                                                        |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| The immediate decision                        | [`step.status`](api.md#diagnose-a-missing-update)                                                                 |
+| One service result                            | [`await step.tasks.profile`](#read-a-task-outcome)                                                                |
+| Two results while a third task runs           | [`await Promise.all([step.tasks.profile, step.tasks.permissions])`](#await-a-subset-of-tasks)                     |
+| Every task outcome, keyed by name             | `await step.settled`                                                                                              |
+| The state this send eventually reaches        | [`waitFor(step, ["ready", "failed", "idle"])`](workflows.md#follow-a-payment-through-confirmation)                |
+| The next time any interaction reaches a state | [`waitFor(actor, "ready")`](workflows.md#observe-a-state-reached-elsewhere), which also resolves if already there |
+
+Register `waitFor(step, states)` **before the first await**. Include every way the workflow can end. A task’s `done` outcome means the service resolved. A [schema can still refuse its result](#choose-where-the-result-goes).
+
 ## Infer state data from a service
 
 By default, the service receives all the state data, as in [`search("Lyon")`](../README.md#async-tasks-and-cancellation). Use `input` when the service needs one field of a record. The field name comes from `input`, so renaming the function parameter leaves the event unchanged.
@@ -365,7 +380,7 @@ app.stop()
 
 ## Handle interruptions
 
-Read `result.status` or use [`result.match`](../README.md#pattern-matching) on a single task result or any entry in `await step.settled`. TypeScript includes `skipped` for guarded tasks and conditional branches, and `refused` when a transition can refuse the event.
+Read `result.status` or use [`result.match`](reference/matching.md) on a single task result or any entry in `await step.settled`. TypeScript includes `skipped` for guarded tasks and conditional branches, and `refused` when a transition can refuse the event.
 
 | `status`    | Meaning                                                                                         |
 | ----------- | ----------------------------------------------------------------------------------------------- |

@@ -52,6 +52,41 @@ basket.stop()
 - Validators must be synchronous and pure (they also run in `actor.can`, `replay`, and `verify`; async validators throw `TypeError`). For async validation, run `await persist.decode(schema, raw)` before sending.
 - `initial` and restored snapshots already contain parsed output. Entering them skips the transform.
 
+### Display a field error
+
+Use `step.match` to show an error next to the field that failed validation. For a nested field, join the path segments in `reason.issues`.
+
+```ts
+import * as f from "@understudy-build/fsm"
+import { z } from "zod"
+
+const form = f.machine("empty", {
+  empty: { submit: "ready" }, // Inferred input is { price: string }.
+  // TypeScript infers { price: number } for ready from the schema output.
+  ready: f.on(f.schema(z.strictObject({ price: z.string().regex(/^\d+$/).transform(Number) })), {
+    reset: "empty",
+  }),
+})
+
+const app = f.actor(form)
+app.view.send.submit?.({ price: "25" })
+console.log(app.get()) // { state: "ready", data: { price: 25 } }
+
+app.view.send.reset?.()
+const step = app.view.send.submit?.({ price: "free" })
+const message = step?.match({
+  // TypeScript infers a number for data.price and f.Invalid<"ready"> for reason.
+  accepted: ({ data }) => `Price: ${data.price}`,
+  refused: ({ reason }) => `Check ${reason.issues[0]?.path?.join(".") ?? "the form"}`,
+  otherwise: ({ status }) => status, // Inferred as "queued" | "stale".
+})
+console.log(message) // Check price
+console.log(app.get()) // { state: "empty" }
+app.stop()
+```
+
+On `f.stay`, unchanged plain objects keep their references so keyed tasks can keep running. When a schema changes the type, [provide an encoder](#migrate-versions-and-encode-non-json-values) to save the parsed value and restore it later.
+
 ## Save and restore a snapshot
 
 `persist.snapshot(machine)` creates a serializer/validator (`codec`) that turns states into versioned JSON strings and back. It requires zero extra configuration when every state either has no data or uses a non-transforming `f.schema`:
@@ -121,31 +156,47 @@ const store = persist.persister(memory, persist.snapshot(wizard), {
 
 function openWizard() {
   const loaded = store.load("onboarding")
-  // Pass restored value as `initial`; fall back to default initial state if missing/invalid.
+  // Only a missing entry means this is a new wizard.
+  if (loaded.status !== "ok" && loaded.status !== "missing") return loaded
   const app = f.actor(wizard, { initial: loaded.status === "ok" ? loaded.value : undefined })
-  // Saves immediately and on every future commit until app.stop() or detach().
   store.attach(app, "onboarding")
-  return app
+  return { status: "ok" as const, app }
 }
 
 const first = openWizard()
-first.view.send.rename("Ada")
-first.stop()
-console.log(openWizard().get()) // { state: "name", data: "Ada" }
+if (first.status === "ok") {
+  first.app.view.send.rename("Ada")
+  first.app.stop()
+}
+
+const second = openWizard()
+if (second.status === "ok") {
+  console.log(second.app.get()) // { state: "name", data: "Ada" }
+  second.app.stop()
+}
+
+// An older app opens a draft written by a newer version.
+const newer = JSON.stringify({ version: 2, value: { state: "name", data: "Ada" } })
+entries.set("onboarding", newer)
+console.log(openWizard().status) // wrongVersion
+console.log(entries.get("onboarding") === newer) // true
 ```
 
-- `attach` writes the current state immediately and then on every commit (overwriting what was stored, so inspect a failed `load` first if you need to preserve corrupt data). It returns a detach function and automatically detaches on `app.stop()`.
+- `attach` writes immediately and on every commit until you call the returned detach function or `app.stop()`. On a failed read, preserve the original entry until the user can recover it or choose to reset.
 - Attaching does not count as subscribing and will not wake a `run: "observed"` actor.
 - Pass `onError` to handle post-commit write failures (such as quota exceeded); otherwise they are silent.
 
 ### Persist in UI frameworks
 
-Pass `persist: store.bind(key)` to `useMachine` in [React, Vue, Svelte, or Solid](frameworks.md):
+Pass `persist: store.bind(key)` to `useMachine` in [React, Vue, Svelte, or Solid](frameworks.md). By default a sync binding starts fresh when a read fails. To protect a saved draft, [check the load result](#sync-storage-localstorage-sessionstorage) before mounting the editor and pass the snapshot as `initial`.
+
+This React example runs in the browser. Mount it after hydration when rendering on the server.
 
 ```tsx
 import * as f from "@understudy-build/fsm"
 import * as persist from "@understudy-build/fsm/persist"
 import { useMachine } from "@understudy-build/fsm/react"
+import { useMemo } from "react"
 import { z } from "zod"
 
 const step = z.strictObject({ name: z.string() })
@@ -160,16 +211,37 @@ const wizard = f.machine(
   },
 )
 
-const store = persist.persister(localStorage, persist.snapshot(wizard))
+const store = persist.persister(
+  {
+    getItem: (key) => window.localStorage.getItem(key),
+    setItem: (key, value) => window.localStorage.setItem(key, value),
+  },
+  persist.snapshot(wizard),
+)
 
 export function Wizard({ id }: { id: string }) {
-  // Loads from localStorage before first render and saves every commit automatically.
-  // In React, changing the bound key resets the session (no separate `key` option needed).
-  const view = useMachine(wizard, { persist: store.bind(`wizard:${id}`) })
+  const key = `wizard:${id}`
+  const loaded = useMemo(() => store.load(key), [key])
+  if (loaded.status !== "ok" && loaded.status !== "missing") {
+    return <p role="alert">Couldn’t open this draft ({loaded.status}).</p>
+  }
+  const initial = loaded.status === "ok" ? loaded.value : wizard.initial
+  return <Editor storageKey={key} initial={initial} />
+}
+
+type Props = { storageKey: string; initial: f.StateOf<typeof wizard> }
+
+function Editor({ storageKey, initial }: Props) {
+  // A new storage key resets the session. Passing initial skips the binding’s own read.
+  const view = useMachine(wizard, { initial, persist: store.bind(storageKey) })
   return view.match({
     step: ({ data, send }) => (
       <>
-        <input value={data.name} onChange={(e) => send.rename({ name: e.currentTarget.value })} />
+        <input
+          aria-label="Name"
+          value={data.name}
+          onChange={(e) => send.rename({ name: e.currentTarget.value })}
+        />
         <button onClick={() => send.finish()}>Finish</button>
       </>
     ),
@@ -179,8 +251,8 @@ export function Wizard({ id }: { id: string }) {
 ```
 
 - A **sync** binding loads before the first render (unless `initial` or `restore` is passed) and saves every commit.
-- An **async** binding cannot load synchronously before render: load first (e.g. route loader, React `use()`, or `await store.load(key)`) and pass the result as `initial` or `restore`. Unmounting flushes the last pending write.
-- With SSR, either pass `initial` from the server or mount on the client only so browser storage does not mismatch server HTML.
+- An **async** binding cannot load synchronously before render: load first (e.g. route loader, React `use()`, or `await store.load(key)`) and pass a successful result’s `value` as `initial` or `restore`. Unmounting starts a flush of the last pending write.
+- For server-rendered HTML, pass the same `initial` value on the server and the first client render to skip the synchronous storage read.
 
 ### Async storage (IndexedDB, AsyncStorage)
 
@@ -210,6 +282,7 @@ const asyncStorage: persist.AsyncStorage = {
 
 const store = persist.asyncPersister(asyncStorage, persist.snapshot(notes), { throttleMs: 250 })
 const loaded = await store.load("draft-1")
+if (loaded.status !== "ok" && loaded.status !== "missing") throw loaded
 const app = f.actor(notes, { initial: loaded.status === "ok" ? loaded.value : undefined })
 const binding = store.attach(app, "draft-1")
 
@@ -218,6 +291,7 @@ app.view.send.type("Final")
 // Wait for any throttled/in-flight write before calling binding.stop().
 await binding.flush()
 binding.stop()
+app.stop()
 
 const reloaded = await store.load("draft-1")
 if (reloaded.status !== "ok") throw Error(reloaded.status)
@@ -345,7 +419,7 @@ TypeScript requires `encode` whenever a schema's output type is not valid input 
 
 `persist.tree(machine)` captures a parent, all active children, and any already-completed `join` members in one versioned JSON string. Each node follows the [same rules as `snapshot`](#save-and-restore-a-snapshot). Give it `states` for individual schemas and encoders, or `snapshot` for a single union schema.
 
-This example uses [`socket.ts`](../examples/socket.ts) and [`socket-store.ts`](../examples/socket-store.ts) (requires Valibot: `pnpm add valibot`; in a separate app, [copy both files first](development.md#run-guide-examples-in-a-sibling-app)):
+Copy [`socket.ts`](../examples/socket.ts) and [`socket-store.ts`](../examples/socket-store.ts) beside this snippet and install Valibot with `pnpm add valibot`.
 
 ```ts
 import * as f from "@understudy-build/fsm"

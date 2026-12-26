@@ -1,6 +1,10 @@
 # See, try and edit a machine
 
-`@understudy-build/fsm/visual` renders an interactive state-diagram overlay directly over your running app (similar to Stately Inspector, with no external service or separate visual format). It lets you inspect live actors, simulate events on a copy, and edit your actual TypeScript source file right from the diagram.
+`@understudy-build/fsm/visual` draws a live diagram over your app. Inspect an actor, simulate events on a copy or edit the TypeScript machine from the diagram.
+
+![The inspector shows Lyon loading. History shows that the actor dropped the cancel action from the earlier Paris search.](images/inspector.png)
+
+In the [search example](../README.md#async-tasks-and-cancellation), both requests enter `loading`. Select `cancel` in **History** to see why the old button couldn’t cancel Lyon.
 
 Add one line to your app's entry file (works with any framework or none):
 

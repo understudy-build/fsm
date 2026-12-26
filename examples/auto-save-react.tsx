@@ -1,5 +1,6 @@
-import type * as f from "../src/index.js"
-import { useActor, useMachine } from "../src/react.js"
+import type * as f from "@understudy-build/fsm"
+import { useActor, useMachine } from "@understudy-build/fsm/react"
+
 import { draftWork } from "./auto-save-http.js"
 import { drafts } from "./auto-save.js"
 

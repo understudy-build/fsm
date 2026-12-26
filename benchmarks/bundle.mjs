@@ -9,6 +9,8 @@ export const target = "es2022"
 export async function bundle(contents, { loader = "js", mode = "production" } = {}) {
   const result = await build({
     stdin: { contents, resolveDir: process.cwd(), loader },
+    // Resolve package imports through the built exports, bypassing local source aliases.
+    tsconfigRaw: {},
     bundle: true,
     format: "esm",
     minify: true,
@@ -20,7 +22,7 @@ export async function bundle(contents, { loader = "js", mode = "production" } = 
     external: peers,
     write: false,
     metafile: true,
-    // The examples normally import the TS sources. Measure what a consumer gets after tsc.
+    // The explicit contract fixtures still use relative source imports.
     plugins: [
       {
         name: "compiled-examples",

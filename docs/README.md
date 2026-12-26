@@ -1,0 +1,51 @@
+# Guides and reference
+
+Start with the [quick start](../README.md#quick-start) and [two overlapping searches](../README.md#async-tasks-and-cancellation). For a complete implementation, pick a [copyable example](examples.md). For help changing an existing machine, see [For coding agents](agents.md).
+
+## Learn
+
+- [Read a machine](../README.md#how-it-works). Follow an event from a view to a step and see when a visit ends.
+- [Edit data and refuse events](api.md#edit-data-and-refuse-events). Decide what each state stores and which events it accepts.
+- [Stay or re-enter](api.md#re-enter-or-stay). Choose when old actions go stale and [when work restarts](work.md#choose-when-work-restarts).
+- [Step a machine without an actor](api.md#test-transitions-without-an-actor). Try a path without starting tasks or timers.
+
+## Build
+
+| I want to                                                                             | Start here                                                | Import from                        |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------- |
+| Fetch data, cancel a request or [await several results](work.md#choose-what-to-await) | [Tasks](work.md)                                          | `@understudy-build/fsm`            |
+| Validate a form and show a field error                                                | [Schemas](persistence.md#validate-state-fields)           | `@understudy-build/fsm`            |
+| Queue edits behind a save                                                             | [Timers and auto-save](timing.md)                         | `@understudy-build/fsm`            |
+| Debounce, subscribe to a stream, run a batch or release a resource                    | [Activities](activities.md)                               | `@understudy-build/fsm/activities` |
+| Follow a payment across states, skip a state or emit an output                        | [Workflows](workflows.md)                                 | `@understudy-build/fsm/workflow`   |
+| Share work, restore history, wait for children or update regions together             | [Composition](composition.md)                             | `@understudy-build/fsm/compose`    |
+| Save, restore or migrate a snapshot or child tree                                     | [Persistence](persistence.md#save-and-restore-a-snapshot) | `@understudy-build/fsm/persist`    |
+
+## Integrate
+
+- [React](frameworks.md#build-a-form-in-react), [Vue](frameworks.md#vue), [Svelte](frameworks.md#svelte) and [Solid](frameworks.md#solid). [Choose who owns the work](frameworks.md#choose-what-survives-unmount) when a screen unmounts.
+- [Backend handlers](persistence.md#persist-to-a-database-on-the-backend). Decode an event and commit the next snapshot with its outputs in one transaction.
+- [Coming from XState](from-xstate.md#quick-translation-map). Translate context, guards, invoked services and nested states.
+
+## Test and debug
+
+| Question                                              | Tool                                                                    | Import from                                                        |
+| ----------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| What can this machine do? Why did a click do nothing? | [`explain`](inspection.md)                                              | `@understudy-build/fsm/inspect`                                    |
+| Can I try a change on a copy or edit the source?      | [Visual inspector](visual.md)                                           | `@understudy-build/fsm/visual`                                     |
+| Can I replay a bug report?                            | [`record` and `reproduce`](inspection.md#turn-a-bug-report-into-a-test) | `@understudy-build/fsm/inspect` and `@understudy-build/fsm/verify` |
+| Can a late reply win? Can the workflow get stuck?     | [Simulation and verification](testing.md)                               | `@understudy-build/fsm/verify`                                     |
+
+## Reference
+
+- [Core API](api.md) · [actor options and lifetime](api.md#run-an-actor) · [send statuses](api.md#diagnose-a-missing-update) · [task outcomes](work.md#handle-interruptions)
+- [Type inference](reference/types.md) · [derived types](reference/types.md#derive-types-from-a-machine) · [explicit contracts](reference/types.md#use-existing-state-and-event-types) · [pattern matching](reference/matching.md)
+- [Error handling](reference/errors.md) · [TypeScript diagnostics](reference/errors.md#typescript-diagnostics) · [storage errors](persistence.md#save-and-restore-a-snapshot)
+
+## Understand the design
+
+Read [why visits exist](design.md), [what happens during a commit](design.md#commit-and-delivery-order), [what verification proves](design.md#verification-and-simulation-limits) and [what each import costs](design.md#bundle-costs).
+
+## Contribute
+
+[Development and checks](development.md) covers the repository setup, tests, benchmarks and release changesets.

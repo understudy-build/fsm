@@ -2,17 +2,17 @@
 
 `@understudy-build/fsm/compose` scales a single flat machine to shared state groups, nested sub-states, child machines, and parallel regions. Reach for the simplest option that fits:
 
-| What you need                                                               | Helper                                                 | XState v5 equivalent                 |
-| --------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------ |
-| Share events or work across states **without changing their names**         | [`group`](#share-a-child-across-states)                | _(flat; no XState equivalent)_       |
-| Group states under dotted names (`active.playing`) or restore last substate | [`nest` + `history`](#nest-states-and-restore-history) | Nested `states` + `type: "history"`  |
-| Run an independent sub-machine tied to a state or group's lifetime          | [`child`](#return-a-child-result-to-its-parent)        | `invoke` / spawned child machine     |
-| Run several child machines at once and advance when **all** reach a state   | [`join`](#join-several-children)                       | Multiple invoked children + counters |
-| Run several machines that react to the **same event** in one atomic commit  | [`parallel`](#run-regions-that-share-events)           | `type: "parallel"` regions           |
+| What you need                                                               | Helper                                                 |
+| --------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Share events or work across states **without changing their names**         | [`group`](#share-a-child-across-states)                |
+| Group states under dotted names (`active.playing`) or restore last substate | [`nest` + `history`](#nest-states-and-restore-history) |
+| Run an independent sub-machine tied to a state or group's lifetime          | [`child`](#return-a-child-result-to-its-parent)        |
+| Run several child machines at once and advance when **all** reach a state   | [`join`](#join-several-children)                       |
+| Run several machines that react to the **same event** in one atomic commit  | [`parallel`](#run-regions-that-share-events)           |
 
 ## Nest states and restore history
 
-`nest(initialSubState, subStates)(sharedEventsAndWork)` works like an XState compound state. Moving between sub-states (`buffering` -> `playing`) keeps the group's shared tasks, timers, and children alive; leaving the group stops them.
+`nest(initialSubState, subStates)(sharedEventsAndWork)` declares a group with an initial substate. Moving between sub-states (`buffering` -> `playing`) keeps the group's shared tasks, timers, and children alive; leaving the group stops them.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -55,14 +55,14 @@ export function describe(view: f.ViewOf<typeof player>) {
 
 - **Priority**: a sub-state handles an event before its parent group does; a `f.refuse(...)` stops there instead of bubbling up.
 - **Names**: sub-states always have full dotted paths (`"active.playing"`) in `view.match`, snapshots, traces, and `explain`. Inside a group, targets resolve from the declaring state outward, so write the full dotted path to jump into a different group.
-- **History**: `history("active")` restores the last sub-state and its `data` (and restarts its tasks). Before the first exit, it enters `active`'s initial sub-state. Snapshots store this in an optional `history` field (`persist.snapshot(player)` handles it automatically; custom union schemas must allow `history`, see [`tests/hierarchy.test.ts`](../tests/hierarchy.test.ts)).
+- **History**: `history("active")` restores the last sub-state and its `data` (and restarts its tasks). Before the first exit, it enters `active`'s initial sub-state. Snapshots store this in an optional `history` field (`persist.snapshot(player)` handles it automatically; custom union schemas must allow `history`, see [`tests/hierarchy.test.ts`](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/tests/hierarchy.test.ts)).
 - **Other notes**: activity names must be unique down any path from group to sub-state (conflicts throw on creation). Outside a view, test plain snapshots with `player.groups.active.matches(state)`. `nest` works with inferred machines only; for `f.machine<Contract>()`, use [`group`](#share-a-child-across-states).
 
 ## Share a child across states
 
-Unlike XState compound states (which force dotted names), `group(states, shared)` shares events, tasks, or children across states **while keeping their names flat** (`"writing"` and `"preview"`).
+`group(states, shared)` shares events, tasks, or children across states **while keeping their names flat** (`"writing"` and `"preview"`).
 
-Here the editor keeps its auto-save draft child alive while toggling between `writing` and `preview`, and closes it on `close`. Save [the draft machine](timing.md#auto-save-while-the-user-keeps-typing) as `auto-save.ts` next to this file:
+The editor keeps its [auto-save machine](timing.md#auto-save-while-the-user-keeps-typing) alive across `writing` and `preview`. Sending `close` stops it. Copy [`auto-save.ts`](../examples/auto-save.ts) beside this snippet and install Valibot with `pnpm add valibot`.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -109,7 +109,7 @@ Only the parent controls a child's lifetime (child handles have no `stop()`). De
 
 ## Return a child result to its parent
 
-Pass `done` to `child(machine, { done })` to map specific child states to parent transitions (like XState's `invoke` + `onDone`, except any child state can finish the child — no special `type: "final"` flag needed on the child machine):
+Pass `done` to `child(machine, { done })` to map specific child states to parent transitions. Any named state can finish a child.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -189,7 +189,7 @@ Bind child services under the member names (`children: { reader: { tasks } }`). 
 
 ## Run regions that share events
 
-`parallel` is the equivalent of XState's `type: "parallel"` state: several independent machines stay active inside one state, an event reaches **every** region that handles it, and all regions commit together in a single step.
+`parallel` runs several machines inside one state. An event reaches every region that handles it. All regions commit together in a single step.
 
 Choose `parallel` only when two workflows genuinely share events and must move atomically:
 

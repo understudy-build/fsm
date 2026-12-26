@@ -14,5 +14,5 @@ const built: Plugin = {
 export default defineConfig(({ mode }) => ({
   plugins: [svelte({ configFile: false }), ...(mode === "dist" ? [built] : [])],
   test: { server: { deps: { inline: [/solid-js/, /@solidjs/] } } },
-  resolve: { conditions: ["browser", "development"] },
+  resolve: { tsconfigPaths: mode !== "dist", conditions: ["browser", "development"] },
 }))

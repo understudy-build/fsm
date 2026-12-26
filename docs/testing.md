@@ -1,6 +1,6 @@
 # Testing and verification
 
-`@understudy-build/fsm/verify` tests async state machines deterministically — no `setTimeout` sleeps, no flaky network mocks. You control when tasks resolve and how fast time advances, or let the library search for event orders that break a rule:
+`@understudy-build/fsm/verify` lets you control task replies and time, or search for an event order that breaks a rule. Searches cover the samples you supply, within the configured bounds. A `limited` result is inconclusive and may have no trace. After `verify` returns `checked`, inspect `uncovered` for declared edges that no sample exercised.
 
 | What you want to test                                            | Helper                                                      |
 | ---------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -41,13 +41,13 @@ page.job("lookup").resolve({ place: "Fourvière" })
 console.log(page.get()) // { state: "ready", data: { place: "Fourvière" } }
 ```
 
-`resolve` and `reject` return `false` whenever a reply arrives too late to count. To test real HTTP/Promise wiring with `f.actor` without sleeping, pass `check.virtualClock()` as `clock` (see [`tests/quote.test.ts`](../tests/quote.test.ts)).
+`resolve` and `reject` return `false` whenever a reply arrives too late to count. To test real HTTP/Promise wiring with `f.actor` without sleeping, pass `check.virtualClock()` as `clock` (see [`tests/quote.test.ts`](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/tests/quote.test.ts)).
 
 ## Simulate timing and child trees
 
-`explore` automatically tries every combination of sampled events, task outcomes, and timer ticks to check whether an **invariant** (a rule that must always remain true) can ever be violated.
+`explore` searches sampled events, task outcomes and timer ticks in breadth-first order. It stops at the first violation of an **invariant** (a rule that must always hold), a crash or a search limit.
 
-This example uses [`quote.ts`](../examples/quote.ts), where a 2-second deadline supplies a fallback price if the carrier request fails (if you installed the archive in a separate app, [copy the file first](development.md#run-guide-examples-in-a-sibling-app)):
+Copy [`quote.ts`](../examples/quote.ts) beside this snippet. A two-second deadline supplies a fallback price if the carrier request fails.
 
 ```ts
 import * as check from "@understudy-build/fsm/verify"
@@ -86,7 +86,7 @@ if (result.status === "broken") console.log(check.simulate(checkout, result.trac
 
 ### Explore a child tree
 
-Pass sampled events and task outcomes for each child (or [parallel region](composition.md#run-regions-that-share-events)) under `children`. Uses [`socket.ts`](../examples/socket.ts):
+Pass sampled events and task outcomes for each child (or [parallel region](composition.md#run-regions-that-share-events)) under `children`. Copy [`socket.ts`](../examples/socket.ts) beside this snippet.
 
 ```ts
 import * as check from "@understudy-build/fsm/verify"
@@ -144,8 +144,69 @@ Because `verify` tests pure transitions without an actor, it treats task/timer r
 - For `parallel` states, `invariants` see every sampled region combination, while `uncovered`, `analyze`, and `mermaid` treat the parallel state as one node — verify each region machine separately too.
 - `check.analyze(machine)` reports statically `unreachable` and `terminal` states without running any transition functions, and `check.mermaid(machine)` prints a Mermaid state diagram.
 
+## Check a payment across schedules
+
+Use the same checkout to ask two questions. Can each sampled state reach an exit? Can a charge of zero reach `paid`? The first check treats replies as events. The second runs the actor with simulated replies and a five-second timeout.
+
+```ts
+import * as f from "@understudy-build/fsm"
+import * as check from "@understudy-build/fsm/verify"
+
+const checkout = f.machine(
+  { state: "cart", data: { total: 40 } },
+  {
+    cart: f.on(f.data<{ total: number }>, {
+      pay: f.to("paying", (data) => data),
+      cancel: "cancelled",
+    }),
+    paying: f.on(f.data<{ total: number }>, {
+      charge: f.task({
+        input: "total",
+        done: "paid",
+        fail: f.to("cart", (data) => data),
+      }),
+      timeout: f.after(5_000, "cancelled"),
+    }),
+    paid: f.data<{ charged: number }>,
+    cancelled: {},
+  },
+)
+
+// 1. Check each sampled state for a path to an exit and inspect edge coverage.
+const graph = check.verify(checkout, {
+  events: [
+    "pay",
+    "cancel",
+    { type: "charge.done", data: { charged: 40 } },
+    { type: "charge.fail", data: "declined" },
+    "timeout.after",
+  ],
+  goal: ({ state }) => state === "paid" || state === "cancelled",
+})
+console.log(graph.status, graph.uncovered.length) // checked 0
+
+// 2. Search across events, task outcomes, and the 5s timer for an invariant violation.
+const search = check.explore(checkout, {
+  events: ["pay", "cancel"],
+  tasks: { charge: [{ value: { charged: 40 } }, { value: { charged: 0 } }, { error: "declined" }] },
+  invariants: {
+    positiveCharge: ({ get }) => {
+      const current = get()
+      return current.state !== "paid" || current.data.charged > 0
+    },
+  },
+})
+if (search.status === "broken") {
+  // Replay the exact failing schedule deterministically on a virtual clock.
+  const sim = check.simulate(checkout, search.trace)
+  console.log(search.invariant, sim.get()) // positiveCharge { state: "paid", data: { charged: 0 } }
+}
+```
+
+`checked` covers the supplied samples. A goal means each reached state has **some** path to a goal. To require every declared edge to run in a test, also assert `graph.uncovered.length === 0`. Treat `limited` as inconclusive. A search that hits its budget may have no trace.
+
 ## Compare callback orders
 
-`check.interleave` tests every valid merge of two or more ordered event streams (`lanes`), preserving the order inside each stream while trying every interleaving across them. If two orderings produce different states or outputs, it stops with `status: "different"` and returns both witness traces (optional `before` and `after` events bracket every run; defaults: `maxSchedules: 10_000`, `maxSteps: 100_000`).
+`check.interleave` tries merges of ordered event streams (`lanes`) up to the configured limits. It preserves the order within each stream. If two orderings produce different states or outputs, it stops with `status: "different"` and returns both witness traces (optional `before` and `after` events bracket every run; defaults: `maxSchedules: 10_000`, `maxSteps: 100_000`).
 
-See [`examples/release.ts`](../examples/release.ts) and [`tests/interleave.test.ts`](../tests/interleave.test.ts) for a release pipeline bug caught with `interleave`.
+See [`examples/release.ts`](../examples/release.ts) and [`tests/interleave.test.ts`](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/tests/interleave.test.ts) for a release pipeline bug caught with `interleave`.

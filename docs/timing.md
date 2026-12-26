@@ -1,6 +1,6 @@
 # Timers and auto-save
 
-`f.after(ms, next)` works like XState's `after`: it starts when its state is entered and cancels automatically on exit or re-entry.
+`f.after(ms, next)` starts when its state is entered and cancels automatically on exit or re-entry.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -62,11 +62,11 @@ sequenceDiagram
   end
 ```
 
-Save both modules side by side as `auto-save.ts` and `auto-save-http.ts` (`pnpm add valibot`):
+Install Valibot with `pnpm add valibot` and save [`auto-save.ts`](../examples/auto-save.ts) and [`auto-save-http.ts`](../examples/auto-save-http.ts) side by side.
 
 ```ts
-import * as f from "@understudy-build/fsm"
 // auto-save.ts
+import * as f from "@understudy-build/fsm"
 import * as v from "valibot"
 
 const fields = v.object({ draft: v.string() })
@@ -125,13 +125,13 @@ export function draftWork(id: string): f.TasksOf<typeof drafts> {
 
 ## Absolute deadlines and debounce
 
-XState only has relative `after` delays. `@understudy-build/fsm/activities` adds `deadline` (fixed timestamp) and `debounce` (resets on every accepted event while staying in the same state):
+`@understudy-build/fsm/activities` adds `deadline` (fixed timestamp) and `debounce` (resets on every accepted public event while staying in the same state):
 
-| Timer                | Fires                                     | Resets on `f.stay` when                                                                             |
-| -------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `f.after(ms, next)`  | `ms` milliseconds after state entry       | Never, unless you pass `f.after(ms, { key, when, next })` and `key` or `when` changes               |
-| `deadline(at, next)` | At the epoch timestamp `at(data)` returns | The returned timestamp changes                                                                      |
-| `debounce(ms, next)` | After `ms` with no accepted user events   | Any accepted event arrives (even if data is unchanged). Internal task/timer replies do not reset it |
+| Timer                | Fires                                     | Resets on `f.stay` when                                                                                    |
+| -------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `f.after(ms, next)`  | `ms` milliseconds after state entry       | Never, unless you pass `f.after(ms, { key, when, next })` and `key` or `when` changes                      |
+| `deadline(at, next)` | At the epoch timestamp `at(data)` returns | The returned timestamp changes                                                                             |
+| `debounce(ms, next)` | After `ms` with no accepted user events   | Any accepted public event arrives (even if data is unchanged). Internal task/timer replies do not reset it |
 
 Here a quote expires at a fixed deadline (`400 ms`) even though typing keeps postponing the `300 ms` debounced submit:
 

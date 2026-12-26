@@ -1,8 +1,8 @@
+import * as f from "@understudy-build/fsm"
+import { child, group } from "@understudy-build/fsm/compose"
+import { useMachine } from "@understudy-build/fsm/react"
 import { useState } from "react"
 
-import { child, group } from "../src/compose.js"
-import * as f from "../src/index.js"
-import { useMachine } from "../src/react.js"
 import { draftWork } from "./auto-save-http.js"
 import { drafts } from "./auto-save.js"
 import { editor, pages } from "./editor.js"
