@@ -25,22 +25,6 @@ Build both revisions with the same compiler, then run `node benchmarks/dispatch.
 
 `pnpm test` runs the tests of both twice: from `src`, then from `dist`, where the build has bundled the panel and shortened private names. To run them on the last build alone, use `pnpm exec vitest run --mode dist tests/visual.test.ts tests/visual-source.test.ts`.
 
-## Install in another app
-
-Build the package in the repository root (`pnpm install --frozen-lockfile && pnpm run build`), then create the archive.
-
-```sh
-pnpm pack --pack-destination artifacts
-```
-
-From an app next to the `fsm` checkout, install the archive.
-
-```sh
-pnpm add ../fsm/artifacts/understudy-build-fsm-0.1.0.tgz
-```
-
-Your app needs `strict` TypeScript, an ES2022 target, and DOM or Node types for `AbortSignal`. `exactOptionalPropertyTypes` can be on or off. Install your framework and validator yourself.
-
 ## Run guide examples in a sibling app
 
 Some guides import a local file such as `./quote.js`. Copy [`examples/quote.ts`](../examples/quote.ts) beside the snippet, with any local module it imports, and keep the `.js` suffix in the import. Then replace the repository paths in the copies:

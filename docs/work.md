@@ -4,7 +4,7 @@ An actor starts a state's tasks on entry and aborts them on exit. Use `f.run` wh
 
 ## Infer state data from a service
 
-By default, the service receives all the state data, as in [`search("Lyon")`](../README.md#run-a-search). Use `input` when the service needs one field of a record. The field name comes from `input`, so renaming the function parameter leaves the event unchanged.
+By default, the service receives all the state data, as in [`search("Lyon")`](../README.md#async-tasks-and-cancellation). Use `input` when the service needs one field of a record. The field name comes from `input`, so renaming the function parameter leaves the event unchanged.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -291,7 +291,7 @@ if (view.is("draft")) {
 app.stop()
 ```
 
-You can also await a task directly, as in the [React form](../README.md#build-a-form-in-react). The result then includes every possible outcome of the send.
+You can also await a task directly, as in the [React form](frameworks.md#build-a-form-in-react). The result then includes every possible outcome of the send.
 
 A send from an old view resolves its tasks as `"stale"`. If a guard stops the actor during a transition, the send can also be stale after the scheduler has selected work. A task may then report `"stopped"` or `"skipped"`.
 

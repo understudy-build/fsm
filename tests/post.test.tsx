@@ -52,9 +52,9 @@ it("keeps the title after a failed save, so that the user can edit it and retry"
   expect(onSaved).toHaveBeenCalledOnce()
 })
 
-it("is the form that the README shows", () => {
+it("is the form that the frameworks guide shows", () => {
   const [, shown] = /```tsx\n\/\/ post-form\.tsx\n([\s\S]*?)```/.exec(
-    readFileSync("README.md", "utf8"),
+    readFileSync("docs/frameworks.md", "utf8"),
   )!
   const source = readFileSync("examples/post-form.tsx", "utf8")
     .replace("../src/index.js", "@understudy-build/fsm")

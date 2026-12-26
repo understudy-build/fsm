@@ -1,6 +1,6 @@
 # Core API
 
-A machine defines which events each state accepts. An [actor](../README.md#run-a-search) holds the current state and runs its [tasks](work.md). Read `actor.view` for the state name, its data and the events you can send now.
+A machine defines which events each state accepts. An [actor](../README.md#async-tasks-and-cancellation) holds the current state and runs its [tasks](work.md). Read `actor.view` for the state name, its data and the events you can send now.
 
 | To                                | Use                                                                                                                                                                          |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

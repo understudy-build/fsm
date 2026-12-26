@@ -5,8 +5,6 @@ Every UI adapter exports the same two hooks:
 - **`useMachine(machine, options)`** creates an actor owned by the component (stops when the component unmounts). Compare to `@xstate/react`'s `useMachine`, except it returns one `view` (`state`, `data`, visit-bound `send`) instead of `[state, send]`.
 - **[`useActor(actor, selector?)`](#share-an-actor-across-screens)** subscribes to an actor owned outside the component (combines XState's `useActorRef` + `useSelector`).
 
-For a complete self-contained React component, start with [the post form in the README](../README.md#build-a-form-in-react).
-
 Install your framework separately. All four adapters return the exact same [`view`](api.md#narrow-a-live-view):
 
 | Import                                            | Read view                                     | Send an event                         | Work starts on                                             |
@@ -17,6 +15,95 @@ Install your framework separately. All four adapters return the exact same [`vie
 | `@understudy-build/fsm/solid` (Solid 2)           | `editor()`                                    | `editor().send.edit({ draft })`       | `onSettled`                                                |
 
 Server-side rendering starts no tasks, timers, or watches in any framework.
+
+## Build a form in React
+
+`useMachine` starts an actor on mount and stops it on unmount. Try submitting a title made of spaces. The schema rejects it before `save` starts, so the form can show the error and keep the draft.
+
+```tsx
+// post-form.tsx
+import * as f from "@understudy-build/fsm"
+import { useMachine } from "@understudy-build/fsm/react"
+import type { SyntheticEvent } from "react"
+import { z } from "zod"
+
+const validTitle = z.string().trim().min(1, "Add a title")
+
+export const post = f.machine(
+  { state: "draft", data: { title: "" } },
+  {
+    draft: f.on(f.data<{ title: string; error?: string }>, {
+      // TypeScript infers { title: string; error?: string } for edit from draft.
+      edit: f.stay(),
+      submit: f.to("saving", ({ title }) => title),
+    }),
+    saving: f.on(f.schema(validTitle), {
+      // TypeScript infers a string input from saving and a void result from saved.
+      save: f.task({
+        done: "saved",
+        fail: f.to("draft", (title) => ({ title, error: "The post was not saved" })),
+      }),
+    }),
+    saved: {},
+  },
+)
+
+type Props = { save: f.TaskOf<typeof post, "save">; onSaved: () => void }
+
+export function PostForm({ save, onSaved }: Props) {
+  const view = useMachine(post, { tasks: { save } })
+  if (view.state !== "draft") return <output>{view.state}</output>
+
+  const { data, send } = view
+  async function submit(event: SyntheticEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const result = await send.submit().tasks.save
+    result.match({
+      done: () => onSaved(),
+      refused: ({ reason }) => {
+        // TypeScript infers f.Invalid<"saving"> from the destination schema.
+        send.edit({ title: data.title, error: reason.issues[0]?.message ?? "Invalid title" })
+      },
+      // The machine handles failed saves. The other outcomes need no UI update.
+      // TypeScript narrows the remaining statuses to "failed" | "cancelled" | "stale" | "stopped".
+      otherwise: () => {},
+    })
+  }
+  return (
+    <form onSubmit={(event) => void submit(event)}>
+      <input
+        aria-label="Title"
+        value={data.title}
+        onChange={(event) => send.edit({ title: event.currentTarget.value })}
+      />
+      <button type="submit">Save</button>
+      <output>{data.error}</output>
+    </form>
+  )
+}
+```
+
+A refusal keeps the draft active and resolves the save promise with the same reason. Matching the task outcome handles both an immediate refusal and one that arrives after a [queued send](api.md#diagnose-a-missing-update). The next edit clears the error. For several fields, use [`reason.issues`](../README.md#validate-state-with-standard-schema) to find each field's path.
+
+Once validation succeeds, `save` receives the trimmed title. A rejected save takes the `fail` route back to `draft`.
+
+Use `view.match` to render by state. Omit `otherwise` when you want TypeScript to flag a missing handler each time you add a state. Include it to handle [all remaining states](api.md#narrow-a-live-view) together.
+
+```tsx
+import type * as f from "@understudy-build/fsm"
+
+import type { post } from "./post-form.js"
+
+export function PostStatus({ view }: { view: f.ViewOf<typeof post> }) {
+  return view.match({
+    draft: ({ data }) => <p>{data.error ?? "Draft"}</p>,
+    saving: ({ data }) => <p>Saving {data}</p>,
+    saved: () => <p>Saved</p>,
+  })
+}
+```
+
+To keep work alive after a component unmounts, [create a shared actor and read it with `useActor`](#share-an-actor-across-screens).
 
 ## Choose who owns the work
 

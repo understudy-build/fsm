@@ -387,4 +387,4 @@ export function Preview({ url }: { url: string }) {
 }
 ```
 
-For a service passed as a prop, see [the React form](../README.md#build-a-form-in-react).
+For a service passed as a prop, see [the React form](frameworks.md#build-a-form-in-react).

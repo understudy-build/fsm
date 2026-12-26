@@ -11,9 +11,11 @@
 
 - [Small](docs/design.md#bundle-costs): starts at 1.3 kB gzipped for pure transitions (3.1 kB with an actor).
 - [Composable](#beyond-the-core): a minimal core for one async screen plus opt-in subpath modules for activities, workflows, composition, persistence, UI frameworks, inspection, and verification.
+- [Verifiable](#verify-a-machine): deterministically test async races on a virtual clock, check invariants and reachability across schedules, and replay shortest counterexample traces with `@understudy-build/fsm/verify`.
 - [Type inference](#type-inference): infers state data, event payloads, task signatures, and refusal reasons with minimal explicit types, and narrows every `view.send` call to that state's legal events, reachable refusals, and task promises.
 - [Standard Schema integration](#validate-state-with-standard-schema): parses untrusted data on state entry with any synchronous Standard Schema v1 validator (Zod, Valibot, ArkType), typing raw input and parsed output separately.
 - [Pattern matching](#pattern-matching): exhaustive `.match(...)` on live views, send steps, and task outcomes, plus discriminated routing on task results and emitted outputs.
+- [Frameworks](docs/frameworks.md): `useMachine` and `useActor` adapters for React, Vue, Svelte, and Solid.
 
 ## Install
 
@@ -21,7 +23,29 @@
 pnpm add @understudy-build/fsm
 ```
 
-## Run a search
+## Quick start
+
+```ts
+import * as f from "@understudy-build/fsm"
+
+const toggle = f.machine("off", {
+  off: { toggle: "on" },
+  on: { toggle: "off" },
+})
+
+const light = f.actor(toggle)
+console.log(light.view.state) // off
+
+light.view.send.toggle()
+console.log(light.view.state) // on
+
+light.view.send.toggle()
+console.log(light.view.state) // off
+```
+
+`f.actor` starts immediately (no `.start()` call), and `view.send` exposes only the events legal in the current state. To step a machine without an actor, use [pure transitions](docs/api.md#test-transitions-without-an-actor) (`toggle.next.toggle().state`).
+
+## Async tasks and cancellation
 
 Save this offline example as `search.mts` in the repository root and run `node search.mts`. Start two searches in a row to see which reply reaches the screen.
 
@@ -93,95 +117,6 @@ stateDiagram-v2
 - To keep `ready` empty, wrap its handlers in `f.on(f.discard, { ... })`. The caller still receives the result through `step.tasks.lookup`.
 - To override the lookup for one actor, pass `{ tasks: { lookup: otherLookup } }` to `f.actor`. Use [`f.task`](docs/work.md#read-a-task-outcome) when every caller must supply it.
 - Read `app.view` again after a transition. A click from a previous visit [returns `{ status: "stale" }`](docs/api.md#reject-stale-clicks). Use `app.view.send.cancel?.()` when the current state might have no `cancel` event.
-
-## Build a form in React
-
-`useMachine` starts an actor on mount and stops it on unmount. Try submitting a title made of spaces. The schema rejects it before `save` starts, so the form can show the error and keep the draft.
-
-```tsx
-// post-form.tsx
-import * as f from "@understudy-build/fsm"
-import { useMachine } from "@understudy-build/fsm/react"
-import type { SyntheticEvent } from "react"
-import { z } from "zod"
-
-const validTitle = z.string().trim().min(1, "Add a title")
-
-export const post = f.machine(
-  { state: "draft", data: { title: "" } },
-  {
-    draft: f.on(f.data<{ title: string; error?: string }>, {
-      // TypeScript infers { title: string; error?: string } for edit from draft.
-      edit: f.stay(),
-      submit: f.to("saving", ({ title }) => title),
-    }),
-    saving: f.on(f.schema(validTitle), {
-      // TypeScript infers a string input from saving and a void result from saved.
-      save: f.task({
-        done: "saved",
-        fail: f.to("draft", (title) => ({ title, error: "The post was not saved" })),
-      }),
-    }),
-    saved: {},
-  },
-)
-
-type Props = { save: f.TaskOf<typeof post, "save">; onSaved: () => void }
-
-export function PostForm({ save, onSaved }: Props) {
-  const view = useMachine(post, { tasks: { save } })
-  if (view.state !== "draft") return <output>{view.state}</output>
-
-  const { data, send } = view
-  async function submit(event: SyntheticEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const result = await send.submit().tasks.save
-    result.match({
-      done: () => onSaved(),
-      refused: ({ reason }) => {
-        // TypeScript infers f.Invalid<"saving"> from the destination schema.
-        send.edit({ title: data.title, error: reason.issues[0]?.message ?? "Invalid title" })
-      },
-      // The machine handles failed saves. The other outcomes need no UI update.
-      // TypeScript narrows the remaining statuses to "failed" | "cancelled" | "stale" | "stopped".
-      otherwise: () => {},
-    })
-  }
-  return (
-    <form onSubmit={(event) => void submit(event)}>
-      <input
-        aria-label="Title"
-        value={data.title}
-        onChange={(event) => send.edit({ title: event.currentTarget.value })}
-      />
-      <button type="submit">Save</button>
-      <output>{data.error}</output>
-    </form>
-  )
-}
-```
-
-A refusal keeps the draft active and resolves the save promise with the same reason. Matching the task outcome handles both an immediate refusal and one that arrives after a [queued send](docs/api.md#diagnose-a-missing-update). The next edit clears the error. For several fields, use [`reason.issues`](#validate-state-with-standard-schema) to find each field's path.
-
-Once validation succeeds, `save` receives the trimmed title. A rejected save takes the `fail` route back to `draft`.
-
-Use `view.match` to render by state. Omit `otherwise` when you want TypeScript to flag a missing handler each time you add a state. Include it to handle [all remaining states](docs/api.md#narrow-a-live-view) together.
-
-```tsx
-import type * as f from "@understudy-build/fsm"
-
-import type { post } from "./post-form.js"
-
-export function PostStatus({ view }: { view: f.ViewOf<typeof post> }) {
-  return view.match({
-    draft: ({ data }) => <p>{data.error ?? "Draft"}</p>,
-    saving: ({ data }) => <p>Saving {data}</p>,
-    saved: () => <p>Saved</p>,
-  })
-}
-```
-
-To keep work alive after a component unmounts, [create a shared actor and read it with `useActor`](docs/frameworks.md#share-an-actor-across-screens). Vue, Svelte, and Solid ship [the same two hooks](docs/frameworks.md).
 
 ## Type inference
 
@@ -354,50 +289,73 @@ app.stop()
 | `f.task` / `f.run` `match` (with optional `by`)                  | String union or `by` field | Declaratively routes every task result variant to a state or mapper ([choose where the result goes](docs/work.md#choose-where-the-result-goes)).  |
 | `match(value, { by, match })` (`@understudy-build/fsm/workflow`) | `by` field                 | Standalone exhaustive switch for emitted outputs or plain snapshots ([handle each kind of output](docs/workflows.md#handle-each-kind-of-output)). |
 
-## Ask a machine what it does
+## Verify a machine
 
-`explain` prints a plain-English summary of any machine without running it, or diagnoses why a running screen ignored a click:
+`@understudy-build/fsm/verify` tests state machines deterministically with no sleeps or flaky mocks. Check pure transitions for dead ends and edge coverage with `verify`, or search across events, task outcomes, and virtual-clock timers with `explore` to get a shortest replayable trace whenever an invariant breaks:
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { explain } from "@understudy-build/fsm/inspect"
+import * as check from "@understudy-build/fsm/verify"
 
-const translator = f.machine("empty", {
-  empty: { write: "translating" },
-  translating: f.on(f.data<{ text: string; formal: boolean }>, {
-    write: f.stay(),
-    clear: "empty",
-    // TypeScript infers a string input from text and a string result from shown.
-    translate: f.task({ input: "text", done: "shown", fail: "empty" }),
-  }),
-  shown: f.on(f.data<string>, { write: "translating" }),
+const checkout = f.machine(
+  { state: "cart", data: { total: 40 } },
+  {
+    cart: f.on(f.data<{ total: number }>, {
+      pay: f.to("paying", (data) => data),
+      cancel: "cancelled",
+    }),
+    paying: f.on(f.data<{ total: number }>, {
+      charge: f.task({
+        input: "total",
+        done: "paid",
+        fail: f.to("cart", (data) => data),
+      }),
+      timeout: f.after(5_000, "cancelled"),
+    }),
+    paid: f.data<{ charged: number }>,
+    cancelled: {},
+  },
+)
+
+// 1. Check that every reachable state can finish and every declared edge is exercised.
+const graph = check.verify(checkout, {
+  events: [
+    "pay",
+    "cancel",
+    { type: "charge.done", data: { charged: 40 } },
+    { type: "charge.fail", data: "declined" },
+    "timeout.after",
+  ],
+  goal: ({ state }) => state === "paid" || state === "cancelled",
 })
-console.log(explain(translator))
+console.log(graph.status, graph.uncovered.length) // checked 0
+
+// 2. Search across events, task outcomes, and the 5s timer for an invariant violation.
+const search = check.explore(checkout, {
+  events: ["pay", "cancel"],
+  tasks: { charge: [{ value: { charged: 40 } }, { value: { charged: 0 } }, { error: "declined" }] },
+  invariants: {
+    positiveCharge: ({ get }) => {
+      const current = get()
+      return current.state !== "paid" || current.data.charged > 0
+    },
+  },
+})
+if (search.status === "broken") {
+  // Replay the exact failing schedule deterministically on a virtual clock.
+  const sim = check.simulate(checkout, search.trace)
+  console.log(search.invariant, sim.get()) // positiveCharge { state: "paid", data: { charged: 0 } }
+}
 ```
 
-```text
-Starts in empty.
-
-empty
-  write  → translating, stores the data of the event, starts translate
-
-translating
-  write      stays in translating, stores the data of the event
-  clear      → empty
-  translate  task, starts on entry with "text", and starts over when "text" changes
-    done     → shown, stores the task result
-    fail     → empty
-
-shown
-  write  → translating, stores the data of the event, starts translate
-
-A state takes no event that it does not list.
-Leaving a state, or entering it again, stops its work. Late replies and clicks from before do nothing.
-```
-
-Changing only `formal` keeps the translation running because `text` is its restart key.
-
-In development, pass a live view (`explain(view)`) to see what it is waiting for, or wrap a send (`explain(view.send.clear())`) to see [why a click did nothing](docs/inspection.md). To view live diagrams over your running app, simulate events on a copy, and edit the TypeScript source from the diagram, [add one line to your entry file](docs/visual.md).
+| Helper                                  | What it checks                                                                                                                                                                                                         |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `verify(machine, options)` + `replay`   | Exhaustively checks pure transitions for invariants, edge coverage (`uncovered`), and dead ends (`stranded`) with shortest traces ([reachability and invariants](docs/testing.md#verify-reachability-and-invariants)). |
+| `explore(machine, options)`             | Searches across events, task outcomes, child trees, and virtual-clock timers for invariant violations ([simulate timing and child trees](docs/testing.md#simulate-timing-and-child-trees)).                            |
+| `simulate(machine, trace?)`             | Steps a machine on a virtual clock with direct control over pending tasks (`job.resolve` / `job.reject`) and timers (`advance`) ([reproduce a race](docs/testing.md#reproduce-a-race)).                                |
+| `interleave(machine, options)`          | Checks whether independent ordered event lanes commute across every valid interleaving ([compare callback orders](docs/testing.md#compare-callback-orders)).                                                           |
+| `reproduce(machine, recording)`         | Replays a recorded production session from `@understudy-build/fsm/inspect` on a virtual clock ([turn a bug report into a test](docs/inspection.md#turn-a-bug-report-into-a-test)).                                     |
+| `analyze(machine)` / `mermaid(machine)` | Reports statically unreachable or terminal states without running transition functions, or exports a Mermaid state diagram ([reachability and invariants](docs/testing.md#verify-reachability-and-invariants)).        |
 
 ## Await only what you need
 

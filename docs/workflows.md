@@ -130,7 +130,7 @@ console.log(signup.next.submit({ accepted: true }).state) // ready
 
 ## Report a transition without a caller
 
-When a click triggers work, react right next to `await send.submit().tasks.save` ([example](../README.md#build-a-form-in-react)). Use `emit` (like XState's `emit`) when the **machine itself** originates something the app must hear — such as a timer expiring or a background stream pushing an alert:
+When a click triggers work, react right next to `await send.submit().tasks.save` ([example](frameworks.md#build-a-form-in-react)). Use `emit` (like XState's `emit`) when the **machine itself** originates something the app must hear — such as a timer expiring or a background stream pushing an alert:
 
 ```ts
 import * as f from "@understudy-build/fsm"
