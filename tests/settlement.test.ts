@@ -3,6 +3,7 @@ import { expect, test } from "vitest"
 import { watch } from "../src/activities.js"
 import * as compose from "../src/compose.js"
 import * as f from "../src/index.js"
+import { explore, simulate } from "../src/verify.js"
 import { emit, type OutputOf, when } from "../src/workflow.js"
 import { at } from "./record.js"
 
@@ -389,18 +390,19 @@ test("an owned exit skips descendant selectors and work guards, then cleans up t
   app.stop()
 })
 
+const item = f.machine("active", { active: { edit: "changed" }, changed: {} })
+const list = f.machine(
+  { state: "open", data: { ids: [1, 2] as readonly number[] } },
+  {
+    open: f.on(f.data<{ ids: readonly number[] }>, {
+      select: f.stay((_, { ids }: { ids: number[] }) => ({ ids })),
+      items: compose.child(item).each("ids"),
+    }),
+  },
+)
+
 test("live child views follow selection order without replacing retained children", () => {
-  const item = f.machine("active", { active: { edit: "changed" }, changed: {} })
-  const model = f.machine(
-    { state: "open", data: { ids: [1, 2] as readonly number[] } },
-    {
-      open: f.on(f.data<{ ids: readonly number[] }>, {
-        select: f.stay((_, { ids }: { ids: number[] }) => ({ ids })),
-        items: compose.child(item).each("ids"),
-      }),
-    },
-  )
-  const app = f.actor(model)
+  const app = f.actor(list)
   const source = compose.observe(app)
   const before = source.get().children.items!
   const first = app.children.items!.get(1)!
@@ -408,7 +410,7 @@ test("live child views follow selection order without replacing retained childre
   const leave = source.subscribe(() => orders.push([...source.get().children.items!.keys()]))
   const ids = [2, 1]
   app.view.send.select!({ ids })
-  const pure = compose.position(model).next.select({ ids }).position
+  const pure = compose.position(list).next.select({ ids }).position
   expect(orders).toEqual([ids])
   expect([...before.keys()]).toEqual([1, 2])
   expect([...source.get().children.items!.keys()]).toEqual([...pure.children.items.keys()])
@@ -421,4 +423,41 @@ test("live child views follow selection order without replacing retained childre
   expect(items.get(1)?.state).toBe("changed")
   leave()
   app.stop()
+})
+
+test("simulation and replay keep retained children in selection order", () => {
+  const app = f.actor(list)
+  const sim = simulate(list)
+  const first = sim.children.items!.get(1)!
+  first.send("edit")
+  for (const ids of [
+    [2, 1],
+    [3, 1, 2],
+    [3, 1],
+  ]) {
+    app.attempt("select", { ids })
+    sim.send("select", { ids })
+    expect([...sim.children.items!.keys()]).toEqual([...app.children.items!.keys()])
+    expect(sim.children.items!.get(1)).toBe(first)
+  }
+  const replay = simulate(list, sim.trace)
+  expect([...replay.children.items!.keys()]).toEqual([3, 1])
+  expect(replay.children.items!.get(1)!.get().state).toBe("changed")
+  app.stop()
+})
+
+test("exploration tries equally short child commands in selection order", () => {
+  const result = explore(list, {
+    events: [{ type: "select", data: { ids: [2, 1] } }],
+    tasks: {},
+    children: { items: { events: ["edit"], tasks: {} } },
+    invariants: {
+      unchanged: ({ get, children }) =>
+        get().data.ids[0] === 1 ||
+        [...children.items!.values()].every((child) => child.get().state === "active"),
+    },
+  })
+  if (result.status !== "broken") throw Error("missing counterexample")
+  expect(result.trace).toMatchObject([{ kind: "send" }, { kind: "child", item: 2 }])
+  expect(simulate(list, result.trace).children.items!.get(2)!.get().state).toBe("changed")
 })

@@ -250,6 +250,7 @@ test("regions and children answer for themselves and in the history of their par
     }),
   })
   const page = simulate(video)
+  expect(explain(page, "play")).toContain("opened takes it")
   page.send("open")
   page.advance(1000)
   page.send("move")
@@ -259,7 +260,7 @@ test("regions and children answer for themselves and in the history of their par
 
     History
       1 s ago   ·           starts in closed
-      1 s ago   open        closed → opened (player: playing, controls: shown), starts controls.hide
+      1 s ago   open        closed → opened (player: playing, controls: shown), starts comment, controls.hide
       1 s ago   comment: ·  starts in writing
       just now  move        stays in opened: controls shown again, restarts controls.hide
       just now  pause       stays in opened: player playing → paused
@@ -286,6 +287,23 @@ test("regions and children answer for themselves and in the history of their par
   expect(explain(page.children.comment!)).toMatch(/^comment: writing for 1 s/)
   page.children.comment!.send("discard")
   expect(explain(page)).toMatch(/comment: discard +writing → gone/)
+})
+
+test("the parent records child starts and stops on the lifecycle steps that caused them", () => {
+  const page = f.machine("open", {
+    open: { edit: f.stay(), note: child(f.machine("on", { on: {} })) },
+  })
+  const sim = simulate(page)
+  sim.pause()
+  sim.send("edit")
+  sim.resume()
+  sim.stop()
+  const answer = explain(sim)
+  expect(answer).toContain("starts in open, starts note")
+  expect(answer).toContain("the last subscriber left, stops note")
+  expect(answer).toMatch(/edit +stays in open$/m)
+  expect(answer).toContain("a subscriber arrived, starts note")
+  expect(answer).toContain("stops in open, stops note")
 })
 
 test("a reply that comes after its work ended says what ended it", async () => {
@@ -474,6 +492,7 @@ test("thousands of children take one line of history", () => {
     },
   )
   const answer = explain(simulate(model))
+  expect(answer).toContain("starts rows ×3000")
   expect(answer).toMatch(/rows ×3000 +starts in on/)
   expect(answer.length).toBeLessThan(2000)
 })

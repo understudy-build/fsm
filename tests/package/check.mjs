@@ -354,6 +354,8 @@ try {
     encoding: "utf8",
   })
   if (!help.startsWith("Usage: fsm-visual")) throw Error("Packed editor does not start: " + help)
+  write("batch.mjs", read("tests/package/batch.mjs"))
+  run(process.execPath, ["--expose-gc", "batch.mjs"])
   // The consumer provides its own validators and optional framework peers.
   mkdirSync(join(dir, "node_modules/@types"), { recursive: true })
   mkdirSync(join(dir, "node_modules/@solidjs"), { recursive: true })

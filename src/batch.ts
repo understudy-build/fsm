@@ -92,11 +92,9 @@ export function batch(
         let remaining = items.length
         const group = new AbortController()
         const current = group.signal
-        // A fresh activation owns the group. Failure cancels siblings independently of the visit.
-        signal.addEventListener("abort", () => group.abort(signal.reason), {
-          once: true,
-          signal: current,
-        })
+        // Only the visit owns this listener. Using the group's signal to remove it can
+        // keep discarded simulations alive until the group aborts.
+        signal.addEventListener("abort", () => group.abort(signal.reason), { once: true })
         const finish = () => send(message(done, results))
         if (!remaining) return finish()
         for (const [index, id] of items.entries()) {

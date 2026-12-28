@@ -199,8 +199,10 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
     dropped: 0,
   }
   scopes.set(handles, scope)
-  if (scope.above) scope.above.below.add(scope)
-  else log.segments.push({ start: log.capture(), at, entries: [] })
+  if (scope.above) {
+    scope.above.below.add(scope)
+    if (!source.live) teller(scope.above).last?.starts.push(title(scope.above, label(scope)))
+  } else log.segments.push({ start: log.capture(), at, entries: [] })
   if (source.origin) {
     roots.add(new WeakRef(scope))
     // A page can create actors for hours before anyone asks for them.
@@ -250,6 +252,7 @@ export function region(handles: object, { parent, name, model, get }: RegionSour
     below: new Set(),
     visit: { state: "", since: now() },
     state: { state: "" },
+    over: "wait",
     ending: [],
     closing: [],
   }
@@ -343,7 +346,7 @@ function note(scope: Scope, step: NonNullable<Moment["step"]>, moment: Moment) {
     // A child closes with the step of its parent, which lists it.
     if (scope.above) {
       scope.above.below.delete(scope)
-      teller(scope.above).ending.push(label(scope))
+      stop(scope.above, { name: label(scope), closes: !!teller(scope.above).over })
     } else write(scope, { kind })
     return
   }
@@ -429,12 +432,16 @@ export function ended(
   if (!scope || !job) return
   scope.running.delete(activation)
   if (job.settled) return
-  const { last, ending } = teller(scope)
+  stop(scope, { name: job.plan.name, closes: kind === "pause" || kind === "stop" })
+}
+
+/** Tell the step that stopped this work. */
+function stop(scope: Scope, { name, closes }: { name: string; closes: boolean }) {
+  const owner = teller(scope)
   // A pause and a stop are written before their work ends. A step is written after. The step of a
   // parent already tells that its child closed.
-  const closes = kind === "pause" || kind === "stop"
-  const stops = closes ? (scope.log.root === teller(scope) ? last?.stops : undefined) : ending
-  stops?.push(title(scope, job.plan.name))
+  const stops = closes ? (owner.log.root === owner ? owner.last?.stops : undefined) : owner.ending
+  stops?.push(title(scope, name))
 }
 
 export function settled(handles: object, activation: object) {
