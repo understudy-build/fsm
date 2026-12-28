@@ -253,8 +253,8 @@ type RuntimeStream = {
 
 // Let `explain` recognize the simulation of a child.
 function named({ view, read }: ReturnType<typeof branch>): unknown {
-  const live = read() as { children?: object } | undefined
-  if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production" && live?.children)
+  const live = read()
+  if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production" && live)
     alias(view, live.children)
   return view
 }
@@ -382,6 +382,11 @@ function branch(
     if (!app) throw new RangeError("Inactive child")
     return app
   }
+  // A stay can reorder the live selection without starting any new child visits.
+  function selected(name: string) {
+    const current = source.read()?.children[name]
+    return current && "keys" in current ? current.keys() : []
+  }
   function run(action: Action): void {
     if (action.kind === "child") {
       if (action.item !== undefined) {
@@ -457,12 +462,12 @@ function branch(
         node.choices(child, (command) => add({ kind: "child", name, id, command }))
       }
     for (const [name, map] of keyedChildren) {
-      for (const [item, { id, node }] of map)
-        if (node.read()) {
-          const child = samples.children?.[name]
-          if (!child) invalid("Missing samples for child " + name)
-          node.choices(child, (command) => add({ kind: "child", name, item, id, command }))
-        }
+      for (const item of selected(name)) {
+        const { id, node } = map.get(item)!
+        const child = samples.children?.[name]
+        if (!child) invalid("Missing samples for child " + name)
+        node.choices(child, (command) => add({ kind: "child", name, item, id, command }))
+      }
     }
   }
   const view = {
@@ -474,7 +479,7 @@ function branch(
       for (const [name, { node }] of children) if (node.read()) active[name] = named(node)
       for (const [name, map] of keyedChildren) {
         const entries = new Map<Key, unknown>()
-        for (const [item, { node }] of map) if (node.read()) entries.set(item, named(node))
+        for (const item of selected(name)) entries.set(item, named(map.get(item)!.node))
         if (entries.size) active[name] = entries
       }
       return active

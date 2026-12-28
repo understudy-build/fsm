@@ -24,6 +24,7 @@ import type {
   Transition,
   Variant,
 } from "./model.js"
+import type { Live } from "./tree.js"
 import type { WatchRunner } from "./watch.js"
 
 // Keep ownership and inherited services private to the session and its children.
@@ -269,7 +270,7 @@ export interface Control {
     name: string,
     source: {
       edges: readonly Edge<Snapshot, Event>[]
-      read: () => { get: () => Snapshot; attempt: (event: Event) => unknown } | undefined
+      read: () => (Live & { attempt: (event: Event) => unknown }) | undefined
     },
     item?: Key,
   ): Control

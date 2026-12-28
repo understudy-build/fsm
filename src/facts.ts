@@ -252,17 +252,32 @@ function change(from: unknown, to: unknown, scope: Scope) {
   return parts.length ? `: ${parts.join(", ")}` : ""
 }
 
+/** Summarize large families of keyed children by count. */
+function roster(list: readonly string[]) {
+  const rows = new Map<string, string[]>()
+  for (const name of new Set(list)) {
+    const row = name.split("[", 1)[0]!
+    const keys = rows.get(row)
+    if (keys) keys.push(name)
+    else rows.set(row, [name])
+  }
+  return names(
+    [...rows].flatMap(([row, keys]) => (keys.length > 3 ? [`${row} ×${keys.length}`] : keys)),
+  )
+}
+
 export function effects({ starts, stops }: Pick<Entry, "starts" | "stops">) {
-  const again = starts.filter((name) => stops.includes(name))
-  const only = (list: readonly string[]) => list.filter((name) => !again.includes(name))
+  if (!starts.length && !stops.length) return ""
+  const started = new Set(starts)
+  const stopped = new Set(stops)
   return (
     [
-      ["stops", only(stops)],
-      ["restarts", again],
-      ["starts", only(starts)],
+      ["stops", stops.filter((name) => !started.has(name))],
+      ["restarts", starts.filter((name) => stopped.has(name))],
+      ["starts", starts.filter((name) => !stopped.has(name))],
     ] as const
   )
-    .map(([verb, list]) => (list.length ? `, ${verb} ${names(list)}` : ""))
+    .map(([verb, list]) => (list.length ? `, ${verb} ${roster(list)}` : ""))
     .join("")
 }
 
