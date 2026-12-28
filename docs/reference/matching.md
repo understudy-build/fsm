@@ -1,6 +1,6 @@
 # Pattern matching
 
-Omit `otherwise` to make a missing state or status a compile error. Add it to handle the remaining variants together. `f.task` and `f.run` enforce the same exhaustiveness on finite or tagged-union results via `match`.
+`match` returns the selected handler’s value. TypeScript infers the union of the handlers’ return types. Omit `otherwise` to make a missing state or status a compile error. Add it to handle the remaining variants together. `f.task` and `f.run` enforce the same exhaustiveness on finite or tagged-union results via `match`.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -29,8 +29,9 @@ const inventory = f.machine("idle", {
 })
 
 const app = f.actor(inventory)
-if (app.view.is("idle")) {
-  const step = app.view.send.check("tea")
+const view = app.view
+if (view.is("idle")) {
+  const step = view.send.check("tea")
 
   // 1. Match the immediate send step by status ("accepted" | "refused" | "queued" | "stale").
   const immediate = step.match({
@@ -66,6 +67,8 @@ console.log(label) // In stock (4)
 
 app.stop()
 ```
+
+A state named `otherwise` shares the fallback handler with every omitted state. Check `rest.state` in the fallback to distinguish them.
 
 | Matcher                                                          | Discriminant               | Details                                                                                                                                               |
 | ---------------------------------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |

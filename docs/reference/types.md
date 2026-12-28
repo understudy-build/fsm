@@ -1,6 +1,6 @@
 # Type inference
 
-Start with a plain state. TypeScript infers its data from incoming mappers, `f.run` results, `f.schema` outputs, watches, and child exits, falling back to `f.run` parameters when nothing else supplies data. Use `f.data<T>` to fix the type when an inline handler needs it. [`f.returns(fn)`](../work.md#give-an-inline-handler-its-data-type) takes the type from a function, and `f.discard` keeps the state empty.
+Let TypeScript infer the event payload from the destination and the task result from the service. When you [narrow a view](../api.md#narrow-a-live-view), the compiler also checks whether that state handles the event.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -9,7 +9,6 @@ async function chargeCard(cents: number) {
   return { receipt: `rcpt_${cents}` }
 }
 
-// No f.data<T> annotations: every state, event, task, and refusal type is inferred.
 const checkout = f.machine("idle", {
   idle: {
     pay: f.to("paying", (_, cents: number) => (cents > 0 ? cents : f.refuse("invalid amount"))),
@@ -28,7 +27,6 @@ const app = f.actor(checkout)
 const { view } = app
 
 if (view.is("idle")) {
-  // Only idle's events exist here; view.send.cancel is a compile error.
   const bad = view.send.pay(0)
   if (bad.status === "refused") {
     // TypeScript infers "invalid amount" here and narrows bad.tasks.charge to refused too.
@@ -45,8 +43,9 @@ if (view.is("idle")) {
   }
 }
 
-if (app.view.is("paid")) {
-  console.log(app.view.data.receipt) // rcpt_2500
+const current = app.view
+if (current.is("paid")) {
+  console.log(current.data.receipt) // rcpt_2500
 }
 app.stop()
 ```
@@ -54,12 +53,16 @@ app.stop()
 | Inferred automatically              | What TypeScript enforces                                                                                                                                                                                                                  |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | State data and event payloads       | Direct transitions inherit the destination's input type and reject undeclared fields even on variables ([choose what enters state](../api.md#choose-what-enters-state)).                                                                  |
-| State-legal `view.send` methods     | Narrowed views expose only that state's events; unnarrowed views type state-specific events as optional (`view.send.cancel?.()`).                                                                                                         |
+| Events available in each state      | Before you narrow a view, events that only some states handle are optional. After narrowing, TypeScript lets you call only the events that state handles.                                                                                 |
 | Per-send refusals and schema errors | Each `view.send.<event>()` includes only the `f.refuse(...)` reasons and `f.Invalid<State>` errors that specific transition can reach.                                                                                                    |
 | Per-send `tasks` and `settled`      | Each send exposes promises only for tasks its target states can start, adding `"skipped"` only for guarded/branched tasks and `"refused"` only when that send can refuse ([refused and stale sends](../work.md#refused-and-stale-sends)). |
 | Narrowed follow-up outcomes         | Narrowing `step.status` narrows `step.tasks`, `step.settled`, and `waitFor(step, ...)`.                                                                                                                                                   |
 
-See [inferring from services](../work.md#infer-state-data-from-a-service), [generic machines](#reuse-a-machine-for-any-type), and [deriving helper types](#derive-types-from-a-machine).
+If the inferred type surprises you, check [which inputs supply state data](../api.md#choose-what-enters-state). Use `f.data<T>` when an inline mapper needs a type, [`f.returns(fn)`](../work.md#give-an-inline-handler-its-data-type) to reuse a function’s return type, or `f.discard` to keep a state empty.
+
+## Compiler settings
+
+Use TypeScript 5.9 or later with `"strict": true`. Without `strictNullChecks`, TypeScript cannot distinguish a missing action from a callable one. If `AbortSignal` is missing, include DOM or Node types for your runtime.
 
 ## Reuse a machine for any type
 

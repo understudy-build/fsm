@@ -36,8 +36,9 @@ const search = f.machine("idle", {
 })
 
 const app = f.actor(search)
-if (app.view.is("idle")) {
-  const step = app.view.send.search({ city: "Lyon" }) // Requires the whole record.
+const view = app.view
+if (view.is("idle")) {
+  const step = view.send.search({ city: "Lyon" }) // Requires the whole record.
   const reply = await step.tasks.lookup
   if (reply.status === "done") console.log(reply.value.place) // Fourvière
 }
@@ -103,8 +104,9 @@ const search = f.machine("idle", {
 })
 
 const app = f.actor(search)
-if (app.view.is("idle")) {
-  const reply = await app.view.send.search("Lyon").tasks.lookup
+const view = app.view
+if (view.is("idle")) {
+  const reply = await view.send.search("Lyon").tasks.lookup
   if (reply.status === "done") console.log(reply.value) // { place: "Fourvière" }
   console.log(app.get()) // { state: "ready", data: "Fourvière" }
 }
@@ -140,8 +142,9 @@ const directory = f.machine("idle", {
 })
 
 const app = f.actor(directory)
-if (app.view.is("idle")) {
-  const step = app.view.send.open("ada@example.org")
+const view = app.view
+if (view.is("idle")) {
+  const step = view.send.open("ada@example.org")
   // Only find starts on this send. Follow both requests with waitFor.
   const result = await waitFor(step, ["ready", "idle"])
   if (result.status === "done" && result.state === "ready") console.log(result.data) // Ada
@@ -207,8 +210,10 @@ const places = f.machine("idle", {
 })
 
 const app = f.actor(places)
-if (app.view.is("idle")) await app.view.send.search("Lyon").tasks.read
-app.view.send.uppercase?.()
+const view = app.view
+if (view.is("idle")) await view.send.search("Lyon").tasks.read
+const current = app.view
+if (current.is("ready")) current.send.uppercase()
 console.log(app.get()) // { state: "ready", data: { place: "FOURVIÈRE" } }
 app.stop()
 ```

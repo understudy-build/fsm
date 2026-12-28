@@ -56,7 +56,7 @@ The compiler resolves names inside groups before it infers data. Each plain dest
 
 ### Following a send
 
-A subscriber can send another event before the first send returns. By the time the caller starts `waitFor(send, states)`, the actor may already have passed through a requested state. Actors and parallel regions record the order in which they deliver messages. A weak map associates each returned step with its position in that record. A queued send receives its position when it runs, so it cannot claim an earlier result.
+A subscriber can send another event before the first send returns. By the time the caller starts `waitFor(step, states)`, the actor may already have passed through a requested state. Actors and parallel regions record the order in which they deliver messages. A weak map associates each returned step with its position in that record. A queued send receives its position when it runs, so it cannot claim an earlier result.
 
 `waitFor` reads from that position and then follows new deliveries. The next microtask clears the messages and disconnects the record from the actor. During a long synchronous loop, the actor also starts a fresh record on the next top-level send after `maxSteps` deliveries. Existing waits continue. A new wait on an expired record throws because the actor can no longer tell which send reached a state.
 
@@ -166,24 +166,7 @@ The actor checks work guards and restart keys once before committing a transitio
 
 ## Bundle costs
 
-### What each import includes
-
 `pnpm run bench:size` bundles compiled ESM for ES2022 browsers (`esbuild` 0.28.2, production minification, gzip level 9, framework peers external) and verifies tree-shaking boundaries in both esbuild and Vite (Rolldown).
-
-| Consumer                         | Included modules and boundaries                                                                                                                                                                                      |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `machine` (no activities)        | Compiled rows and bound `next` steps; omits scheduler, validation, groups, children, and actors.                                                                                                                     |
-| `machine` + `actor` (sync)       | Adds queue, subscriptions, visit checks and the live view; omits the async scheduler.                                                                                                                                |
-| `machine` with `task` or `after` | Both use the scheduler. Only `task` adds automatic promise tracking.                                                                                                                                                 |
-| Trusted `data<Fields>`           | Separate from `schema`; keeps Standard Schema adapter and `ValidationError` out of trusted bundles.                                                                                                                  |
-| Core and its subpaths            | `@understudy-build/fsm` never loads [`compose`](composition.md), [`activities`](activities.md) or [`workflow`](workflows.md). Each helper in a subpath tree-shakes on its own, so `batch` does not bring in `watch`. |
-| `child` with `position`          | Includes child declarations, the live adapter and view helpers. A child-only tree omits the actor session and task scheduler.                                                                                        |
-| `parallel`                       | Adds `parallel.js`, the region adapter `regions.js` and the view. Bundles that use only the core, `group` or `child` contain neither file, which `benchmarks/size.mjs` checks in esbuild and Vite.                   |
-| Framework `useActor`             | Observes an existing actor without pulling in actor creation or work scheduling.                                                                                                                                     |
-| React `useMachine`               | Adds committed-render callback forwarding (`follow.js`); Vue, Svelte, and Solid omit it.                                                                                                                             |
-| `@understudy-build/fsm/inspect`  | Brings `journal.js` into production bundles, as does `visual`. `verify` reads recordings without the journal. `benchmarks/size.mjs` checks these boundaries.                                                         |
-| `@understudy-build/fsm/visual`   | One bundled file with the panel, its styles and the drawing code of `figure`. It shares the other modules with the app. `fsm-visual` never enters a page. No other import loads it.                                  |
-| `@understudy-build/fsm/persist`  | `snapshot`, `tree`, `persister`, `asyncPersister`, and `decode` each tree-shake independently; framework adapters never import `persist.js`.                                                                         |
 
 ### Entry points and example workloads
 
@@ -235,6 +218,23 @@ Each row measures a separate production bundle. The optional helper rows include
 The [review child fixture](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/benchmarks/size.mjs) finishes one child and reads the resulting parent state. The size check limits either API alone to about 6 KiB gzip and both to about 7 KiB. It also sets an upper bound on the gzip size of each flat machine, actor, task and timer bundle.
 
 The flat player weighs 3,660 B gzip. The nested player adds 729 B for `nest`. A flat `group` excludes `scope.js`.
+
+### What each import includes
+
+| Consumer                         | Included modules and boundaries                                                                                                                                                                                      |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `machine` (no activities)        | Compiled rows and bound `next` steps; omits scheduler, validation, groups, children, and actors.                                                                                                                     |
+| `machine` + `actor` (sync)       | Adds queue, subscriptions, visit checks and the live view; omits the async scheduler.                                                                                                                                |
+| `machine` with `task` or `after` | Both use the scheduler. Only `task` adds automatic promise tracking.                                                                                                                                                 |
+| Trusted `data<Fields>`           | Separate from `schema`; keeps Standard Schema adapter and `ValidationError` out of trusted bundles.                                                                                                                  |
+| Core and its subpaths            | `@understudy-build/fsm` never loads [`compose`](composition.md), [`activities`](activities.md) or [`workflow`](workflows.md). Each helper in a subpath tree-shakes on its own, so `batch` does not bring in `watch`. |
+| `child` with `position`          | Includes child declarations, the live adapter and view helpers. A child-only tree omits the actor session and task scheduler.                                                                                        |
+| `parallel`                       | Adds `parallel.js`, the region adapter `regions.js` and the view. Bundles that use only the core, `group` or `child` contain neither file, which `benchmarks/size.mjs` checks in esbuild and Vite.                   |
+| Framework `useActor`             | Observes an existing actor without pulling in actor creation or work scheduling.                                                                                                                                     |
+| React `useMachine`               | Adds committed-render callback forwarding (`follow.js`); Vue, Svelte, and Solid omit it.                                                                                                                             |
+| `@understudy-build/fsm/inspect`  | Brings `journal.js` into production bundles, as does `visual`. `verify` reads recordings without the journal. `benchmarks/size.mjs` checks these boundaries.                                                         |
+| `@understudy-build/fsm/visual`   | One bundled file with the panel, its styles and the drawing code of `figure`. It shares the other modules with the app. `fsm-visual` never enters a page. No other import loads it.                                  |
+| `@understudy-build/fsm/persist`  | `snapshot`, `tree`, `persister`, `asyncPersister`, and `decode` each tree-shake independently; framework adapters never import `persist.js`.                                                                         |
 
 ### Historical measurements
 

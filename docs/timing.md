@@ -36,11 +36,7 @@ For an absolute expiry timestamp or a quiet-period debounce that does not requir
 
 ## Auto-save while the user keeps typing
 
-This pattern solves the classic autosave race without manual flags or revision counters:
-
-- While `editing`, each keystroke **re-enters** `editing` (`f.to("editing")`), restarting the 1.5s timer.
-- While `saving`, keystrokes **stay** in `saving` (`f.stay(...)`), updating `queued` without aborting the in-flight `PUT` (because `save` only watches `input: "current"`).
-- When `PUT` finishes, if `queued` has newer text, it re-enters `saving` with that latest text; otherwise it returns to `idle`.
+Restart the timer on every edit until the first save starts. Once a write is in flight, keep its input (`current`) fixed and replace only `queued`. This keeps writes in order and preserves the latest draft for retry if the request fails.
 
 ```mermaid
 sequenceDiagram

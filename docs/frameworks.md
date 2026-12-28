@@ -84,7 +84,9 @@ A refusal keeps the draft active and resolves the save promise with the same rea
 
 Once validation succeeds, `save` receives the trimmed title. A rejected save takes the `fail` route back to `draft`.
 
-Use `view.match` to render by state. Omit `otherwise` when you want TypeScript to flag a missing handler each time you add a state. Include it to handle [all remaining states](api.md#narrow-a-live-view) together.
+The `draft` check narrows both `data` and `send`. TypeScript would reject `send.submit()` in `saving`. Capturing the draft’s `send` also keeps a [delayed callback](api.md#reject-stale-clicks) from submitting a later draft after the actor leaves and re-enters `draft`.
+
+Use [`view.match`](reference/matching.md) to render every state. Omit `otherwise` if you want TypeScript to flag missing handlers when you add a state.
 
 ```tsx
 import type * as f from "@understudy-build/fsm"

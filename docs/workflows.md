@@ -1,10 +1,10 @@
 # Workflows and observers
 
-To wait for a single task, await [`send.<event>().tasks.<name>`](work.md). Import from `@understudy-build/fsm/workflow` when a flow spans multiple states, skips states automatically, or notifies observers outside the caller:
+To wait for a single task, await [`step.tasks.<name>`](work.md). Import from `@understudy-build/fsm/workflow` when a flow spans multiple states, skips states automatically, or notifies observers outside the caller:
 
 | What you need                                                     | Helper                                                            |
 | ----------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Wait until **this specific click/send** reaches a final state     | [`waitFor(send, states)`](#follow-a-payment-through-confirmation) |
+| Follow one send through several states                            | [`waitFor(step, states)`](#follow-a-payment-through-confirmation) |
 | Wait until an actor reaches a state (regardless of who sent it)   | [`waitFor(actor, state)`](#observe-a-state-reached-elsewhere)     |
 | Leave a state immediately on entry when a condition already holds | [`when(predicate, next)`](#skip-a-state-that-has-nothing-to-do)   |
 | Emit a typed event from a transition (e.g. a timer expiry)        | [`emit(data, output)`](#report-a-transition-without-a-caller)     |
@@ -12,7 +12,7 @@ To wait for a single task, await [`send.<event>().tasks.<name>`](work.md). Impor
 
 ## Follow a payment through confirmation
 
-A single user click (`pay`) might finish in `paying` OR pass through a second `confirming` step (such as 3DS verification). Pass the send to `waitFor` along with **every state that can end the flow** — including failure, cancellation, and timeout so the caller never hangs if the flow exits early:
+A successful charge can still require confirmation. Awaiting `payment.tasks.charge` only tells you how the first request ended. Register `waitFor` on the original step to follow the payment through confirmation. Include failure, cancellation and timeout states so the wait also ends when payment stops early.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -68,8 +68,8 @@ checkout.stop()
 
 The resolved object carries `state` and `data`. Every listed state resolves with `status: "done"`, so inspect `result.state` to distinguish success (`"paid"`) from cancellation (`"idle"`).
 
-- Call `waitFor(send, states)` synchronously right after `send`, before awaiting anything else. Passing a clone, a Vue `ref` proxy or a step from a previous turn throws.
-- `waitFor` on a send never rejects. A refused, ignored or stale send resolves with that status. A queued send can still reach any of its declared outcomes, including a [typed refusal](work.md#refused-and-stale-sends).
+- Pass the original step to `waitFor` immediately, before the first `await`. A clone, a Vue `ref` proxy or a step from a previous turn throws synchronously.
+- Once registered, the promise never rejects. A refused, ignored or stale send resolves with that status. A queued send can still reach any of its declared outcomes, including a [typed refusal](work.md#refused-and-stale-sends).
 - After an accepted send, TypeScript narrows the possible statuses to `"done"`, `"stopped"` and `"cancelled"`. A later send cancels the wait if it enters a state outside your list that starts a task or has its own `waitFor`.
 - On a `run: "observed"` actor, a wait started before any subscriber arrives stays pending until a subscriber starts the work, and resolves as `"cancelled"` if the last subscriber leaves.
 
@@ -97,7 +97,7 @@ try {
 }
 ```
 
-- Unlike `waitFor(send, states)`, `waitFor(actor, ...)` **can reject**: with `signal.reason` when aborted, or with `Stopped` if the actor stops or a child closes first.
+- `waitFor(actor, ...)` rejects with `signal.reason` on abort or with `Stopped` if the actor stops or a child closes first.
 - Waiting does not count as subscribing, so it will not wake up a paused `run: "observed"` actor.
 - To catch the final state of a [child](composition.md#return-a-child-result-to-its-parent), call `waitFor` before sending the event that finishes the child.
 

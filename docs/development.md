@@ -6,7 +6,7 @@ Use Node 24.11 or later and pnpm 12. Run `pnpm install --frozen-lockfile` from t
 
 | Command                 | What it does                                                                                                                                                            |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm run check`        | Runs all checks below after format, lint, typecheck and tests. Run it before a commit.                                                                                  |
+| `pnpm run check`        | Checks formatting, lint and types, then runs tests, `test:package` and `bench:size`.                                                                                    |
 | `pnpm run test:package` | Checks the installed package, its CLI, guides, examples, declaration emit and [type instantiation budget](design.md#type-checking-cost) on TypeScript 5.9, 6.0 and 7.1. |
 | `pnpm run bench:size`   | Measures [bundle sizes](design.md#bundle-costs) against their budgets, checks tree-shaking in esbuild and Vite, and runs the minified consumer bundles.                 |
 | `pnpm exec changeset`   | Records a changeset. Add one to any pull request that changes what the package publishes.                                                                               |

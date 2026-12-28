@@ -1,20 +1,36 @@
 # Core API
 
-A machine defines which events each state accepts. An [actor](../README.md#async-tasks-and-cancellation) holds the current state and runs its [tasks](work.md). Read `actor.view` for the state name, its data and the events you can send now.
-
-| To                                          | Use                                                                                                                                                                          |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Declare a machine and its states            | `f.machine`, `f.on`, `f.data<T>`, [`f.returns`, `f.discard`](work.md#infer-state-data-from-a-service), [`f.schema`](persistence.md#validate-state-fields) for untrusted data |
-| Transition on an event                      | A state name, `f.to`, [`f.stay`](#re-enter-or-stay)                                                                                                                          |
-| Reject an event or chain branches           | [`f.refuse`](#edit-data-and-refuse-events), or [`f.skip`](#try-branches-in-order) to try the next branch                                                                     |
-| Run async work or timers on entry           | [`f.run`, `f.task`, `f.after`](#start-work-on-entry)                                                                                                                         |
-| Run a machine                               | [`f.actor`](#run-an-actor)                                                                                                                                                   |
-| Handle errors                               | [`onError`, `f.ValidationError`, `f.FeedbackLoop`](reference/errors.md)                                                                                                      |
-| Derive types or supply an explicit contract | [Type inference](reference/types.md)                                                                                                                                         |
+Use `view.send` for actions tied to the state a user saw. Use `actor.attempt` for external events that should reach whichever state is active when they arrive.
 
 ## Run an actor
 
-Call `f.actor(machine, options)` once per session. By default the actor starts its work before the call returns. `app.get()` reads a snapshot. `app.view` pairs that snapshot with actions. `app.subscribe(listener)` returns an unsubscribe function. Call `app.stop()` when the session ends.
+```ts
+import * as f from "@understudy-build/fsm"
+
+const review = f.machine("draft", {
+  draft: { submit: "pending" },
+  pending: { approve: "published", reject: "draft" },
+  published: {},
+})
+
+const post = f.actor(review)
+const states: string[] = []
+const unsubscribe = post.subscribe(({ state }) => states.push(state))
+
+const draft = post.view
+if (draft.is("draft")) draft.send.submit()
+
+const pending = post.view
+if (pending.is("pending")) pending.send.approve()
+console.log(states) // ["pending", "published"]
+
+unsubscribe()
+post.stop()
+```
+
+Read `post.get()` for the initial snapshot. Subscribers receive subsequent commits, including updates within a state. A refusal sends no notification.
+
+An actor starts work immediately by default. Reaching a state with no outgoing events does not stop it. Call `stop()` when the session ends. The last snapshot remains readable and further sends return `stale`.
 
 | When you need to                              | Use                                                                | Effect                                                                          |
 | --------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
@@ -24,17 +40,46 @@ Call `f.actor(machine, options)` once per session. By default the actor starts i
 | Check whether a payload can pass              | `app.can("save", data)`                                            | Evaluates transition logic and schemas without committing.                      |
 | Calculate the next state without running work | [`machine.step(state, event)`](#test-transitions-without-an-actor) | Requires a legal event. Use `machine.attempt` if the state might ignore it.     |
 
-### Actor options
+## Narrow a live view
 
-| Option                       | When to set it                                                                                                                                                                                                                                 |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `initial` or `restore`       | Start at a [snapshot](persistence.md#save-and-restore-a-snapshot) or resume a [child tree](persistence.md#save-a-child-tree-and-resume-a-partial-join). Omit both to use the machine’s initial state.                                          |
-| `tasks`, `watch`, `children` | [Provide services](work.md#read-a-task-outcome), [subscribe to streams](activities.md#streams-and-subscriptions) or [configure children](composition.md#return-a-child-result-to-its-parent). TypeScript requires each missing implementation. |
-| `run: "observed"`            | [Run work while subscribed](frameworks.md#choose-what-survives-unmount). Unsubscribing pauses the actor, while `stop()` ends it permanently.                                                                                                   |
-| `onOutput`                   | [Handle outputs](workflows.md#report-a-transition-without-a-caller). Required when the machine emits.                                                                                                                                          |
-| `onError`                    | [Report failures](reference/errors.md#exceptions-and-recovery) including service rejections handled by `fail`.                                                                                                                                 |
-| `clock`                      | Use a [virtual clock](testing.md#reproduce-a-race) in place of real time.                                                                                                                                                                      |
-| `maxSteps`                   | Bound synchronous feedback per turn. Defaults to `10_000`.                                                                                                                                                                                     |
+Check `view.state` or call `view.is(...)` before reading state-specific data or sending a state-specific event. TypeScript narrows both on the same view. Reading `app.view` again can give you a different visit.
+
+```ts
+import * as f from "@understudy-build/fsm"
+
+const upload = f.machine("idle", {
+  idle: { start: "uploading" },
+  uploading: f.on(f.data<{ file: string }>, { cancel: "idle", fail: "failed" }),
+  failed: { start: "uploading" },
+})
+
+const app = f.actor(upload)
+const initial = app.view
+if (initial.is("idle")) initial.send.start({ file: "pier.jpg" })
+
+const view = app.view
+if (view.is("uploading")) {
+  console.log(view.data.file) // pier.jpg
+  console.log(view.send.cancel().status) // accepted
+}
+console.log(app.get()) // { state: "idle" }
+app.stop()
+
+// Typecheck a forbidden action without running it.
+export function checkIdle(current: f.ViewOf<typeof upload>) {
+  if (current.is("idle")) {
+    // @ts-expect-error Only uploading handles cancel.
+    current.send.cancel()
+  }
+}
+```
+
+For a shared control, check `view.accepts("cancel")` to narrow to every state with that handler. Checking `view.send.cancel` narrows just the method. Use `view.send.cancel?.()` only when ignoring an unavailable action is intentional.
+
+Use [`view.match`](reference/matching.md) when every state needs its own handler.
+
+- `view.is` and `view.accepts` narrow only for a literal name; passing a union variable returns a plain boolean.
+- `view.is` also accepts a [group](composition.md#share-a-child-across-states) (`view.is(editor.groups.open)`). Use `view.hasChild("approval")` before reading a [conditional child](composition.md#conditional-and-keyed-children).
 
 ## Edit data and refuse events
 
@@ -59,7 +104,7 @@ const review = f.machine(
   },
 )
 
-const post = f.actor(review) // starts running immediately (no .start())
+const post = f.actor(review)
 const { view } = post
 if (view.is("draft")) {
   // view.accepts checks whether this state lists the event (fast, does not run guards).
@@ -72,9 +117,10 @@ if (view.is("draft")) {
 }
 post.view.send.edit?.({ title: "Field notes" })
 console.log(post.view.send.submit?.().status) // accepted
+post.stop()
 ```
 
-- A refusal keeps existing `view.send` handles valid. Subscribers receive no update.
+- A refusal keeps the current visit and its actions valid.
 - Use `view.accepts` to decide whether to show a control, and `actor.can` to decide whether to enable it. Because `can` runs your transition function and destination schema, keep both pure.
 - Mappers replace the whole value. Return a new object with every field you want to keep. Return `undefined` to enter a state without data.
 
@@ -109,7 +155,7 @@ console.log(app.get()) // { state: "locked" }
 
 ## Reject stale clicks
 
-Each time a machine enters a state (a **visit**), `actor.view` gets fresh `send` methods tied to that visit. Once the state is left or re-entered, calling an older `view.send` returns `{ status: "stale" }` and changes nothing — even if the actor moved to another visit of the same state name.
+Capture the action when rendering the control. Reading `actor.view` inside a delayed callback would target the latest visit, which may belong to a different file.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -117,7 +163,7 @@ import * as f from "@understudy-build/fsm"
 const gallery = f.machine("grid", {
   grid: { open: "preview" },
   preview: f.on(f.data<{ file: string }>, {
-    open: f.to("preview"), // re-enters preview -> invalidates previous views
+    open: f.to("preview"),
     close: "grid",
   }),
 })
@@ -125,20 +171,20 @@ const gallery = f.machine("grid", {
 const viewer = f.actor(gallery)
 viewer.view.send.open({ file: "pier.jpg" })
 
-// Imagine a button callback captured while viewing pier.jpg.
 const pier = viewer.view
-pier.send.open({ file: "beach.jpg" })
+if (pier.is("preview")) {
+  const closePier = pier.send.close
+  pier.send.open({ file: "beach.jpg" })
+  console.log(closePier().status) // stale
+  console.log(viewer.get()) // { state: "preview", data: { file: "beach.jpg" } }
+}
 
-// The old button's close() is rejected instead of closing beach.jpg.
-console.log(pier.send.close?.()) // { status: "stale" }
-console.log(viewer.get()) // { state: "preview", data: { file: "beach.jpg" } }
-
-// Reading viewer.view again gets the current visit's send methods.
-viewer.view.send.close?.()
+console.log(viewer.attempt("close").status) // accepted
 console.log(viewer.get()) // { state: "grid" }
+viewer.stop()
 ```
 
-External messages from a WebSocket or queue do not belong to a UI view. Deliver them to whichever state is currently active with `actor.attempt("open", { file })` — or `actor.attempt(message)` when the event object is built dynamically.
+Decode socket or queue messages before passing them to `actor.attempt(message)`. An event with no handler in the active state returns `ignored`.
 
 ## Re-enter or stay
 
@@ -235,45 +281,6 @@ app.stop()
 - If an `f.stay` can update data while a task runs, TypeScript requires `input` or `key` on the task so you decide [when it restarts](work.md#choose-when-work-restarts).
 - Task and timer replies are private: callers cannot forge them through `view.send`.
 
-## Narrow a live view
-
-A `view` is a discriminated union keyed by `state`. Narrow it with `view.state === ...`, `view.is(...)`, or `view.match(...)`:
-
-```ts
-import * as f from "@understudy-build/fsm"
-
-const upload = f.machine("idle", {
-  idle: { start: "uploading" },
-  uploading: f.on(f.data<{ file: string }>, { cancel: "idle", fail: "failed" }),
-  failed: { start: "uploading" },
-})
-
-const app = f.actor(upload)
-app.view.send.start?.({ file: "pier.jpg" })
-
-const { view } = app
-// view.is narrows view.data and view.send (same as `if (view.state === "uploading")`).
-if (view.is("uploading")) console.log(view.data.file) // pier.jpg
-
-// Include `otherwise` when you only want to handle a subset of states.
-// Without `otherwise`, TypeScript requires an arm for every state.
-const label = view.match({
-  uploading: ({ data }) => `Uploading ${data.file}`,
-  otherwise: ({ state }) => state, // TypeScript infers "idle" | "failed".
-})
-console.log(label) // Uploading pier.jpg
-```
-
-`match` takes one object. It returns the selected handler's value, even when that value is `undefined`. TypeScript infers the union of the handlers' return types.
-
-`otherwise` is reserved for the fallback. A state named `"otherwise"` shares that handler with every omitted state. Check `rest.state` inside the fallback if you need to distinguish it. Omitting `otherwise` makes a new state a compile error until you add its handler.
-
-On an unnarrowed `view`, events valid in only some states are typed as optional (`view.send.cancel?.()`), so a shared toolbar can write `disabled={!view.send.cancel}` without checking every state name.
-
-- Read `actor.view` again after each transition, or let a [framework hook](frameworks.md) re-render with the new view. Outside a framework, subscribe with `actor.subscribe(listener)`.
-- `view.is` and `view.accepts` narrow only for a literal name; passing a union variable returns a plain boolean.
-- `view.is` also accepts a [group](composition.md#share-a-child-across-states) (`view.is(editor.groups.open)`). Use `view.hasChild("approval")` before reading a [conditional child](composition.md#conditional-and-keyed-children).
-
 ## Choose what enters state
 
 A direct transition such as `open: "draft"` takes its payload type from the destination. TypeScript resolves the destination in this order.
@@ -366,13 +373,13 @@ app.stop()
 
 In development, [`explain(step)`](inspection.md#follow-one-send) from `@understudy-build/fsm/inspect` tells you in plain English why a click did nothing, and `explain(app)` explains what an actor is waiting for. In code, inspect `step.status`:
 
-| `step.status` | Cause                                                                                        |
-| ------------- | -------------------------------------------------------------------------------------------- |
-| `accepted`    | Transition committed. Step holds the new `state`, `data`, `kind`, and `outputs`.             |
-| `ignored`     | Current state does not list that event.                                                      |
-| `refused`     | A mapper returned `f.refuse(reason)` or a destination schema rejected the input.             |
-| `stale`       | The `view` came from an older visit (the state was left or re-entered, or the child closed). |
-| `queued`      | Sent synchronously while another transition was already running (re-entrant send).           |
+| `step.status` | Cause                                                                                                          |
+| ------------- | -------------------------------------------------------------------------------------------------------------- |
+| `accepted`    | Transition committed. Step holds the new `state`, `data`, `kind`, and `outputs`.                               |
+| `ignored`     | Current state does not list that event.                                                                        |
+| `refused`     | A mapper returned `f.refuse(reason)` or a destination schema rejected the input.                               |
+| `stale`       | The `view` came from an older visit (the state was left or re-entered, the child closed or the actor stopped). |
+| `queued`      | Sent synchronously while another transition was already running (re-entrant send).                             |
 
 Use [`step.match`](reference/matching.md) on the return value of `view.send` for the immediate status. An accepted step has both a `status` and a `state`. Its handler is `accepted` and receives the original step, so you can pass it to [`waitFor`](workflows.md#follow-a-payment-through-confirmation).
 
@@ -384,7 +391,7 @@ Use [`result.match`](reference/matching.md) on an awaited task for its [outcome]
 
 ## Test transitions without an actor
 
-A machine is also a pure transition function — no actor, timers, or tasks are started:
+Use pure transitions for tests and backend handlers that must decide the next state without starting tasks or timers.
 
 - `machine.next` chains a known valid path (invalid events fail to compile).
 - `machine.step(state, event)` takes a single valid event from a known state (invalid events fail to compile).
@@ -405,4 +412,16 @@ console.log(closed.state) // closed
 console.log(door.attempt(opened, "unlock")) // { status: "ignored" }
 ```
 
-An accepted step has the same `{ state, data }` shape as a snapshot (plus `status`, `kind`, and `outputs`), so you can pass it directly into the next `step` or `attempt`. Events with payloads pass `{ type: "open", data: { file } }` — the same shape used by `replay`, `verify`, and recorded traces.
+An accepted step has the same `{ state, data }` shape as a snapshot (plus `status`, `kind`, and `outputs`), so you can pass it directly into the next `step` or `attempt`. For events with payloads, use `{ type: "open", data: { file } }`. The same shape works in `replay`, `verify` and recorded traces.
+
+## Actor options
+
+| Option                       | When to set it                                                                                                                                                                                                                                 |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `initial` or `restore`       | Start at a [snapshot](persistence.md#save-and-restore-a-snapshot) or resume a [child tree](persistence.md#save-a-child-tree-and-resume-a-partial-join). Omit both to use the machine’s initial state.                                          |
+| `tasks`, `watch`, `children` | [Provide services](work.md#read-a-task-outcome), [subscribe to streams](activities.md#streams-and-subscriptions) or [configure children](composition.md#return-a-child-result-to-its-parent). TypeScript requires each missing implementation. |
+| `run: "observed"`            | [Run work while subscribed](frameworks.md#choose-what-survives-unmount). The last unsubscribe pauses work. Tasks marked `onUnsubscribe: "finish"` may finish.                                                                                  |
+| `onOutput`                   | [Handle outputs](workflows.md#report-a-transition-without-a-caller). Required when the machine emits.                                                                                                                                          |
+| `onError`                    | [Report failures](reference/errors.md#exceptions-and-recovery) including service rejections handled by `fail`.                                                                                                                                 |
+| `clock`                      | Use a [virtual clock](timing.md) in place of real time.                                                                                                                                                                                        |
+| `maxSteps`                   | Bound synchronous feedback per turn. Defaults to `10_000`.                                                                                                                                                                                     |

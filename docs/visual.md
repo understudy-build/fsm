@@ -6,19 +6,19 @@
 
 In the [search example](../README.md#async-tasks-and-cancellation), both requests enter `loading`. Select `cancel` in **History** to see why the old button couldn’t cancel Lyon.
 
-Add one line to your app's entry file (works with any framework or none):
+In a Vite app, load the inspector from your entry file during development.
 
 ```js
 if (import.meta.env.DEV) import("@understudy-build/fsm/visual").then(({ inspect }) => inspect())
 ```
 
-Vite, SvelteKit, Nuxt, and Astro define `import.meta.env.DEV`; with other bundlers check `process.env.NODE_ENV !== "production"`. Production builds tree-shake the module out completely.
-
-The panel has three modes: **Inspect** (live app), **Simulate** (try events on a copy), and **Edit** (modify TypeScript source).
+With another bundler, use its build-time development flag so the production build can omit the [inspector bundle](design.md#entry-points-and-example-workloads).
 
 ## Find out why nothing happened
 
-Use your app until something misbehaves. **Details** (bottom right) explains the last step in the plain English of [`explain`](inspection.md) — which guard returned `false`, which state accepts an ignored event, or why a timer/task did not start.
+In **Inspect**, open **Details** for an [explanation](inspection.md) of the last step. You can see which guard failed, which state handles an ignored event or why a task or timer did not start.
+
+An open modal `<dialog>` makes the rest of the page inert, including the panel. Close the dialog, then step back in **History**.
 
 - **What can happen next** lists valid events, pending task replies, and child events. Click one to preview what it would do without sending it.
 - **History** lists every step (including ignored clicks). Click any step, or press `‹`, to inspect the diagram and data at that moment without disturbing the live app; press **Live** to return.
@@ -151,7 +151,3 @@ Dynamically generated machines (e.g. built in a loop) cannot be edited on disk, 
 | Open source links in another IDE | `npx fsm-visual --editor "idea://open?file={file}&line={line}"`   |
 
 If the panel says "Start the editor" even while `fsm-visual` is running, verify the app is served from `localhost`, CSP `connect-src` allows `http://127.0.0.1:4700`, and you are not on `https://` in Safari (which blocks local `http://` requests).
-
-## What it costs
-
-The panel is 43 kB gzipped (bundled with [`@understudy-build/figure`](https://www.npmjs.com/package/@understudy-build/figure), adding zero runtime dependencies) and loads only when imported. Note that an open native modal `<dialog>` marks the rest of the page inert, including the panel — close the dialog, then step back in History to inspect it.

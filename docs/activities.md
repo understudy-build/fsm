@@ -45,12 +45,12 @@ const build = f.machine("testing", {
 
 const run = check.simulate(build)
 // Even if "api" finishes first, the item for "unit" comes first in the result.
-run.job("check", "api").resolve(0)
+run.job("check", "api").resolve(2)
 run.job("check", "unit").resolve(0)
-console.log(run.get().state) // passed
+console.log(run.get()) // { state: "review", data: [{ id: "unit", value: 0 }, { id: "api", value: 2 }] }
 ```
 
-- Provide the implementation as `tasks.check: (id, { id, signal }) => Promise<number>`.
+- On a live actor, supply `tasks.check`. It receives the item ID and a scope with an `AbortSignal`, and returns a `Promise<number>`.
 - The first rejection aborts the other items and sends `{ id, cause }` to `fail` (and resolves the task promise with `{ status: "failed", error: { id, cause } }`).
 - IDs must be distinct strings or safe integers (duplicates throw `TypeError` before the transition commits). An empty list succeeds immediately with `[]`.
 - To read IDs from state data, pass a field name: `batch<number>()("ids", { ... })`. Any change to the IDs or their order cancels and replaces the batch.

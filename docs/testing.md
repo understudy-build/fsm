@@ -1,15 +1,6 @@
 # Testing and verification
 
-`@understudy-build/fsm/verify` lets you control task replies and time, or search for an event order that breaks a rule. Searches cover the samples you supply, within the configured bounds. A `limited` result is inconclusive and may have no trace. After `verify` returns `checked`, inspect `uncovered` for declared edges that no sample exercised.
-
-| What you want to test                                            | Helper                                                      |
-| ---------------------------------------------------------------- | ----------------------------------------------------------- |
-| Reproduce a specific async race (e.g. slow response A vs fast B) | [`simulate`](#reproduce-a-race)                             |
-| Turn a production bug recording into a regression test           | [`reproduce`](inspection.md#turn-a-bug-report-into-a-test)  |
-| Search across timings and task outcomes for a broken rule        | [`explore`](#simulate-timing-and-child-trees)               |
-| Find dead ends, unreachable states, or broken transition rules   | [`verify`, `replay`](#verify-reachability-and-invariants)   |
-| Check if two independent callback streams commute in any order   | [`interleave`](#compare-callback-orders)                    |
-| Inspect static graph reachability or export a Mermaid diagram    | [`analyze`, `mermaid`](#verify-reachability-and-invariants) |
+Use `simulate` to choose which request finishes first. Use a [live actor](#check-the-abort-signal) to check that a service receives the cancellation signal.
 
 ## Reproduce a race
 
@@ -41,7 +32,56 @@ page.job("lookup").resolve({ place: "Fourvière" })
 console.log(page.get()) // { state: "ready", data: { place: "Fourvière" } }
 ```
 
-`resolve` and `reject` return `false` whenever a reply arrives too late to count. To test real HTTP/Promise wiring with `f.actor` without sleeping, pass `check.virtualClock()` as `clock` (see [`tests/quote.test.ts`](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/tests/quote.test.ts)).
+`resolve` and `reject` return `false` when a reply arrives too late to count.
+
+## Check the abort signal
+
+The simulator skips the service, so it cannot tell you whether the actor aborted a request. Copy [`city.ts`](../examples/city.ts) beside this test. Both searches start before either promise settles.
+
+```ts
+import * as f from "@understudy-build/fsm"
+
+import { search } from "./city.js"
+
+const requests: AbortSignal[] = []
+const app = f.actor(search, {
+  tasks: {
+    async lookup(city, { signal }) {
+      requests.push(signal)
+      return { place: city }
+    },
+  },
+})
+
+try {
+  const paris = app.view.send.search({ city: "Paris" })
+  const lyon = app.view.send.search({ city: "Lyon" })
+  if (!requests[0]?.aborted || requests[1]?.aborted !== false) {
+    throw new Error("Only the Paris request should be aborted")
+  }
+  if ((await paris.tasks.lookup).status !== "cancelled") throw new Error("Paris was still active")
+  await lyon.tasks.lookup
+  const result = app.get()
+  if (result.state !== "ready" || result.data.place !== "Lyon") throw new Error("Expected Lyon")
+} finally {
+  app.stop()
+}
+```
+
+For an actor with timers, pass [`virtualClock()`](timing.md) as `clock` to advance time without sleeping.
+
+## Choose a verification tool
+
+| What you want to test                                          | Helper                                                      |
+| -------------------------------------------------------------- | ----------------------------------------------------------- |
+| Reproduce an async race                                        | [`simulate`](#reproduce-a-race)                             |
+| Replay a production bug as a regression test                   | [`reproduce`](inspection.md#turn-a-bug-report-into-a-test)  |
+| Search across timings and task outcomes for a broken rule      | [`explore`](#simulate-timing-and-child-trees)               |
+| Find dead ends, unreachable states, or broken transition rules | [`verify`, `replay`](#verify-reachability-and-invariants)   |
+| Compare the results of different callback orders               | [`interleave`](#compare-callback-orders)                    |
+| Inspect static graph reachability or export a Mermaid diagram  | [`analyze`, `mermaid`](#verify-reachability-and-invariants) |
+
+Searches cover only the samples you supply, within the configured bounds. A `limited` result is inconclusive and may have no trace. After `verify` returns `checked`, inspect `uncovered` for declared edges that no sample exercised.
 
 ## Simulate timing and child trees
 

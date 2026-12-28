@@ -9,7 +9,7 @@ Start with the value the caller has. A send reports a decision immediately. A ta
 | `view.send.save` is absent | The current state has no public `save` handler. [Narrow the view](../api.md#narrow-a-live-view) or hide the control.                                      |
 | `ignored`                  | The current state or active regions had no handler for the event. Preview it with [`explain(app, event, data)`](../inspection.md#ask-before-you-send).    |
 | `refused`                  | Inspect `step.reason`. Handle a domain refusal in the UI or display the [schema issues](../persistence.md#display-a-field-error). The visit stays active. |
-| `stale`                    | The action belongs to a visit that ended. Discard the late click. [Bind the next interaction to a fresh view](../api.md#reject-stale-clicks).             |
+| `stale`                    | The visit ended or the actor stopped. Discard the late click. [Bind the next interaction to a fresh view](../api.md#reject-stale-clicks).                 |
 | `queued`                   | A synchronous callback sent another event during delivery. [Follow its task or workflow](../work.md#choose-what-to-await) to see the eventual outcome.    |
 
 To diagnose a real click, keep its original step and pass it to [`explain(step)`](../inspection.md#follow-one-send). Calling `send` again would trigger another event.
@@ -38,7 +38,8 @@ A refused, stale or ignored send also resolves its [task promises](../work.md#ha
 
 | Message or symptom                                                            | Fix                                                                                                                                                                      |
 | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Type 'never' has no call signatures` on a valid send                         | Check [`strictNullChecks`](../../README.md#install) and narrow the current view.                                                                                         |
+| `Type 'never' has no call signatures` on a valid send                         | Check that the narrowed state handles the event. If valid sends also fail, check [`strictNullChecks`](types.md#compiler-settings).                                       |
+| `Cannot invoke an object which is possibly 'undefined'`                       | [Narrow the same view](../api.md#narrow-a-live-view) with `view.is("loading")` or `view.accepts("cancel")` before calling `view.send.cancel()`.                          |
 | `Use f.data<T> without parentheses`                                           | Pass [`f.data<T>`](../work.md#give-an-inline-handler-its-data-type) as a value to `f.on` or `f.task`.                                                                    |
 | `No event leads to 'imported'`                                                | Add the missing transition, remove the state or declare a legitimate [alternate start](../api.md#reach-every-state).                                                     |
 | `Unknown destination 'zz' at b.load`                                          | Check the target against the state names. Use a [dotted path](../composition.md#nest-states-and-restore-history) to reach another group’s substate.                      |

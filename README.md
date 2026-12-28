@@ -9,13 +9,13 @@
 
 `@understudy-build/fsm` is a TypeScript state machine library inspired by [XState](https://github.com/statelyai/xstate).
 
-- [Small](#bundle-size): 1.3 kB gzipped for pure transitions, 3.1 kB with an actor.
-- [Composable](docs/composition.md): each state owns its data, actions and work. Group states to share work or run independent machines together.
-- [Verifiable](docs/testing.md): reproduce async races on a virtual clock, check invariants and replay a failing sequence of events.
-- [Type inference](docs/reference/types.md): infer state data, event payloads, task results and refusal reasons. The current state narrows `view.send` to the actions you can take.
-- [Standard Schema integration](docs/persistence.md#validate-state-fields): parse untrusted data on entry with a synchronous validator such as Zod or Valibot.
-- [Pattern matching](docs/reference/matching.md): handle every state, send status or task outcome with `.match(...)`.
-- [Frameworks](docs/frameworks.md): `useMachine` and `useActor` support React, Vue, Svelte and Solid.
+- [Type inference](docs/reference/types.md) derives state data, event payloads, task results and refusal reasons from your machine and its services. Once you [narrow the state](docs/api.md#narrow-a-live-view), TypeScript only lets you send events that state handles.
+- [Composition](docs/composition.md) lets you share work across states and run independent machines together.
+- [Verification](docs/testing.md) helps you find async races and replay the sequence of events that violated an invariant.
+- [Standard Schema integration](docs/persistence.md#validate-state-fields) lets you validate untrusted data before it enters a state.
+- [Pattern matching](docs/reference/matching.md) lets TypeScript flag missing cases when you handle states, send statuses and task outcomes.
+- [Framework adapters](docs/frameworks.md) connect your machine to React, Vue, Svelte and Solid.
+- [Bundle size](docs/design.md#bundle-costs) starts at 1.3 kB gzipped for pure transitions and 3.1 kB with an actor.
 
 [Guides](docs/README.md) · [Examples](docs/examples.md) · [Reference](docs/README.md#reference) · [For coding agents](docs/agents.md)
 
@@ -24,8 +24,6 @@
 ```sh
 pnpm add @understudy-build/fsm
 ```
-
-Use TypeScript 5.9 or later with `"strict": true`. The examples use ES modules, an ES2022 target and DOM or Node types for `AbortSignal`. On Node, use 24.11 or later. Install your framework and validator separately if you use them.
 
 ## Quick start
 
@@ -48,7 +46,7 @@ console.log(light.view.state) // off
 light.stop()
 ```
 
-An actor starts immediately by default. To try the same transition without starting an actor, read [`toggle.next.toggle().state`](docs/api.md#test-transitions-without-an-actor).
+An actor starts immediately by default. For a [pure transition](docs/api.md#test-transitions-without-an-actor), use `toggle.next.toggle().state`.
 
 ## Async tasks and cancellation
 
@@ -119,7 +117,7 @@ The **machine** defines which events each state accepts. The **actor** holds the
 
 Each entry starts a **visit**. Both searches enter `loading`, but `f.to("loading")` starts a fresh visit for Lyon. The actor aborts the previous lookup’s `AbortSignal` and drops late replies even if the service ignores the signal.
 
-A **view** captures state, data and the actions for that visit. The old cancel button returns `stale`. Read `app.view` again for Lyon’s actions. Use [`f.stay`](docs/api.md#re-enter-or-stay) to update data within a visit.
+A **view** captures data and actions for one visit. [Checking the state](docs/api.md#narrow-a-live-view) narrows both. A callback captured during the Paris visit returns `stale`. Read `app.view` again for Lyon’s actions. Use [`f.stay`](docs/api.md#re-enter-or-stay) to update data within a visit.
 
 A send returns a **step** immediately. `paris.status` tells you the actor accepted the search. `paris.tasks.lookup` tells you how its task ended. [Choose what to await](docs/work.md#choose-what-to-await) when a send starts several tasks or a workflow spans states.
 
@@ -128,10 +126,6 @@ A send returns a **step** immediately. `paris.status` tells you the actor accept
 - [Build a form](docs/frameworks.md#build-a-form-in-react), [queue edits during auto-save](docs/timing.md#auto-save-while-the-user-keeps-typing) or [restore a saved draft](docs/persistence.md#persist-to-localstorage-or-indexeddb).
 - [Reproduce the search race](docs/testing.md#reproduce-a-race), [explain a stale click](docs/inspection.md#follow-one-send) or [open the visual inspector](docs/visual.md).
 - [Translate an XState machine](docs/from-xstate.md) or [browse all guides and imports](docs/README.md).
-
-## Bundle size
-
-A pure machine takes 1.3 kB gzipped. Adding a synchronous actor brings that to 3.1 kB. A machine with an actor, a task and a timer takes 5.6 kB. [See the measured bundles](docs/design.md#bundle-costs) for framework adapters, composition and developer tools.
 
 ## License
 

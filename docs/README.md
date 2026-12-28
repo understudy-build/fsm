@@ -1,10 +1,11 @@
 # Guides and reference
 
-Start with the [quick start](../README.md#quick-start) and [two overlapping searches](../README.md#async-tasks-and-cancellation). For a complete implementation, pick a [copyable example](examples.md). For help changing an existing machine, see [For coding agents](agents.md).
+[Run your first machine](../README.md#quick-start), [cancel a request](../README.md#async-tasks-and-cancellation) or [copy an example](examples.md). For changes to an existing app, see the [coding agent guide](agents.md).
 
 ## Learn
 
 - [Read a machine](../README.md#how-it-works). Follow an event from a view to a step and see when a visit ends.
+- [Narrow a view](api.md#narrow-a-live-view). Let TypeScript check which data and actions each state exposes. [Keep old callbacks from targeting new work](api.md#reject-stale-clicks).
 - [Edit data and refuse events](api.md#edit-data-and-refuse-events). Decide what each state stores and which events it accepts.
 - [Stay or re-enter](api.md#re-enter-or-stay). Choose when old actions go stale and [when work restarts](work.md#choose-when-work-restarts).
 - [Step a machine without an actor](api.md#test-transitions-without-an-actor). Try a path without starting tasks or timers.
@@ -38,8 +39,8 @@ Start with the [quick start](../README.md#quick-start) and [two overlapping sear
 
 ## Reference
 
-- [Core API](api.md) · [actor options and lifetime](api.md#run-an-actor) · [send statuses](api.md#diagnose-a-missing-update) · [task outcomes](work.md#handle-interruptions)
-- [Type inference](reference/types.md) · [derived types](reference/types.md#derive-types-from-a-machine) · [explicit contracts](reference/types.md#use-existing-state-and-event-types) · [pattern matching](reference/matching.md)
+- [Core API](api.md) · [actor lifetime](api.md#run-an-actor) · [actor options](api.md#actor-options) · [send statuses](api.md#diagnose-a-missing-update) · [task outcomes](work.md#handle-interruptions)
+- [Type inference](reference/types.md) · [compiler settings](reference/types.md#compiler-settings) · [derived types](reference/types.md#derive-types-from-a-machine) · [explicit contracts](reference/types.md#use-existing-state-and-event-types) · [pattern matching](reference/matching.md)
 - [Error handling](reference/errors.md) · [TypeScript diagnostics](reference/errors.md#typescript-diagnostics) · [storage errors](persistence.md#save-and-restore-a-snapshot)
 
 ## Understand the design
