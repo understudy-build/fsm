@@ -7,7 +7,7 @@
   fsm
 </h1>
 
-`@understudy-build/fsm` is a TypeScript state machine library.
+`@understudy-build/fsm` is a TypeScript state machine library inspired by [XState](https://github.com/statelyai/xstate).
 
 - [Small](#bundle-size): 1.3 kB gzipped for pure transitions, 3.1 kB with an actor.
 - [Composable](docs/composition.md): each state owns its data, actions and work. Group states to share work or run independent machines together.
