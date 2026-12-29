@@ -508,7 +508,7 @@ function parser(
   const parse = (input: unknown, path: Path): Decoded<Node> => {
     const fail = (message: string, field: string[] = []) => reject([...path, ...field], message)
     if (!record(input) || !record(input.children)) return fail("Expected a state and its children")
-    const { children: nodes, completion, work, ...own } = input
+    const { children: nodes, completion, work, regions, ...own } = input
     if (completion === "pending") return fail("Parent did not accept child completion")
     const refused = completion === "refused"
     if (completion !== undefined && !refused) return fail("Unexpected completion", ["completion"])
@@ -517,9 +517,8 @@ function parser(
     if (checked.status !== "ok") return checked
     const { state, data } = checked.value
     if (!model.states.includes(state)) return fail("Unknown state", ["state"])
-    const known =
-      work === undefined ? {} : record(work) && resumable(work, { model, at: checked.value })
-    if (!known) return fail("Expected saved work", ["work"])
+    const held = resumable({ work, regions }, { model, at: checked.value })
+    if (typeof held === "string") return fail("Expected saved work", [held])
     const children: Record<string, Node | Record<string, Node>> = Object.create(null)
     const names = new Set(Object.keys(nodes))
     const targets = done && Object.hasOwn(done, state) ? done[state] : undefined
@@ -579,7 +578,7 @@ function parser(
       status: "ok",
       value: {
         ...snapshotOf<Snapshot>(checked.value),
-        ...(Object.keys(known).length > 0 && { work: known }),
+        ...held,
         children,
         ...(refused && { completion: "refused" as const }),
       },
@@ -588,7 +587,7 @@ function parser(
 
   if (!stateEncode && !childHasEncoder) return { parse }
   const encodeNode = (node: Node): Node => {
-    const { children: _, completion, work, ...own } = node
+    const { children: _, completion, work, regions, ...own } = node
     let nextChildren = node.children
     if (childHasEncoder) {
       const encoded: Record<string, Node | Record<string, Node>> = Object.create(null)
@@ -616,6 +615,7 @@ function parser(
       ...(stateEncode ? stateEncode(own) : own),
       ...(completion && { completion }),
       ...(work && { work }),
+      ...(regions && { regions }),
       children: nextChildren,
     }
   }

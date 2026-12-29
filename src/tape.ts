@@ -1,7 +1,7 @@
 import type { Recorded, Recording } from "./inspect.js"
 import type { Entry, Log, Scope } from "./journal.js"
 import { show } from "./show.js"
-import { encodeKey, isNode, type Node, type Saved } from "./tree.js"
+import { encodeKey } from "./tree.js"
 
 const statuses = {
   start: "started",
@@ -31,22 +31,6 @@ function recorded(entry: Entry, since: number): Recorded {
   }
 }
 
-/** A recording has its own clock, which starts at zero, and answers its tasks itself. */
-function rebase({ work, ...node }: Node, since: number): Node {
-  const saved: Record<string, Saved> = {}
-  for (const [name, { due, done }] of Object.entries(work ?? {}))
-    if (done) saved[name] = { done }
-    else if (due !== undefined) saved[name] = { due: due - since }
-  const children: Record<string, Node | Record<string, Node>> = {}
-  for (const [name, child] of Object.entries(node.children))
-    if (isNode(child)) children[name] = rebase(child, since)
-    else {
-      const items = Object.entries(child).map(([key, item]) => [key, rebase(item, since)] as const)
-      children[name] = Object.fromEntries(items)
-    }
-  return { ...node, ...(Object.keys(saved).length > 0 && { work: saved }), children }
-}
-
 /** The history of an actor as `reproduce` takes it, up to and with one of its steps. */
 export function tape({ segments, dropped }: Log, until?: Entry): Recording {
   const [{ start, at }] = segments as [Log["segments"][0]]
@@ -56,7 +40,8 @@ export function tape({ segments, dropped }: Log, until?: Entry): Recording {
   const steps = past.filter(({ kind, source }) => kind !== "start" || source.above)
   return {
     version: 1,
-    start: rebase(start, at),
+    since: at,
+    start,
     steps: steps.map((entry) => recorded(entry, at)),
     dropped,
   }

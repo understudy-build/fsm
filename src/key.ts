@@ -21,10 +21,14 @@ function sorted(items: unknown[], anchors: ReadonlyMap<object, number>) {
 }
 
 /**
- * Equal keys mean equal data. Never evaluate a state getter or call a user-defined toJSON. A machine
- * can read the order of a Map, a Set or the fields of an object, so a caller can ask to keep it.
+ * Equal keys mean equal data. Never evaluate a state getter or call a user-defined toJSON. With
+ * `identify` they also mean that a machine cannot tell the data apart: the order of a Map, a Set or
+ * the fields of an object counts, and so does the number that this gives to an object.
  */
-export function structuralKey(state: unknown, { ordered = false } = {}): string {
+export function structuralKey(
+  state: unknown,
+  identify?: (value: object) => number | undefined,
+): string {
   const nodes = new Map<object, unknown[]>()
   const collections: { node: unknown[]; items: unknown[] }[] = []
   function unsupported(): never {
@@ -53,6 +57,8 @@ export function structuralKey(state: unknown, { ordered = false } = {}): string 
     if (seen) return seen
     const node: unknown[] = []
     nodes.set(value, node)
+    const identity = identify?.(value)
+    if (identity !== undefined) node.push("identity", identity)
     const prototype = Object.getPrototypeOf(value)
     if (Object.getOwnPropertySymbols(value).length) unsupported()
     const own = Object.getOwnPropertyNames(value)
@@ -83,7 +89,7 @@ export function structuralKey(state: unknown, { ordered = false } = {}): string 
       const fields = error ? [...new Set(["name", "message", "cause", ...Object.keys(value)])] : own
       node.push(
         kind,
-        (ordered ? fields : fields.sort()).map((key) => {
+        (identify ? fields : fields.sort()).map((key) => {
           let owner: object | null = value
           if (error)
             while (owner && !Object.hasOwn(owner, key)) owner = Object.getPrototypeOf(owner)
@@ -96,7 +102,7 @@ export function structuralKey(state: unknown, { ordered = false } = {}): string 
     return node
   }
   const root = encode(state, 0)
-  if (ordered) for (const { node, items } of collections) node.push(items)
+  if (identify) for (const { node, items } of collections) node.push(items)
   else if (collections.length) {
     // Number references reachable through ordered fields first. A selected item
     // can then be distinguished from an equal-looking sibling in an unordered set.

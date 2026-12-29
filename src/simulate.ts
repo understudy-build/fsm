@@ -269,7 +269,6 @@ function branch(
     record: (action: Action) => void
     serial: () => number
     step: (step: Transition<Snapshot, Event, unknown, unknown>, path?: Path) => void
-    began: (run: Run, path?: Path) => void
     /** Someone looks at how the simulation came here, not only at where it is. */
     recall: () => void
   },
@@ -280,12 +279,11 @@ function branch(
   const keyedChildren = new Map<string, Map<Key, { id: number; node: ReturnType<typeof branch> }>>()
   const outputs: unknown[] = []
   const steps: Transition<Snapshot, Event, unknown, unknown>[] = []
-  const runs: Run[] = []
+  let runs: Run[] = []
   const answers: { name: string; item: unknown; value: unknown; signal: AbortSignal }[] = []
   const control: Control = {
     began(run) {
-      runs.push(run)
-      session.began(run)
+      runs = [...runs.filter(({ over }) => !over), run]
     },
     onStep(step) {
       session.step(step)
@@ -308,7 +306,6 @@ function branch(
             ...session,
             record: (command) => session.record({ kind: "child", name, item, id, command }),
             step: (step, path = []) => session.step(step, [[name, encodeKey(item)], ...path]),
-            began: (run, path = []) => session.began(run, [[name, encodeKey(item)], ...path]),
           },
         )
         map.set(item, { id, node })
@@ -320,7 +317,6 @@ function branch(
           ...session,
           record: (command) => session.record({ kind: "child", name, id, command }),
           step: (step, path = []) => session.step(step, [[name], ...path]),
-          began: (run, path = []) => session.began(run, [[name], ...path]),
         },
       )
       children.set(name, { id, node })
@@ -534,16 +530,17 @@ function branch(
     send: (input: Event | string, data?: unknown) =>
       run({ kind: "send", event: toEvent(input, data) }),
   }
-  /** The operations that can still be answered, and the answers that running work still holds. */
-  function open(): unknown {
-    const waits = (name: string) =>
-      runs.some(({ plan, over, done }) => plan.name === name && !over && !done)
-    const nodes = [
+  const nodes = () =>
+    [
       ...[...children].map(([name, { node }]) => ({ name, item: undefined, node })),
       ...[...keyedChildren].flatMap(([name, map]) =>
         [...map].map(([item, { node }]) => ({ name, item, node })),
       ),
-    ]
+    ].filter(({ node }) => node.read())
+  /** The operations that can still be answered, and the answers that running work still holds. */
+  function open(): unknown {
+    const waits = (name: string) =>
+      runs.some(({ plan, over, done }) => plan.name === name && !over && !done)
     return {
       pending: [...pending.values()].map(({ name, item, input, signal }) => ({
         name,
@@ -555,12 +552,19 @@ function branch(
       answers: answers
         .filter(({ name, signal }) => !signal.aborted && waits(name))
         .map(({ name, item, value }) => ({ name, item, value })),
-      children: nodes
-        .filter(({ node }) => node.read())
-        .map(({ name, item, node }) => ({ name, item, open: node.open() })),
+      children: nodes().map(({ name, item, node }) => ({ name, item, open: node.open() })),
     }
   }
-  return { control, view, read: source.read, run, choices, open }
+  /** Every run that started here or below and still belongs to its visit. */
+  function live(path: Path = []): { run: Run; path: Path }[] {
+    return [
+      ...runs.filter(({ over }) => !over).map((run) => ({ run, path })),
+      ...nodes().flatMap(({ name, item, node }) =>
+        node.live([...path, item === undefined ? [name] : [name, encodeKey(item)]]),
+      ),
+    ]
+  }
+  return { control, view, read: source.read, run, choices, open, live }
 }
 
 /** Start with one subscriber. The clock, tasks, and watches are controlled. */
@@ -596,15 +600,19 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
     /** Called when anyone reads the time, or how the simulation came here. */
     recall?: (what: "time" | "history") => void
     until?: (view: Runtime, cut: Advance) => boolean
-    from?: Pick<Services, "children"> & { readonly restore: Node; readonly cold: boolean }
+    from?: Pick<Services, "children"> & {
+      readonly restore: Node
+      readonly cold: boolean
+      readonly now: number
+    }
     onStep?: (step: Transition<Snapshot, Event, unknown, unknown>, path: Path) => void
   },
 ) {
   const trace: StepCommand[] = []
   const clock = virtualClock()
+  if (from) clock.advance(from.now)
   let serial = 0
   let count = 0
-  const started: { run: Run; path: Path }[] = []
   const root = branch(
     {
       edges: model.edges,
@@ -617,7 +625,6 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
         onStep?.(step, path)
       },
       record: (action) => trace.push(action),
-      began: (run, path = []) => started.push({ run, path }),
       recall: () => recall("history"),
     },
   )
@@ -704,23 +711,22 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
     clock,
     /**
      * Everything that decides what can still happen. Two simulations with equal situations answer
-     * every later command alike. `identify` numbers the objects that outlive one simulation.
+     * every later command alike, provided that `structuralKey` tells the objects in them apart.
      */
-    situation: (identify: (key: unknown) => number | undefined) => ({
+    situation: () => ({
       ...capture(app as unknown as Live),
       open: root.open(),
       // Timers that are due together fire in the order in which they started.
-      runs: started
-        .filter(({ run }) => !run.over)
-        .map(({ run: { plan, key, done, due }, path }) => {
-          const at = due ?? (plan.kind === "timer" ? (key as number) : undefined)
-          return {
-            path,
-            name: plan.name,
-            key: identify(key),
-            left: done || at === undefined ? undefined : at - clock.now,
-          }
-        }),
+      runs: root
+        .live()
+        .sort((a, b) => a.run.turn! - b.run.turn!)
+        .map(({ run: { plan, key, done, due }, path }) => ({
+          path,
+          name: plan.name,
+          // The data decides any other key.
+          key: Object(key) === key ? key : undefined,
+          left: done || due === undefined ? undefined : due - clock.now,
+        })),
       subscribed: !!leave,
       stopped: !session[observers],
     }),
@@ -750,7 +756,7 @@ type Runtime = {
   }
   readonly trace: StepCommand[]
   readonly choices: ReturnType<typeof branch>["choices"]
-  readonly situation: (identify: (key: unknown) => number | undefined) => object
+  readonly situation: () => { readonly runs: readonly { readonly key: unknown }[] }
   readonly count: number
   readonly clock: ReturnType<typeof virtualClock>
 }
@@ -837,112 +843,111 @@ export function explore<S extends Snapshot, E extends Event, O, R, T, I, P exten
   /** What the invariants read so far, beyond the situation itself. */
   const read = new Set<"time" | "history">()
   let judging = false
-  // The key of a run can be an object that a sample or the module holds. Data that holds it again
-  // keeps the run, unlike data that only looks the same. Such an object turns up in two simulations.
-  const lasting = new Map<unknown, number>()
-  const first = new Map<unknown, number>()
-  let plays = 0
-  function identify(key: unknown) {
-    if (Object(key) !== key) return undefined
-    if (!first.has(key)) first.set(key, plays)
-    else if (first.get(key) !== plays && !lasting.has(key)) lasting.set(key, lasting.size)
-    return lasting.get(key)
+  // The key of a run can be an object. Data that holds this object again keeps the run, unlike data
+  // that only looks the same. So once a key is an object, the search tells apart the objects that
+  // outlive one simulation, such as those of a sample or the module. They turn up in two.
+  let keyed = false
+  const lasting = new Map<object, number>()
+  const first = new WeakMap<object, number>()
+  function identify(value: object) {
+    const seen = first.get(value)
+    if (seen === undefined) first.set(value, schedules)
+    else if (seen !== schedules && !lasting.has(value)) lasting.set(value, lasting.size)
+    return keyed ? lasting.get(value) : undefined
   }
-  const learned = () => read.size + lasting.size
-
-  /** Undefined when this search learned of a difference that it had not looked for. */
-  function search(): Exploration<Sample> | undefined {
-    const told = learned()
-    const history = read.has("history")
-    const ends = new Set<string>()
-    const cuts = new Set<string>()
-    const queue: Sample[][] = [[]]
-    let schedules = 0
-    let limit: "depth" | "maxSchedules" | undefined
-    /** Whether the search already went on from here. */
-    function met(view: Runtime, cut: boolean) {
-      if (history) return false
-      let key: string
-      try {
-        const now = timed || read.has("time") ? view.clock.now : undefined
-        key = structuralKey({ ...view.situation(identify), now }, { ordered: true })
-      } catch {
-        // Some data has no structural key, such as a class instance.
-        return false
-      }
-      // The rest of an advance follows a cut, so only an endpoint tries every advance.
-      if (ends.has(key) || (cut && cuts.has(key))) return true
-      ;(cut ? cuts : ends).add(key)
+  /** Grows whenever the search finds out that situations differ which looked equal before. */
+  const learned = () => read.size + (keyed ? 1 + lasting.size : 0)
+  let told = 0
+  const skipped: Sample[][] = []
+  const ends = new Set<string>()
+  const cuts = new Set<string>()
+  const queue: Sample[][] = [[]]
+  let schedules = 0
+  let limit: "depth" | "maxSchedules" | undefined
+  /** Whether the search already went on from here. */
+  function met(view: Runtime, cut: boolean) {
+    if (read.has("history")) return false
+    let key: string
+    try {
+      const now = timed || read.has("time") ? view.clock.now : undefined
+      const situation = view.situation()
+      keyed ||= situation.runs.some((run) => run.key !== undefined)
+      key = structuralKey({ ...situation, now }, identify)
+    } catch {
+      // Some data has no structural key, such as a class instance.
       return false
     }
-    for (const trace of queue) {
-      if (schedules === maxSchedules)
-        return { status: "limited", reason: "maxSchedules", schedules }
-      schedules++
-      plays++
-      try {
-        let failure: string | undefined
-        function visit(view: Runtime, cut?: Advance) {
-          judging = true
-          try {
-            for (const [name, holds] of invariants) {
-              if (!holds(view.view as unknown as Parameters<typeof holds>[0])) {
-                failure = name
-                return true
-              }
+    // The rest of an advance follows a cut, so only an endpoint tries every advance.
+    if (ends.has(key) || (cut && cuts.has(key))) return true
+    ;(cut ? cuts : ends).add(key)
+    return false
+  }
+  for (const trace of queue) {
+    if (schedules === maxSchedules) return { status: "limited", reason: "maxSchedules", schedules }
+    schedules++
+    try {
+      let failure: string | undefined
+      function visit(view: Runtime, cut?: Advance) {
+        judging = true
+        try {
+          for (const [name, holds] of invariants) {
+            if (!holds(view.view as unknown as Parameters<typeof holds>[0])) {
+              failure = name
+              return true
             }
-          } finally {
-            judging = false
           }
-          if (learned() > told) return true
-          if (met(view, !!cut)) return false
-          if (learned() > told) return true
-          // While the clock is advancing, view.trace ends just before this command.
-          // Each alternative replaces that advance with its replayable prefix.
-          const prefix = cut ? [...view.trace, cut] : view.trace
-          function add(action: StepCommand) {
-            if (prefix.length === depth) limit ??= "depth"
-            else if (queue.length === maxSchedules) limit = "maxSchedules"
-            else queue.push([...prefix, action] as Sample[])
-          }
-          view.choices(options as SamplesTree, add)
-          // Continuing the current advance already explores the next timer in order.
-          if (!cut) {
-            const times = new Set(options.advances)
-            if (view.clock.next !== undefined) times.add(view.clock.next - view.clock.now)
-            for (const ms of times) add({ kind: "advance", ms })
-          }
-          for (const kind of options.lifecycle ?? []) add({ kind })
+        } finally {
+          judging = false
+        }
+        // While the clock is advancing, view.trace ends just before this command.
+        // Each alternative replaces that advance with its replayable prefix.
+        const prefix = cut ? [...view.trace, cut] : view.trace
+        if (met(view, !!cut)) {
+          skipped.push(prefix as Sample[])
           return false
         }
-        const recall = (what: "time" | "history") => {
-          if (judging) read.add(what)
+        function add(action: StepCommand) {
+          if (prefix.length === depth) limit ??= "depth"
+          else if (queue.length === maxSchedules) limit = "maxSchedules"
+          else queue.push([...prefix, action] as Sample[])
         }
-        const run = () =>
-          play(model, { history: trace as readonly StepCommand[], until: visit, recall })
-        const view =
-          (rawBrowser ? "production" : process.env.NODE_ENV) === "production" ? run() : mute(run)
-        if (failure === undefined && learned() === told) visit(view)
-        if (failure !== undefined)
-          return {
-            status: "broken",
-            invariant: failure,
-            trace: view.trace as unknown as readonly Sample[],
-            schedules,
-            now: view.clock.now,
-            step: view.count,
-          }
-        if (learned() > told) return undefined
-      } catch (cause) {
-        return { status: "crashed", cause, trace: trace as readonly Sample[], schedules }
+        view.choices(options as SamplesTree, add)
+        // Continuing the current advance already explores the next timer in order.
+        if (!cut) {
+          const times = new Set(options.advances)
+          if (view.clock.next !== undefined) times.add(view.clock.next - view.clock.now)
+          for (const ms of times) add({ kind: "advance", ms })
+        }
+        for (const kind of options.lifecycle ?? []) add({ kind })
+        return false
       }
+      const recall = (what: "time" | "history") => {
+        if (judging) read.add(what)
+      }
+      const run = () =>
+        play(model, { history: trace as readonly StepCommand[], until: visit, recall })
+      const view =
+        (rawBrowser ? "production" : process.env.NODE_ENV) === "production" ? run() : mute(run)
+      if (failure === undefined) visit(view)
+      if (failure !== undefined)
+        return {
+          status: "broken",
+          invariant: failure,
+          trace: view.trace as unknown as readonly Sample[],
+          schedules,
+          now: view.clock.now,
+          step: view.count,
+        }
+    } catch (cause) {
+      return { status: "crashed", cause, trace: trace as readonly Sample[], schedules }
     }
-    return limit
-      ? { status: "limited", reason: limit, schedules }
-      : { status: "checked", schedules }
+    // What it skipped can turn out to differ, so look at all of that again.
+    if (schedules === queue.length && learned() > told) {
+      told = learned()
+      ends.clear()
+      cuts.clear()
+      queue.push(...skipped.splice(0))
+    }
   }
-  for (;;) {
-    const result = search()
-    if (result) return result
-  }
+  return limit ? { status: "limited", reason: limit, schedules } : { status: "checked", schedules }
 }

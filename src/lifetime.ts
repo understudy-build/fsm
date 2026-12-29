@@ -32,7 +32,7 @@ export type Run = {
   outcome?: ReturnType<typeof deferred> | undefined
   /** Services see it as `runId`. A save writes it down, so the run keeps it in another process. */
   id?: string | undefined
-  /** When a timer fires, once it started or a save told it. */
+  /** When a timer fires. Its start decides it, unless a save already did. */
   due?: number | undefined
   /** Its place among all that started. Timers that are due together fire in this order. */
   turn?: number
@@ -231,7 +231,7 @@ export function manage(plans: readonly Job[], host: Host): Work {
     hooks: new Set(),
     active: () => listeners.size > 0,
     each,
-    adopt(entry, saved) {
+    adopt(entry, { work: saved = {} }) {
       const names = Object.keys(saved)
       runs = select<Job, Run>(plans, {
         step: entry,
@@ -247,19 +247,20 @@ export function manage(plans: readonly Job[], host: Host): Work {
           return run
         },
       })
+      resumed.forEach((run) => (run.turn = ++turns))
       selected = true
     },
   }
   // Regions save their work with that of the state that runs them, so they replace this.
   Object.defineProperty(handles, jobs, { value: working, configurable: true })
-  if (host.entry && opts?.restore?.work) working.adopt(host.entry, opts.restore.work)
+  if (host.entry && opts?.restore?.work) working.adopt(host.entry, opts.restore)
 
   return {
     prepare,
     prime,
     start(state, index) {
       prime(state)
-      resumed.forEach(begin)
+      if (ready()) resumed.splice(0).forEach(begin)
       for (const plan of index == null ? plans : [plans[index]!]) runs.get(plan)?.forEach(begin)
       if (cold) for (const tell of working.hooks) tell()
       cold = false

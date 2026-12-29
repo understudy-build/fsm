@@ -16,7 +16,7 @@ import {
 import type { Data, Member, Move, Moves, Site } from "./parallel.js"
 import { expose, observers, sent } from "./ref.js"
 import type { Call, Moment, Waiter } from "./send.js"
-import { jobs, tree, type Handles, type Jobs, type Working } from "./tree.js"
+import { jobs, tree, type Handles, type Held, type Working } from "./tree.js"
 import { render, views } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -283,9 +283,8 @@ function region(
         if (tell) mail.tells!.push(tell)
       }
     },
-    each: (visit: Parameters<Working["each"]>[0]) =>
-      handles[jobs]?.each((run, prefix = "") => visit(run, name + "." + prefix)),
-    adopt: (saved: Jobs) => handles[jobs]?.adopt(current!.app.get(), saved),
+    working: () => handles[jobs],
+    adopt: (saved: Held) => handles[jobs]?.adopt(current!.app.get(), saved),
     prime: () => work?.prime?.(current!.app.get()),
     start: () => work?.start(current!.app.get()),
     interrupt: () => work?.interrupt(),
@@ -361,27 +360,24 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
       clock: opts?.clock,
       hooks: new Set(),
       active: () => host.listeners.size > 0,
-      each(visit) {
-        own?.each(visit)
-        for (const item of active) item.each(visit)
-      },
+      each: (visit) => own?.each(visit),
+      regions: () =>
+        active.flatMap(({ name, working }) => {
+          const below = working()
+          return below ? [[name, below] as const] : []
+        }),
       adopt(entry, saved) {
         // The work of an actor adopts its own save. Only that of a region waits for this call.
         if (!host.entry) own?.adopt(entry, saved)
         // An automatic rule moved on from the saved position, so the regions start their work.
         if (entry[trail]?.path.length) return
+        const { regions = {} } = saved
         for (const { name, adopt } of active)
-          adopt(
-            Object.fromEntries(
-              Object.entries(saved).flatMap(([job, state]) =>
-                job.startsWith(name + ".") ? [[job.slice(name.length + 1), state]] : [],
-              ),
-            ),
-          )
+          if (Object.hasOwn(regions, name)) adopt(regions[name]!)
       },
     }
     Object.defineProperty(handles, jobs, { value: working })
-    if (host.entry && opts?.restore?.work) working.adopt(host.entry, opts.restore.work)
+    if (host.entry && opts?.restore) working.adopt(host.entry, opts.restore)
     const result: Regional = {
       open,
       prime,

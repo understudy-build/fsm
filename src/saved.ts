@@ -1,32 +1,35 @@
 import type { ChildModel } from "./activity.js"
 import { idOf } from "./id.js"
-import type { Job, Run } from "./lifetime.js"
+import type { Job } from "./lifetime.js"
 import { plain, type Snapshot } from "./model.js"
-import { capture, type Jobs, type Saved, type SnapshotTarget, type Working } from "./tree.js"
+import { capture, hold, type Held, type Saved, type SnapshotTarget, type Working } from "./tree.js"
 import { now } from "./work.js"
 
 /** A receipt or connection belongs to its process, so a resource or watch starts again. */
 const resumes = (plan: Job) => plan.kind === "timer" || (plan.kind === "task" && !plan.release)
 
-function read({ clock, each, active }: Working): Jobs {
-  const runs: { readonly name: string; readonly run: Run }[] = []
-  each((run, prefix = "") => {
-    // Work that nobody has observed yet has nothing to carry on.
-    const begun = run.controller || run.id || run.due !== undefined || run.done
-    if (resumes(run.plan) && (begun || active())) runs.push({ name: prefix + run.plan.name, run })
+function read({ clock, each, active, regions: below }: Working): Held {
+  const work: [name: string, saved: Saved, turn: number][] = []
+  each((run) => {
+    const { plan, key, done, turn = Infinity } = run
+    // What nobody has observed yet has not begun, so it has nothing to carry on.
+    const begun = active() || run.controller || run.id || run.due !== undefined || done
+    if (!begun || !resumes(plan)) return
+    if (done) work.push([plan.name, { done }, turn])
+    else if (plan.kind !== "timer") work.push([plan.name, { id: idOf(run) }, turn])
+    else {
+      // A store saves a step before its timers start. They keep the time that it wrote down.
+      const due = (run.due ??= plan.ms === undefined ? (key as number) : now(clock) + plan.ms)
+      work.push([plan.name, { due }, turn])
+    }
   })
-  const saved: Record<string, Saved> = Object.create(null)
-  for (const { name, run } of runs.sort((a, b) => (a.run.turn ?? 0) - (b.run.turn ?? 0))) {
-    const { plan, key, done } = run
-    if (done) saved[name] = { done }
-    else if (plan.kind !== "timer") saved[name] = { id: idOf(run) }
-    // Only its start decides when a timer fires, so a save leaves the run as it is.
-    else
-      saved[name] = {
-        due: run.due ?? (plan.ms === undefined ? (key as number) : now(clock) + plan.ms),
-      }
-  }
-  return saved
+  // Timers that are due together continue in the order in which they started.
+  work.sort(([, , a], [, , b]) => a - b)
+  const regions = Array.from(below?.() ?? [], ([name, working]) => [name, read(working)] as const)
+  return hold({
+    work: Object.fromEntries(work),
+    regions: Object.fromEntries(regions.filter(([, held]) => held.work ?? held.regions)),
+  })
 }
 
 /** A position with the work it runs. Only what saves an actor loads this. */
@@ -34,48 +37,46 @@ export function save(target: SnapshotTarget) {
   return capture(target, read)
 }
 
-/** The plan behind a saved name, which starts with the regions that lead to it. */
-function planOf(
-  name: string,
-  { model, at: { state, data } }: { model: ChildModel; at: Snapshot },
-): Job | undefined {
-  for (const plan of model.plans) {
-    if (!plan.from.has(state)) continue
-    if (plan.kind === "parallel") {
-      for (const region of plan.members) {
-        const prefix = region.name + "."
-        const at = (data as Record<string, Snapshot>)[region.name]!
-        const found =
-          name.startsWith(prefix) && planOf(name.slice(prefix.length), { model: region.model, at })
-        if (found) return found
-      }
-    } else if (plan.kind !== "child" && plan.name === name) return plan
-  }
-  return undefined
-}
-
 /**
- * The saved work that this machine can carry on, or undefined when it is malformed. A release can
+ * The saved work that this machine can carry on, or the field that is malformed. A release can
  * rename or replace work, which then starts like any other.
  */
 export function resumable(
-  work: Record<string, unknown>,
-  place: { model: ChildModel; at: Snapshot },
-): Jobs | undefined {
-  const known: Record<string, Saved> = Object.create(null)
-  for (const [name, saved] of Object.entries(work)) {
-    if (!plain(saved) || Object.keys(saved).length !== 1) return undefined
-    const { id, due, done } = saved as Saved
-    const plan = planOf(name, place)
-    const timer = plan?.kind === "timer"
-    if (done === true) {
-      if (plan && resumes(plan)) known[name] = { done }
-    } else if (typeof id === "string" && id) {
-      if (plan && !timer && resumes(plan)) known[name] = { id }
-    } else if (Number.isFinite(due)) {
-      // A codec refuses to write a negative zero, though JSON can hold one.
-      if (timer) known[name] = { due: due! + 0 }
-    } else return undefined
+  saved: { readonly work?: unknown; readonly regions?: unknown },
+  { model, at: { state, data } }: { model: ChildModel; at: Snapshot },
+): Held | keyof Held {
+  const plans = model.plans.filter((plan) => plan.from.has(state))
+  const work: Record<string, Saved> = Object.create(null)
+  const regions: Record<string, Held> = Object.create(null)
+  if (saved.work !== undefined) {
+    if (!plain(saved.work)) return "work"
+    for (const [name, entry] of Object.entries(saved.work)) {
+      if (!plain(entry) || Object.keys(entry).length !== 1) return "work"
+      const { id, due, done } = entry as Saved
+      const plan = plans.find((plan): plan is Job => !("members" in plan) && plan.name === name)
+      const known = plan && resumes(plan) && plan.kind
+      if (done === true) {
+        if (known) work[name] = { done }
+      } else if (typeof id === "string" && id) {
+        if (known === "task") work[name] = { id }
+      } else if (Number.isFinite(due)) {
+        // A codec refuses to write a negative zero, though JSON can hold one.
+        if (known === "timer") work[name] = { due: due! + 0 }
+      } else return "work"
+    }
   }
-  return known
+  if (saved.regions !== undefined) {
+    if (!plain(saved.regions)) return "regions"
+    const members = plans.flatMap((plan) => (plan.kind === "parallel" ? plan.members : []))
+    for (const [name, entry] of Object.entries(saved.regions)) {
+      if (!plain(entry)) return "regions"
+      const member = members.find((member) => member.name === name)
+      const at = (data as Record<string, Snapshot | undefined> | undefined)?.[name]
+      if (!member || !at) continue
+      const held = resumable(entry, { model: member.model, at })
+      if (typeof held === "string") return "regions"
+      if (held.work ?? held.regions) regions[name] = held
+    }
+  }
+  return hold({ work, regions })
 }

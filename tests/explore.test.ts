@@ -324,3 +324,51 @@ test("an object that the module holds identifies work as a sample does", () => {
   expect(merged.status).not.toBe("crashed")
   expect(seen.merged).toEqual(seen.every)
 })
+
+test("two objects that look the same stay apart before either of them is a key", () => {
+  const [one, two] = [{ q: "x" }, { q: "x" }]
+  type Search = { readonly query: object; readonly n: number }
+  const model = f.machine("idle", {
+    idle: {
+      left: f.to("ready", () => ({ query: one, n: 0 })),
+      right: f.to("ready", () => ({ query: two, n: 0 })),
+    },
+    ready: f.on(f.data<Search>, { go: f.to("on", (data) => data) }),
+    on: f.on(f.data<Search>, {
+      pick: f.stay((data) => ({ ...data, query: one })),
+      find: f.task(f.data<undefined>, {
+        key: ({ query }) => query,
+        done: f.stay((data) => ({ ...data, n: data.n + 1 })),
+        fail: f.stay((data) => data),
+      }),
+    }),
+  })
+  const events = ["left", "right", "go", "pick"]
+  const tasks = { find: [{ value: undefined }] }
+  const { merged, seen } = compare(model, { depth: 5, events, tasks })
+  expect(merged.status).not.toBe("crashed")
+  expect(seen.merged).toEqual(seen.every)
+})
+
+test("a search never tries more schedules than it may, and tells how many it tried", () => {
+  const model = f.machine("idle", {
+    idle: { start: f.to("on", (_, draft: object) => draft) },
+    on: f.on(f.data<object>, {
+      work: f.task({ key: (draft) => draft, done: f.stay((data) => data), fail: "idle" }),
+    }),
+  })
+  const events = Array.from({ length: 50 }, (_, i) => ({ type: "start" as const, data: { i } }))
+  for (const maxSchedules of [60, 1_000]) {
+    let starts = 0
+    const result = explore(model, {
+      depth: 2,
+      maxSchedules,
+      events,
+      tasks: { work: [{ value: undefined }] },
+      // Each schedule ends where the rules look at it once, as no time passes here.
+      invariants: { count: () => (starts++, true) },
+    })
+    expect(result.schedules).toBe(starts)
+    expect(starts).toBeLessThanOrEqual(maxSchedules)
+  }
+})

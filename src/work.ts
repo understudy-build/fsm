@@ -299,9 +299,6 @@ export interface Clock {
   readonly schedule: (ms: number, fire: () => void) => () => void
 }
 
-export function now(clock: Clock | undefined) {
-  return clock?.now ?? Date.now()
-}
 const system: Clock = {
   schedule(ms, fire) {
     const timer = setTimeout(fire, ms)
@@ -340,20 +337,40 @@ export function schedule(
   return cancel
 }
 
-type Overdue = { readonly due: number; readonly signal: AbortSignal; readonly fire: () => void }
-const overdue = new WeakMap<Clock, Overdue[]>()
+export function now(clock: Clock | undefined) {
+  return clock?.now ?? Date.now()
+}
+
+type Overdue = {
+  readonly due: number
+  readonly signal: AbortSignal
+  readonly fire: () => void
+  cancel?: () => void
+}
+const overdue = new WeakMap<Clock, Set<Overdue>>()
 
 /**
- * Fire a timer whose moment passed before it started, as after a restart. All that share a clock
- * take turns by their moment, whichever machine, region or child they belong to.
+ * Fire a timer whose moment has passed, as after a restart. All that share a clock fire in the
+ * order of their moments, whichever machine, region or child they belong to.
  */
-export function catchUp(timer: Overdue, clock: Clock = system) {
-  const waiting = overdue.get(clock) ?? []
+export function catchUp({ fire, ...options }: Omit<Overdue, "cancel">, clock: Clock = system) {
+  const waiting = overdue.get(clock) ?? new Set()
   overdue.set(clock, waiting)
-  waiting.push(timer)
-  // Each timer books one turn and any of them can take it, so an abort must not cancel a turn.
-  clock.schedule(0, () => {
-    const { signal, fire } = waiting.sort((a, b) => a.due - b.due).shift()!
-    if (!signal.aborted) fire()
-  })
+  const timer: Overdue = {
+    ...options,
+    fire() {
+      waiting.delete(timer)
+      fire()
+    },
+  }
+  // A clock fires equal delays in the order in which it got them, so give it the later ones again.
+  const later = [...waiting].filter(({ due }) => due > timer.due).sort((a, b) => a.due - b.due)
+  for (const each of [timer, ...later]) {
+    const { signal, fire } = each
+    const cancel = schedule(0, { clock, signal, fire })
+    each.cancel?.()
+    each.cancel = cancel
+    waiting.add(each)
+  }
+  timer.signal.addEventListener("abort", () => waiting.delete(timer), { once: true })
 }

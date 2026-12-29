@@ -853,7 +853,7 @@ function bindTimer(this: TimerPlan, { opts }: Host): Launcher {
     const clock = opts?.clock
     const at = now(clock)
     const fire = () => send(message(event))
-    // A restored timer has part of its delay behind it. A clock that moved back never adds any.
+    // Part of the delay can be over. A clock that moved back never adds any.
     const { due = Infinity } = run
     if (due <= at) return catchUp({ due, signal, fire }, clock)
     const left = Math.min(ms!, due - at)

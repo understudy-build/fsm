@@ -245,3 +245,41 @@ test("a deadline that passes while it is being armed still fires", () => {
   expect(app.get().state).toBe("closed")
   app.stop()
 })
+
+test("leaving a state takes its overdue deadline off the clock", () => {
+  const model = f.machine("open", {
+    open: { leave: "away", close: deadline(() => 5, "closed") },
+    away: {},
+    closed: {},
+  })
+  const clock = virtualClock()
+  clock.advance(10)
+  const app = f.actor(model, { clock })
+  app.attempt("leave")
+  expect([clock.pending, clock.next]).toEqual([0, undefined])
+  app.stop()
+})
+
+test("an overdue deadline waits again when the clock moves back before it fires", () => {
+  let now = 100
+  const waits: { ms: number; fire: () => void }[] = []
+  const clock = {
+    get now() {
+      return now
+    },
+    schedule(ms: number, fire: () => void) {
+      waits.push({ ms, fire })
+      return () => {}
+    },
+  }
+  const model = f.machine("open", { open: { close: deadline(() => 90, "closed") }, closed: {} })
+  const app = f.actor(model, { clock })
+  now = 50
+  waits[0]!.fire()
+  expect(app.get().state).toBe("open")
+  expect(waits[1]!.ms).toBe(40)
+  now = 90
+  waits[1]!.fire()
+  expect(app.get().state).toBe("closed")
+  app.stop()
+})

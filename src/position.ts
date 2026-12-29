@@ -44,7 +44,7 @@ import {
   type Variant,
 } from "./model.js"
 import { select, type Runs } from "./select.js"
-import { jobs, tree, type Jobs, type Node, type Position } from "./tree.js"
+import { hold, jobs, tree, type Held, type Node, type Position } from "./tree.js"
 
 type Prefixes<K extends string> = [Extract<K, `${string}.${string}`>] extends [never]
   ? never
@@ -466,14 +466,14 @@ function create(
   }
   const entry = model[startup](restore ?? initial) as Snapshot & { outputs?: readonly unknown[] }
   const step: Step = { outputs: [], kind: "stay", ...entry, status: "accepted" }
-  return settle(ctx, { step, restore, work: restore?.work })
+  return settle(ctx, { step, restore, work: restore })
 }
 
 /** The saved work that a step leaves running. There is no clock here, so a session starts the rest. */
 function carry(
   model: RuntimeModel,
-  { step, saved, from, input }: { step: Step; saved: Jobs; from?: Snapshot; input?: boolean },
-): Jobs | undefined {
+  { step, saved, from, input }: { step: Step; saved: Held; from?: Snapshot; input?: boolean },
+): Held {
   const plans = model.plans.filter((plan) => plan.kind !== "child" && plan.kind !== "parallel")
   // Tell of each run whether the save holds it. A run that starts later is not there.
   const held = (entry: typeof step | Snapshot, previous?: Runs<Job, boolean>) =>
@@ -484,28 +484,27 @@ function carry(
       open: ({ kept }) => !previous && kept,
     })
   const names = new Set<string>()
+  const stays = new Set<string>()
   for (const [plan, family] of held(step, from && held(snapshot(from))))
     for (const kept of family.values()) if (kept) names.add(plan.name)
   const read = (state: Snapshot | undefined, name: string) =>
     (state?.data as Record<string, unknown> | undefined)?.[name]
   // A region that a step moved starts its work again.
-  const regions = model.plans.flatMap((plan) =>
-    plan.kind === "parallel" && plan.from.has(step.state) && !step[trail]?.path.length
-      ? plan.members.filter(
-          ({ name }) => !from || (step.kind === "stay" && read(from, name) === read(step, name)),
-        )
-      : [],
-  )
-  const kept = Object.entries(saved).filter(
-    ([job]) => names.has(job) || regions.some(({ name }) => job.startsWith(name + ".")),
-  )
-  return kept.length ? Object.fromEntries(kept) : undefined
+  const same = ({ name }: { readonly name: string }) =>
+    !from || (step.kind === "stay" && read(from, name) === read(step, name))
+  if (!step[trail]?.path.length)
+    for (const plan of model.plans)
+      if (plan.kind === "parallel" && plan.from.has(step.state))
+        for (const member of plan.members) if (same(member)) stays.add(member.name)
+  const only = <A>(all: Readonly<Record<string, A>> = {}, among: ReadonlySet<string>) =>
+    Object.fromEntries(Object.entries(all).filter(([name]) => among.has(name)))
+  return hold({ work: only(saved.work, names), regions: only(saved.regions, stays) })
 }
 
 const empty: Branches<RuntimeNode> = new Map()
 const noChildren = Object.freeze(Object.create(null)) as RuntimeNode["children"]
 
-type Change = { work?: Jobs | undefined } & (
+type Change = { work?: Held | undefined } & (
   | {
       step: Step
       /** The state before the step. A new position has none. */
@@ -605,7 +604,7 @@ function settle(ctx: RuntimeContext, change: Change): TreeStep {
 
 function makeNode(
   ctx: RuntimeContext,
-  placed: { state: Snapshot; branches: Branches<RuntimeNode>; work: Jobs | undefined },
+  placed: { state: Snapshot; branches: Branches<RuntimeNode>; work: Held | undefined },
 ): RuntimeNode {
   const { state, branches, work } = placed
   const { model, internal } = ctx

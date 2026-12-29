@@ -249,6 +249,8 @@ export type Recorded = {
 /** What `reproduce` needs to run an actor again. It is plain JSON whenever the data and events are. */
 export type Recording = {
   readonly version: 1
+  /** What the clock of the actor said at the start. Steps count from there. */
+  readonly since: number
   /** The position before the first step, as `restore` takes it. */
   readonly start: Node
   readonly steps: readonly Recorded[]
@@ -292,6 +294,9 @@ export function record(
   }
   return {
     version: 1,
+    get since() {
+      return read().since
+    },
     get start() {
       return read().start
     },

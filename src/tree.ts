@@ -12,14 +12,22 @@ export type Saved =
   | { readonly due: number; readonly id?: never; readonly done?: never }
   /** It has replied, so it does not run again during this visit. */
   | { readonly done: true; readonly id?: never; readonly due?: never }
-/** By name. The work of a region follows the name of that region and a dot. */
-export type Jobs = Readonly<Record<string, Saved>>
-
-export type Node = Snapshot & {
-  readonly work?: Jobs
-  readonly completion?: "pending" | "refused"
-  readonly children: Readonly<Record<string, Node | Readonly<Record<string, Node>>>>
+/** The running work of one machine, by name, and that of its regions. */
+export type Held = {
+  readonly work?: Readonly<Record<string, Saved>>
+  readonly regions?: Readonly<Record<string, Held>>
 }
+const any = (held: object) => Object.keys(held).length > 0
+/** Leave out what is empty, so that a save without work looks like one from before. */
+export function hold({ work, regions }: Required<Held>): Held {
+  return { ...(any(work) && { work }), ...(any(regions) && { regions }) }
+}
+
+export type Node = Snapshot &
+  Held & {
+    readonly completion?: "pending" | "refused"
+    readonly children: Readonly<Record<string, Node | Readonly<Record<string, Node>>>>
+  }
 
 // Only the tree codec can produce a checked position for a particular model.
 declare const rows: unique symbol
@@ -35,10 +43,11 @@ export type Working = {
   readonly hooks: Set<() => void>
   /** Whether anyone observes the actor. Its selected work starts within the same turn. */
   readonly active: () => boolean
-  /** Visit the runs. The prefix is the region of a run, followed by a dot. */
-  readonly each: (visit: (run: Run, prefix?: string) => void) => void
+  readonly each: (visit: (run: Run) => void) => void
+  /** The regions that run now, by name. */
+  readonly regions?: () => Iterable<readonly [string, Working]>
   /** Carry on from a save, before anything starts. */
-  readonly adopt: (entry: Path & Snapshot, saved: Jobs) => void
+  readonly adopt: (entry: Path & Snapshot, saved: Held) => void
 }
 export type SlotView<A = unknown> = {
   readonly member: { readonly name: string }
@@ -59,7 +68,7 @@ export type Handles = { readonly [tree]?: Branch; readonly [jobs]?: Working } & 
 >
 export type Live = { get: () => Snapshot; children: Handles }
 /** A pure position, which has no session. */
-type Placed = Snapshot & { readonly [tree]?: BranchMap<Placed>; readonly [jobs]?: Jobs }
+type Placed = Snapshot & { readonly [tree]?: BranchMap<Placed>; readonly [jobs]?: Held }
 export type SnapshotTarget = Live | Placed
 
 /** A name holds one child, or a record of children by key. */
@@ -101,13 +110,12 @@ export function captureBranches<A>(
  * Snapshot before aborting any child or awaiting any validator. Without `read`, the work of a live
  * actor stays out, so that all of it starts again.
  */
-export function capture(target: SnapshotTarget, read?: (working: Working) => Jobs): Node {
+export function capture(target: SnapshotTarget, read?: (working: Working) => Held): Node {
   const live = "get" in target ? target : undefined
   const { [tree]: branch, [jobs]: working } = live?.children ?? {}
-  const work = live ? working && read?.(working) : (target as Placed)[jobs]
   return {
     ...(live ? live.get() : snapshot(target as Placed)),
-    ...(work && Object.keys(work).length > 0 && { work }),
+    ...(live ? working && read?.(working) : (target as Placed)[jobs]),
     children: live
       ? captureBranches(branch?.branches(), ({ ref }) => capture(ref, read))
       : captureBranches((target as Placed)[tree], (child) => capture(child)),

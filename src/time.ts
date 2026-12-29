@@ -17,23 +17,21 @@ export function deadline(at: (data: unknown) => number, next: Outcome): unknown 
   function key(data: unknown) {
     const time = at(data)
     if (!Number.isFinite(time) || time < 0) throw new RangeError("Invalid deadline")
-    return time
+    // Negative zero has no place in JSON.
+    return time + 0
   }
   function bindDeadline(this: TimerPlan, { opts }: Host): Launcher {
     const { event } = this
     return (_, { run, signal, send }) => {
       const clock = opts?.clock
       const due = (run.due = run.key as number)
-      const fire = () => send(message(event))
+      const fire = () => (now(clock) < due ? arm() : send(message(event)))
       function arm() {
-        schedule(Math.max(0, due - now(clock)), {
-          clock,
-          signal,
-          fire: () => (now(clock) < due ? arm() : fire()),
-        })
+        const left = due - now(clock)
+        if (left > 0) schedule(left, { clock, signal, fire })
+        else catchUp({ due, signal, fire }, clock)
       }
-      if (due <= now(clock)) catchUp({ due, signal, fire }, clock)
-      else arm()
+      arm()
     }
   }
   return timer(next, { key, [bind]: bindDeadline })
