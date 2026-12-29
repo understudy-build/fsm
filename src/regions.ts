@@ -319,7 +319,13 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
     if (!work) unused(services)
     if (!handles[tree])
       Object.defineProperty(handles, tree, {
-        value: { views: views(), branches: () => none, busy: () => false, hooks: new Set() },
+        value: {
+          clock: opts?.clock,
+          views: views(),
+          branches: () => none,
+          busy: () => false,
+          hooks: new Set(),
+        },
       })
     const store = handles[tree]!.views
     let active: Region[] = []
@@ -346,11 +352,15 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
 
     // An observed start selects the work of every region before any service starts. A commit
     // prepares all of it first, so a failed sibling leaves no changes.
-    const prime = () => active.forEach((item) => item.prime())
+    function prime(state: Snapshot) {
+      work?.prime?.(state)
+      for (const item of active) item.prime()
+    }
     const own = handles[jobs]
     const working: Working = {
       clock: opts?.clock,
       hooks: new Set(),
+      active: () => host.listeners.size > 0,
       each(visit) {
         own?.each(visit)
         for (const item of active) item.each(visit)
@@ -379,7 +389,7 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
         resume()
         const first = host.entry && status === "cold"
         if (first) {
-          prime()
+          prime(state)
           status = "live"
         }
         work?.start(state)

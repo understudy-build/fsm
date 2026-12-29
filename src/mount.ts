@@ -94,7 +94,13 @@ export function mount(plans: readonly Plan[], host: Host): Work {
     for (const fn of hooks) fn()
   }
   Object.defineProperty(handles, tree, {
-    value: { views: store, branches: () => branches, busy: () => starting, hooks },
+    value: {
+      clock: opts?.clock,
+      views: store,
+      branches: () => branches,
+      busy: () => starting,
+      hooks,
+    },
   })
 
   function launch(slot: Slot<Handle>, plan: ChildPlan) {
@@ -189,12 +195,19 @@ export function mount(plans: readonly Plan[], host: Host): Work {
     }
   }
 
+  /** A guard or a key can throw, so read all of them before anything starts. */
+  function prime(state: Snapshot) {
+    work?.prime?.(state)
+    branches ??= choose(children, { step: { kind: "enter", ...state } })
+  }
+
   return {
+    prime,
     start(state) {
-      branches ??= choose(children, { step: { kind: "enter", ...state } })
+      prime(state)
       starting = true
       try {
-        start(branches, {
+        start(branches!, {
           plans,
           ready: () => listeners.size > 0 && !queue.size,
           work: (index) => work!.start(state, index),

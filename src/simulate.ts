@@ -551,6 +551,7 @@ function branch(
         input,
         aborted: signal.aborted,
       })),
+      streams: [...activeStreams.values()].map(({ name, item, input }) => ({ name, item, input })),
       answers: answers
         .filter(({ name, signal }) => !signal.aborted && waits(name))
         .map(({ name, item, value }) => ({ name, item, value })),
@@ -703,9 +704,9 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
     clock,
     /**
      * Everything that decides what can still happen. Two simulations with equal situations answer
-     * every later command alike. `known` numbers the objects that outlive one simulation.
+     * every later command alike. `identify` numbers the objects that outlive one simulation.
      */
-    situation: (known: ReadonlyMap<unknown, number>) => ({
+    situation: (identify: (key: unknown) => number | undefined) => ({
       ...capture(app as unknown as Live),
       open: root.open(),
       // Timers that are due together fire in the order in which they started.
@@ -716,7 +717,7 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
           return {
             path,
             name: plan.name,
-            key: known.get(key),
+            key: identify(key),
             left: done || at === undefined ? undefined : at - clock.now,
           }
         }),
@@ -749,7 +750,7 @@ type Runtime = {
   }
   readonly trace: StepCommand[]
   readonly choices: ReturnType<typeof branch>["choices"]
-  readonly situation: (known: ReadonlyMap<unknown, number>) => object
+  readonly situation: (identify: (key: unknown) => number | undefined) => object
   readonly count: number
   readonly clock: ReturnType<typeof virtualClock>
 }
@@ -806,18 +807,6 @@ const absolute = (plans: readonly Plan[]): boolean =>
       : plan.kind === "timer" && plan.ms === undefined,
   )
 
-// A restart key can be an object that a sample holds, so sending the same sample again keeps the
-// work. A sample may have getters, which nothing here may run.
-function identities(sample: unknown, known = new Map<unknown, number>()) {
-  if (sample === null || typeof sample !== "object" || known.has(sample)) return known
-  known.set(sample, known.size)
-  const inner =
-    sample instanceof Map ? [...sample].flat() : sample instanceof Set ? [...sample] : []
-  const fields = Object.values(Object.getOwnPropertyDescriptors(sample)).map(({ value }) => value)
-  for (const value of [...inner, ...fields]) identities(value, known)
-  return known
-}
-
 /**
  * Breadth-first exploration of sampled public sends, pending replies and the next deadline. It goes
  * on from each situation once. An invariant that reads the history needs every way to get there.
@@ -844,16 +833,26 @@ export function explore<S extends Snapshot, E extends Event, O, R, T, I, P exten
   type W = Watches<S, T>
   type Sample = Command<Exclude<E, { type: P }>, J, W, T>
   const invariants = Object.entries(options.invariants)
-  const { events, tasks, progress, watch, children } = options as SamplesTree
-  const known = identities({ events, tasks, progress, watch, children })
   const timed = absolute((model as unknown as { plans: readonly Plan[] }).plans)
   /** What the invariants read so far, beyond the situation itself. */
   const read = new Set<"time" | "history">()
   let judging = false
+  // The key of a run can be an object that a sample or the module holds. Data that holds it again
+  // keeps the run, unlike data that only looks the same. Such an object turns up in two simulations.
+  const lasting = new Map<unknown, number>()
+  const first = new Map<unknown, number>()
+  let plays = 0
+  function identify(key: unknown) {
+    if (Object(key) !== key) return undefined
+    if (!first.has(key)) first.set(key, plays)
+    else if (first.get(key) !== plays && !lasting.has(key)) lasting.set(key, lasting.size)
+    return lasting.get(key)
+  }
+  const learned = () => read.size + lasting.size
 
-  /** Undefined when an invariant turned out to read more than this search tells apart. */
+  /** Undefined when this search learned of a difference that it had not looked for. */
   function search(): Exploration<Sample> | undefined {
-    const told = read.size
+    const told = learned()
     const history = read.has("history")
     const ends = new Set<string>()
     const cuts = new Set<string>()
@@ -866,7 +865,7 @@ export function explore<S extends Snapshot, E extends Event, O, R, T, I, P exten
       let key: string
       try {
         const now = timed || read.has("time") ? view.clock.now : undefined
-        key = structuralKey({ ...view.situation(known), now }, { ordered: true })
+        key = structuralKey({ ...view.situation(identify), now }, { ordered: true })
       } catch {
         // Some data has no structural key, such as a class instance.
         return false
@@ -880,6 +879,7 @@ export function explore<S extends Snapshot, E extends Event, O, R, T, I, P exten
       if (schedules === maxSchedules)
         return { status: "limited", reason: "maxSchedules", schedules }
       schedules++
+      plays++
       try {
         let failure: string | undefined
         function visit(view: Runtime, cut?: Advance) {
@@ -894,8 +894,9 @@ export function explore<S extends Snapshot, E extends Event, O, R, T, I, P exten
           } finally {
             judging = false
           }
-          if (read.size > told) return true
+          if (learned() > told) return true
           if (met(view, !!cut)) return false
+          if (learned() > told) return true
           // While the clock is advancing, view.trace ends just before this command.
           // Each alternative replaces that advance with its replayable prefix.
           const prefix = cut ? [...view.trace, cut] : view.trace
@@ -921,7 +922,7 @@ export function explore<S extends Snapshot, E extends Event, O, R, T, I, P exten
           play(model, { history: trace as readonly StepCommand[], until: visit, recall })
         const view =
           (rawBrowser ? "production" : process.env.NODE_ENV) === "production" ? run() : mute(run)
-        if (failure === undefined && read.size === told) visit(view)
+        if (failure === undefined && learned() === told) visit(view)
         if (failure !== undefined)
           return {
             status: "broken",
@@ -931,7 +932,7 @@ export function explore<S extends Snapshot, E extends Event, O, R, T, I, P exten
             now: view.clock.now,
             step: view.count,
           }
-        if (read.size > told) return undefined
+        if (learned() > told) return undefined
       } catch (cause) {
         return { status: "crashed", cause, trace: trace as readonly Sample[], schedules }
       }

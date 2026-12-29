@@ -12,6 +12,6 @@ Older saves still load and start their work from the beginning. A `migrate` sche
 
 `explore` goes on from each situation once, so searches that ran into a limit can finish as `"checked"` with far fewer `schedules`. A rule that reads `steps`, `outputs` or an operation `id` still searches every history.
 
-A `view.send` call costs about half as much as before, and so does a pure `next` step. Bundles with an actor grow by less than 0.1 kB gzipped, and those with tasks or timers by 0.3 to 0.4 kB. `waitFor` also accepts a send that a Vue `ref` holds.
+A `view.send` call costs about half as much as before, and so does a pure `next` step. Bundles with an actor grow by less than 0.1 kB gzipped, and those with tasks or timers by 0.4 to 0.5 kB. `waitFor` also accepts a send that a Vue `ref` holds.
 
 If a guard stops the actor during its own send, the tasks of that send now settle as `"stale"`, like the send itself.

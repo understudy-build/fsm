@@ -352,7 +352,6 @@ export function parallel(regions: Record<string, RuntimeModel>): unknown {
       )
     },
   }
-  const plan: ParallelPlan = Object.freeze({ kind: "parallel", members })
   const row: Record<PropertyKey, unknown> = {
     __proto__: null,
     "(regions)": {
@@ -368,7 +367,7 @@ export function parallel(regions: Record<string, RuntimeModel>): unknown {
         }
         for (const [event, choose] of Object.entries(outcomes))
           reply(context, { event, choice: route(choose) as never })
-        jobs.push(plan)
+        jobs.push(Object.freeze<ParallelPlan>({ kind: "parallel", from, members }))
       },
     },
     [shape]: {

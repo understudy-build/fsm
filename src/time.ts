@@ -1,6 +1,6 @@
 import { timer, delay, type TimerPlan, type Timer, type Choice, type Outcome } from "./activity.js"
 import { bind, message } from "./model.js"
-import { now, schedule, type Host, type Launcher } from "./work.js"
+import { catchUp, now, schedule, type Host, type Launcher } from "./work.js"
 
 /** Restart on every accepted public input. Private replies leave the delay alone. */
 export function debounce<S, const C extends Choice<S, void>>(ms: number, next: C): Timer<C, S>
@@ -23,18 +23,17 @@ export function deadline(at: (data: unknown) => number, next: Outcome): unknown 
     const { event } = this
     return (_, { run, signal, send }) => {
       const clock = opts?.clock
-      const target = run.key as number
+      const due = (run.due = run.key as number)
+      const fire = () => send(message(event))
       function arm() {
-        schedule(Math.max(0, target - now(clock)), {
+        schedule(Math.max(0, due - now(clock)), {
           clock,
           signal,
-          fire() {
-            if (now(clock) < target) arm()
-            else send(message(event))
-          },
+          fire: () => (now(clock) < due ? arm() : fire()),
         })
       }
-      arm()
+      if (due <= now(clock)) catchUp({ due, signal, fire }, clock)
+      else arm()
     }
   }
   return timer(next, { key, [bind]: bindDeadline })

@@ -43,8 +43,8 @@ import {
   type Snapshot,
   type Variant,
 } from "./model.js"
-import { select } from "./select.js"
-import { jobs, tree, type Jobs, type Node, type Position, type Saved } from "./tree.js"
+import { select, type Runs } from "./select.js"
+import { jobs, tree, type Jobs, type Node, type Position } from "./tree.js"
 
 type Prefixes<K extends string> = [Extract<K, `${string}.${string}`>] extends [never]
   ? never
@@ -475,28 +475,31 @@ function carry(
   { step, saved, from, input }: { step: Step; saved: Jobs; from?: Snapshot; input?: boolean },
 ): Jobs | undefined {
   const plans = model.plans.filter((plan) => plan.kind !== "child" && plan.kind !== "parallel")
-  const open = (plan: Job, key: unknown, kept: boolean) => ({
-    key,
-    saved: kept ? saved[plan.name] : undefined,
-  })
-  type Held = ReturnType<typeof open>
-  const previous = from && select<Job, Held>(plans, { step: { ...from, kind: "stay" } }, open)
-  const runs = select<Job, Held>(plans, { step, previous, input }, (...run) =>
-    from ? { key: run[1], saved: undefined } : open(...run),
-  )
-  const kept: Record<string, Saved> = {}
-  for (const [plan, family] of runs)
-    for (const run of family.values()) if (run.saved) kept[plan.name] = run.saved
-  // A region that a step moved starts its work again.
+  // Tell of each run whether the save holds it. A run that starts later is not there.
+  const held = (entry: typeof step | Snapshot, previous?: Runs<Job, boolean>) =>
+    select<Job, boolean>(plans, {
+      step: entry,
+      previous,
+      input: previous && input,
+      open: ({ kept }) => !previous && kept,
+    })
+  const names = new Set<string>()
+  for (const [plan, family] of held(step, from && held(snapshot(from))))
+    for (const kept of family.values()) if (kept) names.add(plan.name)
   const read = (state: Snapshot | undefined, name: string) =>
     (state?.data as Record<string, unknown> | undefined)?.[name]
-  for (const plan of model.plans)
-    if (plan.kind === "parallel" && !step[trail]?.path.length)
-      for (const { name } of plan.members)
-        if (!from || (step.kind === "stay" && read(from, name) === read(step, name)))
-          for (const [job, run] of Object.entries(saved))
-            if (job.startsWith(name + ".")) kept[job] = run
-  return Object.keys(kept).length ? kept : undefined
+  // A region that a step moved starts its work again.
+  const regions = model.plans.flatMap((plan) =>
+    plan.kind === "parallel" && plan.from.has(step.state) && !step[trail]?.path.length
+      ? plan.members.filter(
+          ({ name }) => !from || (step.kind === "stay" && read(from, name) === read(step, name)),
+        )
+      : [],
+  )
+  const kept = Object.entries(saved).filter(
+    ([job]) => names.has(job) || regions.some(({ name }) => job.startsWith(name + ".")),
+  )
+  return kept.length ? Object.fromEntries(kept) : undefined
 }
 
 const empty: Branches<RuntimeNode> = new Map()

@@ -41,7 +41,7 @@ import type { History } from "./scope.js"
 import { install } from "./send.js"
 import type { Node } from "./tree.js"
 import type { Stream, KeyedWatchKeys } from "./watch.js"
-import { dueOf, now, schedule, type Launcher, type Host, type Task } from "./work.js"
+import { catchUp, now, schedule, type Launcher, type Host, type Task } from "./work.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
@@ -530,6 +530,7 @@ export type ChildPlan = Home & {
 /** The regions of a state. Each one runs the plans of its own machine. */
 export type ParallelPlan = {
   readonly kind: "parallel"
+  readonly from: ReadonlySet<string>
   readonly members: readonly { readonly name: string; readonly model: ChildModel }[]
   readonly [runtime]?: never
 }
@@ -850,9 +851,14 @@ function bindTimer(this: TimerPlan, { opts }: Host): Launcher {
   const { event, ms } = this
   return (_, { run, signal, send }) => {
     const clock = opts?.clock
+    const at = now(clock)
+    const fire = () => send(message(event))
     // A restored timer has part of its delay behind it. A clock that moved back never adds any.
-    const left = Math.max(0, dueOf(run, clock) - now(clock))
-    schedule(Math.min(ms!, left), { signal, clock, fire: () => send(message(event)) })
+    const { due = Infinity } = run
+    if (due <= at) return catchUp({ due, signal, fire }, clock)
+    const left = Math.min(ms!, due - at)
+    run.due = at + left
+    schedule(left, { signal, clock, fire })
   }
 }
 

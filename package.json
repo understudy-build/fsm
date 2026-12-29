@@ -87,7 +87,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsrs --noEmit && tsrs -p tests/integration/tsconfig.json",
-    "test": "pnpm build && vitest run && vitest run --mode dist tests/visual.test.ts tests/visual-source.test.ts",
+    "test": "pnpm build && vitest run && vitest run --mode dist",
     "test:package": "pnpm build && node tests/package/check.mjs",
     "format": "oxfmt",
     "format:check": "oxfmt --check",

@@ -9,8 +9,6 @@ export type Member = ChildPlan["members"][number]
 // A slot belongs to one visit. A retained slot keeps its identity across updates,
 // even when its child has finished or the parent has paused.
 export type Slot<T> = {
-  /** The member itself, or the key of a keyed child. */
-  readonly key: Member | Key
   readonly member: Member
   readonly id: Key | undefined
   child: { active: T; saved?: never } | { saved: Node | undefined; active?: never }
@@ -28,23 +26,27 @@ export function choose<T>(
   },
 ): Branches<T> {
   const { step, previous, restore } = options
-  return select<ChildPlan, Slot<T>>(plans, { step, previous }, (plan, item, kept) => {
-    const key = item as Member | Key
-    const member = typeof key === "object" ? key : plan.members[0]!
-    const id = typeof key === "object" ? undefined : key
-    const saved =
-      kept && restore && Object.hasOwn(restore, member.name) ? restore[member.name] : undefined
-    return {
-      key,
-      member,
-      id,
-      child: {
-        saved:
-          id === undefined
-            ? (saved as Node | undefined)
-            : (saved as Record<string, Node> | undefined)?.[encodeKey(id)],
-      },
-    }
+  return select<ChildPlan, Slot<T>>(plans, {
+    step,
+    previous,
+    open({ plan, key: item, kept }) {
+      // The member itself, or the key of a keyed child.
+      const key = item as Member | Key
+      const member = typeof key === "object" ? key : plan.members[0]!
+      const id = typeof key === "object" ? undefined : key
+      const saved =
+        kept && restore && Object.hasOwn(restore, member.name) ? restore[member.name] : undefined
+      return {
+        member,
+        id,
+        child: {
+          saved:
+            id === undefined
+              ? (saved as Node | undefined)
+              : (saved as Record<string, Node> | undefined)?.[encodeKey(id)],
+        },
+      }
+    },
   })
 }
 

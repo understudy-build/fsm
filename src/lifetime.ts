@@ -32,8 +32,10 @@ export type Run = {
   outcome?: ReturnType<typeof deferred> | undefined
   /** Services see it as `runId`. A save writes it down, so the run keeps it in another process. */
   id?: string | undefined
-  /** When a timer fires. */
+  /** When a timer fires, once it started or a save told it. */
   due?: number | undefined
+  /** Its place among all that started. Timers that are due together fire in this order. */
+  turn?: number
   /** It replied, so it does not run again during this visit. */
   done?: true | undefined
   /** A later commit dropped it, so its replies count for nothing. */
@@ -97,6 +99,8 @@ export type Work = {
   interrupt(): void
 }
 
+let turns = 0
+
 // A task, timer or watch installs the scheduler. Child-only trees need none of it.
 export function manage(plans: readonly Job[], host: Host): Work {
   const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
@@ -111,15 +115,17 @@ export function manage(plans: readonly Job[], host: Host): Work {
   let selected = false
   // The next start comes from a first subscriber, not from a step that a save already followed.
   let cold = true
-  let order = plans
+  // The timers of a save, in the order in which they started then.
+  const resumed: Run[] = []
   const ready = () => listeners.size > 0 && !queue.size
   function each(visit: (run: Run) => void) {
     for (const family of runs.values()) for (const run of family.values()) visit(run)
   }
 
   function begin(run: Run) {
-    if (run.controller || run.done || !ready()) return
+    if (run.controller || run.done || run.over || !ready()) return
     const { plan } = run
+    run.turn = ++turns
     const { signal } = (run.controller = new AbortController())
     if (plan.kind === "task") run.outcome ??= deferred(host.receipt)
     control?.began(run)
@@ -170,16 +176,13 @@ export function manage(plans: readonly Job[], host: Host): Work {
     const closing = !!host.owner?.terminal(change)
     const next =
       live && !idle
-        ? select<Job, Run>(
-            plans,
-            {
-              step: change,
-              previous: fresh ? undefined : runs,
-              input: event && !internal.has(event.type),
-              closing,
-            },
-            (plan, key) => ({ plan, key }),
-          )
+        ? select<Job, Run>(plans, {
+            step: change,
+            previous: fresh ? undefined : runs,
+            input: event && !internal.has(event.type),
+            closing,
+            open: ({ plan, key }) => ({ plan, key }),
+          })
         : new Map()
 
     return (after) => {
@@ -198,7 +201,6 @@ export function manage(plans: readonly Job[], host: Host): Work {
         }
       })
       runs = next
-      order = plans
       selected = live
       cold ||= !live
       // Reserve the selected run before a subscriber can enqueue another edit. Without a
@@ -227,17 +229,25 @@ export function manage(plans: readonly Job[], host: Host): Work {
   const working: Working = {
     clock: opts?.clock,
     hooks: new Set(),
+    active: () => listeners.size > 0,
     each,
     adopt(entry, saved) {
-      runs = select<Job, Run>(plans, { step: entry }, (plan, key, kept) => {
-        const run: Run = { ...(kept && saved[plan.name]), plan, key }
-        if (!production && run.done) spent(handles, run)
-        return run
+      const names = Object.keys(saved)
+      runs = select<Job, Run>(plans, {
+        step: entry,
+        open({ plan, key, kept }) {
+          const { name } = plan
+          const run: Run = {
+            ...(kept && Object.hasOwn(saved, name) && saved[name]),
+            plan,
+            key,
+          }
+          if (run.due !== undefined) resumed[names.indexOf(name)] = run
+          if (!production && run.done) spent(handles, run)
+          return run
+        },
       })
       selected = true
-      // Several timers can be overdue. The one that was due first must fire first.
-      const due = ({ name }: Job) => saved[name]?.due ?? 0
-      order = [...plans].sort((a, b) => due(a) - due(b))
     },
   }
   // Regions save their work with that of the state that runs them, so they replace this.
@@ -249,7 +259,8 @@ export function manage(plans: readonly Job[], host: Host): Work {
     prime,
     start(state, index) {
       prime(state)
-      for (const plan of index == null ? order : [order[index]!]) runs.get(plan)?.forEach(begin)
+      resumed.forEach(begin)
+      for (const plan of index == null ? plans : [plans[index]!]) runs.get(plan)?.forEach(begin)
       if (cold) for (const tell of working.hooks) tell()
       cold = false
     },

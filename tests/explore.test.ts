@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
 
-import { batch, deadline, debounce, resource } from "../src/activities.js"
+import { batch, deadline, debounce, resource, watch } from "../src/activities.js"
 import { child, group, join, parallel } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { explore } from "../src/verify.js"
@@ -8,6 +8,7 @@ import { explore } from "../src/verify.js"
 type View = {
   readonly get: () => unknown
   readonly pending: readonly { readonly name: string; readonly input: unknown }[]
+  readonly streams: readonly { readonly name: string; readonly input: unknown }[]
   readonly children: object
   readonly steps: readonly unknown[]
 }
@@ -40,7 +41,8 @@ function show(view: View): string {
       ? [...item].map(([key, one]) => [String(key), show(one as View)])
       : show(item as View),
   ])
-  return JSON.stringify([view.get(), view.pending.map(({ name, input }) => [name, input]), below])
+  const inputs = [...view.pending, ...view.streams].map(({ name, input }) => [name, input])
+  return JSON.stringify([view.get(), inputs, below])
 }
 
 const job = f.machine("busy", {
@@ -252,4 +254,73 @@ test("a rule about the time sees every moment", () => {
     invariants: { early: (view) => view.get().state === "on" || view.now < 10 },
   })
   expect(result).toMatchObject({ status: "broken", invariant: "early", now: 10 })
+})
+
+test("a stream that still has an older input makes another situation", () => {
+  type Room = { readonly n: number; readonly marked: boolean }
+  const model = f.machine("idle", {
+    idle: { start: f.to("on", (_, n: number) => ({ n, marked: false })) },
+    on: f.on(f.data<Room>, {
+      reset: f.stay((data) => ({ ...data, n: 0 })),
+      // Only a room that was reset takes the mark, so no other order of events gets there.
+      mark: f.stay(({ n }) => ({ n, marked: n === 0 })),
+      feed: watch({ key: () => 0, each: f.stay((data) => data) }),
+    }),
+  })
+  const events = [
+    { type: "start", data: 1 },
+    { type: "start", data: 2 },
+    { type: "reset" },
+    { type: "mark" },
+  ]
+  const { merged, seen } = compare(model, {
+    depth: 3,
+    events,
+    tasks: {},
+    watch: { feed: [{ value: undefined }] },
+  })
+  expect(merged.status).not.toBe("crashed")
+  expect(seen.merged).toEqual(seen.every)
+})
+
+test("a machine can read the order of its fields, so the search keeps it apart", () => {
+  const model = f.machine("idle", {
+    idle: { start: f.to("on", (_, draft: Record<string, number>) => ({ draft, first: "" })) },
+    on: f.on(f.data<{ draft: Record<string, number>; first: string }>, {
+      look: f.stay(({ draft }) => ({ draft, first: Object.keys(draft)[0]! })),
+    }),
+  })
+  const events = [
+    { type: "start", data: { a: 1, b: 2 } },
+    { type: "start", data: { b: 2, a: 1 } },
+    { type: "look" },
+  ]
+  const { merged, seen } = compare(model, { depth: 2, events, tasks: {} })
+  expect(merged.status).not.toBe("crashed")
+  expect(seen.merged).toEqual(seen.every)
+})
+
+test("an object that the module holds identifies work as a sample does", () => {
+  const [one, two] = [{ q: "x" }, { q: "x" }]
+  type Search = { readonly query: object; readonly n: number }
+  const model = f.machine("idle", {
+    idle: {
+      left: f.to("on", () => ({ query: one, n: 0 })),
+      right: f.to("on", () => ({ query: two, n: 0 })),
+    },
+    on: f.on(f.data<Search>, {
+      bump: f.stay((data) => ({ ...data, n: data.n + 1 })),
+      // This starts the task again only after "right".
+      pick: f.stay((data) => ({ ...data, query: one })),
+      find: f.task(f.data<number>, {
+        key: ({ query }) => query,
+        done: f.stay((data) => data),
+        fail: f.stay((data) => data),
+      }),
+    }),
+  })
+  const events = ["left", "right", "bump", "pick"]
+  const { merged, seen } = compare(model, { depth: 3, events, tasks: { find: [{ value: 7 }] } })
+  expect(merged.status).not.toBe("crashed")
+  expect(seen.merged).toEqual(seen.every)
 })

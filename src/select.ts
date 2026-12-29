@@ -28,7 +28,7 @@ export function perKey(keys: (data: unknown) => Iterable<Key>) {
  */
 export type Runs<P, T> = Map<P, Map<unknown, T>>
 
-type Change<P, T> = {
+type Selection<P, T> = {
   /** A saved position enters nothing, unless an automatic rule leaves it at once. */
   readonly step: Path & Snapshot & { readonly kind?: string }
   readonly previous?: Runs<P, T> | undefined
@@ -36,6 +36,8 @@ type Change<P, T> = {
   readonly input?: boolean | undefined
   /** A child reached its exit. It keeps what a group still shares and starts nothing. */
   readonly closing?: boolean | undefined
+  /** Make what starts. `kept` tells whether the visit that owns the plan survived the step. */
+  readonly open: (start: { readonly plan: P; readonly key: unknown; readonly kept: boolean }) => T
 }
 
 /** Whether a group owns the plan and has this state too. */
@@ -46,9 +48,7 @@ export function keeps({ group, from }: Home, state: string) {
 /** Decide what stays and what starts, before anything stops. Guards and keys can throw here. */
 export function select<P extends Exclude<Plan, { kind: "parallel" }>, T>(
   plans: readonly P[],
-  { step, previous, input, closing }: Change<P, T>,
-  /** `kept` tells whether the visit that owns the plan survived the step. */
-  open: (plan: P, key: unknown, kept: boolean) => T,
+  { step, previous, input, closing, open }: Selection<P, T>,
 ): Runs<P, T> {
   const { state, data } = step
   const path = step[trail]?.path
@@ -64,7 +64,7 @@ export function select<P extends Exclude<Plan, { kind: "parallel" }>, T>(
     } else if (!plan.when || plan.when(data)) {
       const runs = new Map<unknown, T>()
       for (const key of plan.items?.(data) ?? [plan.key?.(data)])
-        runs.set(key, prior?.get(key) ?? open(plan, key, kept))
+        runs.set(key, prior?.get(key) ?? open({ plan, key, kept }))
       next.set(plan, runs)
     }
   }

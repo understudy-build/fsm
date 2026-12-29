@@ -1,7 +1,7 @@
-import { expect, test } from "vitest"
+import { expect, test, vi } from "vitest"
 import * as z from "zod"
 
-import { batch, deadline, debounce, resource } from "../src/activities.js"
+import { batch, deadline, debounce, resource, watch } from "../src/activities.js"
 import { child, group, parallel, position } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { explain, record } from "../src/inspect.js"
@@ -30,6 +30,17 @@ function service<V>() {
     return new Promise<V>((resolve) => calls.push({ input, runId, resolve }))
   }
   return { calls, run }
+}
+
+/** A key-value store in memory, and the work that it holds for the actor. */
+function shelf() {
+  const entries = new Map<string, string>()
+  const storage: persist.SyncStorage = {
+    getItem: (key) => entries.get(key) ?? null,
+    setItem: (key, value) => void entries.set(key, value),
+  }
+  const node = () => JSON.parse(entries.get("k")!).value
+  return { entries, storage, node, saved: () => node().work }
 }
 
 const session = f.machine("active", {
@@ -417,18 +428,14 @@ test("an attached store names a run before its service starts, and records a ref
       send: f.task(f.data<number>, { done: f.stay(() => f.refuse("unusable")), fail: "idle" }),
     },
   })
-  const entries = new Map<string, string>()
-  const storage: persist.SyncStorage = {
-    getItem: (key) => entries.get(key) ?? null,
-    setItem: (key, value) => void entries.set(key, value),
-  }
+  const { storage, saved } = shelf()
   const store = persist.persister(storage, persist.tree(model))
   const seen: unknown[] = []
   let answer: (value: number) => void = () => {}
   const app = f.actor(model, {
     tasks: {
       send(_, { runId }) {
-        seen.push(JSON.parse(entries.get("k")!).value.work, { send: { id: runId } })
+        seen.push(saved(), { send: { id: runId } })
         return new Promise<number>((resolve) => (answer = resolve))
       },
     },
@@ -438,20 +445,13 @@ test("an attached store names a run before its service starts, and records a ref
   expect(seen).toHaveLength(2)
   expect(seen[0]).toEqual(seen[1])
   answer(1)
-  await expect
-    .poll(() => JSON.parse(entries.get("k")!).value.work)
-    .toEqual({ send: { done: true } })
+  await expect.poll(saved).toEqual({ send: { done: true } })
   app.stop()
 })
 
 test("an attached store learns of work that starts with the first subscriber", () => {
   const paired = f.machine("both", { both: parallel({ left: upload, right: upload }) })
-  const entries = new Map<string, string>()
-  const storage: persist.SyncStorage = {
-    getItem: (key) => entries.get(key) ?? null,
-    setItem: (key, value) => void entries.set(key, value),
-  }
-  const saved = () => JSON.parse(entries.get("k")!).value.work
+  const { entries, storage, saved } = shelf()
   const clock = clockAt(0)
 
   const { calls, run: save } = service<void>()
@@ -492,4 +492,299 @@ test("a recording that starts beside a running timer reproduces it", () => {
   app.stop()
   expect(recording.steps.at(-1)).toMatchObject({ state: "off" })
   expect(reproduce(model, recording).status).toBe("same")
+})
+
+test("an attached store records a refused reply of a child and of its own child", () => {
+  const leaf = f.machine("on", {
+    on: {
+      tip: f.after(
+        5,
+        f.stay(() => f.refuse("no")),
+      ),
+      ping: f.stay(),
+    },
+  })
+  const branch = f.machine("up", {
+    up: {
+      leaf: child(leaf),
+      hint: f.after(
+        7,
+        f.stay(() => f.refuse("no")),
+      ),
+    },
+  })
+  const root = f.machine("page", { page: { branch: child(branch) } })
+  const clock = clockAt(0)
+  const app = f.actor(root, { clock })
+  const codec = persist.tree(root)
+  const { entries, storage } = shelf()
+  const detach = persist.persister(storage, codec).attach(app, "k")
+  clock.advance(5)
+  expect(entries.get("k")).toBe(ok(codec.save(app)))
+  expect(entries.get("k")).toContain('"tip":{"done":true}')
+  clock.advance(2)
+  expect(entries.get("k")).toBe(ok(codec.save(app)))
+  expect(entries.get("k")).toContain('"hint":{"done":true}')
+  detach()
+  const last = entries.get("k")
+  app.children.branch!.children.leaf!.attempt("ping")
+  expect(entries.get("k")).toBe(last)
+  app.stop()
+})
+
+test("a save leaves an actor that nobody observes as it was", () => {
+  const codec = persist.tree(session)
+  const clock = clockAt(0)
+  const app = f.actor(session, { run: "observed", clock })
+  app.attempt("touch")
+  expect(ok(codec.save(app))).toBe(file({ state: "active", children: {} }))
+  clock.advance(100)
+  app.subscribe(() => {})
+  clock.advance(99)
+  expect(app.get().state).toBe("active")
+  clock.advance(1)
+  expect(app.get().state).toBe("expired")
+  app.stop()
+})
+
+test("timers that are due together fire in the order in which they started", () => {
+  const model = f.machine(
+    { state: "open", data: { n: 0 } },
+    {
+      open: f.on(f.schema(z.strictObject({ n: z.number() })), {
+        bump: f.stay(({ n }) => ({ n: n + 1 })),
+        ping: f.stay((data) => data),
+        first: f.after(10, { key: ({ n }) => n, next: "one" }),
+        second: f.after(10, "two"),
+      }),
+      one: f.discard,
+      two: f.discard,
+    },
+  )
+  const codec = persist.tree(model)
+  const clock = clockAt(0)
+  const app = f.actor(model, { clock })
+  app.attempt("bump")
+  const text = ok(codec.save(app))
+  clock.advance(10)
+  expect(app.get().state).toBe("two")
+  app.stop()
+  const placed = position(model, { restore: ok(codec.restore(text)) })
+  if (!placed.is("open")) throw new Error(placed.state)
+  const step = placed.next.ping()
+  if (step.status !== "accepted") throw new Error(step.status)
+  const stepped = ok(codec.save(step.position))
+  for (const [ms, left, saved] of [
+    [4, 6, text],
+    [500, 0, text],
+    [4, 6, stepped],
+  ] as const) {
+    const later = clockAt(ms)
+    const restore = ok(codec.restore(saved))
+    const next = f.actor(model, { run: "observed", clock: later, restore })
+    // A step before the first subscriber keeps the saved order.
+    next.attempt("ping")
+    next.subscribe(() => {})
+    later.advance(left)
+    expect(next.get().state).toBe("two")
+    next.stop()
+  }
+})
+
+test("a restored timer starts before a task, which can already see when it fires", () => {
+  const model = f.machine("busy", {
+    busy: { work: f.task({ done: "over", fail: "over" }), limit: f.after(60, "over") },
+    over: {},
+  })
+  const codec = persist.tree(model)
+  const seen: unknown[] = []
+  function open(ms: number, text?: string) {
+    const clock = clockAt(ms)
+    const restore = text === undefined ? undefined : ok(codec.restore(text))
+    const work = () => (seen.push(clock.next), never())
+    return f.actor(model, { clock, restore, tasks: { work } })
+  }
+  const app = open(0)
+  const text = ok(codec.save(app))
+  app.stop()
+  open(20, text).stop()
+  expect(seen).toEqual([60, 60])
+})
+
+test("overdue timers of regions and children fire in the order in which they were due", () => {
+  const wait = (ms: number) => f.machine("on", { on: { limit: f.after(ms, "off") }, off: {} })
+  const model = f.machine("page", {
+    page: parallel({ slow: wait(60), fast: wait(10) })({
+      late: child(wait(50)),
+      early: child(wait(20)),
+    }),
+  })
+  const codec = persist.tree(model)
+  const app = f.actor(model, { clock: clockAt(0) })
+  const restore = ok(codec.restore(ok(codec.save(app))))
+  app.stop()
+  const clock = clockAt(99)
+  const next = f.actor(model, { clock, restore })
+  const order: string[] = []
+  const look = () => {
+    const { slow, fast } = next.get().data
+    const { late, early } = next.children
+    const all = { slow, fast, late: late!.get(), early: early!.get() }
+    for (const [name, { state }] of Object.entries(all))
+      if (state === "off" && !order.includes(name)) order.push(name)
+  }
+  next.subscribe(look)
+  for (const name of ["late", "early"] as const) next.children[name]!.subscribe(look)
+  clock.advance(0)
+  expect(order).toEqual(["fast", "early", "late", "slow"])
+  expect(clock.pending).toBe(0)
+  next.stop()
+})
+
+test("an overdue timer still fires when an earlier one stops its neighbour", () => {
+  const side = f.machine("on", {
+    on: { quick: f.after(10, "off"), slow: f.after(20, "off") },
+    off: {},
+  })
+  const other = f.machine("on", { on: { limit: f.after(30, "off") }, off: {} })
+  const model = f.machine("page", { page: parallel({ other, side }) })
+  const codec = persist.tree(model)
+  const app = f.actor(model, { clock: clockAt(0) })
+  const restore = ok(codec.restore(ok(codec.save(app))))
+  app.stop()
+  const clock = clockAt(99)
+  const next = f.actor(model, { clock, restore })
+  clock.advance(0)
+  expect(next.get().data).toMatchObject({ side: { state: "off" }, other: { state: "off" } })
+  next.stop()
+})
+
+test("a clock that moved back is saved as it is now", () => {
+  const codec = persist.tree(session)
+  const app = f.actor(session, { clock: clockAt(5_000) })
+  const restore = ok(codec.restore(ok(codec.save(app))))
+  app.stop()
+  const clock = clockAt(0)
+  const next = f.actor(session, { clock, restore })
+  clock.advance(50)
+  expect(ok(codec.restore(ok(codec.save(next)))).work).toEqual({ expiry: { due: 100 } })
+  next.stop()
+})
+
+test("a save cannot stop work that never finishes, or name what every object has", () => {
+  const model = f.machine("on", {
+    on: {
+      feed: watch({ each: f.stay() }),
+      hold: resource<string>()({ done: f.stay(), fail: "off" }),
+      constructor: f.after(10, "off"),
+    },
+    off: {},
+  } as never) as unknown as typeof session
+  const codec = persist.tree(model)
+  const work = { feed: { done: true }, hold: { done: true }, gone: { due: 1 } }
+  const text = file({ state: "on", work, children: {} })
+  const started: string[] = []
+  const app = f.actor(model, {
+    clock: clockAt(0),
+    restore: ok(codec.restore(text)),
+    watch: { feed: () => void started.push("feed") },
+    tasks: { hold: () => (started.push("hold"), never()), "hold.release": never },
+  } as never)
+  expect(started.sort()).toEqual(["feed", "hold"])
+  expect(ok(codec.save(app))).toBe(
+    file({ state: "on", work: { constructor: { due: 10 } }, children: {} }),
+  )
+  app.stop()
+  const placed = position(model, { restore: ok(codec.restore(text)) })
+  expect(ok(codec.save(placed))).toBe(file({ state: "on", children: {} }))
+})
+
+test("whatever a codec restores, it can save again", () => {
+  const codec = persist.tree(session)
+  const text = '{"version":1,"value":{"state":"active","work":{"expiry":{"due":-0}},"children":{}}}'
+  const placed = position(session, { restore: ok(codec.restore(text)) })
+  expect(ok(codec.save(placed))).toBe(text.replace("-0", "0"))
+})
+
+test("a save drops the work of a region that its state does not run", () => {
+  const side = f.machine("on", { on: { t: f.after(9, "off") }, off: {} })
+  const model = f.machine("rest", {
+    rest: { ping: f.stay(), go: "both" },
+    both: parallel({ r: side }),
+  })
+  const codec = persist.tree(model)
+  const stale = file({ state: "rest", work: { "r.t": { due: 1 } }, children: {} })
+  const restored = ok(codec.restore(stale))
+  expect(restored).not.toHaveProperty("work")
+  // The same work, given to the pure tree without a codec.
+  const restore = { ...restored, work: { "r.t": { due: 1 } } }
+  const placed = position(model, { restore })
+  if (!placed.is("rest")) throw new Error(placed.state)
+  const step = placed.next.ping()
+  if (step.status !== "accepted") throw new Error(step.status)
+  expect(ok(codec.save(step.position))).toBe(file({ state: "rest", children: {} }))
+})
+
+test("nothing starts when a guard throws anywhere below the first subscriber", () => {
+  const inner = f.machine("on", { on: {} })
+  const when = () => {
+    throw new Error("guard")
+  }
+  const nested = f.machine("up", {
+    up: parallel({ inner })({ limit: f.after(5, { when, next: "down" }) }),
+    down: {},
+  })
+  const busy = f.machine("busy", {
+    busy: { work: f.task({ done: "over", fail: "over" }) },
+    over: {},
+  })
+  const model = f.machine("page", { page: parallel({ left: busy, right: nested }) })
+  let calls = 0
+  const work = () => (calls++, never())
+  const app = f.actor(model, { run: "observed", children: { left: { tasks: { work } } } })
+  expect(() => app.subscribe(() => {})).toThrow("guard")
+  expect(calls).toBe(0)
+  app.stop()
+})
+
+test("a recording in production counts from the clock of the actor", () => {
+  const part = f.machine("on", { on: { limit: f.after(50, "off") }, off: {} })
+  const model = f.machine("page", { page: { part: child(part) } })
+  vi.stubEnv("NODE_ENV", "production")
+  try {
+    const clock = clockAt(1_000)
+    const app = f.actor(model, { clock })
+    clock.advance(45)
+    const tape = record(app)
+    clock.advance(5)
+    const recording = tape.toJSON()
+    expect(recording.start.children).toMatchObject({ part: { work: { limit: { due: 5 } } } })
+    expect(recording.steps).toMatchObject([{ at: 5, in: [["part"]], state: "off" }])
+    expect(reproduce(model, recording).status).toBe("same")
+    app.stop()
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})
+
+test("a key of negative zero names the same run as zero, and explain agrees", () => {
+  const model = f.machine(
+    { state: "on", data: { n: 0 } },
+    {
+      on: f.on(f.data<{ n: number }>, {
+        set: f.stay((_, n: number) => ({ n })),
+        work: f.task({ key: ({ n }) => n, done: f.stay((data) => data), fail: "off" }),
+      }),
+      off: f.discard,
+    },
+  )
+  const { calls, run: work } = service<void>()
+  const app = f.actor(model, { tasks: { work } })
+  expect(String(explain(app, { type: "set", data: -0 }))).not.toContain("starts work")
+  expect(String(explain(app, { type: "set", data: 1 }))).toContain("starts work")
+  app.attempt("set", -0)
+  expect(calls).toHaveLength(1)
+  app.attempt("set", 1)
+  expect(calls).toHaveLength(2)
+  app.stop()
 })

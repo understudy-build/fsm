@@ -1,6 +1,7 @@
 import type { ChildModel, ChildPlan } from "./activity.js"
-import { observers, type ActorOf, type Observable } from "./actor.js"
+import type { ActorOf, Observable } from "./actor.js"
 import type { Codable, Shape, State, InferredRow } from "./author.js"
+import { watchActor } from "./autosave.js"
 import type { PersistBinding } from "./binding.js"
 import type { Member, None, Parallel, RowsOf, TreeNames as ChildNames } from "./child.js"
 import { shape } from "./edge.js"
@@ -9,7 +10,6 @@ import type { Machine } from "./machine.js"
 import {
   invalid,
   snapshot as snapshotOf,
-  stopped,
   type Fits,
   type IsVoid,
   type Snapshot,
@@ -17,20 +17,10 @@ import {
   type Variant,
 } from "./model.js"
 import type { TreeOf } from "./position.js"
-import { save } from "./saved.js"
+import { resumable, save } from "./saved.js"
 import type { Issue, Schema } from "./schema.js"
 import { keeps, validKey } from "./select.js"
-import type { Waiter } from "./send.js"
-import {
-  encodeKey,
-  jobs,
-  tree as treeSymbol,
-  type Jobs,
-  type Live,
-  type Node,
-  type Position,
-  type SnapshotTarget,
-} from "./tree.js"
+import { encodeKey, type Node, type Position, type SnapshotTarget } from "./tree.js"
 export type { Issue } from "./schema.js"
 
 let encoder: TextEncoder | undefined
@@ -472,21 +462,6 @@ type TreeStatePart<M> =
 
 type TreeSchemaNode<M> = TreeStatePart<M> & ChildConfigs<RowsOf<M>>
 
-// A name can belong to work that a newer machine renamed. That work starts like any other.
-function isWork(value: unknown): value is Jobs {
-  return (
-    record(value) &&
-    Object.values(value).every(
-      (saved) =>
-        record(saved) &&
-        Object.keys(saved).length === 1 &&
-        ((typeof saved.id === "string" && saved.id !== "") ||
-          Number.isFinite(saved.due) ||
-          saved.done === true),
-    )
-  )
-}
-
 type NodeParser = {
   readonly parse: (input: unknown, path: Path) => Decoded<Node>
   readonly encode?: (node: Node) => Node
@@ -534,7 +509,6 @@ function parser(
     const fail = (message: string, field: string[] = []) => reject([...path, ...field], message)
     if (!record(input) || !record(input.children)) return fail("Expected a state and its children")
     const { children: nodes, completion, work, ...own } = input
-    if (work !== undefined && !isWork(work)) return fail("Expected saved work", ["work"])
     if (completion === "pending") return fail("Parent did not accept child completion")
     const refused = completion === "refused"
     if (completion !== undefined && !refused) return fail("Unexpected completion", ["completion"])
@@ -543,6 +517,9 @@ function parser(
     if (checked.status !== "ok") return checked
     const { state, data } = checked.value
     if (!model.states.includes(state)) return fail("Unknown state", ["state"])
+    const known =
+      work === undefined ? {} : record(work) && resumable(work, { model, at: checked.value })
+    if (!known) return fail("Expected saved work", ["work"])
     const children: Record<string, Node | Record<string, Node>> = Object.create(null)
     const names = new Set(Object.keys(nodes))
     const targets = done && Object.hasOwn(done, state) ? done[state] : undefined
@@ -602,7 +579,7 @@ function parser(
       status: "ok",
       value: {
         ...snapshotOf<Snapshot>(checked.value),
-        ...(work && { work }),
+        ...(Object.keys(known).length > 0 && { work: known }),
         children,
         ...(refused && { completion: "refused" as const }),
       },
@@ -720,77 +697,6 @@ export interface AsyncPersister<Target, S, App, State extends Snapshot = Snapsho
   readonly remove: (key: string) => Promise<Removed>
   readonly attach: (app: App, key: string) => AsyncBinding
   readonly bind: (key: string) => PersistBinding<State, Rows>
-}
-
-function isTreeBusy(app: Live): boolean {
-  const branch = app.children[treeSymbol]
-  if (!branch) return false
-  if (branch.busy()) return true
-  const map = branch.branches()
-  // Children exist only once the actor starts.
-  if (!map) return true
-  for (const family of map.values()) {
-    for (const {
-      child: { active, saved },
-    } of family.values()) {
-      if (active) {
-        if (isTreeBusy(active.ref)) return true
-      } else if (!saved || saved.completion === "pending") {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-type Following = {
-  isTree: boolean
-  /** The state changed before this attached, so save it once before the next commit. */
-  moved: boolean
-  onCommit: (target: unknown) => void
-}
-
-function watchActor(
-  app: Observable<Snapshot> & Partial<Live>,
-  { isTree, moved, onCommit }: Following,
-): () => void {
-  const waiters = app[observers]
-  if (!waiters) return () => {}
-  let unlisten: (() => void) | undefined
-  let active = true
-  function detach() {
-    if (!active) return
-    active = false
-    waiters!.delete(onState)
-    unlisten?.()
-    unlisten = undefined
-  }
-  function save() {
-    if (!isTree) onCommit(app.get())
-    else if (!isTreeBusy(app as Live)) onCommit(app)
-  }
-  function onState(...[step, moment]: Parameters<Waiter>) {
-    if (step === stopped) detach()
-    // A reply that the machine refused still spent its task or timer.
-    else if ("state" in step || (isTree && "accept" in moment && step.status !== "stale")) save()
-  }
-  waiters.add(onState)
-  if (isTree) {
-    const onTree = () => {
-      if (active) save()
-    }
-    const sources = [app.children?.[treeSymbol], app.children?.[jobs]]
-    for (const source of sources) source?.hooks.add(onTree)
-    unlisten = () => sources.forEach((source) => source?.hooks.delete(onTree))
-  }
-  // The caller gets no handle when its error handler throws here.
-  try {
-    if (moved) save()
-  } catch (cause) {
-    detach()
-    throw cause
-  }
-  return detach
 }
 
 /** Bind a synchronous key-value store (such as localStorage) to a snapshot or tree codec. */

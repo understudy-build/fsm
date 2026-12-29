@@ -532,16 +532,16 @@ console.log(await app.view.send.type("Ly").tasks.lookup) // { status: "done", va
 app.stop()
 ```
 
-| Task option               | Passed to task function | Restarts on `f.stay` when                         |
-| ------------------------- | ----------------------- | ------------------------------------------------- |
-| `input: "city"`           | `data.city`             | `data.city` changes (`Object.is`)                 |
-| `key: (data) => ...`      | Entire `data` at start  | Return value of `key(data)` changes (`Object.is`) |
-| Both `input` and `key`    | Selected `input` field  | Return value of `key(data)` changes (`Object.is`) |
-| Neither `input` nor `key` | Entire `data` at entry  | Allowed only when nothing can `f.stay` the data   |
+| Task option               | Passed to task function | Restarts on `f.stay` when                       |
+| ------------------------- | ----------------------- | ----------------------------------------------- |
+| `input: "city"`           | `data.city`             | `data.city` changes                             |
+| `key: (data) => ...`      | Entire `data` at start  | Return value of `key(data)` changes             |
+| Both `input` and `key`    | Selected `input` field  | Return value of `key(data)` changes             |
+| Neither `input` nor `key` | Entire `data` at entry  | Allowed only when nothing can `f.stay` the data |
 
 - `input` picks a property from an object state. For a primitive or array state, use `key: (text) => text` so the task receives the whole value and restarts whenever it changes.
 - Pass `key: () => 0` to keep one task running across every `f.stay`.
-- Return a primitive from `key` (such as `key: ({ query }) => query.city`) because objects compare by identity (`Object.is`). After an `f.schema` parse, unchanged plain objects keep their original reference.
+- Values compare like the keys of a `Map`: `0` equals `-0`, and `NaN` equals itself. Return a primitive from `key` (such as `key: ({ query }) => query.city`), because objects compare by identity. After an `f.schema` parse, unchanged plain objects keep their original reference.
 - Pass `when: (data) => boolean` to run a task (or `f.after`) only while a condition holds; turning `false` aborts it.
 - To stream progress updates before a task resolves, declare `f.task({ result: f.data<Result>, progress: f.data<Progress> }, { ... })` with an `each` route and call `push(value)` from the task's second argument (`{ signal, push }`), as in [`examples/search.ts`](../examples/search.ts).
 - The second argument also holds `runId`, a unique string for this run. Send it as an idempotency key: a run that [continues after a restart](persistence.md#continue-running-work-after-a-restart) keeps its ID.

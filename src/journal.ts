@@ -4,7 +4,7 @@ import type { Machine } from "./machine.js"
 import { stopped, trail, type Edge, type Event, type Path, type Snapshot } from "./model.js"
 import { save } from "./saved.js"
 import type { Cursor, Moment, Waiter } from "./send.js"
-import { tree, type Handles, type Node } from "./tree.js"
+import { jobs, tree, type Handles, type Node } from "./tree.js"
 
 // The runtime calls this module in development only, so a production bundle holds none of it.
 // `record` calls it too, which gives a production actor the same memory from that moment on.
@@ -175,7 +175,8 @@ export function follow(handles: Handles, source: Source & { live: boolean }): Sc
 export function follow(handles: Handles, source: Source): Scope | undefined
 export function follow(handles: Handles, source: Source): Scope | undefined {
   if (muted) return undefined
-  const { model, get, clock, owner, waiters, limit = 100 } = source
+  const { model, get, owner, waiters, limit = 100 } = source
+  const clock = source.clock ?? (handles[jobs] ?? handles[tree])?.clock
   const place = owner && owners.get(owner)
   const now = place?.above?.now ?? (() => clock?.now ?? Date.now())
   const at = now()

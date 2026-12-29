@@ -5,14 +5,13 @@ import type { views } from "./view.js"
 import type { Clock } from "./work.js"
 
 /** What a saved run needs to carry on. Resources and watches start again, so they save nothing. */
-export type Saved = {
+export type Saved =
   /** A task that has not replied starts again under this ID. */
-  readonly id?: string
+  | { readonly id: string; readonly due?: never; readonly done?: never }
   /** When a timer fires, on the clock of the actor. */
-  readonly due?: number
+  | { readonly due: number; readonly id?: never; readonly done?: never }
   /** It has replied, so it does not run again during this visit. */
-  readonly done?: true
-}
+  | { readonly done: true; readonly id?: never; readonly due?: never }
 /** By name. The work of a region follows the name of that region and a dot. */
 export type Jobs = Readonly<Record<string, Saved>>
 
@@ -34,6 +33,8 @@ export type Working = {
   readonly clock: Clock | undefined
   /** These run when work starts without a step. */
   readonly hooks: Set<() => void>
+  /** Whether anyone observes the actor. Its selected work starts within the same turn. */
+  readonly active: () => boolean
   /** Visit the runs. The prefix is the region of a run, followed by a dot. */
   readonly each: (visit: (run: Run, prefix?: string) => void) => void
   /** Carry on from a save, before anything starts. */
@@ -46,6 +47,7 @@ export type SlotView<A = unknown> = {
 }
 export type BranchMap<A = unknown> = ReadonlyMap<unknown, ReadonlyMap<unknown, SlotView<A>>>
 export type Branch = {
+  readonly clock: Clock | undefined
   readonly views: ReturnType<typeof views>
   readonly branches: () => BranchMap<{ readonly ref: Live }> | undefined
   readonly busy: () => boolean

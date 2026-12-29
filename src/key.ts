@@ -21,8 +21,8 @@ function sorted(items: unknown[], anchors: ReadonlyMap<object, number>) {
 }
 
 /**
- * Equal keys mean equal data. Never evaluate a state getter or call a user-defined toJSON. Work that
- * follows a Map or Set can depend on its insertion order, so a caller can ask to keep that order.
+ * Equal keys mean equal data. Never evaluate a state getter or call a user-defined toJSON. A machine
+ * can read the order of a Map, a Set or the fields of an object, so a caller can ask to keep it.
  */
 export function structuralKey(state: unknown, { ordered = false } = {}): string {
   const nodes = new Map<object, unknown[]>()
@@ -83,7 +83,7 @@ export function structuralKey(state: unknown, { ordered = false } = {}): string 
       const fields = error ? [...new Set(["name", "message", "cause", ...Object.keys(value)])] : own
       node.push(
         kind,
-        fields.sort().map((key) => {
+        (ordered ? fields : fields.sort()).map((key) => {
           let owner: object | null = value
           if (error)
             while (owner && !Object.hasOwn(owner, key)) owner = Object.getPrototypeOf(owner)
@@ -96,7 +96,8 @@ export function structuralKey(state: unknown, { ordered = false } = {}): string 
     return node
   }
   const root = encode(state, 0)
-  if (collections.length) {
+  if (ordered) for (const { node, items } of collections) node.push(items)
+  else if (collections.length) {
     // Number references reachable through ordered fields first. A selected item
     // can then be distinguished from an equal-looking sibling in an unordered set.
     const anchors = new Map<object, number>()
@@ -107,7 +108,7 @@ export function structuralKey(state: unknown, { ordered = false } = {}): string 
     }
     index(root)
     // Children were collected before their enclosing map or set.
-    for (const { node, items } of collections) node.push(ordered ? items : sorted(items, anchors))
+    for (const { node, items } of collections) node.push(sorted(items, anchors))
   }
   return serialize(root)
 }

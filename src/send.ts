@@ -25,6 +25,8 @@ export interface Moment {
   readonly event?: unknown
   readonly request?: Call | undefined
   readonly cursor?: Cursor
+  /** Present on the reply of a task or timer, which spends it even when the machine refuses. */
+  readonly accept?: unknown
   step?: (Result & Path) | Status
 }
 export type Waiter = (step: NonNullable<Moment["step"]>, moment: Moment) => void

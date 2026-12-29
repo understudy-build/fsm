@@ -1,4 +1,4 @@
-import { expect, test } from "vitest"
+import { expect, test, vi } from "vitest"
 
 import { deadline, debounce, watch } from "../src/activities.js"
 import * as f from "../src/index.js"
@@ -221,5 +221,27 @@ test("repeated timer fires deliver distinct event objects", () => {
   clock.advance(10)
   expect(fires).toHaveLength(2)
   expect(fires[0]).not.toBe(fires[1])
+  app.stop()
+})
+
+test("a deadline that passes while it is being armed still fires", () => {
+  // Every look at this clock takes 10 ms.
+  let time = 0
+  const fires: (() => void)[] = []
+  const clock = {
+    get now() {
+      return (time += 10)
+    },
+    schedule(_: number, fire: () => void) {
+      fires.push(fire)
+      return () => {}
+    },
+  }
+  const model = f.machine("open", { open: { close: deadline(() => 15, "closed") }, closed: {} })
+  const onError = vi.fn()
+  const app = f.actor(model, { clock, onError })
+  for (const fire of fires) fire()
+  expect(onError).not.toHaveBeenCalled()
+  expect(app.get().state).toBe("closed")
   app.stop()
 })

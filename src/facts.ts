@@ -1,4 +1,4 @@
-import type { Home, Plan } from "./activity.js"
+import type { Home } from "./activity.js"
 import type { Key } from "./actor.js"
 import { decision, skip } from "./edge.js"
 import type { Targets } from "./graph.js"
@@ -316,10 +316,6 @@ export function takes(scope: Scope): string[] {
   return [...new Set(events)]
 }
 
-/** Whether a state runs this work. */
-export const belongs = (plan: Exclude<Plan, { members: unknown }>, state: string) =>
-  plan.from.has(state)
-
 /** A guard or a key as its author wrote it. */
 export function code(test: (data: never) => unknown) {
   const text = Function.prototype.toString.call(test).replace(/\s+/g, " ")
@@ -389,7 +385,7 @@ export function jobs(scope: Scope, prefix = ""): Job[] {
       }
       continue
     }
-    if (!belongs(plan, state)) continue
+    if (!plan.from.has(state)) continue
     const { kind } = plan
     const name = prefix + plan.name
     const job = [...scope.running.values()].find((entry) => entry.plan === plan)
@@ -625,7 +621,7 @@ function regionEffects(part: Scope, { step, to, event }: Commit): Effects {
       (plan) =>
         !("members" in plan) &&
         next &&
-        belongs(plan, next.state) &&
+        plan.from.has(next.state) &&
         plan.when?.(next.data) !== false,
     )
     const live = [...part.running.values()].filter(({ settled }) => !settled)
@@ -675,7 +671,7 @@ function ownEffects(scope: Scope, { step, to, event }: Commit): Effects {
       continue
     }
     const job = jobs.find((entry) => entry.plan === plan)
-    const stay = belongs(plan, to.state) && plan.when?.(to.data) !== false
+    const stay = plan.from.has(to.state) && plan.when?.(to.data) !== false
     const leaving =
       job &&
       (!stay ||
@@ -683,7 +679,8 @@ function ownEffects(scope: Scope, { step, to, event }: Commit): Effects {
         (plan.kind === "timer" &&
           plan.debounce &&
           !(model!.internal as readonly string[]).includes(event.type)) ||
-        !Object.is(plan.key?.(from.data), plan.key?.(to.data)))
+        // Runs compare like the keys of a Map.
+        ![plan.key?.(from.data)].includes(plan.key?.(to.data)))
     if (leaving && !job.settled) stops.push(plan.name)
     if (stay && !over && (!job || leaving)) starts.push(plan.name)
   }
@@ -827,7 +824,7 @@ export function outline(model: Model): Graph {
           .filter(({ name }) => homes?.get(name)?.has(state))
           .map(({ name }) => ({ state, name, kind }))
       }
-      if (!belongs(plan, state)) return []
+      if (!plan.from.has(state)) return []
       const { name, kind } = plan
       return [{ state, name, kind }]
     }),

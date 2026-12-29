@@ -1,7 +1,7 @@
 import type { Plan } from "./activity.js"
 import type { Shape } from "./author.js"
 import { shape } from "./edge.js"
-import { belongs, capital, code, jobOf, names } from "./facts.js"
+import { capital, code, jobOf, names } from "./facts.js"
 import type { Target } from "./graph.js"
 import type { Model } from "./journal.js"
 import { bind, runtime, type Snapshot } from "./model.js"
@@ -167,7 +167,7 @@ function move(
       return plan.from.has(to) && !(keeps(plan, from) && from !== to)
         ? plan.members.map(({ name }) => name)
         : []
-    return belongs(plan, to) && !keeps(plan, from) ? [plan.name] : []
+    return plan.from.has(to) && !keeps(plan, from) ? [plan.name] : []
   })
   const where = to === from ? `enters ${to} again` : `→ ${to}`
   return [

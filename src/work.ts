@@ -8,7 +8,6 @@ import type {
   ProviderOf,
   Service,
   Services,
-  TimerPlan,
 } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { Bindings, ChildNames, Member, RawChildNames } from "./child.js"
@@ -303,11 +302,6 @@ export interface Clock {
 export function now(clock: Clock | undefined) {
   return clock?.now ?? Date.now()
 }
-/** When a timer fires. Its start or an earlier save decides it. */
-export function dueOf(run: Run, clock: Clock | undefined): number {
-  const { ms } = run.plan as TimerPlan
-  return (run.due ??= ms === undefined ? (run.key as number) : now(clock) + ms)
-}
 const system: Clock = {
   schedule(ms, fire) {
     const timer = setTimeout(fire, ms)
@@ -344,4 +338,22 @@ export function schedule(
   if (signal.aborted) cancel()
   else signal.addEventListener("abort", cancel, { once: true })
   return cancel
+}
+
+type Overdue = { readonly due: number; readonly signal: AbortSignal; readonly fire: () => void }
+const overdue = new WeakMap<Clock, Overdue[]>()
+
+/**
+ * Fire a timer whose moment passed before it started, as after a restart. All that share a clock
+ * take turns by their moment, whichever machine, region or child they belong to.
+ */
+export function catchUp(timer: Overdue, clock: Clock = system) {
+  const waiting = overdue.get(clock) ?? []
+  overdue.set(clock, waiting)
+  waiting.push(timer)
+  // Each timer books one turn and any of them can take it, so an abort must not cancel a turn.
+  clock.schedule(0, () => {
+    const { signal, fire } = waiting.sort((a, b) => a.due - b.due).shift()!
+    if (!signal.aborted) fire()
+  })
 }
