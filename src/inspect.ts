@@ -23,16 +23,8 @@ import {
   type Line,
   wrote,
 } from "./facts.js"
-import {
-  descend,
-  entryOf,
-  follow,
-  running,
-  teller,
-  type Entry,
-  type Model,
-  type Scope,
-} from "./journal.js"
+import { descend, entryOf, follow, running, teller, type Entry, type Scope } from "./journal.js"
+import type { RuntimeModel } from "./machine.js"
 import { invalid, runtime, toEvent, type Event, type Snapshot } from "./model.js"
 import { observers, cursorOf } from "./ref.js"
 import type { Waiter } from "./send.js"
@@ -62,7 +54,7 @@ export function explain(...args: [] | [object] | [object, string | Event, unknow
   if (!target || (typeof target !== "object" && typeof target !== "function"))
     return `explain needs a machine, an actor, a view or the result of a send, and got ${show(target)}.`
   if (runtime in target)
-    return describe(target as Model, input === undefined ? undefined : toEvent(input).type)
+    return describe(target as RuntimeModel, input === undefined ? undefined : toEvent(input).type)
   const sent = cursorOf(target)
   if (sent) {
     const entry = entryOf(sent)

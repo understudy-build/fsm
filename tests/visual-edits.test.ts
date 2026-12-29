@@ -5,7 +5,7 @@ import { transformSync } from "esbuild"
 import { afterAll, expect, test } from "vitest"
 
 import { outline } from "../src/facts.js"
-import type { Model } from "../src/journal.js"
+import type { RuntimeModel } from "../src/machine.js"
 import { runtime } from "../src/model.js"
 import type { Edit, Graph } from "../src/visual/graph.js"
 import { compiler } from "../src/visual/source/compiler.js"
@@ -22,7 +22,7 @@ async function evaluator(file: string, text: string) {
     known.set(name!, await import(name!.startsWith(".") ? resolve(dirname(file), name!) : name!))
   return (next: string) => {
     const { code } = transformSync(next, { loader: "tsx", format: "cjs", jsx: "automatic" })
-    const module = { exports: {} as Record<string, Model> }
+    const module = { exports: {} as Record<string, RuntimeModel> }
     // eslint-disable-next-line typescript/no-implied-eval
     new Function("module", "exports", "require", code)(module, module.exports, (name: string) =>
       known.get(name),
@@ -104,7 +104,7 @@ test.each([...examples.map((name) => "examples/" + name), "tests/unread.ts"])(
         const { states, edges } = after.graph
         // A machine that still names a removed state does not start. The compiler says so first.
         const dangling = edges.some(({ to }) => !states.includes(to))
-        let actual: Model | undefined
+        let actual: RuntimeModel | undefined
         try {
           actual = run(after.text)[key]
         } catch (cause) {

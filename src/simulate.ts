@@ -275,8 +275,11 @@ function branch(
 ) {
   const pending = new Map<number, RuntimeOp>()
   const activeStreams = new Map<number, RuntimeStream>()
-  const children = new Map<string, { id: number; node: ReturnType<typeof branch> }>()
-  const keyedChildren = new Map<string, Map<Key, { id: number; node: ReturnType<typeof branch> }>>()
+  // A child without a key sits alone in its family, under undefined.
+  const families = new Map<
+    string,
+    Map<Key | undefined, { id: number; node: ReturnType<typeof branch> }>
+  >()
   const outputs: unknown[] = []
   const steps: Transition<Snapshot, Event, unknown, unknown>[] = []
   let runs: Run[] = []
@@ -294,32 +297,25 @@ function branch(
     },
     child(name, child, item) {
       const id = session.serial()
-      if (item !== undefined) {
-        let map = keyedChildren.get(name)
-        if (!map) {
-          map = new Map()
-          keyedChildren.set(name, map)
-        }
-        const node = branch(
-          { ...child, read: () => (map!.get(item)?.id === id ? child.read() : undefined) },
-          {
-            ...session,
-            record: (command) => session.record({ kind: "child", name, item, id, command }),
-            step: (step, path = []) => session.step(step, [[name, encodeKey(item)], ...path]),
-          },
-        )
-        map.set(item, { id, node })
-        return node.control
-      }
+      const family = families.get(name) ?? new Map()
+      families.set(name, family)
       const node = branch(
-        { ...child, read: () => (children.get(name)?.id === id ? child.read() : undefined) },
+        { ...child, read: () => (family.get(item)?.id === id ? child.read() : undefined) },
         {
           ...session,
-          record: (command) => session.record({ kind: "child", name, id, command }),
-          step: (step, path = []) => session.step(step, [[name], ...path]),
+          record: (command) =>
+            session.record({
+              kind: "child",
+              name,
+              ...(item !== undefined && { item }),
+              id,
+              command,
+            }),
+          step: (step, path = []) =>
+            session.step(step, [item === undefined ? [name] : [name, encodeKey(item)], ...path]),
         },
       )
-      children.set(name, { id, node })
+      family.set(item, { id, node })
       return node.control
     },
     task({ name, input, signal, push, resolve, reject, item, detached }) {
@@ -400,25 +396,29 @@ function branch(
     if (!app) throw new RangeError("Inactive child")
     return app
   }
-  // A stay can reorder the live selection without starting any new child visits.
-  function selected(name: string) {
-    const current = source.read()?.children[name]
-    return current && "keys" in current ? current.keys() : []
+  /** The children that are open now. Those with a key follow, in the order the parent selects. */
+  function* open() {
+    for (const keyed of [false, true])
+      for (const [name, family] of families) {
+        if (family.has(undefined) === keyed) continue
+        // A stay can reorder the live selection without starting any new child visits.
+        const live = source.read()?.children[name]
+        const items = keyed ? (live && "keys" in live ? live.keys() : []) : [undefined]
+        for (const item of items) {
+          const child = family.get(item)!
+          if (child.node.read()) yield { name, item, ...child }
+        }
+      }
   }
   function run(action: Action): void {
     if (action.kind === "child") {
-      if (action.item !== undefined) {
-        const entry = keyedChildren.get(action.name)?.get(action.item)
-        if (!entry || entry.id !== action.id || !entry.node.read())
-          throw new RangeError(
-            `No active child ${action.name}[${String(action.item)}] #${action.id}`,
-          )
-        return entry.node.run(action.command)
-      }
-      const child = children.get(action.name)
-      if (!child || child.id !== action.id || !child.node.read())
-        throw new RangeError(`No active child ${action.name} #${action.id}`)
-      return child.node.run(action.command)
+      const { name, item, id, command } = action
+      const child = families.get(name)?.get(item)
+      if (child?.id !== id || !child.node.read())
+        throw new RangeError(
+          `No active child ${name}${item === undefined ? "" : `[${String(item)}]`} #${id}`,
+        )
+      return child.node.run(command)
     }
     if (action.kind === "settle") {
       const job = pending.get(action.id)
@@ -473,19 +473,12 @@ function branch(
         invalid("Missing samples for watch " + stream.name)
       for (const answer of samples.watch[stream.name]!) add(streamStep(stream, answer))
     }
-    for (const [name, { id, node }] of children)
-      if (node.read()) {
-        const child = samples.children?.[name]
-        if (!child) invalid("Missing samples for child " + name)
-        node.choices(child, (command) => add({ kind: "child", name, id, command }))
-      }
-    for (const [name, map] of keyedChildren) {
-      for (const item of selected(name)) {
-        const { id, node } = map.get(item)!
-        const child = samples.children?.[name]
-        if (!child) invalid("Missing samples for child " + name)
-        node.choices(child, (command) => add({ kind: "child", name, item, id, command }))
-      }
+    for (const { name, item, id, node } of open()) {
+      const child = samples.children?.[name]
+      if (!child) invalid("Missing samples for child " + name)
+      node.choices(child, (command) =>
+        add({ kind: "child", name, ...(item !== undefined && { item }), id, command }),
+      )
     }
   }
   const view = {
@@ -500,11 +493,9 @@ function branch(
     },
     get children(): Record<string, unknown> {
       const active: Record<string, unknown> = Object.create(null)
-      for (const [name, { node }] of children) if (node.read()) active[name] = named(node)
-      for (const [name, map] of keyedChildren) {
-        const entries = new Map<Key, unknown>()
-        for (const item of selected(name)) entries.set(item, named(map.get(item)!.node))
-        if (entries.size) active[name] = entries
+      for (const { name, item, node } of open()) {
+        if (item === undefined) active[name] = named(node)
+        else ((active[name] ??= new Map()) as Map<Key, unknown>).set(item, named(node))
       }
       return active
     },
@@ -530,15 +521,8 @@ function branch(
     send: (input: Event | string, data?: unknown) =>
       run({ kind: "send", event: toEvent(input, data) }),
   }
-  const nodes = () =>
-    [
-      ...[...children].map(([name, { node }]) => ({ name, item: undefined, node })),
-      ...[...keyedChildren].flatMap(([name, map]) =>
-        [...map].map(([item, { node }]) => ({ name, item, node })),
-      ),
-    ].filter(({ node }) => node.read())
   /** The operations that can still be answered, and the answers that running work still holds. */
-  function open(): unknown {
+  function unsettled(): unknown {
     const waits = (name: string) =>
       runs.some(({ plan, over, done }) => plan.name === name && !over && !done)
     return {
@@ -552,19 +536,23 @@ function branch(
       answers: answers
         .filter(({ name, signal }) => !signal.aborted && waits(name))
         .map(({ name, item, value }) => ({ name, item, value })),
-      children: nodes().map(({ name, item, node }) => ({ name, item, open: node.open() })),
+      children: [...open()].map(({ name, item, node }) => ({
+        name,
+        item,
+        open: node.unsettled(),
+      })),
     }
   }
   /** Every run that started here or below and still belongs to its visit. */
   function live(path: Path = []): { run: Run; path: Path }[] {
     return [
       ...runs.filter(({ over }) => !over).map((run) => ({ run, path })),
-      ...nodes().flatMap(({ name, item, node }) =>
+      ...[...open()].flatMap(({ name, item, node }) =>
         node.live([...path, item === undefined ? [name] : [name, encodeKey(item)]]),
       ),
     ]
   }
-  return { control, view, read: source.read, run, choices, open, live }
+  return { control, view, read: source.read, run, choices, unsettled, live }
 }
 
 /** Start with one subscriber. The clock, tasks, and watches are controlled. */
@@ -715,7 +703,7 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
      */
     situation: () => ({
       ...capture(app as unknown as Live),
-      open: root.open(),
+      open: root.unsettled(),
       // Timers that are due together fire in the order in which they started.
       runs: root
         .live()

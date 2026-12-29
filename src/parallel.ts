@@ -4,7 +4,7 @@ import type { Flow } from "./automatic.js"
 import type { Decision, Parallel } from "./child.js"
 import { decision, deliver, shape, type Batch, type Quiet, type Route } from "./edge.js"
 import { expand, type Result } from "./graph.js"
-import type { Machine } from "./machine.js"
+import type { Machine, RuntimeModel } from "./machine.js"
 import {
   invalid,
   message,
@@ -29,7 +29,6 @@ import { decided, regions as mount } from "./regions.js"
 import type { Issue } from "./schema.js"
 import { origins } from "./select.js"
 
-type RuntimeModel = Machine<Snapshot, Event, unknown, unknown, {}, unknown, never>
 export type Member = { readonly name: string; readonly model: RuntimeModel }
 export type Data = Readonly<Record<string, Snapshot>>
 type Accepted = Extract<Result, { status: "accepted" }> & Path & Batch<unknown>
@@ -136,44 +135,29 @@ function storage(members: readonly Member[]): NonNullable<Shape["regions"]> {
 }
 
 const sites = new WeakMap<Flow, Map<string, Site>>()
-// Other declarations of the same machine install their own hooks, before or after this one.
 function install(flow: Flow): Map<string, Site> {
   const known = sites.get(flow)
   if (known) return known
   const found = new Map<string, Site>()
   sites.set(flow, found)
-  let { mount: inner, start, finish = flow.record } = flow
-  Object.defineProperties(flow, {
-    mount: {
-      get: () => mount(found, inner),
-      set(next: Flow["mount"]) {
-        inner = next
-      },
-    },
+  // Other declarations of the machine install their own hooks, before or after this one.
+  flow.wrap = () => {
+    const { mount: inner, start, finish = flow.record } = flow
+    flow.mount = mount(found, inner)
     // History and automatic rules can replace an accepted step. Keep the
     // original region moves even when the parent immediately leaves this state.
-    finish: {
-      get: () => (from: Snapshot, step: Result) => {
-        const next = finish?.(from, step) ?? step
-        const moves = next !== step && decided.get(step)
-        if (moves) decided.set(next, moves)
-        return next
-      },
-      set(next: Flow["finish"]) {
-        finish = next
-      },
-    },
-    start: {
-      get: () => (state: Snapshot) => {
-        const site = found.get(state.state)
-        const filled = site ? { ...state, data: site.fill(state.data) } : state
-        return start?.(filled) ?? filled
-      },
-      set(next: Flow["start"]) {
-        start = next
-      },
-    },
-  })
+    flow.finish = (from, step) => {
+      const next = finish?.(from, step) ?? step
+      const moves = next !== step && decided.get(step)
+      if (moves) decided.set(next, moves)
+      return next
+    }
+    flow.start = (state) => {
+      const site = found.get(state.state)
+      const filled = site ? { ...state, data: site.fill(state.data) } : state
+      return start?.(filled) ?? filled
+    }
+  }
   return found
 }
 

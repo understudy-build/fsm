@@ -1,6 +1,6 @@
 import type { ChildModel, Plan, Services } from "./activity.js"
 import type { Recorded, Recording } from "./inspect.js"
-import type { Machine } from "./machine.js"
+import type { Machine, RuntimeModel } from "./machine.js"
 import { plain, snapshot, type Event, type Snapshot, type Transition } from "./model.js"
 import { resumable } from "./saved.js"
 import { play, type Path, type Simulation } from "./simulate.js"
@@ -9,7 +9,6 @@ import type { Tasks, Watches } from "./work.js"
 
 type Answer = { status: string; state: string; data?: unknown; reason?: unknown; error?: string }
 type Made = Answer & { readonly event: Event; readonly in: Path }
-type Model = Machine<Snapshot, Event, unknown, unknown, {}, unknown, never>
 /** How a recording ran on this machine. `sim` stands where it ended, or where it first differed. */
 export type Reproduction<Sim> = { readonly sim: Sim } & (
   | { readonly status: "same" }
@@ -30,7 +29,7 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
   recording: Recording,
 ): Reproduction<Simulation<S, E, O, R, P, Tasks<S, E, T>, Watches<S, T>, T>> {
   const { since, start, steps } = parse(recording)
-  const plans = (model as unknown as Model).plans
+  const plans = (model as unknown as RuntimeModel).plans
   const made: Made[] = []
   const births = steps.filter(({ status }) => status === "started")
   const idle = steps.find(({ in: path, status }) => !path && /^(paus|resum|stopp)ed$/.test(status))

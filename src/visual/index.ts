@@ -1,6 +1,6 @@
 import { actorOf } from "../facts.js"
 import { record, type Recording } from "../inspect.js"
-import type { Model } from "../journal.js"
+import type { RuntimeModel } from "../machine.js"
 import { invalid, runtime } from "../model.js"
 import { panel } from "./panel.js"
 
@@ -27,7 +27,7 @@ export function inspect(
   { port = 4700, recording }: InspectOptions & { readonly recording?: Recording } = {},
 ): Inspector {
   if (typeof document === "undefined") return { close() {} }
-  const machine = target && runtime in target ? (target as Model) : undefined
+  const machine = target && runtime in target ? (target as RuntimeModel) : undefined
   if (machine && !recording) invalid("Pass inspect a running actor, or a machine with a recording")
   if (recording && !machine) invalid("Pass inspect the machine that the recording came from")
   let scope = target && !machine ? actorOf(target) : undefined

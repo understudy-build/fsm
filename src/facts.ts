@@ -9,10 +9,10 @@ import {
   teller,
   title,
   type Entry,
-  type Model,
   type Scope,
   type Visit,
 } from "./journal.js"
+import type { RuntimeModel } from "./machine.js"
 import {
   bind,
   plain,
@@ -433,7 +433,7 @@ export function jobs(scope: Scope, prefix = ""): Job[] {
 
 /** The shortest list of events that leads to a state that takes this one. */
 function route(
-  model: Model,
+  model: RuntimeModel,
   { from, event }: { from: string; event: string },
 ): Arrow[] | undefined {
   const via = new Map<string, Arrow | undefined>([[from, undefined]])
@@ -465,7 +465,7 @@ export function forecast(scope: Scope, event: Event, given = event.data !== unde
   const says = `"${event.type}"${event.data === undefined ? "" : " " + show(event.data, 40)}`
   if ((model.internal as readonly string[]).includes(event.type))
     lines.push(`Only the machine itself sends "${event.type}". When it does:`)
-  let step: ReturnType<Model["attempt"]> & Path
+  let step: ReturnType<RuntimeModel["attempt"]> & Path
   try {
     step = model.attempt(state, event)
   } catch (cause) {
@@ -813,7 +813,7 @@ export function rewind(root: Scope, entry: Entry): Scope {
 }
 
 /** What a machine declares, by name. Mappers and guards do not run. */
-export function outline(model: Model): Graph {
+export function outline(model: RuntimeModel): Graph {
   const internal = new Set<string>(model.internal)
   const { groups = {} } = model as {
     groups?: Record<string, { readonly names: readonly string[] }>

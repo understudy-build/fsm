@@ -14,7 +14,7 @@ import { dirname, join, resolve } from "node:path"
 import { onTestFinished } from "vitest"
 
 import { outline } from "../src/facts.js"
-import type { Model } from "../src/journal.js"
+import type { RuntimeModel } from "../src/machine.js"
 import type { Request, Response } from "../src/visual/graph.js"
 import { compiler } from "../src/visual/source/compiler.js"
 import { project } from "../src/visual/source/project.js"
@@ -108,7 +108,7 @@ export async function workshop(
     async load(name: string, machine: string) {
       const module = (await import(`${path("examples/" + name)}?${++loads}`)) as Record<
         string,
-        Model
+        RuntimeModel
       >
       return outline(module[machine]!)
     },

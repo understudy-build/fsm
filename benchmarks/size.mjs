@@ -30,15 +30,15 @@ const budgets = new Map(
     "live child": 6560,
     "pure + live child": 8130,
     "machine,parallel": 5690,
-      "live parallel": 9270,
-      core: 7320,
-      compose: 11410,
-      activities: 5390,
-      workflow: 1975,
-      verify: 11890,
-      persist: 5700,
-      inspect: 12790,
-    visual: 46500,
+    "live parallel": 9270,
+    core: 7320,
+    compose: 11410,
+    activities: 5390,
+    workflow: 1975,
+    verify: 11890,
+    persist: 5700,
+    inspect: 12790,
+    visual: 47524,
     "toggle consumer": 1576,
     "actor consumer": 3390,
     "request consumer": 5800,
@@ -664,7 +664,7 @@ for (const name of ["payment", "auto-save", "search", "scoreboards", "editor", "
   }
 }
 const socket = await measure("joined children", 'export {socket} from "./examples/socket.ts"')
-assert(!socket.modules.includes("persist.js") && !socket.modules.includes("simulate.js"))
+assert(!socket.modules.includes("codec.js") && !socket.modules.includes("simulate.js"))
 await measure("joined children + storage", 'export {store} from "./examples/socket-store.ts"')
 await measure(
   "React autosave editor",

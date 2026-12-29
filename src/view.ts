@@ -1,5 +1,5 @@
 import type { Actions } from "./actor.js"
-import type { GroupCheck } from "./hierarchy.js"
+import type { GroupCheck, Matches, Prefixes } from "./hierarchy.js"
 import { match, type StateMatch } from "./matching.js"
 import type { Event, Single, Snapshot } from "./model.js"
 import { tree, type Branch } from "./tree.js"
@@ -53,18 +53,6 @@ type Owners<V, A extends string> = {
     : never
 }[keyof V]
 
-type Prefixes<K extends string> = [Extract<K, `${string}.${string}`>] extends [never]
-  ? never
-  : K extends `${infer Head}.${infer Rest}`
-    ? Head | `${Head}.${Prefixes<Rest>}`
-    : never
-type Matches<V, P extends string> = [Extract<keyof V & string, `${string}.${string}`>] extends [
-  never,
-]
-  ? V[P & keyof V]
-  : P extends keyof V
-    ? V[P | Extract<keyof V & string, `${P}.${string}`>]
-    : V[Extract<keyof V & string, `${P}.${string}`>]
 type PresentChild<V, N extends string> = {
   [K in keyof V]: V[K] extends { readonly children: infer Ch }
     ? N extends keyof Ch

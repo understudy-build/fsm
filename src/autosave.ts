@@ -69,9 +69,9 @@ export function watchActor(
     else if ("state" in step) save()
     else if (isTree) onReply(step, moment)
   }
-  // A reply that the machine refused still spent its task or timer.
-  function onReply(...[step, { accept }]: Parameters<Waiter>) {
-    if (accept !== undefined && !("state" in step) && step.status !== "stale") save()
+  // A reply that the machine refused still spent its task or timer. A send from a region has an origin.
+  function onReply(...[step, { accept, origin }]: Parameters<Waiter>) {
+    if (accept && !origin && !("state" in step) && step.status !== "stale") save()
   }
   // The tree tells of every step below. Only the child itself tells of a reply that it refused,
   // and of the end of a start that its own children were still part of.

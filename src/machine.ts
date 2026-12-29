@@ -211,6 +211,9 @@ export interface Machine<
   /** One membership check for each group, by its name. Undefined when the table has no group. */
   readonly groups: G
 }
+
+/** Any machine, once its types have done their work. */
+export type RuntimeModel = Machine<Snapshot, Event, unknown, unknown, {}, unknown, never>
 type Dispatch<in S extends Snapshot, in out E extends Event, in out W, out A> = <const F, const M>(
   state: Capture<Input<S>, F>,
   event: Capture<Input<E> & CheckMessage<W[StateName<F> & keyof W], E, M>, M>,

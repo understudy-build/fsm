@@ -1,8 +1,9 @@
 import type { Context, Keys, Failure as TaskFailure } from "./activity.js"
 import type { Destinations, Keys as UnionKeys, Target } from "./edge.js"
 import type { Result } from "./graph.js"
+import type { Reply } from "./lifetime.js"
 import type { Matched } from "./matching.js"
-import { deferred, type Path, type Snapshot, type Status } from "./model.js"
+import { deferred, type Event, type Path, type Snapshot, type Status } from "./model.js"
 
 /**
  * Steps can outlive actors. Clear the messages and the reference to the actor
@@ -27,7 +28,25 @@ export interface Moment {
   readonly cursor?: Cursor
   /** Present on the reply of a task or timer, which spends it even when the machine refuses. */
   readonly accept?: unknown
+  readonly origin?: Origin
   step?: (Result & Path) | Status
+}
+/** The region whose view sent an event. The whole machine takes it, and that region answers. */
+type Origin = {
+  readonly waiters: Set<Waiter>
+  readonly moment: Moment
+  /** The machine dropped or refused the event before any region moved. */
+  readonly end: (reason: Status) => void
+  /** Answer a region that ignored its own send while another one took it. */
+  readonly settle: () => void
+}
+export interface Mail<E = Event> extends Moment {
+  readonly event: E
+  readonly accept?: () => boolean
+  readonly outcome?: Reply["outcome"]
+  /** The methods that sent it, which only the visit they belong to can use. */
+  readonly actions?: object
+  readonly commit?: Reply["commit"]
 }
 export type Waiter = (step: NonNullable<Moment["step"]>, moment: Moment) => void
 

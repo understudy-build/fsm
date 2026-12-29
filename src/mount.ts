@@ -10,7 +10,7 @@ import { choose, complete, start, terminal, type Branches, type Slot } from "./b
 import type { ChildRef } from "./child.js"
 import { adopt } from "./journal.js"
 import type { Host, Job, Owner, Work } from "./lifetime.js"
-import type { Machine } from "./machine.js"
+import type { RuntimeModel } from "./machine.js"
 import { fault, invalid, runtime, rawBrowser, type Event, type Snapshot } from "./model.js"
 import { checkNames } from "./names.js"
 import { expose } from "./ref.js"
@@ -19,7 +19,6 @@ import { views, descendants, type render } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
-type RuntimeModel = Machine<Snapshot, Event, unknown, unknown, {}, unknown, never>
 type RuntimeRef = ChildRef<Snapshot, Event, {}, unknown, unknown>
 
 // Fail before any parent work starts, including for currently inactive descendants.

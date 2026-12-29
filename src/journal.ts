@@ -1,6 +1,6 @@
 import type { Plan } from "./activity.js"
 import type { Key } from "./actor.js"
-import type { Machine } from "./machine.js"
+import type { RuntimeModel } from "./machine.js"
 import { stopped, trail, type Edge, type Event, type Path, type Snapshot } from "./model.js"
 import { save } from "./saved.js"
 import type { Cursor, Moment, Waiter } from "./send.js"
@@ -9,7 +9,6 @@ import { jobs, tree, type Handles, type Node } from "./tree.js"
 // The runtime calls this module in development only, so a production bundle holds none of it.
 // `record` calls it too, which gives a production actor the same memory from that moment on.
 
-export type Model = Machine<Snapshot, Event, unknown, unknown, {}, unknown, never>
 type Work = Exclude<Plan, { members: unknown }>
 
 /** One stay in a state. It ends when an event enters a state, even the same one. */
@@ -58,7 +57,7 @@ export type Scope = {
   readonly above?: Scope | undefined
   /** A region moves with its parent, whose steps tell what happened to it. */
   readonly region?: true | undefined
-  readonly model?: Model | undefined
+  readonly model?: RuntimeModel | undefined
   readonly read: () => Snapshot
   readonly now: () => number
   readonly log: Log
@@ -183,7 +182,7 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
   const state = get()
   const scope: Scope = {
     ...place,
-    model: model as Model | undefined,
+    model: model as RuntimeModel | undefined,
     read: get,
     now,
     get log() {
@@ -252,7 +251,7 @@ export function region(handles: object, { parent, name, model, get }: RegionSour
     name,
     above,
     region: true,
-    model: model as Model,
+    model: model as RuntimeModel,
     read: get,
     now,
     log,

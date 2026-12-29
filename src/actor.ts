@@ -28,7 +28,7 @@ import {
   type VetoOf,
 } from "./model.js"
 import { expose, observers, receipt, sent } from "./ref.js"
-import type { Cursor, Inbox, Moment, Sent, Turn, Waiter } from "./send.js"
+import type { Cursor, Inbox, Mail, Moment, Sent, Turn, Waiter } from "./send.js"
 import { tree } from "./tree.js"
 import type { Handles, Position } from "./tree.js"
 import { render } from "./view.js"
@@ -126,14 +126,6 @@ export type ActorOf<M> =
     ? Actor<S, Exclude<E, { type: P }>, T, O, R>
     : never
 
-interface Mail<E> extends Moment {
-  readonly event: E
-  readonly accept?: () => boolean
-  readonly outcome?: Reply["outcome"]
-  readonly actions?: object
-  readonly commit?: Reply["commit"]
-}
-
 type Run = {
   /** Run work only while someone subscribes. By default work runs from creation until stop. */
   readonly run?: "observed" | undefined
@@ -192,7 +184,6 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     owner?: Owner
   },
 ) {
-  type Public = Exclude<E, { type: P }>
   let entry: (Entry<S> & Batch<O>) | undefined = model[startup](opts?.restore ?? opts?.initial)
   let state: S = snapshot<S>(entry)
   const get = () => state
@@ -276,7 +267,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
 
     function trace<A extends NonNullable<Moment["step"]>>(step: A, moment: Moment = {}) {
       place(step, moment)
-      if (!("state" in step)) moment.request?.end(step)
+      if (!("state" in step)) (moment.origin ?? moment.request)?.end(step)
       for (const visit of waiters) visit(step, moment)
       return step
     }
@@ -289,7 +280,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
       internal,
       send(event, routes) {
         const request = routes && features.open?.(routes, { from, receipt })
-        const mail = { event: event as Public, actions: current, request, cursor: cursor() }
+        const mail = { event: event as E, actions: current, request, cursor: cursor() }
         return sent(current === actions ? drain(mail) : trace(stale, mail), mail)
       },
     })
@@ -404,7 +395,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
             if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
               threw(handles, cause)
             // Only a direct caller can catch a reducer error. A nested sender already got "queued".
-            if (mail === message && !mail.accept) throw cause
+            if (mail === message && (mail.origin || !mail.accept)) throw cause
             report(cause)
           }
         }
