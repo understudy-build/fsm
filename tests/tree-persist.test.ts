@@ -71,7 +71,7 @@ const codec = persist.tree(root, {
   children: { page: { children: { upload: { states: { typing: text, saving: text } } } } },
 })
 test.each(["typing", "saving"])(
-  "a %s grandchild restarts work with restored fields",
+  "a %s grandchild continues its work with restored fields",
   async (phase) => {
     const clock = virtualClock()
     const writes: { text: string; signal: AbortSignal }[] = []
@@ -104,7 +104,8 @@ test.each(["typing", "saving"])(
       data: { text: "saved" },
     })
     if (phase === "typing") {
-      clock.advance(4)
+      // Three of the five milliseconds passed before the save.
+      clock.advance(1)
       expect(writes).toHaveLength(0)
       clock.advance(1)
     } else expect(writes[0]!.signal.aborted).toBe(true)

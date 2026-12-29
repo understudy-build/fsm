@@ -1,6 +1,7 @@
-import { validKey, type ChildModel, type ChildPlan } from "./activity.js"
-import { observers, type ActorOf, type Observable } from "./actor.js"
+import type { ChildModel, ChildPlan } from "./activity.js"
+import type { ActorOf, Observable } from "./actor.js"
 import type { Codable, Shape, State, InferredRow } from "./author.js"
+import { watchActor } from "./autosave.js"
 import type { PersistBinding } from "./binding.js"
 import type { Member, None, Parallel, RowsOf, TreeNames as ChildNames } from "./child.js"
 import { shape } from "./edge.js"
@@ -9,7 +10,6 @@ import type { Machine } from "./machine.js"
 import {
   invalid,
   snapshot as snapshotOf,
-  stopped,
   type Fits,
   type IsVoid,
   type Snapshot,
@@ -17,17 +17,10 @@ import {
   type Variant,
 } from "./model.js"
 import type { TreeOf } from "./position.js"
+import { resumable, save } from "./saved.js"
 import type { Issue, Schema } from "./schema.js"
-import type { Waiter } from "./send.js"
-import {
-  capture,
-  encodeKey,
-  tree as treeSymbol,
-  type Live,
-  type Node,
-  type Position,
-  type SnapshotTarget,
-} from "./tree.js"
+import { keeps, validKey } from "./select.js"
+import { encodeKey, type Node, type Position, type SnapshotTarget } from "./tree.js"
 export type { Issue } from "./schema.js"
 
 let encoder: TextEncoder | undefined
@@ -426,7 +419,7 @@ function left(plan: ChildPlan, node: Node) {
   return (
     node.completion !== "refused" &&
     Object.hasOwn(done, node.state) &&
-    done[node.state]!.every(({ to }) => to !== null && !plan.keeps(to))
+    done[node.state]!.every(({ to }) => to !== null && !keeps(plan, to))
   )
 }
 
@@ -515,7 +508,7 @@ function parser(
   const parse = (input: unknown, path: Path): Decoded<Node> => {
     const fail = (message: string, field: string[] = []) => reject([...path, ...field], message)
     if (!record(input) || !record(input.children)) return fail("Expected a state and its children")
-    const { children: nodes, completion, ...own } = input
+    const { children: nodes, completion, work, regions, ...own } = input
     if (completion === "pending") return fail("Parent did not accept child completion")
     const refused = completion === "refused"
     if (completion !== undefined && !refused) return fail("Unexpected completion", ["completion"])
@@ -524,6 +517,8 @@ function parser(
     if (checked.status !== "ok") return checked
     const { state, data } = checked.value
     if (!model.states.includes(state)) return fail("Unknown state", ["state"])
+    const held = resumable({ work, regions }, { model, at: checked.value })
+    if (typeof held === "string") return fail("Expected saved work", [held])
     const children: Record<string, Node | Record<string, Node>> = Object.create(null)
     const names = new Set(Object.keys(nodes))
     const targets = done && Object.hasOwn(done, state) ? done[state] : undefined
@@ -583,6 +578,7 @@ function parser(
       status: "ok",
       value: {
         ...snapshotOf<Snapshot>(checked.value),
+        ...held,
         children,
         ...(refused && { completion: "refused" as const }),
       },
@@ -591,7 +587,7 @@ function parser(
 
   if (!stateEncode && !childHasEncoder) return { parse }
   const encodeNode = (node: Node): Node => {
-    const { children: _, completion, ...own } = node
+    const { children: _, completion, work, regions, ...own } = node
     let nextChildren = node.children
     if (childHasEncoder) {
       const encoded: Record<string, Node | Record<string, Node>> = Object.create(null)
@@ -618,6 +614,8 @@ function parser(
     return {
       ...(stateEncode ? stateEncode(own) : own),
       ...(completion && { completion }),
+      ...(work && { work }),
+      ...(regions && { regions }),
       children: nextChildren,
     }
   }
@@ -629,7 +627,7 @@ export interface Tree<M> {
   readonly restore: (text: unknown) => Restored<Position<StateOf<M>, RowsOf<M>>>
 }
 
-/** Validate a whole declared tree as one versioned envelope. Work restarts on entry. */
+/** Validate a whole declared tree, with its running work, as one versioned envelope. */
 export function tree<const M extends ChildModel>(
   model: M,
   ...args: HasRequiredTreeConfig<NoInfer<M>> extends false
@@ -650,7 +648,7 @@ export function tree(model: RuntimeModel, options?: TreeNodeConfig & Options<Nod
   }
   const store = codec(schema, { ...options, ...(encode && { encode }) })
   const result = {
-    save: (target: SnapshotTarget) => store.save(capture(target)),
+    save: (target: SnapshotTarget) => store.save(save(target)),
     restore: store.restore,
   }
   Object.defineProperty(result, treeCodec, { value: true })
@@ -699,78 +697,6 @@ export interface AsyncPersister<Target, S, App, State extends Snapshot = Snapsho
   readonly remove: (key: string) => Promise<Removed>
   readonly attach: (app: App, key: string) => AsyncBinding
   readonly bind: (key: string) => PersistBinding<State, Rows>
-}
-
-function isTreeBusy(app: Live): boolean {
-  const branch = app.children[treeSymbol]
-  if (!branch) return false
-  if (branch.busy()) return true
-  const map = branch.branches()
-  // Children exist only once the actor starts.
-  if (!map) return true
-  for (const family of map.values()) {
-    for (const {
-      child: { active, saved },
-    } of family.values()) {
-      if (active) {
-        if (isTreeBusy(active.ref)) return true
-      } else if (!saved || saved.completion === "pending") {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-type Following = {
-  isTree: boolean
-  /** The state changed before this attached, so save it once before the next commit. */
-  moved: boolean
-  onCommit: (target: unknown) => void
-}
-
-function watchActor(
-  app: Observable<Snapshot> & Partial<Live>,
-  { isTree, moved, onCommit }: Following,
-): () => void {
-  const waiters = app[observers]
-  if (!waiters) return () => {}
-  let unlisten: (() => void) | undefined
-  let active = true
-  function detach() {
-    if (!active) return
-    active = false
-    waiters!.delete(onState)
-    unlisten?.()
-    unlisten = undefined
-  }
-  function save() {
-    if (!isTree) onCommit(app.get())
-    else if (!isTreeBusy(app as Live)) onCommit(app)
-  }
-  function onState(step: Parameters<Waiter>[0]) {
-    if (step === stopped) detach()
-    else if ("state" in step) save()
-  }
-  waiters.add(onState)
-  if (isTree) {
-    const branch = app.children?.[treeSymbol]
-    if (branch) {
-      const onTree = () => {
-        if (active) save()
-      }
-      branch.hooks.add(onTree)
-      unlisten = () => branch.hooks.delete(onTree)
-    }
-  }
-  // The caller gets no handle when its error handler throws here.
-  try {
-    if (moved) save()
-  } catch (cause) {
-    detach()
-    throw cause
-  }
-  return detach
 }
 
 /** Bind a synchronous key-value store (such as localStorage) to a snapshot or tree codec. */

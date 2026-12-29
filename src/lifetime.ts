@@ -1,5 +1,5 @@
-import type { Bindings, Plan, Services } from "./activity.js"
-import { began, ended, late, settled } from "./journal.js"
+import type { Plan, Services } from "./activity.js"
+import { began, ended, late, settled, spent } from "./journal.js"
 import {
   bind,
   cancelled,
@@ -15,34 +15,44 @@ import {
   type Event,
   type Snapshot,
 } from "./model.js"
-import type { Handles, Node } from "./tree.js"
-import type { Clock, Control, Notify, Runner } from "./work.js"
+import { checkNames } from "./names.js"
+import { select, type Runs } from "./select.js"
+import { jobs, type Handles, type Node, type Working } from "./tree.js"
+import type { Clock, Control, Notify } from "./work.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
+export type Job = Exclude<Plan, { members: unknown }>
 /** One run of a job. A job that a group owns outlasts a visit to one state. */
-type Activation = {
-  key: unknown
+export type Run = {
+  readonly plan: Job
+  readonly key: unknown
+  /** Present once the service started. */
   controller?: AbortController
   outcome?: ReturnType<typeof deferred> | undefined
-  status?: Runner["onUnsubscribe"] | "spent"
+  /** Services see it as `runId`. A save writes it down, so the run keeps it in another process. */
+  id?: string | undefined
+  /** When a timer fires. Its start decides it, unless a save already did. */
+  due?: number | undefined
+  /** Its place among all that started. Timers that are due together fire in this order. */
+  turn?: number
+  /** It replied, so it does not run again during this visit. */
+  done?: true | undefined
+  /** A later commit dropped it, so its replies count for nothing. */
+  over?: true
 }
-// An activation can start or continue. A null entry means the guard declined it.
-// An absent job has no owner in the committed state, including child exits.
-export type Selection = Map<Runner, Activation | null>
 type Settings = Services & {
   clock?: Clock | undefined
   restore?: Node | undefined
 }
 export type Reply = {
-  outcome?: Activation["outcome"]
+  outcome?: Run["outcome"]
   event: Event
   accept: () => boolean
   commit?: (step: { readonly status: string; readonly [fault]?: (report: Report) => void }) => void
 }
 export type Owner = {
   terminal: (state: Snapshot) => boolean
-  retain: (state: Snapshot, live: ReadonlyMap<Runner, Activation>) => Selection | undefined
   commit: (state: Snapshot) => void
   report: Report
 }
@@ -50,7 +60,7 @@ export type Owner = {
 export type Report = (cause: unknown, routed?: true) => void
 export type Host = {
   owner: Owner | undefined
-  entry: Entry<Snapshot>
+  entry: Entry<Snapshot> | undefined
   opts: Settings | undefined
   handles: Handles
   session: typeof import("./actor.js").session
@@ -65,98 +75,85 @@ export type Host = {
   queue: ReadonlySet<unknown>
   listeners: ReadonlySet<unknown>
 }
-type Exit = Snapshot & ({ kind: "pause" } | { kind: "stop" } | { kind: "enter" | "stay" })
-// One transaction spanning every region that will run work after the commit.
-// A region omitted from a plan has left, even if it moved on its way out.
-export type Schedule = Map<Work, Selection>
+/** A region leaves with the state that runs it. Its own machine does not move. */
+export type Change = Path &
+  Snapshot & { readonly kind: "enter" | "stay" | "leave" | "pause" | "stop" }
+/** Stop and reserve work now. Whatever calls anyone outside goes on the list, to run once all of it is done. */
+export type Commit = (after: (() => void)[]) => void
 export type Work = {
-  prepare?(step: Exit & Path, schedule?: Schedule): void
+  /** Evaluate every guard and key. Nothing changes until the result is called. */
+  prepare(
+    change: Change,
+    mail?: {
+      readonly event?: Event | undefined
+      readonly request?: import("./send.js").Call | undefined
+      /** The visit ends within this same commit, so nothing starts. */
+      readonly idle?: boolean | undefined
+      /** The visit is new, even when its state looks like the last one. */
+      readonly fresh?: boolean | undefined
+    },
+  ): Commit
+  /** Select the first work without starting it. */
+  prime?(state: Snapshot): void
   start(state: Snapshot, index?: number): void
   interrupt(): void
-  release(
-    step: Exit & Path,
-    mail?: { event: Event; request?: import("./send.js").Call | undefined; schedule?: Schedule },
-  ): () => void
 }
 
+type Selected = Parameters<Working["adopt"]>[1]
+
+let turns = 0
+
 // A task, timer or watch installs the scheduler. Child-only trees need none of it.
-export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], host: Host): Work {
+export function manage(plans: readonly Job[], host: Host): Work {
   const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
-  const { opts, control, report, notify, get, internal, listeners, queue } = host
-  const services = new Map<string, unknown>(Object.entries(opts?.tasks ?? {}))
-  const watches = new Map<string, unknown>(Object.entries(opts?.watch ?? {}))
+  const { opts, control, report, get, internal, listeners, queue, handles } = host
   if (!production && opts?.children && Object.keys(opts.children).length)
     invalid("Unknown child binding")
-  const live = new Map<Runner, Activation>()
-  const parent = {
-    get,
-    clock: opts?.clock,
-    report,
-    notify,
-  }
-  const bindings: Bindings = { parent, services, watches, control }
-  const jobs = plans.map((plan) => plan[bind](bindings))
-  if (!production && services.size) invalid("Unknown task binding")
-  if (!production && watches.size) invalid("Unknown watch binding")
+  const launchers = new Map(plans.map((plan) => [plan, plan[bind](host)]))
+  if (!production) checkNames(opts, plans)
 
-  // Evaluate guards and keys before revoking any activation. Both startup and
-  // promise settlement consume this selection, even after automatic edges.
-  let selection: Selection | undefined
-  function select(state: Snapshot): Selection {
-    const next: Selection = new Map()
-    // No work enters a child exit. Shared activations that still own the row
-    // close with the child after its final output, without reselecting keys.
-    const retained = host.owner?.retain(state, live)
-    if (retained) return retained
-    for (const job of jobs) {
-      if (job.keep ? !job.keep(state.state) : job.state !== state.state) continue
-      next.set(job, job.when && !job.when(state.data) ? null : { key: job.key?.(state.data) })
-    }
-    return next
-  }
-
+  let runs: Runs<Job, Run> = new Map()
+  // A pause or stop leaves the choice of the next work to the next subscriber.
+  let selected = false
+  // The next start comes from a first subscriber, not from a step that a save already followed.
+  let cold = true
+  // The timers of a save, in the order in which they started then.
+  const resumed: Run[] = []
   const ready = () => listeners.size > 0 && !queue.size
-  function begin(job: Runner) {
-    const candidate = selection?.get(job)
-    if (!candidate || !ready()) return
-    const { data } = get()
-    const name = job.taskName
-    const activation = live.get(job) ?? candidate
-    if (activation.controller) {
-      job.sync?.(data, candidate.key)
-      return
-    }
-    activation.controller = new AbortController()
-    activation.status = job.onUnsubscribe
-    if (name != null) activation.outcome ??= deferred(host.receipt)
-    live.set(job, activation)
-    if (!production) began(host.handles, plans[jobs.indexOf(job)]!, activation)
-    const current = () => live.get(job) === activation
+  function each(visit: (run: Run) => void) {
+    for (const family of runs.values()) for (const run of family.values()) visit(run)
+  }
+
+  function begin(run: Run) {
+    if (run.controller || run.done || run.over || !ready()) return
+    const { plan } = run
+    run.turn = ++turns
+    const { signal } = (run.controller = new AbortController())
+    if (plan.kind === "task") run.outcome ??= deferred(host.receipt)
+    control?.began(run)
+    if (!production) began(handles, run)
     // Mail can wait behind a key change or cancellation. Only one delivery
     // consumes a task or timer, while streams and progress can send many times.
     try {
-      job.run(data, {
-        key: activation.key,
-        signal: activation.controller.signal,
-        parent,
-        current,
-        ready,
-        send(event: Event, { stream, guard } = {}) {
-          if (current())
+      launchers.get(plan)!(get().data, {
+        run,
+        signal,
+        send(event, stream) {
+          if (!run.over)
             host.send({
               event,
-              outcome: stream ? undefined : activation.outcome,
+              outcome: stream ? undefined : run.outcome,
               commit(step) {
                 step[fault]?.(report)
               },
               accept() {
-                if (!current() || activation.status === "spent" || guard?.() === false) return false
+                if (run.over || run.done) return false
                 if (!stream) {
-                  if (activation.status) activation.status = "spent"
-                  if (!production) settled(host.handles, activation)
+                  if (plan.onUnsubscribe) run.done = true
+                  if (!production) settled(handles, run)
                   // Completing the service and accepting its transition are independent.
-                  activation.outcome?.complete(
-                    event.type === name + ".done"
+                  run.outcome?.complete(
+                    event.type === plan.name + ".done"
                       ? { status: "done", value: event.data }
                       : { status: "failed", error: event.data },
                   )
@@ -166,75 +163,119 @@ export function manage(plans: readonly Exclude<Plan, { members: unknown }>[], ho
                 return true
               },
             })
-          else if (!production && !stream) late(host.handles, event)
+          else if (!production && !stream) late(handles, event)
         },
       })
     } catch (cause) {
-      if (current()) report(cause)
+      if (!run.over) report(cause)
     }
   }
 
-  return {
-    prepare(state, schedule) {
-      if (schedule) schedule.set(this, select(state))
-      else selection ??= select(state)
-    },
-    start(state: Snapshot, index?: number) {
-      selection ??= select(state)
-      for (const job of index == null ? jobs : [jobs[index]!]) begin(job)
-    },
-    interrupt() {
-      for (const [job, activation] of live) {
-        if (activation.controller) continue
-        live.delete(job)
-        activation.outcome?.complete(cancelled)
-      }
-    },
-    release(next, mail) {
-      const { kind, [trail]: chain } = next
-      const { event, request, schedule } = mail ?? {}
-      const selected = schedule ? schedule.get(this) : event && select(next)
-      const aborts: (() => void)[] = []
-      // Revoke every scope before firing any abort listener. Listeners can resubscribe.
-      for (const [job, activation] of live) {
-        const { keep } = job
-        const candidate = selected?.get(job)
-        const leaving =
-          kind === "pause"
-            ? !activation.status || activation.status === "cancel"
-            : !candidate ||
-              (keep ? chain?.path.some(({ from }) => !keep(from)) : kind === "enter") ||
-              (job.debounce && event && !internal.has(event.type)) ||
-              !(job.same ?? Object.is)(activation.key, candidate.key)
-        const cleanup = job.reconcile?.(leaving ? undefined : candidate?.key)
-        if (cleanup) aborts.push(cleanup)
-        if (leaving) {
-          live.delete(job)
-          if (!production) ended(host.handles, activation, kind)
-          aborts.push(() => {
-            activation.outcome?.complete(kind === "stop" ? stopped : cancelled)
-            activation.controller?.abort()
+  function prepare(...[change, mail = {}]: Parameters<Work["prepare"]>): Commit {
+    const { kind, state } = change
+    const { event, request, idle, fresh } = mail
+    const live = kind === "enter" || kind === "stay"
+    const closing = !!host.owner?.terminal(change)
+    const next =
+      live && !idle
+        ? select<Job, Run>(plans, {
+            step: change,
+            previous: fresh ? undefined : runs,
+            input: event && !internal.has(event.type),
+            closing,
+            open: ({ plan, key }) => ({ plan, key }),
+          })
+        : new Map()
+
+    return (after) => {
+      // Revoke every run before firing any abort listener. Listeners can resubscribe.
+      each((run) => {
+        const { plan, key, outcome, controller } = run
+        if (kind === "pause" && (run.done || (controller && plan.onUnsubscribe === "finish")))
+          next.set(plan, new Map([[key, run]]))
+        else if (next.get(plan)?.get(key) !== run) {
+          run.over = true
+          if (!production) ended(handles, run, kind)
+          after.push(() => {
+            outcome?.complete(kind === "stop" ? stopped : cancelled)
+            controller?.abort()
           })
         }
-      }
-      // Reserve the selected key before a subscriber can enqueue another edit. Without a
+      })
+      runs = next
+      selected = live
+      cold ||= !live
+      // Reserve the selected run before a subscriber can enqueue another edit. Without a
       // subscriber the promise waits here for one, since the work will start then.
-      if (request) {
-        const landed = chain?.path[0]?.from ?? next.state
-        for (const job of jobs) {
-          const task = job.taskName != null && request.jobs[job.taskName]
-          if (!task) continue
-          const candidate = selected?.get(job)
-          const active = live.get(job)
-          // An automatic rule can leave the owner of a task before the task starts.
-          const left = candidate === undefined && (job.keep?.(landed) ?? job.state === landed)
-          if (!candidate) task.complete(left ? cancelled : { status: "skipped" })
-          else if (active) task.complete(active.outcome!.promise)
-          else live.set(job, { key: candidate.key, outcome: task })
-        }
+      if (!request) return
+      const landed = change[trail]?.path[0]?.from ?? state
+      for (const plan of plans) {
+        const task = plan.kind === "task" && request.jobs[plan.name]
+        if (!task) continue
+        const [run] = runs.get(plan)?.values() ?? []
+        // An automatic rule can leave the owner of a task before the task starts.
+        const left = (idle || closing || !plan.from.has(state)) && plan.from.has(landed)
+        if (!run) task.complete(left ? cancelled : { status: "skipped" })
+        else if (run.outcome) task.complete(run.outcome.promise)
+        // It replied before the save, which does not hold the result.
+        else if (run.done) task.complete(cancelled)
+        else run.outcome = task
       }
-      selection = selected
-      return () => aborts.forEach((abort) => abort())
+    }
+  }
+
+  function prime(state: Snapshot) {
+    if (!selected) prepare({ kind: "stay", ...state })([])
+  }
+
+  const working: Working = {
+    clock: opts?.clock,
+    hooks: new Set(),
+    active: () => listeners.size > 0,
+    each,
+    adopt({ work = [], ...at }, step) {
+      const pick = (step: Selected, previous?: typeof runs) =>
+        select<Job, Run>(plans, {
+          step,
+          previous,
+          closing: !!host.owner?.terminal(step),
+          open({ plan, key }) {
+            const saved = previous ? undefined : work.find(({ name }) => name === plan.name)
+            return { ...saved, plan, key }
+          },
+        })
+      // The rules take an ordinary step from the saved position, which decides what goes on.
+      runs = pick(at)
+      if (step[trail]) runs = pick(step, runs)
+      each((run) => {
+        if (run.due !== undefined)
+          resumed[work.findIndex(({ name }) => name === run.plan.name)] = run
+        if (!production && run.done) spent(handles, run)
+      })
+      resumed.forEach((run) => (run.turn = ++turns))
+      selected = true
+    },
+  }
+  // Regions save their work with that of the state that runs them, so they replace this.
+  Object.defineProperty(handles, jobs, { value: working, configurable: true })
+  if (host.entry && opts?.restore?.work) working.adopt(opts.restore, host.entry)
+
+  return {
+    prepare,
+    prime,
+    start(state, index) {
+      prime(state)
+      if (ready()) resumed.splice(0).forEach(begin)
+      for (const plan of index == null ? plans : [plans[index]!]) runs.get(plan)?.forEach(begin)
+      if (cold) for (const tell of working.hooks) tell()
+      cold = false
+    },
+    interrupt() {
+      each((run) => {
+        if (run.controller) return
+        run.outcome?.complete(cancelled)
+        run.outcome = undefined
+      })
     },
   }
 }

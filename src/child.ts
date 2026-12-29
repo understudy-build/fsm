@@ -1,15 +1,17 @@
 import {
-  select,
+  home,
   reply,
-  type Kinds,
-  type KindOf,
-  type ServiceKinds,
-  type Field,
+  select,
+  type ChildPlan,
   type Choice,
   type Context,
-  type Outcome,
+  type Field,
   type Keys,
+  type KindOf,
+  type Kinds,
   type Names,
+  type Outcome,
+  type ServiceKinds,
 } from "./activity.js"
 import type { Observable, ActorRef, Key } from "./actor.js"
 import type { Item } from "./batch.js"
@@ -28,6 +30,7 @@ import {
   type Variant,
 } from "./model.js"
 import { mount } from "./mount.js"
+import { perKey } from "./select.js"
 import type { Node } from "./tree.js"
 import type { CheckOptions, OptionKeys, TaskOptions, RequiredTasks, Watches } from "./work.js"
 
@@ -327,6 +330,10 @@ type Shape = {
   finish: (results: Record<string, Node>, key?: Key) => Event
 }
 
+function each(this: Pick<ChildPlan, "members">) {
+  return this.members
+}
+
 // A group expands once per row. Register each edge there, and bind one runner per owner.
 function declare(build: (name: string) => Shape) {
   function register(context: Context) {
@@ -371,8 +378,8 @@ function declare(build: (name: string) => Shape) {
             ]),
           ),
         })),
-        from,
-        keeps: (state: string) => scope !== undefined && scope.has(state),
+        ...home(context),
+        items: keys ? perKey(keys) : each,
         replies: Object.freeze(Object.keys(targets)),
         finish,
       }),

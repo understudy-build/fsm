@@ -1,10 +1,8 @@
 import {
-  lifetime,
+  home,
   reply,
   select,
   takeWatch,
-  selectKeys,
-  type Bindings,
   type Choice,
   type Context,
   type Field,
@@ -16,11 +14,11 @@ import {
 } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { BatchFailure, Item } from "./batch.js"
-import { keyedRunner } from "./family.js"
 import { expand } from "./graph.js"
 import { manage } from "./lifetime.js"
 import { bind, runtime, invalid, message, type IsVoid } from "./model.js"
-import { schedule, type Launch, type Runner } from "./work.js"
+import { perKey } from "./select.js"
+import { schedule, type Host, type Launch, type Launcher } from "./work.js"
 
 type KeyField<S> = {
   [K in Field<S>]: S[K] extends Iterable<Key> ? K : never
@@ -167,32 +165,35 @@ function readVisit(signal: AbortSignal, current: () => boolean, get: () => unkno
 function startWatch(
   fn: (input: unknown, channel: object) => unknown,
   input: unknown,
-  launch: Pick<Launch, "signal" | "parent" | "current">,
   options: {
-    id?: Key
+    host: Host
+    launch: Launch
+    id?: Key | undefined
     push?: ((value?: unknown) => void) | undefined
     reject?: ((error: unknown) => void) | undefined
   },
 ) {
-  const { signal, parent, current } = launch
-  const { id, push, reject } = options
+  const { host, launch, id, push, reject } = options
+  const { signal, run } = launch
+  const { opts, get, report, notify } = host
+  const current = () => !run.over
   const channel: Record<string, unknown> = {
     ...(id !== undefined && { id }),
     signal,
-    get: readVisit(signal, current, () => parent.get().data),
+    get: readVisit(signal, current, () => get().data),
   }
   if (push) {
     channel.push = push
     channel.after = (ms: number, value?: unknown) =>
-      schedule(ms, { signal, clock: parent.clock, fire: () => push(value) })
+      schedule(ms, { signal, clock: opts?.clock, fire: () => push(value) })
   }
   if (reject) channel.fail = reject
-  const onError = reject ?? parent.report
+  const onError = reject ?? report
   try {
     attachCleanup(fn(input, channel), {
       signal,
-      report: parent.report,
-      notify: parent.notify,
+      report,
+      notify,
       current,
       onError,
     })
@@ -201,55 +202,36 @@ function startWatch(
   }
 }
 
-function bindSingle(this: WatchPlan, { watches, control }: Bindings): Runner {
-  const { name, input, each, fail } = this
-  const fn = control ? undefined : takeWatch(watches, name)
-  return {
-    ...lifetime(this),
-    key: this.key,
-    when: this.when,
-    run(data, launch) {
-      const { signal, send, current } = launch
-      const arg = input === undefined ? data : select(data, input)
-      const push = each
-        ? (value?: unknown) => {
-            if (current()) send(message(each, value), { stream: true })
-          }
-        : undefined
-      const reject = fail
-        ? (error: unknown) => {
-            if (current()) send(message(fail, error), { stream: true })
-          }
-        : undefined
-      if (control) return control.watch({ name, input: arg, signal, push, fail: reject })
-      startWatch(fn!, arg, launch, { push, reject })
-    },
+function bindWatch(this: WatchPlan, host: Host): Launcher {
+  const { control } = host
+  const { name, input, keys, each, fail } = this
+  const fn = control ? undefined : takeWatch(host, name)
+  return (data, launch) => {
+    const { signal, send, run } = launch
+    // A keyed watch runs once per key, and tags its replies with it.
+    const id = keys && (run.key as Key)
+    const arg = keys ? id : input === undefined ? data : select(data, input)
+    const push = each
+      ? (value?: unknown) => {
+          if (!run.over) send(message(each, keys ? { id, value } : value), true)
+        }
+      : undefined
+    const reject = fail
+      ? (cause: unknown) => {
+          if (!run.over) send(message(fail, keys ? { id, cause } : cause), true)
+        }
+      : undefined
+    if (control)
+      return control.watch({
+        ...(id !== undefined && { item: id }),
+        name,
+        input: arg,
+        signal,
+        push,
+        fail: reject,
+      })
+    startWatch(fn!, arg, { host, launch, id, push, reject })
   }
-}
-
-function bindKeyed(this: WatchPlan, { watches, control }: Bindings): Runner {
-  const { name, keys: readKeys, each, fail } = this
-  const fn = control ? undefined : takeWatch(watches, name)
-  return keyedRunner({
-    ...lifetime(this),
-    when: this.when,
-    keys: (data) => selectKeys(readKeys!, data),
-    start(id, _, launch) {
-      const { signal, send, current } = launch
-      const push = each
-        ? (value?: unknown) => {
-            if (current()) send(message(each, { id, value }), { stream: true })
-          }
-        : undefined
-      const reject = fail
-        ? (cause: unknown) => {
-            if (current()) send(message(fail, { id, cause }), { stream: true })
-          }
-        : undefined
-      if (control) return control.watch({ name, item: id, input: id, signal, push, fail: reject })
-      startWatch(fn!, id, launch, { id, push, reject })
-    },
-  })
 }
 
 /** Declare a long-lived stream, subscription, or lifecycle effect in the machine table. */
@@ -313,7 +295,7 @@ export function watch(first?: unknown, second?: unknown): unknown {
     kind: "watch",
     spec,
     [expand](context: Context) {
-      const { name, jobs, state, scope } = context
+      const { name, jobs, scope } = context
       const each = job.each !== undefined || job.match !== undefined ? name + ".each" : undefined
       const fail = job.fail !== undefined ? name + ".fail" : undefined
       if (each) {
@@ -332,11 +314,12 @@ export function watch(first?: unknown, second?: unknown): unknown {
       } = job
       jobs.push(
         Object.freeze({
-          ...(scope ? { keep: (state: string) => scope.has(state) } : { state }),
+          ...home(context),
+          ...(keys && { items: perKey(keys) }),
           name,
           kind: "watch",
           [runtime]: manage,
-          [bind]: keys ? bindKeyed : bindSingle,
+          [bind]: bindWatch,
           input,
           key,
           when,

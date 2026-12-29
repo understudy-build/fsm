@@ -15,25 +15,25 @@ import { bundle, target } from "./bundle.mjs"
 const budgets = new Map(
   Object.entries({
     machine: 1522,
-    actor: 2100,
-    "machine,actor": 3140,
-    "machine,after": 3336,
-    "machine,task": 3425,
-    "machine,task,after": 3925,
-    "machine,actor,after": 4780,
-    "machine,actor,task": 5170,
-    "machine,after,task,actor": 5560,
+    actor: 2200,
+    "machine,actor": 3250,
+    "machine,after": 3790,
+    "machine,task": 3940,
+    "machine,task,after": 4680,
+    "machine,actor,after": 5540,
+    "machine,actor,task": 5680,
+    "machine,after,task,actor": 6400,
     "machine,actor,child": 7041,
     "machine,actor,group,child": 7246,
-    "pure child": 6 * 1024,
-    "live child": 6250,
-    "pure + live child": 7270,
-    "machine,parallel": 5510,
-    "live parallel": 8220,
-    visual: 43 * 1024,
+    "pure child": 6470,
+    "live child": 6560,
+    "pure + live child": 8130,
+    "machine,parallel": 5690,
+    "live parallel": 9160,
+    visual: 46500,
     "toggle consumer": 1576,
-    "actor consumer": 3190,
-    "request consumer": 5300,
+    "actor consumer": 3310,
+    "request consumer": 5800,
   }),
 )
 
@@ -141,8 +141,7 @@ for (const names of ["machine", "machine,after", "machine,task", "machine,task,a
     !modules.includes("group.js") &&
       !modules.includes("child.js") &&
       !modules.includes("scope.js") &&
-      !modules.includes("position.js") &&
-      !modules.includes("family.js"),
+      !modules.includes("position.js"),
     names,
   )
   for (const source of [code, await roll(contents)]) {
@@ -257,8 +256,7 @@ for (const names of [
     !modules.includes("group.js") &&
       !modules.includes("child.js") &&
       !modules.includes("scope.js") &&
-      !modules.includes("position.js") &&
-      !modules.includes("family.js"),
+      !modules.includes("position.js"),
     names,
   )
   const imports = new Set(names.split(","))
@@ -390,7 +388,7 @@ for (const [name, entry] of [
   assert(modules.includes("branches.js"), name)
   assert.equal(modules.includes("actor.js"), entry.includes(live), name)
   assert.equal(modules.includes("position.js"), entry.includes(pure), name)
-  for (const id of ["lifetime.js", "family.js"]) assert(!modules.includes(id), name + " / " + id)
+  assert(!modules.includes("lifetime.js"), name + " / lifetime.js")
   for (const source of [code, await roll(contents)]) {
     assert.equal(source.includes("Invalid maxSteps"), entry.includes(live), name)
     assert.doesNotMatch(source, /\bAbortController\b|Unknown (task|watch|child) binding/)
@@ -476,7 +474,7 @@ for (const code of [nested.code, await roll('export { player } from "./examples/
   assert.equal(current.next.pause().state, "paused")
 }
 const core = await measure("core", 'export * from "@understudy-build/fsm"')
-for (const id of ["group.js", "scope.js", "child.js", "position.js", "family.js", "wait.js"])
+for (const id of ["group.js", "scope.js", "child.js", "position.js", "wait.js"])
   assert(!core.modules.includes(id), "core pulled in " + id)
 for (const file of Object.values(optional))
   assert(!core.modules.includes(file), "core pulled in " + file)
@@ -492,7 +490,7 @@ for (const framework of ["react", "vue", "svelte", "solid"]) {
   )
   assert.doesNotMatch(code, /\bwaitFor\b|Internal event/)
   assert.equal(included.includes("follow.js"), framework === "react", adapter)
-  for (const id of ["group.js", "scope.js", "child.js", "lifetime.js", "position.js", "family.js"])
+  for (const id of ["group.js", "scope.js", "child.js", "lifetime.js", "position.js"])
     assert(!included.includes(id), adapter + " pulled in " + id)
   const { modules } = await measure(
     framework + " useActor",

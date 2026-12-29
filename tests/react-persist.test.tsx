@@ -8,7 +8,7 @@ import { store } from "../examples/socket-store.js"
 import { socket } from "../examples/socket.js"
 import { watch } from "../src/activities.js"
 import { child } from "../src/compose.js"
-import { machine, on, schema, stay } from "../src/index.js"
+import { machine, on, schema, stay, task } from "../src/index.js"
 import * as persist from "../src/persist.js"
 import { useMachine } from "../src/react.js"
 
@@ -282,6 +282,32 @@ it("a tree binding stores a send that a layout effect made before the children s
     status: "ok",
     value: { state: "opened", children: { side: { state: "open" } } },
   })
+})
+
+it("a reload continues the work that the first state started, before any event", () => {
+  const job = machine("sending", {
+    sending: { send: task({ done: "sent", fail: "sent" }), cancel: "sent" },
+    sent: {},
+  })
+  const { storage } = memory()
+  const stored = persist.persister(storage, persist.tree(job))
+  const runs: string[] = []
+  function Job() {
+    const { state } = useMachine(job, {
+      persist: stored.bind("job"),
+      tasks: {
+        send(_, { runId }) {
+          runs.push(runId)
+          return new Promise<void>(() => {})
+        },
+      },
+    })
+    return <output>{state}</output>
+  }
+  render(<Job />).unmount()
+  render(<Job />).unmount()
+  expect(runs).toHaveLength(2)
+  expect(runs[1]).toBe(runs[0])
 })
 
 it("detaches the persister of a component whose machine fails to start", () => {

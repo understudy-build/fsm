@@ -2,8 +2,9 @@ import type { Plan } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { Machine } from "./machine.js"
 import { stopped, trail, type Edge, type Event, type Path, type Snapshot } from "./model.js"
+import { save } from "./saved.js"
 import type { Cursor, Moment, Waiter } from "./send.js"
-import { capture, tree, type Handles, type Node } from "./tree.js"
+import { jobs, tree, type Handles, type Node } from "./tree.js"
 
 // The runtime calls this module in development only, so a production bundle holds none of it.
 // `record` calls it too, which gives a production actor the same memory from that moment on.
@@ -23,7 +24,13 @@ export type Visit = {
  * One activation of a job, as the journal saw it. The scheduler keeps no start time, and does not mark
  * an acquired resource as spent, so neither fact can be read from there.
  */
-export type Running = { readonly plan: Work; readonly since: number; settled?: true }
+export type Running = {
+  readonly plan: Work
+  readonly since: number
+  /** When a timer fires. A restored one started before this process did. */
+  readonly due?: number | undefined
+  settled?: true
+}
 /** One thing that an actor did, with what it did to the work of the actor. */
 export type Entry = {
   readonly at: number
@@ -168,7 +175,8 @@ export function follow(handles: Handles, source: Source & { live: boolean }): Sc
 export function follow(handles: Handles, source: Source): Scope | undefined
 export function follow(handles: Handles, source: Source): Scope | undefined {
   if (muted) return undefined
-  const { model, get, clock, owner, waiters, limit = 100 } = source
+  const { model, get, owner, waiters, limit = 100 } = source
+  const clock = source.clock ?? (handles[jobs] ?? handles[tree])?.clock
   const place = owner && owners.get(owner)
   const now = place?.above?.now ?? (() => clock?.now ?? Date.now())
   const at = now()
@@ -192,7 +200,7 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
   const log: Log = place?.above?.log ?? {
     segments: [],
     root: scope,
-    capture: () => capture({ get, children: handles }),
+    capture: () => save({ get, children: handles }),
     // The engine formats a stack when it is read, so an actor that nobody asks about stays cheap.
     origin: source.origin ? new Error().stack : undefined,
     limit,
@@ -320,20 +328,11 @@ function write(
     log.turning = true
     queueMicrotask(() => {
       log.turning = false
-      // A restored timer starts over, so wait for a moment without one, but not forever.
-      if (entries.length < log.limit * 4 && timed(log.root)) return
       log.segments.push({ start: log.capture(), at: scope.now(), entries: [] })
       if (log.segments.length > 2) log.dropped += log.segments.shift()!.entries.length
     })
   }
   return entry
-}
-
-function timed(scope: Scope): boolean {
-  for (const { plan, settled } of scope.running.values())
-    if (plan.kind === "timer" && !settled) return true
-  for (const child of scope.below) if (timed(child)) return true
-  return false
 }
 
 function note(scope: Scope, step: NonNullable<Moment["step"]>, moment: Moment) {
@@ -415,17 +414,33 @@ export function title(scope: Scope, name: string): string {
   return scope.region && scope.above ? title(scope.above, `${scope.name}.${name}`) : name
 }
 
-export function began(handles: object, plan: Work, activation: object) {
+export function began(
+  handles: object,
+  run: { readonly plan: Work; readonly due?: number | undefined },
+) {
   const scope = scopes.get(handles)
   if (!scope) return
-  scope.running.set(activation, { plan, since: scope.now() })
-  teller(scope).last?.starts.push(title(scope, plan.name))
+  // The timer itself decides when it is due, once it starts.
+  scope.running.set(run, {
+    plan: run.plan,
+    since: scope.now(),
+    get due() {
+      return run.due
+    },
+  })
+  teller(scope).last?.starts.push(title(scope, run.plan.name))
+}
+
+/** A restored run had replied before the save, so it never starts here. */
+export function spent(handles: object, run: { readonly plan: Work }) {
+  const scope = scopes.get(handles)
+  scope?.running.set(run, { plan: run.plan, since: scope.now(), settled: true })
 }
 
 export function ended(
   handles: object,
   activation: object,
-  kind: "enter" | "stay" | "pause" | "stop",
+  kind: "enter" | "stay" | "leave" | "pause" | "stop",
 ) {
   const scope = scopes.get(handles)
   const job = scope?.running.get(activation)

@@ -34,7 +34,7 @@ import {
   type Scope,
 } from "./journal.js"
 import { invalid, runtime, toEvent, type Event, type Snapshot } from "./model.js"
-import { observers, cursors } from "./ref.js"
+import { observers, cursorOf } from "./ref.js"
 import type { Waiter } from "./send.js"
 import { show, table } from "./show.js"
 import { tape } from "./tape.js"
@@ -63,7 +63,7 @@ export function explain(...args: [] | [object] | [object, string | Event, unknow
     return `explain needs a machine, an actor, a view or the result of a send, and got ${show(target)}.`
   if (runtime in target)
     return describe(target as Model, input === undefined ? undefined : toEvent(input).type)
-  const sent = cursors.get(target)
+  const sent = cursorOf(target)
   if (sent) {
     const entry = entryOf(sent)
     if (!entry) return forgotten(target as { status?: string })
@@ -249,6 +249,8 @@ export type Recorded = {
 /** What `reproduce` needs to run an actor again. It is plain JSON whenever the data and events are. */
 export type Recording = {
   readonly version: 1
+  /** What the clock of the actor said at the start. Steps count from there. */
+  readonly since: number
   /** The position before the first step, as `restore` takes it. */
   readonly start: Node
   readonly steps: readonly Recorded[]
@@ -292,6 +294,9 @@ export function record(
   }
   return {
     version: 1,
+    get since() {
+      return read().since
+    },
     get start() {
       return read().start
     },

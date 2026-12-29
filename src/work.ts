@@ -7,10 +7,12 @@ import type {
   Provider,
   ProviderOf,
   Service,
+  Services,
 } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { Bindings, ChildNames, Member, RawChildNames } from "./child.js"
 import type { CheckFields, Known, StartFault, Stores } from "./direct.js"
+import type { Run } from "./lifetime.js"
 import type { Machine } from "./machine.js"
 import type {
   CheckNames,
@@ -32,6 +34,11 @@ export const host = Symbol("host")
 export type Notify = <A>(listener: (value: A) => void, value: A) => void
 export type TaskScope<P = never> = {
   readonly signal: AbortSignal
+  /**
+   * Names this run of the task. A restored run keeps it, so a write that sends it as an idempotency
+   * key happens once.
+   */
+  readonly runId: string
 } & ([P] extends [never]
   ? {}
   : { readonly push: [P] extends [void] ? () => void : (value: P) => void })
@@ -59,7 +66,7 @@ type TaskFn<
   ? ProviderOf<J> extends { item: infer K; result: infer R }
     ? (
         item: K,
-        scope: { readonly id: K; readonly signal: AbortSignal },
+        scope: { readonly id: K; readonly signal: AbortSignal; readonly runId: string },
       ) => Promise<R> | PromiseLike<R>
     : J extends Request<infer _S, infer V, infer C, infer P>
       ? C extends { each: unknown }
@@ -235,35 +242,23 @@ export type ServiceOptions<
           ? { readonly children?: never }
           : Bindings<T, S, RawChildNames<T>>)
 
-export interface ParentHost {
+/** What a job may use of the session that runs it. */
+export interface Host {
   readonly get: () => Snapshot
-  readonly clock: Clock | undefined
+  readonly opts: (Services & { readonly clock?: Clock | undefined }) | undefined
+  readonly control: Control | undefined
   readonly report: (cause: unknown) => void
   readonly notify: Notify
 }
 
 export interface Launch {
-  readonly key: unknown
+  readonly run: Run
   readonly signal: AbortSignal
-  readonly send: (event: Event, options?: { stream?: true; guard?: () => boolean }) => void
-  readonly current: () => boolean
-  readonly ready: () => boolean
-  readonly parent: ParentHost
+  /** A stream can reply many times. Any other reply spends the run. */
+  readonly send: (event: Event, stream?: true) => void
 }
-export type Lifetime =
-  | { readonly state: string; readonly keep?: never }
-  | { readonly state?: never; readonly keep: (state: string) => boolean }
-export type Runner = Lifetime & {
-  readonly taskName?: string
-  readonly when?: ((data: unknown) => boolean) | undefined
-  readonly same?: (before: unknown, after: unknown) => boolean
-  readonly debounce?: true | undefined
-  readonly reconcile?: ((nextKey: unknown) => (() => void) | undefined) | undefined
-  readonly sync?: ((data: unknown, key: unknown) => void) | undefined
-  readonly run: (data: unknown, launch: Launch) => void
-  readonly key?: ((data: unknown) => unknown) | undefined
-  readonly onUnsubscribe?: "finish" | "cancel"
-}
+/** Start one run of a job. */
+export type Launcher = (data: unknown, launch: Launch) => void
 
 export interface Control {
   child(
@@ -276,6 +271,8 @@ export interface Control {
   ): Control
   onStep(step: Transition<Snapshot, Event, unknown, unknown>): void
   onOutput(output: unknown): void
+  /** A run started. The object keeps telling how far it is. */
+  began(run: Run): void
   task(operation: {
     name: string
     input: unknown
@@ -338,4 +335,51 @@ export function schedule(
   if (signal.aborted) cancel()
   else signal.addEventListener("abort", cancel, { once: true })
   return cancel
+}
+
+export function now(clock: Clock | undefined) {
+  return clock?.now ?? Date.now()
+}
+
+/** One turn on a clock. Overdue timers trade their turns, so that the oldest one takes the first. */
+type Turn = { timer?: Overdue | undefined; cancel?: () => void }
+type Overdue = { readonly due: number; readonly fire: () => void; turn: Turn }
+const overdue = new WeakMap<Clock, Set<Overdue>>()
+
+/**
+ * Fire a timer whose moment has passed, as after a restart. All that share a clock fire in the
+ * order of their moments, whichever machine, region or child they belong to.
+ */
+export function catchUp(
+  { due, signal, fire }: { due: number; signal: AbortSignal; fire: () => void },
+  clock: Clock = system,
+) {
+  const waiting = overdue.get(clock) ?? new Set()
+  overdue.set(clock, waiting)
+  const turn: Turn = {}
+  const timer: Overdue = { due, fire, turn }
+  turn.timer = timer
+  function leave() {
+    if (!waiting.delete(timer)) return
+    timer.turn.timer = undefined
+    timer.turn.cancel?.()
+  }
+  waiting.add(timer)
+  signal.addEventListener("abort", leave, { once: true })
+  try {
+    turn.cancel = clock.schedule(0, () => {
+      const holder = turn.timer
+      if (!holder) return
+      // Of two with the same moment, the one that came first.
+      const [first = holder] = [...waiting].sort((a, b) => a.due - b.due)
+      holder.turn = first.turn
+      holder.turn.timer = holder
+      turn.timer = undefined
+      waiting.delete(first)
+      first.fire()
+    })
+  } catch (cause) {
+    leave()
+    throw cause
+  }
 }

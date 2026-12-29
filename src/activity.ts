@@ -14,6 +14,7 @@ import {
   type Reasons,
 } from "./edge.js"
 import { expand, choices, type Target } from "./graph.js"
+import { idOf } from "./id.js"
 import { manage } from "./lifetime.js"
 import {
   bind,
@@ -40,14 +41,7 @@ import type { History } from "./scope.js"
 import { install } from "./send.js"
 import type { Node } from "./tree.js"
 import type { Stream, KeyedWatchKeys } from "./watch.js"
-import {
-  schedule,
-  type Runner,
-  type Lifetime as Owner,
-  type Launch,
-  type Control,
-  type Task,
-} from "./work.js"
+import { catchUp, now, schedule, type Launcher, type Host, type Task } from "./work.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
@@ -476,12 +470,25 @@ export type Select<Row, E, Fallback> = E extends {
     ? Selected<Row, N, "watch", V, Fallback>
     : Fallback
 
-type Job = Owner & {
+/** Where work runs, and how often. A group keeps it for as long as the machine stays inside. */
+export type Home = {
+  readonly from: ReadonlySet<string>
+  /** All of these states share it. Otherwise it belongs to one visit of one state. */
+  readonly group: boolean
+  /** One run for each of these. Without it a single run has the key of the plan. */
+  readonly items?: ((data: unknown) => Iterable<unknown>) | undefined
+  /** An event from a caller starts it again. */
+  readonly debounce?: true
+}
+type Job = Home & {
   readonly [runtime]: typeof manage
-  readonly [bind]: (options: Bindings) => Runner
+  readonly [bind]: (host: Host) => Launcher
   readonly name: string
   readonly key: ((data: unknown) => unknown) | undefined
   readonly when?: ((data: unknown) => boolean) | undefined
+  readonly keys?: ((data: unknown) => Iterable<Key>) | undefined
+  /** What the last subscriber leaving does. A run without it also survives its own reply. */
+  readonly onUnsubscribe?: Lifetime | undefined
 }
 const implementation = Symbol()
 export type TaskPlan = Job & {
@@ -492,32 +499,28 @@ export type TaskPlan = Job & {
   readonly done: string
   readonly fail: string
   readonly each?: string | undefined
-  readonly onUnsubscribe: Lifetime
 }
 export type WatchPlan = Job & {
   readonly kind: "watch"
   readonly input: string | undefined
-  readonly keys: ((data: unknown) => Iterable<Key>) | undefined
   readonly each: string | undefined
   readonly fail: string | undefined
 }
 export type TimerPlan = Job & {
   readonly kind: "timer"
   readonly ms?: number
-  readonly debounce?: true
   readonly event: string
 }
 export type ChildModel = { readonly plans: readonly Plan[]; readonly states: readonly string[] }
-export type ChildPlan = {
+export type ChildPlan = Home & {
   readonly members: readonly {
     readonly name: string
     readonly model: ChildModel
     readonly done: Readonly<Record<string, readonly { to: string | null; mapped: boolean }[]>>
   }[]
-  readonly keeps: (state: string) => boolean
-  readonly from: ReadonlySet<string>
   readonly when?: ((data: unknown) => boolean) | undefined
   readonly keys?: ((data: unknown) => Iterable<Key>) | undefined
+  readonly key?: never
   readonly kind: "child"
   readonly replies: readonly string[]
   readonly finish: (results: Record<string, Node>, key?: Key) => Event
@@ -527,6 +530,7 @@ export type ChildPlan = {
 /** The regions of a state. Each one runs the plans of its own machine. */
 export type ParallelPlan = {
   readonly kind: "parallel"
+  readonly from: ReadonlySet<string>
   readonly members: readonly { readonly name: string; readonly model: ChildModel }[]
   readonly [runtime]?: never
 }
@@ -566,9 +570,11 @@ export type Context = {
   resolve?: (name: string) => string
 }
 
-/** Resolve single-state vs group ownership. */
-export function lifetime(plan: Owner): Owner {
-  return plan.keep ? { keep: plan.keep } : { state: plan.state! }
+export function home({ scope, state }: Pick<Context, "scope" | "state">): Home {
+  return {
+    from: scope ?? new Set([state]),
+    group: !!scope,
+  }
 }
 
 // A declaration owns its reply names. Lower them to ordinary routes here so
@@ -790,7 +796,7 @@ export function request(
       if (scope?.size) return
       jobs.push(
         Object.freeze({
-          ...(scope ? { keep: (state: string) => scope.has(state) } : { state }),
+          ...home(context),
           name,
           kind: "task",
           [runtime]: manage,
@@ -803,7 +809,8 @@ export function request(
           done,
           fail,
           each,
-          onUnsubscribe: job.onUnsubscribe ?? "cancel",
+          // A resource stays held after its reply, and a pause releases it.
+          onUnsubscribe: options.release ? undefined : (job.onUnsubscribe ?? "cancel"),
         }),
       )
     },
@@ -840,14 +847,16 @@ export function after(
 }
 
 type Delay = Pick<TimerPlan, "key" | "when" | "debounce"> & { ms: number }
-function bindTimer(this: TimerPlan & Delay): Runner {
+function bindTimer(this: TimerPlan, { opts }: Host): Launcher {
   const { event, ms } = this
-  return {
-    ...this,
-    onUnsubscribe: "cancel",
-    run(_, { signal, parent, send }) {
-      schedule(ms, { signal, clock: parent.clock, fire: () => send(message(event)) })
-    },
+  return (_, { run, signal, send }) => {
+    const clock = opts?.clock
+    const at = now(clock)
+    const fire = () => send(message(event))
+    // Part of the delay can be over. A clock that moved back never adds any.
+    const due = (run.due = Math.min(run.due ?? Infinity, at + ms!))
+    if (due <= at) catchUp({ due, signal, fire }, clock)
+    else schedule(due - at, { signal, clock, fire })
   }
 }
 
@@ -866,16 +875,17 @@ export function timer(
     kind: "timer",
     next,
     [expand](context: Context) {
-      const { name, timers, state, scope } = context
+      const { name, timers, scope } = context
       const event = name + ".after"
       reply(context, { event, choice: next })
       if (scope?.size) return
       timers.push(
         Object.freeze({
-          ...(scope ? { keep: (state: string) => scope.has(state) } : { state }),
+          ...home(context),
           name,
           kind: "timer",
           [runtime]: manage,
+          onUnsubscribe: "cancel" as const,
           ...spec,
           event,
         }),
@@ -892,46 +902,23 @@ export type Services = {
   readonly onError?: unknown
   readonly children?: Readonly<Record<string, Services | undefined>> | undefined
 }
-export type Bindings = {
-  parent: Launch["parent"]
-  services: Map<string, unknown>
-  watches: Map<string, unknown>
-  control: Control | undefined
-}
-
+/** Read a task from the options, or the one that its declaration carries. */
 export function takeTask(
-  services: Map<string, unknown>,
+  { opts }: Pick<Host, "opts">,
   plan: Pick<TaskPlan, "name" | typeof implementation>,
 ) {
   const { name } = plan
-  const service = services.has(name) ? services.get(name) : plan[implementation]
+  const tasks = opts?.tasks as Record<string, unknown> | undefined
+  const service = tasks && Object.hasOwn(tasks, name) ? tasks[name] : plan[implementation]
   if (typeof service !== "function") invalid(`Missing task for "${name}"`)
-  services.delete(name)
   return service
 }
 
-export function takeWatch(watches: Map<string, unknown>, name: string) {
-  const fn = watches.get(name)
+export function takeWatch({ opts }: Pick<Host, "opts">, name: string) {
+  const watches = opts?.watch as Record<string, unknown> | undefined
+  const fn = watches && Object.hasOwn(watches, name) ? watches[name] : undefined
   if (typeof fn !== "function") invalid(`Missing watch for "${name}"`)
-  watches.delete(name)
   return fn as (input: unknown, channel: object) => unknown
-}
-
-export function validKey(key: unknown): key is Key {
-  return (
-    typeof key === "string" ||
-    typeof key === "bigint" ||
-    (typeof key === "number" && Number.isFinite(key))
-  )
-}
-
-export function selectKeys(read: (data: unknown) => Iterable<Key>, data: unknown): Set<Key> {
-  const ids = new Set<Key>()
-  for (const id of read(data)) {
-    if (!validKey(id)) invalid("Work keys must be strings, finite numbers or bigints")
-    ids.add(id)
-  }
-  return ids
 }
 
 export async function invoke(
@@ -948,27 +935,28 @@ export async function invoke(
   resolve(value)
 }
 
-function bindTask(this: TaskPlan, { services, control }: Bindings): Runner {
+function bindTask(this: TaskPlan, host: Host): Launcher {
+  const { control, report } = host
   const { name, input, done, fail, each } = this
-  const service = control ? undefined : takeTask(services, this)
-  return {
-    ...this,
-    taskName: name,
-    run(data, { signal, send, parent }) {
-      const read = () => (input === undefined ? data : select(data, input))
-      const resolve = (value: unknown) => send(message(done, value))
-      const reject = (error: unknown) => send(message(fail, error))
-      const push = each
-        ? (value?: unknown) => send(message(each, value), { stream: true })
-        : undefined
-      if (control) return control.task({ name, input: read(), signal, push, resolve, reject })
-      const scope = push ? { signal, push } : { signal }
-      // A getter can throw. The transition has already committed, so it fails like the service would.
-      void invoke(
-        () => (service as Task<unknown, unknown, unknown>)(read(), scope as never),
-        resolve,
-        reject,
-      ).catch(parent.report)
-    },
+  const service = control ? undefined : takeTask(host, this)
+  return (data, { signal, send, run }) => {
+    const read = () => (input === undefined ? data : select(data, input))
+    const resolve = (value: unknown) => send(message(done, value))
+    const reject = (error: unknown) => send(message(fail, error))
+    const push = each ? (value?: unknown) => send(message(each, value), true) : undefined
+    if (control) return control.task({ name, input: read(), signal, push, resolve, reject })
+    const scope = {
+      signal,
+      get runId() {
+        return idOf(run)
+      },
+      ...(push && { push }),
+    }
+    // A getter can throw. The transition has already committed, so it fails like the service would.
+    void invoke(
+      () => (service as Task<unknown, unknown, unknown>)(read(), scope as never),
+      resolve,
+      reject,
+    ).catch(report)
   }
 }

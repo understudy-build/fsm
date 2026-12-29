@@ -1,9 +1,10 @@
-import type { Plan, Services } from "./activity.js"
+import type { ChildModel, Plan, Services } from "./activity.js"
 import type { Recorded, Recording } from "./inspect.js"
 import type { Machine } from "./machine.js"
 import { plain, snapshot, type Event, type Snapshot, type Transition } from "./model.js"
+import { resumable } from "./saved.js"
 import { play, type Path, type Simulation } from "./simulate.js"
-import { encodeKey } from "./tree.js"
+import { encodeKey, type Node } from "./tree.js"
 import type { Tasks, Watches } from "./work.js"
 
 type Answer = { status: string; state: string; data?: unknown; reason?: unknown; error?: string }
@@ -28,7 +29,7 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
   model: Machine<S, E, O, R, T, I, P>,
   recording: Recording,
 ): Reproduction<Simulation<S, E, O, R, P, Tasks<S, E, T>, Watches<S, T>, T>> {
-  const { start, steps } = parse(recording)
+  const { since, start, steps } = parse(recording)
   const plans = (model as unknown as Model).plans
   const made: Made[] = []
   const births = steps.filter(({ status }) => status === "started")
@@ -36,7 +37,8 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
   const runtime = play(model, {
     history: [],
     from: {
-      restore: start,
+      now: since,
+      restore: usable(start, model as unknown as ChildModel),
       cold: idle?.status === "resumed",
       children: seeds(plans, { births, path: [] }),
     },
@@ -48,8 +50,9 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
   let cursor = 0
 
   /** Let time pass as it did. A timer that was a little late then still lets the event go first. */
-  function wait(until: number) {
+  function wait(at: number) {
     const { next, now } = clock
+    const until = since + at
     if (until <= now) return
     const early = next !== undefined && next <= until && until - next <= jitter
     view.advance((early ? Math.max(now, next - 0.001) : until) - now)
@@ -128,21 +131,52 @@ const lives = new Set<Recorded["status"]>([
 // A browser can deliver a timer late, and an event that came before it was first all the same.
 const jitter = 100
 
+function malformed(): never {
+  throw new TypeError("Expected a recording from record(app), or its JSON")
+}
+
+/** Keep the work that this machine can carry on, since it may have changed after the recording. */
+function usable(node: unknown, model: ChildModel): Node {
+  if (!plain(node)) return malformed()
+  const { work, regions, children = {}, ...rest } = node
+  if (typeof rest.state !== "string" || !plain(children)) return malformed()
+  const at = rest as Snapshot
+  const held = resumable({ work, regions }, { model, at })
+  if (typeof held === "string") return malformed()
+  const below: Record<string, Node["children"][string]> = Object.create(null)
+  for (const plan of model.plans)
+    if (plan.kind === "child")
+      for (const { name, model } of plan.members) {
+        const child = children[name]
+        if (child === undefined) continue
+        if (!plan.keys) below[name] = usable(child, model)
+        else if (!plain(child)) malformed()
+        else {
+          const items = Object.entries(child).map(
+            ([key, item]) => [key, usable(item, model)] as const,
+          )
+          below[name] = Object.fromEntries(items)
+        }
+      }
+  return { ...at, ...held, children: below }
+}
+
 /** A recording can come from a file or a log, so check its shape before running it. */
 function parse(input: unknown): Recording {
-  const { version, start, steps } = (plain(input) ? input : {}) as Partial<Recording>
+  const { version, since = 0, start, steps } = (plain(input) ? input : {}) as Partial<Recording>
   const whole = (step: Recorded | null) =>
     Number.isFinite(step?.at) &&
     (/^(started|paused|resumed|stopped|failed)$/.test(step!.status) ||
       typeof step!.event?.type === "string")
   if (
     version !== 1 ||
-    typeof start?.state !== "string" ||
+    !(since >= 0 && since < Infinity) ||
+    !start ||
     !Array.isArray(steps) ||
     !steps.every(whole)
   )
-    throw new TypeError("Expected a recording from record(app), or its JSON")
-  return { version, start: { ...start, children: start.children ?? {} }, steps, dropped: 0 }
+    malformed()
+  return { version, since, start, steps, dropped: 0 }
 }
 
 const answer = (step: Transition<Snapshot, Event, unknown, unknown>["step"]): Answer =>
@@ -150,7 +184,7 @@ const answer = (step: Transition<Snapshot, Event, unknown, unknown>["step"]): An
     ? { status: step.status, ...snapshot<Snapshot>(step) }
     : (step as Answer)
 
-type Members = { readonly name: string; readonly model: { readonly plans: readonly Plan[] } }
+type Members = { readonly name: string; readonly model: ChildModel }
 const members = (plans: readonly Plan[], kind: "child" | "parallel") =>
   plans.flatMap((plan) => (plan.kind === kind ? (plan.members as readonly Members[]) : []))
 const childOf = (plans: readonly Plan[], name: string) =>

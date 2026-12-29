@@ -159,4 +159,5 @@ console.log(page.get().state) // closed
 - Delays and timestamps must be finite, nonnegative milliseconds. Actors read `Date.now()` unless you pass a custom `clock`; `simulate` starts at `0`.
 - An invalid deadline throws `RangeError` before the transition commits, leaving current timers untouched.
 - An already-past deadline fires on the next clock turn (with `virtualClock`, call `advance(0)`).
+- A timer saved with [`persist.tree`](persistence.md#continue-running-work-after-a-restart) fires at its original time after a reload, or at once if that has passed.
 - When a `run: "observed"` actor resumes after pausing, `after` and `debounce` restart with their full delay, while `deadline` keeps its absolute timestamp.

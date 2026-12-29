@@ -121,6 +121,7 @@ if (result.status === "broken") console.log(check.simulate(checkout, result.trac
 
 - A `"broken"` or `"crashed"` result includes `result.trace`, replayable directly with `check.simulate(model, result.trace)`.
 - `"limited"` means the search hit `depth` (default `8`) or `maxSchedules` (default `10_000`).
+- `explore` goes on from each situation once, so many machines finish as `"checked"` whatever the `depth`. A rule that reads `steps`, `outputs` or an operation `id` turns this off, because it needs every way to get there. Read `get()`, `pending` and `children` where you can. `now` and `next` also make a search longer.
 - `explore` automatically jumps between due timers. Pass `advances: [ms]` to test intermediate times, `lifecycle: ["pause", "resume"]` to test losing/regaining the last subscriber, `progress` to sample task progress pushes, and `watch` for streams (in manual `simulate`, call `job.push(value)` and `sim.watch(name, key?)`).
 - Because `explore` checks invariants between timers firing on the same tick, a trace can end with `{ advance, through }`; call `advance(0)` after replaying it to flush remaining timers.
 

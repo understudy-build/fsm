@@ -1,4 +1,4 @@
-import type { Plan } from "./activity.js"
+import type { Home } from "./activity.js"
 import type { Key } from "./actor.js"
 import { decision, skip } from "./edge.js"
 import type { Targets } from "./graph.js"
@@ -25,6 +25,7 @@ import {
   type Path,
   type Snapshot,
 } from "./model.js"
+import { keeps } from "./select.js"
 import { near, show, showAs, span } from "./show.js"
 import type { Graph, WorkKind } from "./visual/graph.js"
 
@@ -315,10 +316,6 @@ export function takes(scope: Scope): string[] {
   return [...new Set(events)]
 }
 
-/** Whether a state runs this work. */
-export const belongs = (plan: Exclude<Plan, { members: unknown }>, state: string) =>
-  plan.keep ? plan.keep(state) : plan.state === state
-
 /** A guard or a key as its author wrote it. */
 export function code(test: (data: never) => unknown) {
   const text = Function.prototype.toString.call(test).replace(/\s+/g, " ")
@@ -388,7 +385,7 @@ export function jobs(scope: Scope, prefix = ""): Job[] {
       }
       continue
     }
-    if (!belongs(plan, state)) continue
+    if (!plan.from.has(state)) continue
     const { kind } = plan
     const name = prefix + plan.name
     const job = [...scope.running.values()].find((entry) => entry.plan === plan)
@@ -400,7 +397,8 @@ export function jobs(scope: Scope, prefix = ""): Job[] {
         found.push({ name, kind, live: true, says })
         continue
       }
-      const due = plan.ms !== undefined ? plan.ms - spent : Number(plan.key?.(data)) - nowOf(scope)
+      const left = plan.ms !== undefined ? plan.ms - spent : Number(plan.key?.(data)) - nowOf(scope)
+      const due = job.due === undefined ? left : job.due - nowOf(scope)
       const of = plan.ms !== undefined ? ` of ${span(plan.ms)},` : ""
       const when = due < 0 ? `${span(-due)} ago` : `in ${span(due)}`
       found.push({ name, kind, live: true, due, says: `timer${of} due ${when}: ${next}` })
@@ -623,7 +621,7 @@ function regionEffects(part: Scope, { step, to, event }: Commit): Effects {
       (plan) =>
         !("members" in plan) &&
         next &&
-        belongs(plan, next.state) &&
+        plan.from.has(next.state) &&
         plan.when?.(next.data) !== false,
     )
     const live = [...part.running.values()].filter(({ settled }) => !settled)
@@ -647,13 +645,13 @@ function ownEffects(scope: Scope, { step, to, event }: Commit): Effects {
   const stops: string[] = []
   const from = scope.read()
   const path = step[trail]?.path ?? []
-  const left = (keep: (state: string) => boolean) =>
-    !keep(to.state) || path.some((edge) => !keep(edge.from))
+  const left = (plan: Home) =>
+    !keeps(plan, to.state) || path.some((edge) => !keeps(plan, edge.from))
   const jobs = [...scope.running.values()]
   for (const plan of model!.plans) {
     if (plan.kind === "parallel") continue
     if (plan.kind === "child") {
-      const leaving = step.kind === "enter" && left(plan.keeps)
+      const leaving = step.kind === "enter" && left(plan)
       const live = [...scope.below].filter(
         (child) => !child.region && plan.members.some(({ name }) => name === child.name),
       )
@@ -673,25 +671,21 @@ function ownEffects(scope: Scope, { step, to, event }: Commit): Effects {
       continue
     }
     const job = jobs.find((entry) => entry.plan === plan)
-    const stay = belongs(plan, to.state) && plan.when?.(to.data) !== false
+    const stay = plan.from.has(to.state) && plan.when?.(to.data) !== false
     const leaving =
       job &&
       (!stay ||
-        (plan.keep ? left(plan.keep) : step.kind === "enter") ||
+        (step.kind === "enter" && left(plan)) ||
         (plan.kind === "timer" &&
           plan.debounce &&
           !(model!.internal as readonly string[]).includes(event.type)) ||
-        !alike(plan.key?.(from.data), plan.key?.(to.data)))
+        // Runs compare like the keys of a Map.
+        ![plan.key?.(from.data)].includes(plan.key?.(to.data)))
     if (leaving && !job.settled) stops.push(plan.name)
     if (stay && !over && (!job || leaving)) starts.push(plan.name)
   }
   return { starts, stops }
 }
-/** A batch compares its list of ids by value. */
-const alike = (a: unknown, b: unknown) =>
-  Object.is(a, b) ||
-  (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((id, i) => id === b[i]))
-
 /** What one step did, and why. `then` is the actor before the step, when it is not live any more. */
 export function tell(entry: Entry, then?: Scope): Line[] {
   const { source, event, read, status, from, to } = entry
@@ -770,7 +764,7 @@ export function rewind(root: Scope, entry: Entry): Scope {
           running.set(plan, live ?? { plan, since: log.segments[0]!.at })
       } else if (began >= ended) {
         const settled = mine.slice(began + 1).some(replied)
-        if (settled && !plan.keep && began < visit) continue
+        if (settled && !plan.group && began < visit) continue
         running.set(plan, { plan, since: mine[began]!.at, ...(settled && { settled }) })
       }
       function touches(item: Entry, name: string) {
@@ -830,7 +824,7 @@ export function outline(model: Model): Graph {
           .filter(({ name }) => homes?.get(name)?.has(state))
           .map(({ name }) => ({ state, name, kind }))
       }
-      if (!belongs(plan, state)) return []
+      if (!plan.from.has(state)) return []
       const { name, kind } = plan
       return [{ state, name, kind }]
     }),

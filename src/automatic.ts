@@ -91,7 +91,8 @@ export function when(test: (data: unknown) => boolean, next: Outcome): unknown {
       if (!flow.rules) {
         flow.rules = new Map()
         flow.start = (state) =>
-          settle(flow, { status: "accepted", kind: "enter", ...state, outputs: [] })
+          // A saved position is still in its state. Only a rule that leaves it enters another one.
+          settle(flow, { status: "accepted", kind: "stay", ...state, outputs: [] })
         flow.finish = (from, step) => {
           const recorded = flow.record?.(from, step) ?? step
           return recorded.status === "accepted" ? settle(flow, recorded) : recorded

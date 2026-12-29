@@ -38,5 +38,11 @@ export function tape({ segments, dropped }: Log, until?: Entry): Recording {
   const past = until ? all.slice(0, all.indexOf(until) + 1) : all
   // The start already tells the first state.
   const steps = past.filter(({ kind, source }) => kind !== "start" || source.above)
-  return { version: 1, start, steps: steps.map((entry) => recorded(entry, at)), dropped }
+  return {
+    version: 1,
+    since: at,
+    start,
+    steps: steps.map((entry) => recorded(entry, at)),
+    dropped,
+  }
 }

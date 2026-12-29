@@ -2,7 +2,7 @@ import type { ChildPlan, ChildModel } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { ReasonsFor } from "./author.js"
 import {
-  select,
+  choose,
   start,
   complete,
   terminal,
@@ -26,12 +26,14 @@ import {
 import type { Send } from "./direct.js"
 import type { Destinations } from "./edge.js"
 import type { GroupCheck } from "./hierarchy.js"
+import type { Job } from "./lifetime.js"
 import type { AutoTable, Machine, Reach, RequiredEvents, Strict, StateName } from "./machine.js"
 import {
   bind,
   invalid,
   startup,
   snapshot,
+  trail,
   type Accepted,
   type Input,
   type Path,
@@ -41,7 +43,8 @@ import {
   type Snapshot,
   type Variant,
 } from "./model.js"
-import { tree, type Node, type Position } from "./tree.js"
+import { origins, select, type Runs } from "./select.js"
+import { hold, jobs, tree, type Held, type Node, type Position } from "./tree.js"
 
 type Prefixes<K extends string> = [Extract<K, `${string}.${string}`>] extends [never]
   ? never
@@ -461,18 +464,78 @@ function create(
     plans: model.plans.filter((plan) => plan.kind === "child"),
     internal: new Set<string>(model.internal),
   }
-  const entry = model[startup](restore ?? initial) as Snapshot & { outputs?: readonly unknown[] }
-  return settle(ctx, {
-    step: { outputs: [], ...entry, status: "accepted", kind: "enter" },
-    restore: restore?.children,
-  })
+  const entry = model[startup](restore ?? initial) as Path &
+    Snapshot & { outputs?: readonly unknown[] }
+  const { [trail]: path } = entry
+  const step: Step = {
+    outputs: [],
+    kind: "stay",
+    ...entry,
+    status: "accepted",
+    ...(path && { [trail]: path }),
+  }
+  return settle(ctx, { step, restore, work: restore })
+}
+
+/** The saved work that a step leaves running. There is no clock here, so a session starts the rest. */
+function carry(
+  model: Pick<RuntimeModel, "plans">,
+  {
+    step,
+    saved,
+    from,
+    input,
+  }: {
+    step: Path & Snapshot & { readonly kind?: string }
+    saved: Held
+    from: Snapshot
+    input?: boolean | undefined
+  },
+): Held {
+  const plans = model.plans.filter((plan) => plan.kind !== "child" && plan.kind !== "parallel")
+  // Tell of each run whether it ran before the step.
+  const held = (step: Snapshot, previous?: Runs<Job, boolean>) =>
+    select<Job, boolean>(plans, {
+      step,
+      previous,
+      input: previous && input,
+      open: () => !previous,
+    })
+  const names = new Set<string>()
+  for (const [plan, family] of held(step, held(snapshot(from))))
+    for (const kept of family.values()) if (kept) names.add(plan.name)
+  const at = ({ data }: Snapshot, name: string) =>
+    (data as Readonly<Record<string, Snapshot>> | undefined)?.[name]
+  const regions: Record<string, Held> = Object.create(null)
+  if (step.kind !== "enter")
+    for (const plan of model.plans) {
+      if (plan.kind !== "parallel" || !plan.from.has(step.state)) continue
+      for (const { name, model } of plan.members) {
+        const below = saved.regions && Object.hasOwn(saved.regions, name) && saved.regions[name]
+        const [was, now] = [at(from, name), at(step, name)]
+        if (!below || !was || !now) continue
+        const origin = origins.get(now)
+        if (now === was) regions[name] = below
+        else if (origin?.from === was) {
+          const kept = carry(model, { step: origin.step, saved: below, from: was, input })
+          if (kept.work ?? kept.regions) regions[name] = kept
+        }
+      }
+    }
+  return hold({ work: (saved.work ?? []).filter(({ name }) => names.has(name)), regions })
 }
 
 const empty: Branches<RuntimeNode> = new Map()
 const noChildren = Object.freeze(Object.create(null)) as RuntimeNode["children"]
 
-type Change =
-  | { step: Step; previous?: Branches<RuntimeNode>; restore?: Node["children"] | undefined }
+type Change = { work?: Held | undefined } & (
+  | {
+      step: Step
+      /** The state before the step. A new position has none. */
+      from?: Snapshot
+      previous?: Branches<RuntimeNode>
+      restore?: Node | undefined
+    }
   | {
       state: Snapshot
       previous: Branches<RuntimeNode>
@@ -480,30 +543,40 @@ type Change =
       slot: Slot<RuntimeNode>
       child: TreeStep | undefined
     }
+)
 
 // A child exit is committed before the parent sees its reply. A refusal leaves
 // the parent and its remaining slots alone, even during startup cascades.
 function settle(ctx: RuntimeContext, change: Change): TreeStep {
+  let { work } = change
   let branches = change.previous ?? empty
   let state: Snapshot
-  let kind: Step["kind"] = "stay"
+  let kind: Step["kind"] = "step" in change && !change.from ? "enter" : "stay"
   let event: Event | undefined
   let completing: Slot<RuntimeNode> | undefined
   const outputs: unknown[] = []
   const refusals: unknown[] = []
 
-  function apply(step: Step, restore?: Node["children"]) {
+  function apply(step: Step, options: { from?: Snapshot; input?: boolean; restore?: Node } = {}) {
+    const { restore, from = restore, input } = options
+    const closed = ctx.owner && terminal(ctx.owner, step)
     if (step.kind === "enter") kind = "enter"
     outputs.push(...step.outputs)
+    if (work && from)
+      work = closed ? undefined : carry(ctx.model, { step, saved: work, from, input })
     branches =
-      !ctx.plans.length || (ctx.owner && terminal(ctx.owner, step))
+      !ctx.plans.length || closed
         ? empty
-        : select(ctx.plans, restore ? { step, restore } : { step, previous: branches })
+        : choose(
+            ctx.plans,
+            restore ? { step, restore: restore.children } : { step, previous: branches },
+          )
     return snapshot<Snapshot>(step)
   }
 
   if ("step" in change) {
-    state = apply(change.step, change.restore)
+    const { step, from, restore } = change
+    state = apply(step, { ...(from && { from, input: true }), ...(restore && { restore }) })
   } else {
     state = change.state
     event = change.event
@@ -517,7 +590,7 @@ function settle(ctx: RuntimeContext, change: Change): TreeStep {
     if (event) {
       if (++replies > 10_000) invalid("Exceeded maximum pure tree settlement steps")
       const result = ctx.model.attempt(state, event)
-      if (result.status === "accepted") state = apply(result)
+      if (result.status === "accepted") state = apply(result, { from: state })
       else if (result.status === "refused") {
         if (completing?.child.saved)
           completing.child = { saved: { ...completing.child.saved, completion: "refused" } }
@@ -550,14 +623,15 @@ function settle(ctx: RuntimeContext, change: Change): TreeStep {
     outputs,
     refusals,
     kind,
-    position: makeNode(ctx, { state, branches }),
+    position: makeNode(ctx, { state, branches, work }),
   })
 }
 
 function makeNode(
   ctx: RuntimeContext,
-  { state, branches }: { state: Snapshot; branches: Branches<RuntimeNode> },
+  placed: { state: Snapshot; branches: Branches<RuntimeNode>; work: Held | undefined },
 ): RuntimeNode {
+  const { state, branches, work } = placed
   const { model, internal } = ctx
   const children: RuntimeNode["children"] = branches.size ? Object.create(null) : noChildren
   for (const [plan, family] of branches) {
@@ -581,7 +655,9 @@ function makeNode(
     internal,
     send(event) {
       const step = model.attempt(state, event)
-      return step.status === "accepted" ? settle(ctx, { step, previous: branches }) : step
+      return step.status === "accepted"
+        ? settle(ctx, { step, from: state, previous: branches, work })
+        : step
     },
   })
 
@@ -606,14 +682,14 @@ function makeNode(
         ? complete(copy, { plan, family: updated, state: snapshot(child) })
         : undefined
       const step = "status" in result ? result : undefined
-      if (event) return settle(ctx, { state, previous: fork, event, slot: copy, child: step })
+      if (event) return settle(ctx, { state, previous: fork, event, slot: copy, child: step, work })
       return Object.freeze({
         status: "accepted",
         kind: "stay",
         ...state,
         outputs: step?.outputs ?? [],
         refusals: step?.refusals ?? [],
-        position: makeNode(ctx, { state, branches: fork }),
+        position: makeNode(ctx, { state, branches: fork, work }),
       })
     }
     invalid(`Child "${name}" is not active in "${state.state}"`)
@@ -624,9 +700,11 @@ function makeNode(
       ? state.state === target || state.state.startsWith(target + ".")
       : target.matches(state)
   }
-  if (!ctx.plans.length) return Object.freeze({ ...state, children, next, is })
+  const held = work && { [jobs]: work }
+  if (!ctx.plans.length) return Object.freeze({ ...state, ...held, children, next, is })
   return Object.freeze({
     ...state,
+    ...held,
     children: Object.freeze(children),
     next,
     is,

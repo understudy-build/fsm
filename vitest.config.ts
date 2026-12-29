@@ -7,8 +7,10 @@ import { defineConfig, type Plugin } from "vitest/config"
 const built: Plugin = {
   name: "built",
   enforce: "pre",
-  resolveId: (path) =>
-    path.startsWith("../src/") ? resolve("dist", path.slice("../src/".length)) : undefined,
+  resolveId(path) {
+    for (const source of ["../src/", resolve("src") + "/"])
+      if (path.startsWith(source)) return resolve("dist", path.slice(source.length))
+  },
 }
 
 export default defineConfig(({ mode }) => ({

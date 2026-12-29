@@ -3,7 +3,7 @@ import type { ChildRef, Children, Checked, Omitted } from "./child.js"
 import type { Deliver, Send, Ways } from "./direct.js"
 import { deliver, type Batch, type Delivery } from "./edge.js"
 import { bound, failed, follow, looped, placed, resumed, threw } from "./journal.js"
-import type { Owner, Reply } from "./lifetime.js"
+import type { Commit, Owner, Reply } from "./lifetime.js"
 import type { Machine, RequiredEvents, Strict } from "./machine.js"
 import {
   bind,
@@ -333,20 +333,15 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     const prev = state
     const step = (model as Model<S, E, O, R>).attempt(prev, mail.event)
     const accepted = "state" in step
-    // A guard or key can still throw here, before anything changes.
-    const abort = accepted && batch === lifetime && work?.release(step, mail)
-    if (batch !== lifetime) {
-      // A guard can close the actor while the scheduler is choosing its jobs.
-      // Discard any reservations it made after the close.
-      stopWork()?.()
-      return trace(stale, mail)
-    }
+    // A guard or key can still throw here, or close the actor, before anything changes.
+    const commit = accepted && batch === lifetime ? work?.prepare(step, mail) : undefined
+    if (batch !== lifetime) return trace(stale, mail)
     mail.commit?.(step)
     if (accepted) {
       if (step.kind === "enter") actions = undefined
       view = undefined
       state = snapshot<S>(step)
-      if (abort) abort()
+      flush(commit)()
     }
     trace(step, mail)
     control?.onStep({ prev, event: mail.event, step })
@@ -422,11 +417,18 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     discard(stopped)
     listeners.clear()
     trace(stopped)
-    return stopWork()
+    return end("stop")
   }
 
-  function stopWork() {
-    return work?.release({ kind: "stop", ...state })
+  /** Revoke the work now, and return what aborts it. */
+  function end(kind: "pause" | "stop") {
+    return flush(work?.prepare({ kind, ...state }))
+  }
+
+  function flush(commit: Commit | undefined) {
+    const after: (() => void)[] = []
+    commit?.(after)
+    return () => after.forEach((run) => run())
   }
 
   // The actor itself subscribes at start. Its subscription ends only on close.
@@ -439,7 +441,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     function remove() {
       if (listeners.delete(entry) && !listeners.size) {
         trace(cancelled)
-        work?.release({ kind: "pause", ...state })()
+        end("pause")()
       }
     }
     try {

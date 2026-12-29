@@ -17,12 +17,16 @@ export interface Cursor {
   /** A queued send receives its position only when it runs. */
   index?: number
   waited?: true
+  /** Every outcome of the send, once someone asked for it. */
+  settled?: Promise<Record<string, unknown>>
 }
 export interface Moment {
   /** A stop, a pause and the step limit have no event. */
   readonly event?: unknown
   readonly request?: Call | undefined
   readonly cursor?: Cursor
+  /** Present on the reply of a task or timer, which spends it even when the machine refuses. */
+  readonly accept?: unknown
   step?: (Result & Path) | Status
 }
 export type Waiter = (step: NonNullable<Moment["step"]>, moment: Moment) => void
@@ -72,10 +76,10 @@ type Pending<R> = {
   readonly settled: Promise<R>
 }
 // Split on the immediate status, retaining all possible replies for queued sends.
-// A stale send can also have reserved work if a guard stopped the actor.
+// Anything but an accepted or queued send reserved nothing, so its tasks report its own status.
 type WithTasks<Row, Step, Later = Extract<Step, Denied>> = Step extends { status: "accepted" }
   ? Step & Pending<Tasks<Row, Interrupted>>
-  : Step extends Denied
+  : Step extends Denied | { status: "stale" }
     ? Step & Pending<{ readonly [J in Names<Row>]: Matched & Step }>
     : Step & Pending<Tasks<Row, Interrupted | { status: "stale" } | Later>>
 // A list declares every destination. A union typed into one route names just one of them.
