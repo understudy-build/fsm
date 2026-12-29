@@ -5,6 +5,10 @@
     "examples/*.{ts,tsx}",
     // Run by hand, or read as text by the size, authoring and package checks.
     "benchmarks/*.{ts,mjs}",
+    "benchmarks/problems/*.mjs",
+    // build.mjs bundles these by name.
+    "benchmarks/problems/{check,load}.ts",
+    "benchmarks/problems/*/{plain,xstate,xstate6,fsm,rules}.ts",
     "tests/package/batch.mjs",
     "tests/unread.ts",
     // check.mjs copies it into each app.
