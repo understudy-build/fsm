@@ -4,17 +4,17 @@ Use Node 24.11 or later and pnpm 12. Run `pnpm install --frozen-lockfile` from t
 
 ## Commands
 
-| Command                 | What it does                                                                                                                                                                                |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm run check`        | Checks formatting, lint, dead code and types, then runs tests, `test:package`, `bench:size` and `bench:types`.                                                                              |
-| `pnpm run fallow`       | Reports unused files, exports and dependencies, import cycles, and imports that cross the [module boundaries](#work-on-the-inspector).                                                      |
-| `pnpm test`             | Runs every test from `src` (`test:unit`), then from `dist` (`test:dist`), then the React tests with compiled components (`test:compiler`). CI splits each of the first two over three jobs. |
-| `pnpm run test:package` | Checks the installed package, its CLI, guides, examples and declaration emit on TypeScript 5.9, 6.0 and 7.1.                                                                                |
-| `pnpm run test:peers`   | Runs the tests on the oldest React, Vue, Solid and Svelte that `peerDependencies` accepts, then the React tests on React 19.0, in a temporary copy.                                         |
-| `pnpm run test:browser` | Runs the framework tests in Chromium. Run `pnpm exec playwright install --only-shell chromium` once first.                                                                                  |
-| `pnpm run bench:size`   | Measures [bundle sizes](design.md#bundle-costs) against their budgets, checks tree-shaking in esbuild and Vite, and runs the minified consumer bundles.                                     |
-| `pnpm run bench:types`  | Counts [type instantiations](design.md#type-checking-cost) against their budgets on each compiler.                                                                                          |
-| `pnpm exec changeset`   | Records a changeset. Add one to any pull request that changes what the package publishes.                                                                                                   |
+| Command                 | What it does                                                                                                                                                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm run check`        | Checks formatting, lint, dead code and types, then runs tests, `test:package`, `bench:size` and `bench:types`.                                                                                                     |
+| `pnpm run fallow`       | Reports unused files, exports and dependencies, import cycles, and imports that cross the [module boundaries](#work-on-the-inspector).                                                                             |
+| `pnpm test`             | Runs every test from `src` (`test:unit`), then from `dist` (`test:dist`), then the React tests with compiled components (`test:compiler`). CI splits each of the first two over three jobs.                        |
+| `pnpm run test:package` | Checks the installed package, its CLI, guides, examples and declaration emit on TypeScript 5.9, 6.0 and 7.1.                                                                                                       |
+| `pnpm run test:peers`   | Runs the tests on the oldest React, Vue, Solid and Svelte that `peerDependencies` accepts, then the React tests on React 19.0, in a temporary copy.                                                                |
+| `pnpm run test:browser` | Runs the framework tests in Chromium, Firefox and WebKit, and the leak tests in Chromium. Run `pnpm exec playwright install --only-shell chromium firefox webkit` once first. Add `--project firefox` to pick one. |
+| `pnpm run bench:size`   | Measures [bundle sizes](design.md#bundle-costs) against their budgets, checks tree-shaking in esbuild and Vite, and runs the minified consumer bundles.                                                            |
+| `pnpm run bench:types`  | Counts [type instantiations](design.md#type-checking-cost) against their budgets on each compiler.                                                                                                                 |
+| `pnpm exec changeset`   | Records a changeset. Add one to any pull request that changes what the package publishes.                                                                                                                          |
 
 `bench:size` and `bench:types` also fail when the tables in [Design](design.md) are out of date. Add `--write` to update them.
 
@@ -28,9 +28,10 @@ The package check verifies local links and headings, typechecks every `ts` and `
 - `tests/properties/` generates machines, events and reply orders with [fast-check](https://fast-check.dev), and compares the library with a small interpreter that shares none of its code. `machines.ts` covers transitions, and `work.ts` adds tasks, timers, children, groups and pauses. A rule that you change in the guides changes in the interpreter too.
 - `tests/faults.test.ts` makes each call from a machine to the application throw in turn: services, cleanups, subscribers, schemas, clocks and storage. `tests/properties/faults.test.ts` does the same to the mappers, guards and keys of generated machines.
 - `tests/react-19.test.tsx` covers form actions, optimistic state, transitions, `use` and effect events. It skips itself on React 18.
+- `tests/browser/leaks.tsx` opens, uses and closes 1,000 screens per framework, collects garbage and counts what survived. Only Chromium lets a test do that. Track new objects with `see` in `room.ts`, and avoid `expect.poll`, which keeps what it closes over until the test ends.
 - `pnpm run test:compiler` runs the React tests again with their components compiled by React Compiler.
 
-The service worker that intercepts requests in Chromium does not report aborts, so `test:browser` skips those assertions. The same tests check them in Node.
+The service worker that intercepts requests in a browser does not report aborts, so `test:browser` skips those assertions. The same tests check them in Node.
 
 ### Replay a generated failure
 
