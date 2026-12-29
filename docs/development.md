@@ -4,16 +4,17 @@ Use Node 24.11 or later and pnpm 12. Run `pnpm install --frozen-lockfile` from t
 
 ## Commands
 
-| Command                 | What it does                                                                                                                                            |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm run check`        | Checks formatting, lint, dead code and types, then runs tests, `test:package`, `bench:size` and `bench:types`.                                          |
-| `pnpm run fallow`       | Reports unused files, exports and dependencies, import cycles, and imports that cross the [module boundaries](#work-on-the-inspector).                  |
-| `pnpm run test:package` | Checks the installed package, its CLI, guides, examples and declaration emit on TypeScript 5.9, 6.0 and 7.1.                                            |
-| `pnpm run test:peers`   | Runs the tests on the oldest React, Vue, Solid and Svelte that `peerDependencies` accepts, then the React tests on React 19.0, in a temporary copy.     |
-| `pnpm run test:browser` | Runs the framework tests in Chromium. Run `pnpm exec playwright install --only-shell chromium` once first.                                              |
-| `pnpm run bench:size`   | Measures [bundle sizes](design.md#bundle-costs) against their budgets, checks tree-shaking in esbuild and Vite, and runs the minified consumer bundles. |
-| `pnpm run bench:types`  | Counts [type instantiations](design.md#type-checking-cost) against their budgets on each compiler.                                                      |
-| `pnpm exec changeset`   | Records a changeset. Add one to any pull request that changes what the package publishes.                                                               |
+| Command                 | What it does                                                                                                                                                                                |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm run check`        | Checks formatting, lint, dead code and types, then runs tests, `test:package`, `bench:size` and `bench:types`.                                                                              |
+| `pnpm run fallow`       | Reports unused files, exports and dependencies, import cycles, and imports that cross the [module boundaries](#work-on-the-inspector).                                                      |
+| `pnpm test`             | Runs every test from `src` (`test:unit`), then from `dist` (`test:dist`), then the React tests with compiled components (`test:compiler`). CI splits each of the first two over three jobs. |
+| `pnpm run test:package` | Checks the installed package, its CLI, guides, examples and declaration emit on TypeScript 5.9, 6.0 and 7.1.                                                                                |
+| `pnpm run test:peers`   | Runs the tests on the oldest React, Vue, Solid and Svelte that `peerDependencies` accepts, then the React tests on React 19.0, in a temporary copy.                                         |
+| `pnpm run test:browser` | Runs the framework tests in Chromium. Run `pnpm exec playwright install --only-shell chromium` once first.                                                                                  |
+| `pnpm run bench:size`   | Measures [bundle sizes](design.md#bundle-costs) against their budgets, checks tree-shaking in esbuild and Vite, and runs the minified consumer bundles.                                     |
+| `pnpm run bench:types`  | Counts [type instantiations](design.md#type-checking-cost) against their budgets on each compiler.                                                                                          |
+| `pnpm exec changeset`   | Records a changeset. Add one to any pull request that changes what the package publishes.                                                                                                   |
 
 `bench:size` and `bench:types` also fail when the tables in [Design](design.md) are out of date. Add `--write` to update them.
 
@@ -24,11 +25,18 @@ The package check verifies local links and headings, typechecks every `ts` and `
 ### Choose where a test goes
 
 - `tests/network/` answers requests with [MSW](https://mswjs.io), below `fetch`. `endpoint` holds each request until the test replies, so a test decides the order of replies, failures and aborts. A request without a handler fails the test. `checkCatalog` runs the same screen and user on every framework: add a behavior there when all adapters should share it.
-- `tests/properties/` generates machines, events and reply orders with [fast-check](https://fast-check.dev), and compares the library with a small interpreter that shares none of its code. A failure prints a seed and the shortest case it found. Pass that `seed` and `path` to `fc.assert` to replay it, then add the case as an ordinary test.
+- `tests/properties/` generates machines, events and reply orders with [fast-check](https://fast-check.dev), and compares the library with a small interpreter that shares none of its code. `machines.ts` covers transitions, and `work.ts` adds tasks, timers, children, groups and pauses. A rule that you change in the guides changes in the interpreter too.
+- `tests/faults.test.ts` makes each call from a machine to the application throw in turn: services, cleanups, subscribers, schemas, clocks and storage. `tests/properties/faults.test.ts` does the same to the mappers, guards and keys of generated machines.
 - `tests/react-19.test.tsx` covers form actions, optimistic state, transitions, `use` and effect events. It skips itself on React 18.
-- `pnpm test` also runs the React tests with their components compiled by React Compiler. To run them alone, use `pnpm exec vitest run --mode compiler`.
+- `pnpm run test:compiler` runs the React tests again with their components compiled by React Compiler.
 
 The service worker that intercepts requests in Chromium does not report aborts, so `test:browser` skips those assertions. The same tests check them in Node.
+
+### Replay a generated failure
+
+A failed property prints a seed and the shortest case it found. Pass that `seed` and `path` to `fc.assert` to replay it, then add the case as an ordinary test before you fix the bug.
+
+Each property runs for a second or two on a pull request. `pnpm exec vitest run --config vitest.nightly.config.ts` tries 100 times as many cases, in four parts that keep every core busy. The nightly workflow does that on eight machines. Every part has its own seeds. Set `FSM_SCALE` to change how many cases a run tries.
 
 ### Compare speed
 
@@ -44,7 +52,7 @@ To print the same report locally, build a checkout of `main`, then run `pnpm run
 
 `src/visual/` is the panel, which runs in the page. `src/visual/source/` is `fsm-visual`, which runs in Node and is the only code that reads or writes TypeScript. The library imports neither at runtime, and the two share only types. `.fallowrc.jsonc` states these boundaries. The panel and `explain` both read `src/facts.ts`. A simulation in the panel is `reproduce` on the recording of the actor, cut at the step on screen.
 
-`pnpm test` runs the tests of both twice: from `src`, then from `dist`, where the build has bundled the panel and shortened private names. To run them on the last build alone, use `pnpm exec vitest run --mode dist tests/visual.test.ts tests/visual-source.test.ts`.
+In `dist` the build has bundled the panel and shortened private names. `pnpm run test:dist` runs the tests on it.
 
 ## Add a guide example
 
