@@ -2,7 +2,7 @@ import type { MachineView } from "./binding.js"
 import type { ChildRef, Children, Checked, Omitted } from "./child.js"
 import type { Deliver, Send, Ways } from "./direct.js"
 import { deliver, type Batch, type Delivery } from "./edge.js"
-import { bound, failed, follow, looped, placed, resumed, threw } from "./journal.js"
+import { bound, follow, placed } from "./journal.js"
 import type { Commit, Owner, Reply } from "./lifetime.js"
 import type { Machine, RequiredEvents, Strict } from "./machine.js"
 import {
@@ -28,7 +28,7 @@ import {
   type VetoOf,
 } from "./model.js"
 import { expose, observers, receipt, sent } from "./ref.js"
-import type { Cursor, Inbox, Moment, Sent, Turn, Waiter } from "./send.js"
+import type { Cursor, Inbox, Mail, Moment, Sent, Throw, Turn, Waiters } from "./send.js"
 import { tree } from "./tree.js"
 import type { Handles, Position } from "./tree.js"
 import { render } from "./view.js"
@@ -107,7 +107,7 @@ export interface ActorRef<out S extends Snapshot, E extends Event, in out T, out
 
 export interface Observable<S> {
   readonly get: () => S
-  readonly [observers]: Set<Waiter> | undefined
+  readonly [observers]: Waiters | undefined
 }
 
 export interface Actor<
@@ -125,14 +125,6 @@ export type ActorOf<M> =
   M extends Machine<infer S, infer E, infer O, infer R, infer T, infer _I, infer P>
     ? Actor<S, Exclude<E, { type: P }>, T, O, R>
     : never
-
-interface Mail<E> extends Moment {
-  readonly event: E
-  readonly accept?: () => boolean
-  readonly outcome?: Reply["outcome"]
-  readonly actions?: object
-  readonly commit?: Reply["commit"]
-}
 
 type Run = {
   /** Run work only while someone subscribes. By default work runs from creation until stop. */
@@ -192,7 +184,6 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     owner?: Owner
   },
 ) {
-  type Public = Exclude<E, { type: P }>
   let entry: (Entry<S> & Batch<O>) | undefined = model[startup](opts?.restore ?? opts?.initial)
   let state: S = snapshot<S>(entry)
   const get = () => state
@@ -203,7 +194,8 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   const features = model[runtime]
   const maxSteps = opts?.maxSteps ?? 10_000
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) throw new RangeError("Invalid maxSteps")
-  const [waiters, cursor, trace] = inbox()
+  const [waiters, cursor, trace, place] = inbox()
+  waiters.running = running
   // Detaching renews the lifetime. Closing revokes it for good.
   let lifetime: object | undefined = {}
   let actions: object | undefined
@@ -231,7 +223,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     notify,
     get,
     internal,
-    listeners,
+    running,
     queue,
     send: drain,
   })
@@ -244,9 +236,14 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     invalid("Unknown binding")
   if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") placed(handles)
 
+  // A child subscribes to itself at start, and pauses with its parent whoever else reads it.
+  function running(): boolean {
+    return listeners.size > 0 && (!owner || owner.running())
+  }
+
   /** Actors and regions follow the same delivery order, including dropped messages. */
   function inbox(): Inbox {
-    const waiters = new Set<Waiter>()
+    const waiters: Waiters = new Set()
     let turn: Turn | undefined
 
     function cut() {
@@ -261,17 +258,21 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
       return { turn: (turn ??= { waiters, deliveries: [] }) }
     }
 
-    function trace<A extends NonNullable<Moment["step"]>>(step: A, moment: Moment = {}) {
+    function place(step: NonNullable<Moment["step"]>, moment: Moment) {
       if (turn && !moment.step) {
         if (moment.cursor) moment.cursor.index = turn.deliveries.length
         turn.deliveries.push(moment)
       }
       moment.step = step
-      if (!("state" in step)) moment.request?.end(step)
+    }
+
+    function trace<A extends NonNullable<Moment["step"]>>(step: A, moment: Moment = {}) {
+      place(step, moment)
+      if (!("state" in step)) (moment.origin ?? moment.request)?.end(step)
       for (const visit of waiters) visit(step, moment)
       return step
     }
-    return [waiters, cursor, trace]
+    return [waiters, cursor, trace, place]
   }
 
   function visit() {
@@ -280,7 +281,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
       internal,
       send(event, routes) {
         const request = routes && features.open?.(routes, { from, receipt })
-        const mail = { event: event as Public, actions: current, request, cursor: cursor() }
+        const mail = { event: event as E, actions: current, request, cursor: cursor() }
         return sent(current === actions ? drain(mail) : trace(stale, mail), mail)
       },
     })
@@ -288,15 +289,13 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     return current
   }
 
-  function report(cause: unknown, routed?: true) {
-    // Simulation catches faults on the command that caused them.
-    if (control && !routed) throw cause
-    if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") {
-      if (!routed) failed(handles, cause)
-    }
+  function report(cause: unknown, thrown: Throw = {}) {
+    const { routed } = thrown
+    if (control && !routed) return control.onError(cause)
+    if (!routed) waiters.failed?.(cause, thrown)
     try {
       if (opts?.onError) return opts.onError(cause)
-      if (owner || routed) return owner?.report(cause, routed)
+      if (owner || routed) return owner?.report(cause, thrown)
     } catch (error) {
       cause = error
     }
@@ -337,8 +336,9 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     const commit = accepted && batch === lifetime ? work?.prepare(step, mail) : undefined
     if (batch !== lifetime) return trace(stale, mail)
     mail.commit?.(step)
+    place(step, mail)
     if (accepted) {
-      if (step.kind === "enter") actions = undefined
+      if (step.kind === "enter") waiters.begun = actions = undefined
       view = undefined
       state = snapshot<S>(step)
       flush(commit)()
@@ -357,6 +357,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   function discard(reason: Status = cancelled) {
     for (const mail of queue) {
       trace(reason, mail)
+      mail.commit?.(reason)
       mail.outcome?.complete(reason)
     }
     queue.clear()
@@ -381,8 +382,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
             work?.interrupt()
             trace(cancelled)
             const cause = new FeedbackLoop(maxSteps)
-            if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
-              looped(handles, cause)
+            waiters.failed?.(cause)
             throw cause
           }
           queue.delete(mail)
@@ -390,21 +390,29 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
             const step = dispatch(mail)
             if (mail === message) first = step
           } catch (cause) {
-            trace(cancelled, mail)
-            if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
-              threw(handles, cause)
             // Only a direct caller can catch a reducer error. A nested sender already got "queued".
-            if (mail === message && !mail.accept) throw cause
-            report(cause)
+            const escapes = mail === message && (!!mail.origin || !mail.accept)
+            mail.thrown = { cause, escapes }
+            trace(cancelled, mail)
+            mail.commit?.(cancelled)
+            if (control) {
+              control.onError(cause, mail.event)
+              if (escapes) return first
+            } else if (escapes) throw cause
+            else report(cause, mail.thrown)
           }
         }
-        if (listeners.size) work?.start(state)
+        if (running()) {
+          waiters.begun = true
+          work?.start(state)
+        }
       } while (queue.size)
       // The queue is empty now. A send without a step was dropped by a stop or by the end of its visit.
       return first
     } finally {
       if (queue.size) discard()
       steps = 0
+      work?.rest?.()
     }
   }
 
@@ -413,7 +421,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   function release(next?: object) {
     if (!lifetime) return
     lifetime = next
-    view = actions = undefined
+    waiters.begun = view = actions = undefined
     discard(stopped)
     listeners.clear()
     trace(stopped)
@@ -431,24 +439,33 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     return () => after.forEach((run) => run())
   }
 
+  // The visit stays open, and with it every handle and each task that may finish.
+  function pause() {
+    trace(cancelled)
+    return end("pause")
+  }
+
+  function resume() {
+    waiters.resumed?.()
+    drain()
+  }
+
   // The actor itself subscribes at start. Its subscription ends only on close.
   function subscribe(listener?: (state: S) => void) {
     if (!lifetime) return () => {}
     // Each subscription to the same callback has an independent lifetime.
     const entry = (state: S) => listener?.(state)
     listeners.add(entry)
-    if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") resumed(handles)
     function remove() {
-      if (listeners.delete(entry) && !listeners.size) {
-        trace(cancelled)
-        end("pause")()
-      }
+      if (listeners.delete(entry) && !listeners.size) pause()()
     }
     try {
-      drain()
+      resume()
     } catch (error) {
-      if (listener) remove()
-      else release()?.()
+      if (listener) {
+        waiters.failed?.(error)
+        remove()
+      } else release()?.()
       throw error
     }
     return remove
@@ -471,6 +488,8 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
       return view
     },
     subscribe,
+    pause,
+    resume,
     detach: () => release({}),
     close: release,
   }

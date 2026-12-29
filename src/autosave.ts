@@ -1,30 +1,36 @@
 import { observers, type Observable } from "./actor.js"
 import { stopped, type Snapshot } from "./model.js"
-import type { Waiter } from "./send.js"
+import type { Waiter, Waiters } from "./send.js"
 import { jobs, tree, type Live } from "./tree.js"
 
-function isTreeBusy(app: Live): boolean {
+/** Whether a child will still start or hand over its result, so that a later save can hold it. */
+function unsettled(app: Child): boolean {
   const branch = app.children[tree]
   if (!branch) return false
-  if (branch.busy()) return true
+  if (branch.phase() === "starting") return true
   const map = branch.branches()
   // Children exist only once the actor starts.
   if (!map) return true
-  for (const family of map.values()) {
+  for (const family of map.values())
     for (const {
       child: { active, saved },
     } of family.values()) {
       if (active) {
-        if (isTreeBusy(active.ref)) return true
-      } else if (!saved || saved.completion === "pending") {
-        return true
+        if (unsettled(active.ref)) return true
+        // A child that failed stays missing. Let the codec reject the tree, so that `onError` hears it.
+      } else if (branch.phase() !== "settled") {
+        // A parent that threw on a result starts its work again only while it runs.
+        const waits =
+          saved?.completion === "failed"
+            ? app[observers]?.running?.()
+            : saved?.completion === "pending"
+        if (!saved || waits) return true
       }
     }
-  }
   return false
 }
 
-type Child = Live & { readonly [observers]?: Set<Waiter> }
+type Child = Live & { readonly [observers]?: Waiters | undefined }
 /** Every live child below an actor. */
 function descendants(app: Live, found = new Set<Child>()): Set<Child> {
   for (const family of app.children[tree]?.branches()?.values() ?? [])
@@ -59,7 +65,7 @@ export function watchActor(
     unlisten = undefined
   }
   function save() {
-    missed = isTree && isTreeBusy(app as Live)
+    missed = isTree && unsettled(app as Live)
     if (missed) return
     if (isTree) hear(descendants(app as Live))
     onCommit(isTree ? app : app.get())
@@ -69,9 +75,9 @@ export function watchActor(
     else if ("state" in step) save()
     else if (isTree) onReply(step, moment)
   }
-  // A reply that the machine refused still spent its task or timer.
-  function onReply(...[step, { accept }]: Parameters<Waiter>) {
-    if (accept !== undefined && !("state" in step) && step.status !== "stale") save()
+  // A reply that the machine refused still spent its task or timer. A send from a region has an origin.
+  function onReply(...[step, { accept, origin }]: Parameters<Waiter>) {
+    if (accept && !origin && !("state" in step) && step.status !== "stale") save()
   }
   // The tree tells of every step below. Only the child itself tells of a reply that it refused,
   // and of the end of a start that its own children were still part of.
@@ -107,10 +113,10 @@ export function watchActor(
       hear(new Set())
     }
   }
-  // The caller gets no handle when its error handler throws here.
   try {
     if (moved) save()
   } catch (cause) {
+    // The caller gets no handle to detach with.
     detach()
     throw cause
   }

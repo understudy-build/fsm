@@ -73,6 +73,10 @@ const mistakes = {
     ["The mapper at busy.load returns other data than 'full' stores"],
   'f.machine("idle", { idle: { go: f.to("busy", (_, id: string) => ({ id })) }, busy: f.discard })':
     ["The mapper at idle.go returns data, and 'busy' stores none. Declare it with data<Data>"],
+  'f.machine("idle", { idle: { go: f.to("full", async (_, id: string) => ({ id })) }, full: {} })':
+    [
+      "The mapper at idle.go returns a promise, and a mapper cannot wait. Await it in work such as run(service, { ... })",
+    ],
   'f.machine("idle", { idle: { go: "busy" }, busy: { load: f.task({ done: (ok: boolean) => (ok ? "idle" : "busy"), fail: "idle" }) } })':
     [
       "done and fail at busy.load take a state, to(state, (data, result) => ...) or a list of them. To read the result, declare it: task(data<Result>, { ... })",
@@ -444,7 +448,7 @@ try {
     if(typeof snapshot !== "function") throw Error("missing subpath")
     const report=verify(drafts,{
       events:[{type:"edit",data:{draft:"A"}},{type:"edit",data:{draft:""}},"debounce.after","save.done",{type:"save.fail",data:"offline"},"retry"],
-      goal: s=>s.state==="idle"
+      goal: s=>s.state==="saved"
     })
     if(report.status!=="checked" || report.uncovered.length) throw Error("coverage")
     for (const edge of report.covered) {

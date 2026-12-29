@@ -1,14 +1,6 @@
 import { begin, entriesOf, goals, inside, stepsOf, takes } from "../facts.js"
-import {
-  label,
-  scopeOf,
-  teller,
-  title,
-  type Entry,
-  type Model,
-  type Running,
-  type Scope,
-} from "../journal.js"
+import { label, scopeOf, teller, title, type Entry, type Running, type Scope } from "../journal.js"
+import type { RuntimeModel } from "../machine.js"
 import { reply, reproduce, type Branch } from "../reproduce.js"
 import { tape } from "../tape.js"
 
@@ -27,13 +19,23 @@ export type Copy = {
   readonly differs?: string
 }
 
+/** One way that a simulation went. Going back and sending something else starts another. */
+export type Run = Copy & { readonly name: string }
+export type Simulation = {
+  /** The actor and the step that it copies. */
+  readonly of: Scope
+  readonly at: Entry | undefined
+  runs: readonly Run[]
+  run: Run
+}
+
 /** Copy an actor as it stood after one of its steps, by running its history again. */
 export function copy(scope: Scope, at?: Entry): Copy {
   const { root } = scope.log
   // An actor that stopped or lost its subscribers does nothing, so go back to when it ran.
   const until =
     at ?? [...stepsOf(root)].reverse().find(({ kind }) => kind !== "stop" && kind !== "pause")
-  const result = reproduce(root.model as Model, tape(root.log, until))
+  const result = reproduce(root.model as RuntimeModel, tape(root.log, until))
   const view = result.sim as unknown as Copy["view"]
   const made = scopeOf(view)!
   return {

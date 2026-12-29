@@ -130,7 +130,7 @@ The actor checks work guards and restart keys once before committing a transitio
 - The table entry carries its own compiler, so `machine` imports neither `group.js` nor `scope.js`, and `group` does not import `scope.js`. A flat group that contains a `nest` hands the whole table to the compiler of that `nest`.
 - `position` and the actor use the same compiled child plans and visit slots, but separate adapters: a pure step can fork its tree, while a live one must stop and start sessions in delivery order. [The shared functions](https://github.com/understudy-build/fsm/blob/main/src/branches.ts) select children, start work in declaration order, record exits and submit one private reply when the last join member finishes. A reply runs before the next sibling starts. A slot survives a stay or a move inside its owning group, unless its key disappears or its condition becomes false. Keyed views follow the selected order and keep the snapshots of unchanged children.
 - A child skips descendant selectors and work guards on an exit claimed by its parent. It commits the exit and delivers its final outputs before the parent processes the completion. A parent refusal leaves the child closed. Pure steps collect completion reasons in `refusals`, and simulations record the refused step.
-- An immutable step copies only the changed path. [The live adapter](https://github.com/understudy-build/fsm/blob/main/src/mount.ts) detaches every departing session before running cleanup. Pausing captures child positions, while stopping closes them. Simulation runs the same sessions and reports startup errors on the command that triggered them.
+- An immutable step copies only the changed path. [The live adapter](https://github.com/understudy-build/fsm/blob/main/src/mount.ts) detaches every departing session before running cleanup. Pausing keeps every child session and suspends its work, so a `finish` task can still reach the visit that started it. Stopping closes them. A child reads whether to run from its parent, because its own subscribers must not keep it running alone. Simulation runs the same sessions and reports startup errors on the command that triggered them.
 - `persist.tree` captures active single, conditional, and keyed children plus completed join members synchronously and validates them in one versioned envelope (for both live actors and pure `position` trees). Restoring seeds the first visit and partial join results and skips completed members.
 - `persist.tree` also saves one record per task and timer of each node: the ID of a run, the time at which a timer fires, or the fact that it replied. The time is absolute, because a save taken at the commit stays right for as long as the visit lasts, and nothing has to run when a process dies. A saved delay would need a write per tick. A record never holds a result or a receipt. The scheduler creates an ID only when a service or a save reads it.
 - Loading drops a record that the machine cannot use in the saved state, such as that of a renamed timer, so a release keeps what people saved. A malformed record makes the whole save `invalid`.
@@ -155,9 +155,9 @@ The actor checks work guards and restart keys once before committing a transitio
 
 - `explain(machine)` reads the compiled table, so it cannot drift from what runs. It lives in `inspect.js`, which no bundle contains without importing it.
 - `explain` replaces a step callback such as `onStep`. A callback has to be there before the bug, and it reports events only: a timer that its `when` disables, a click on an old view and a reply that came too late send none.
-- Development builds follow each session in `journal.ts`, behind the same `NODE_ENV` checks as the other diagnostics. `explain` reads that memory and asks the model the rest, so it holds no second copy of the rules of a machine, apart from the forecast of which work a commit stops and starts.
+- Development builds follow each session in `journal.ts`, behind the same `NODE_ENV` checks as the other diagnostics. `explain` reads that memory and asks the model the rest. Its forecast of the work that a commit stops and starts calls the functions of the scheduler (`select.ts`, `branches.ts`), so it holds no second copy of the rules of a machine.
 - The memory keeps two segments. Each one opens with a position that `restore` accepts, which includes what each timer has left, so a recording that dropped its oldest steps can still run again. `explore` skips the memory, since it throws thousands of actors away.
-- `record` attaches the same memory to a production actor from the outside, so the runtime carries no code for it.
+- `record` attaches the same memory to a production actor from the outside, so the runtime carries only the hooks that it listens to.
 - `reproduce` compares statuses, states, data and refusals after each step. [`tests/reproduce.test.ts`](https://github.com/understudy-build/fsm/blob/main/tests/reproduce.test.ts) runs randomized live sessions across representative machines and requires each recording to take the same steps in a simulation.
 
 ## Verification and simulation limits
@@ -177,50 +177,50 @@ Each row measures a separate production bundle. The optional helper rows include
 
 | Import or workload                                                          |  Minified |     Gzip |   Brotli |
 | --------------------------------------------------------------------------- | --------: | -------: | -------: |
-| `machine`                                                                   |   2,628 B |  1,334 B |  1,212 B |
-| `machine`, `actor`                                                          |   6,614 B |  3,152 B |  2,884 B |
-| `machine`, `actor`, `data`, `on`                                            |   6,855 B |  3,260 B |  2,979 B |
-| `machine`, `actor`, `schema` (validator excluded)                           |   8,409 B |  3,858 B |  3,516 B |
-| `machine`, `actor`, `task`                                                  |  11,765 B |  5,509 B |  5,054 B |
-| `machine`, `actor`, `task`, `after`                                         |  13,460 B |  6,206 B |  5,667 B |
-| `machine`, `actor`, `waitFor` from `@understudy-build/fsm/workflow`         |   8,063 B |  3,777 B |  3,441 B |
-| `machine`, `actor`, `emit` from `@understudy-build/fsm/workflow`            |   6,859 B |  3,239 B |  2,965 B |
-| `machine`, `actor`, `task`, `waitFor` from `@understudy-build/fsm/workflow` |  13,197 B |  6,110 B |  5,562 B |
-| `machine`, `actor`, `watch` from `@understudy-build/fsm/activities`         |  12,793 B |  5,909 B |  5,388 B |
-| `machine`, `actor`, `batch` from `@understudy-build/fsm/activities`         |  12,465 B |  5,806 B |  5,295 B |
-| Toggle                                                                      |   2,727 B |  1,381 B |  1,262 B |
-| Toggle with actor                                                           |   6,718 B |  3,204 B |  2,940 B |
-| `benchmarks/request.ts`                                                     |  12,042 B |  5,626 B |  5,170 B |
-| Lookup via `run` with an inferred result                                    |  11,941 B |  5,598 B |  5,131 B |
-| Flat player with `group`                                                    |   9,089 B |  4,252 B |  3,896 B |
-| Nested player with `nest`                                                   |  10,839 B |  4,964 B |  4,523 B |
-| Review child via `position`                                                 |  14,820 B |  6,308 B |  5,774 B |
-| Review child via `actor`                                                    |  14,427 B |  6,421 B |  5,872 B |
-| Review child via both APIs                                                  |  18,510 B |  7,920 B |  7,236 B |
-| `machine` with `parallel` from `@understudy-build/fsm/compose`              |  12,705 B |  5,611 B |  5,138 B |
-| Two regions with a timer via `actor`                                        |  20,132 B |  8,917 B |  8,129 B |
+| `machine`                                                                   |   2,639 B |  1,341 B |  1,221 B |
+| `machine`, `actor`                                                          |   7,078 B |  3,359 B |  3,060 B |
+| `machine`, `actor`, `data`, `on`                                            |   7,329 B |  3,480 B |  3,188 B |
+| `machine`, `actor`, `schema` (validator excluded)                           |   8,886 B |  4,075 B |  3,713 B |
+| `machine`, `actor`, `task`                                                  |  12,264 B |  5,731 B |  5,247 B |
+| `machine`, `actor`, `task`, `after`                                         |  13,955 B |  6,420 B |  5,870 B |
+| `machine`, `actor`, `waitFor` from `@understudy-build/fsm/workflow`         |   8,529 B |  3,986 B |  3,616 B |
+| `machine`, `actor`, `emit` from `@understudy-build/fsm/workflow`            |   7,333 B |  3,458 B |  3,156 B |
+| `machine`, `actor`, `task`, `waitFor` from `@understudy-build/fsm/workflow` |  13,698 B |  6,325 B |  5,774 B |
+| `machine`, `actor`, `watch` from `@understudy-build/fsm/activities`         |  13,295 B |  6,139 B |  5,607 B |
+| `machine`, `actor`, `batch` from `@understudy-build/fsm/activities`         |  12,960 B |  6,031 B |  5,490 B |
+| Toggle                                                                      |   2,738 B |  1,389 B |  1,269 B |
+| Toggle with actor                                                           |   7,182 B |  3,417 B |  3,118 B |
+| `benchmarks/request.ts`                                                     |  12,544 B |  5,852 B |  5,325 B |
+| Lookup via `run` with an inferred result                                    |  12,440 B |  5,822 B |  5,303 B |
+| Flat player with `group`                                                    |   9,130 B |  4,277 B |  3,895 B |
+| Nested player with `nest`                                                   |  10,878 B |  4,990 B |  4,574 B |
+| Review child via `position`                                                 |  14,802 B |  6,297 B |  5,769 B |
+| Review child via `actor`                                                    |  14,804 B |  6,564 B |  6,027 B |
+| Review child via both APIs                                                  |  18,940 B |  8,089 B |  7,413 B |
+| `machine` with `parallel` from `@understudy-build/fsm/compose`              |  12,704 B |  5,626 B |  5,133 B |
+| Two regions with a timer via `actor`                                        |  20,569 B |  9,139 B |  8,318 B |
 | React `useActor`                                                            |     522 B |    325 B |    284 B |
-| Solid `useActor`                                                            |     527 B |    324 B |    288 B |
+| Solid `useActor`                                                            |     527 B |    324 B |    298 B |
 | Svelte `useActor`                                                           |     686 B |    389 B |    346 B |
-| Vue `useActor`                                                              |     629 B |    382 B |    336 B |
-| Solid `machine` + `useMachine`                                              |   6,919 B |  3,291 B |  2,991 B |
-| Svelte `machine` + `useMachine`                                             |   6,989 B |  3,310 B |  3,010 B |
-| Vue `machine` + `useMachine`                                                |   7,028 B |  3,341 B |  3,044 B |
-| React `machine` + `useMachine`                                              |   7,591 B |  3,545 B |  3,221 B |
-| `examples/auto-save.ts` (incl. Valibot)                                     |  18,652 B |  8,111 B |  7,402 B |
-| `examples/payment.ts` (incl. Valibot)                                       |  19,080 B |  8,294 B |  7,582 B |
-| React autosave editor (incl. Valibot)                                       |  20,498 B |  8,898 B |  8,099 B |
-| React editor with child (incl. Valibot)                                     |  28,731 B | 12,055 B | 10,940 B |
-| All `@understudy-build/fsm` exports                                         |  15,888 B |  7,107 B |  6,499 B |
-| All `@understudy-build/fsm/compose` exports                                 |  27,305 B | 11,110 B | 10,114 B |
-| All `@understudy-build/fsm/activities` exports                              |  11,641 B |  5,230 B |  4,723 B |
-| All `@understudy-build/fsm/workflow` exports                                |   4,071 B |  1,919 B |  1,726 B |
-| All `@understudy-build/fsm/verify` exports                                  |  29,115 B | 11,545 B | 10,539 B |
-| All `@understudy-build/fsm/inspect` exports                                 |  30,494 B | 12,415 B | 11,351 B |
-| All `@understudy-build/fsm/visual` exports (incl. `inspect` and `verify`)   | 116,439 B | 45,107 B | 40,387 B |
-| `@understudy-build/fsm/persist` `snapshot`                                  |   5,014 B |  2,078 B |  1,879 B |
-| `@understudy-build/fsm/persist` `snapshot` + `persister`                    |   7,152 B |  2,934 B |  2,662 B |
-| All `@understudy-build/fsm/persist` exports                                 |  14,895 B |  5,538 B |  5,039 B |
+| Vue `useActor`                                                              |     659 B |    397 B |    345 B |
+| Solid `machine` + `useMachine`                                              |   7,414 B |  3,507 B |  3,212 B |
+| Svelte `machine` + `useMachine`                                             |   7,480 B |  3,529 B |  3,229 B |
+| Vue `machine` + `useMachine`                                                |   7,549 B |  3,570 B |  3,261 B |
+| React `machine` + `useMachine`                                              |   8,439 B |  3,925 B |  3,592 B |
+| `examples/auto-save.ts` (incl. Valibot)                                     |  19,223 B |  8,351 B |  7,616 B |
+| `examples/payment.ts` (incl. Valibot)                                       |  19,590 B |  8,517 B |  7,764 B |
+| React autosave editor (incl. Valibot)                                       |  21,484 B |  9,315 B |  8,468 B |
+| React editor with child (incl. Valibot)                                     |  29,575 B | 12,381 B | 11,244 B |
+| All `@understudy-build/fsm` exports                                         |  16,399 B |  7,327 B |  6,692 B |
+| All `@understudy-build/fsm/compose` exports                                 |  27,280 B | 11,110 B | 10,123 B |
+| All `@understudy-build/fsm/activities` exports                              |  11,663 B |  5,245 B |  4,720 B |
+| All `@understudy-build/fsm/workflow` exports                                |   4,071 B |  1,919 B |  1,734 B |
+| All `@understudy-build/fsm/verify` exports                                  |  30,677 B | 12,358 B | 11,295 B |
+| All `@understudy-build/fsm/inspect` exports                                 |  33,105 B | 13,495 B | 12,363 B |
+| All `@understudy-build/fsm/visual` exports (incl. `inspect` and `verify`)   | 123,369 B | 48,140 B | 43,044 B |
+| `@understudy-build/fsm/persist` `snapshot`                                  |   5,014 B |  2,087 B |  1,891 B |
+| `@understudy-build/fsm/persist` `snapshot` + `persister`                    |   7,718 B |  3,147 B |  2,857 B |
+| All `@understudy-build/fsm/persist` exports                                 |  15,509 B |  5,787 B |  5,266 B |
 
 The [review child fixture](https://github.com/understudy-build/fsm/blob/main/benchmarks/size.mjs) finishes one child and reads the resulting parent state. `benchmarks/size.mjs` enforces gzip budgets for each entry point, child API combination, and consumer workload.
 
@@ -253,9 +253,9 @@ The nested player declares the same machine as the flat one, so the difference i
 
 | Compiler       | Current | Budget |
 | -------------- | ------: | -----: |
-| TypeScript 5.9 |  15,367 | 15,600 |
-| TypeScript 6.0 |  15,446 | 15,700 |
-| TypeScript 7.1 |  15,471 | 15,750 |
+| TypeScript 5.9 |  15,452 | 15,600 |
+| TypeScript 6.0 |  15,531 | 15,700 |
+| TypeScript 7.1 |  15,556 | 15,750 |
 
 TypeScript compares every member of a generic type twice per parameter to learn how it varies. Without variance modifiers, checking `Machine` expands the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members. `observe` and the `useActor` hooks infer from the type of `actor.view` alone, which spares the compiler from taking the whole actor type apart to rebuild the same view.
 

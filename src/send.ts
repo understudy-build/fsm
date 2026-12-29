@@ -1,8 +1,9 @@
 import type { Context, Keys, Failure as TaskFailure } from "./activity.js"
 import type { Destinations, Keys as UnionKeys, Target } from "./edge.js"
 import type { Result } from "./graph.js"
+import type { Reply } from "./lifetime.js"
 import type { Matched } from "./matching.js"
-import { deferred, type Path, type Snapshot, type Status } from "./model.js"
+import { deferred, type Event, type Path, type Snapshot, type Status } from "./model.js"
 
 /**
  * Steps can outlive actors. Clear the messages and the reference to the actor
@@ -27,14 +28,59 @@ export interface Moment {
   readonly cursor?: Cursor
   /** Present on the reply of a task or timer, which spends it even when the machine refuses. */
   readonly accept?: unknown
+  readonly origin?: Origin
   step?: (Result & Path) | Status
+  /** What cancelled the event. */
+  thrown?: Throw
+}
+/** The region whose view sent an event. The whole machine takes it, and that region answers. */
+type Origin = {
+  readonly waiters: Set<Waiter>
+  readonly moment: Moment
+  /** The machine dropped or refused the event before any region moved. */
+  readonly end: (reason: Status) => void
+  /** Answer a region that ignored its own send while another one took it. */
+  readonly settle: () => void
+}
+export interface Mail<E = Event> extends Moment {
+  readonly event: E
+  readonly accept?: () => boolean
+  readonly outcome?: Reply["outcome"]
+  /** The methods that sent it, which only the visit they belong to can use. */
+  readonly actions?: object
+  readonly commit?: Reply["commit"]
 }
 export type Waiter = (step: NonNullable<Moment["step"]>, moment: Moment) => void
+/** Who follows the deliveries of an actor. The journal hears the rest too, in production once `record` asks. */
+export interface Waiters extends Set<Waiter> {
+  running?: () => boolean
+  /** Whether the work of the current visit has begun. Some of it can outlive the last subscriber. */
+  begun?: true | undefined
+  /** Called when a subscriber arrives or a parent resumes, which can start work. */
+  resumed?: () => void
+  /**
+   * Called with everything that was thrown outside a delivery, by each owner that hears of it. Without a
+   * `thrown` it goes on to the caller.
+   */
+  failed?: (cause: unknown, thrown?: Throw) => void
+}
+/** One throw, on its way through the owners of an actor. */
+export type Throw = {
+  readonly cause?: unknown
+  /** The machine handled it, even if it refused the reply. A missing listener is safe. */
+  readonly routed?: true
+  /** It goes on to the caller, who can report it in turn. */
+  readonly escapes?: boolean
+  /** The journals that keep it already. */
+  logs?: Set<object>
+}
 
 export type Inbox = readonly [
-  waiters: Set<Waiter>,
+  waiters: Waiters,
   cursor: () => Cursor,
   trace: <A extends NonNullable<Moment["step"]>>(step: A, moment?: Moment) => A,
+  /** Give a step its position before `trace` tells the waits, so a stop in between comes after it. */
+  place: (step: NonNullable<Moment["step"]>, moment: Moment) => void,
 ]
 
 type Denied =

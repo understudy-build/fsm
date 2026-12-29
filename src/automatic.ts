@@ -31,9 +31,11 @@ export type Flow = {
   ) => import("./send.js").Call | undefined
   children?: Map<string, ReadonlySet<string>>
   rules?: Map<string, Test[]>
-  start?: (state: Snapshot) => Success
+  start?: (state: Snapshot) => Snapshot
   finish?: (state: Snapshot, step: Result) => Result
   record?: ((from: Snapshot, step: Result) => Result) | undefined
+  /** Put regions around the other hooks, once every declaration has installed its own. */
+  wrap?: () => void
 }
 
 function settle(flow: Flow, step: Success): Success {

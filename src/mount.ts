@@ -6,20 +6,19 @@ import {
   type Services as Bound,
 } from "./activity.js"
 import type { Key, Options } from "./actor.js"
-import { choose, complete, start, terminal, type Branches, type Slot } from "./branches.js"
+import { choose, complete, start, type Branches, type Slot } from "./branches.js"
 import type { ChildRef } from "./child.js"
 import { adopt } from "./journal.js"
 import type { Host, Job, Owner, Work } from "./lifetime.js"
-import type { Machine } from "./machine.js"
+import type { RuntimeModel } from "./machine.js"
 import { fault, invalid, runtime, rawBrowser, type Event, type Snapshot } from "./model.js"
 import { checkNames } from "./names.js"
 import { expose } from "./ref.js"
-import { capture, tree } from "./tree.js"
+import { terminal, tree, type Branch } from "./tree.js"
 import { views, descendants, type render } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
-type RuntimeModel = Machine<Snapshot, Event, unknown, unknown, {}, unknown, never>
 type RuntimeRef = ChildRef<Snapshot, Event, {}, unknown, unknown>
 
 // Fail before any parent work starts, including for currently inactive descendants.
@@ -50,13 +49,16 @@ function validate(plans: readonly Plan[], host: Pick<Host, "opts">) {
 type Handle = {
   ref: RuntimeRef
   view: ReturnType<typeof render> | undefined
+  paused: boolean
+  pause: () => (() => void) | undefined
+  resume: () => void
   detach: () => (() => void) | undefined
 }
 
 // Only the live adapter owns handles. The selection, join results and order
 // of activation come from the same slots as an immutable position.
 export function mount(plans: readonly Plan[], host: Host): Work {
-  const { opts, control, handles, queue, listeners } = host
+  const { opts, control, handles, queue, running } = host
   const children = plans.filter((plan) => plan.kind === "child")
   const services = new Map(Object.entries(opts?.children ?? {}))
   // Regions take their own plans off this list.
@@ -88,7 +90,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
           plan.keys ? keyed(plan, "ref") : branches?.get(plan)?.get(member)?.child.active?.ref,
       })
     }
-  let starting = false
+  let phase: ReturnType<Branch["phase"]> = "waiting"
   const hooks = new Set<() => void>()
   const ping = () => {
     for (const fn of hooks) fn()
@@ -98,9 +100,9 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       clock: opts?.clock,
       views: store,
       branches: () => branches,
-      busy: () => starting,
+      phase: () => phase,
       hooks,
-    },
+    } satisfies Branch,
   })
 
   function launch(slot: Slot<Handle>, plan: ChildPlan) {
@@ -137,9 +139,10 @@ export function mount(plans: readonly Plan[], host: Host): Work {
     } as Options<Snapshot, Event, unknown, {}>
     const retained = () => branches?.get(plan)?.get(id ?? member) === slot
     const current = () => slot.child.active?.ref === ref
-    if (!retained() || !listeners.size) return
+    if (!retained() || !running()) return
     const exits = (state: Snapshot) => terminal(member, state)
     const owner: Owner = {
+      running,
       report: host.report,
       terminal: exits,
       commit(state) {
@@ -147,17 +150,24 @@ export function mount(plans: readonly Plan[], host: Host): Work {
         if (!exits(state)) return show(true)
         const event = complete(slot, { family: branches!.get(plan)!, plan, state })
         const result = slot.child.saved!
-        if (event) slot.child = { saved: { ...result, completion: "pending" } }
+        if (event) {
+          slot.child = { saved: { ...result, completion: "pending" } }
+          phase = "waiting"
+        }
         detach(true)?.()
         if (event && retained())
           host.send({
             event,
             accept: retained,
             commit: (step) => {
-              const accepted = step.status === "accepted"
+              const { status } = step
               step[fault]?.(host.report)
-              slot.child = { saved: accepted ? result : { ...result, completion: "refused" } }
-              if (!accepted) ping()
+              slot.child = { saved: result }
+              if (status === "accepted") return
+              const completion = status === "cancelled" ? "failed" : "refused"
+              slot.child = { saved: { ...result, completion } }
+              // While the actor runs, its work starts again after this step and settles it.
+              if (!running()) ping()
             },
           })
       },
@@ -184,7 +194,8 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       show(false, notify)
       return cleanup
     }
-    const handle: Handle = { ref, detach, view: undefined }
+    const { pause, resume } = session
+    const handle: Handle = { ref, detach, pause, resume, paused: false, view: undefined }
     slot.child = { active: handle }
     try {
       session.start()
@@ -205,27 +216,37 @@ export function mount(plans: readonly Plan[], host: Host): Work {
     prime,
     start(state) {
       prime(state)
-      starting = true
+      phase = "starting"
       try {
         start(branches!, {
           plans,
-          ready: () => listeners.size > 0 && !queue.size,
+          ready: () => running() && !queue.size,
           work: (index) => work!.start(state, index),
           launch(slot, plan) {
+            const { active } = slot.child
             try {
-              launch(slot, plan)
+              if (!active) launch(slot, plan)
+              else if (active.paused) {
+                active.paused = false
+                active.resume()
+              }
             } catch (cause) {
               host.report(cause)
             }
           },
         })
       } finally {
-        starting = false
+        phase = queue.size || !running() ? "waiting" : "settled"
       }
       if (!queue.size) ping()
     },
     interrupt() {
       work?.interrupt()
+    },
+    rest() {
+      if (phase === "settled" || !running()) return
+      phase = "settled"
+      ping()
     },
     prepare(step, mail) {
       const { kind } = step
@@ -239,15 +260,21 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       const commit = work?.prepare(step, mail)
       return (after) => {
         branches = next
+        const settled = phase === "settled"
+        phase = "waiting"
         if (kind === "stop") store.clear()
         for (const [plan, family] of previous ?? []) {
           for (const [key, slot] of family) {
             const { active } = slot.child
-            if (!active || (kind !== "pause" && next?.get(plan)?.get(key) === slot)) continue
-            slot.child = {
-              saved: kind === "pause" ? capture(active.ref) : undefined,
+            if (!active) continue
+            let end = active.pause
+            if (kind === "pause") active.paused = true
+            else if (next?.get(plan)?.get(key) === slot) continue
+            else {
+              slot.child = { saved: undefined }
+              end = active.detach
             }
-            const cleanup = active.detach()
+            const cleanup = end()
             if (cleanup) after.push(cleanup)
           }
           // The parent commit will notify observers, even if no child changed.
@@ -255,6 +282,8 @@ export function mount(plans: readonly Plan[], host: Host): Work {
             store.publish({ name: plan.name }, () => keyed(plan, "view"))
         }
         commit?.(after)
+        // The pause can come before the work starts again, so nothing else tells what happened.
+        if (kind === "pause" && !settled) after.push(ping)
       }
     },
   }

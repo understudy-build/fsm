@@ -1,4 +1,4 @@
-import { object, pipe, string, transform } from "valibot"
+import { object, pipe, string, transform, unknown } from "valibot"
 
 import { child, position } from "../src/compose.js"
 import * as f from "../src/index.js"
@@ -20,6 +20,70 @@ const inbox = f.machine("idle", {
 export const reason: f.ReasonOf<typeof inbox> = "busy"
 export const output: OutputOf<typeof inbox> = "rang"
 f.actor(inbox, { onOutput: (item) => item satisfies "rang" })
+// A mapper decides at once. A promise would be stored as the data, and a refusal in it would not count.
+export const waits = f.machine("idle", {
+  // @ts-expect-error a mapper cannot wait for its data
+  idle: { go: f.to("full", async (_, id: string) => ({ id })) },
+  full: {},
+})
+export const refusesLate = f.machine("idle", {
+  // @ts-expect-error a mapper cannot wait for a refusal
+  idle: { go: f.to("full", async () => f.refuse("no")) },
+  full: {},
+})
+export const mayWait = f.machine("idle", {
+  // @ts-expect-error a mapper cannot wait in some cases only
+  idle: { go: f.to("full", (_, id: string) => (id ? { id } : Promise.resolve({ id }))) },
+  full: {},
+})
+export const waitsBeside = f.machine("idle", {
+  // @ts-expect-error another route that gives the state an object does not let a promise in
+  idle: { go: f.to("full", async () => f.refuse("no")), other: f.to("full", () => ({})) },
+  full: {},
+})
+export const waitsOpenly = f.machine("idle", {
+  idle: {
+    // @ts-expect-error a value with an open `then` does not hide the promise beside it
+    go: f.to("full", (): Promise<number> | { then: (step: any) => void } => Promise.resolve(1)),
+  },
+  full: {},
+})
+// Data with a method of that name is no promise.
+declare const plan: () => { then: (step: string) => string }
+export const planned = f.machine("idle", { idle: { go: f.to("full", plan) }, full: {} })
+// Data of an open type can be anything, also under that name.
+export const timeline = <T extends number>(read: () => { then: T }) =>
+  f.machine("idle", { idle: { go: f.to("full", read) }, full: {} })
+export const edited = <T>(edit: () => T) =>
+  f.machine("idle", {
+    idle: { go: f.to("full", (): unknown => 1) },
+    full: { edit: f.stay(edit) },
+  })
+export const waitsForAny = <T>(value: T) =>
+  f.machine("idle", {
+    // @ts-expect-error a promise of an open type is still a promise
+    idle: { go: f.to("full", async () => value) },
+    full: {},
+  })
+// A contract that declares a promise, or unknown data, stores one.
+export const declared = f.machine<{
+  state: { idle: void; full: Promise<number>; any: unknown }
+  event: { go: void; keep: void }
+}>()({
+  initial: "idle",
+  states: {
+    idle: { go: f.to("full", async () => 1), keep: f.to("any", async () => 1) },
+    full: {},
+    any: {},
+  },
+})
+// A schema takes unknown input, so a promise reaches it, and it can refuse what it gets.
+const checked = f.machine("idle", {
+  idle: { go: f.to("full", async () => 1) },
+  full: f.schema(pipe(unknown(), transform(Number))),
+})
+export const refused = checked.next.go().status === "refused"
+
 // @ts-expect-error the machine emits
 f.actor(inbox)
 

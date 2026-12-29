@@ -184,9 +184,11 @@ export type Validations<T> = [Schemas<T>] extends [never]
     }[keyof T & string]["reason"]
 // A trusted row accepts its stored value. A parsed row accepts the schema
 // input. Rows marked discard never store data.
-type EntryOf<R, D = void> = R extends { readonly [shape]: { data: infer S; input: infer I } }
+type EntryOf<R, D = void, Mode extends "inferred" | "supplied" = "inferred"> = R extends {
+  readonly [shape]: { data: infer S; input: infer I }
+}
   ? R extends InferredRow<unknown>
-    ? Entry<S, "inferred">
+    ? Entry<S, Mode>
     : IsNever<R, I> extends true
       ? Entry<S, "trusted">
       : Entry<I, "parsed">
@@ -331,7 +333,7 @@ type NameOk<T, F extends keyof T, K extends string, C extends Declaration> = C e
   : UniqueOk<T, F, K, C>
 type EntryMap<T> = { [K in keyof T]: EntryOf<T[K]> }
 type ExplicitMap<T, S extends Snapshot> = {
-  [K in S["state"]]: K extends keyof T ? EntryOf<T[K], Variant<S, K>["data"]> : never
+  [K in S["state"]]: K extends keyof T ? EntryOf<T[K], Variant<S, K>["data"], "supplied"> : never
 }
 type ChildDoneOk<TMap, F extends string, From, M, K extends string, KBox, Target, O, R> = ChoiceOk<
   TMap,
@@ -718,17 +720,21 @@ type Refused<X extends Spot, B, K extends string, Reads extends string> = X["kin
 type Returned<X extends Spot, Pass, B, K extends string, D> =
   IsUnknown<B, D> extends true
     ? `The mapper at ${X["at"]} returns any or unknown. Give its result the type that '${K}' stores`
-    : Fits<B, symbol, D> extends true
-      ? `The mapper at ${X["at"]} always returns skip, so its route to '${K}' never applies. Remove that route`
-      : [Fits<B, typeof skip, D>, Pass] extends [true, never]
-        ? `The last route at ${X["at"]} returns skip, and no route follows it. Return data or refuse(reason)`
-        : Fits<B, Reasons<B>, X["reason"]> extends true
-          ? Fits<B, Outputs<B>, X["output"]> extends true
-            ? IsVoid<B, Expected<X["entry"][K & keyof X["entry"]]>> extends true
-              ? `The mapper at ${X["at"]} returns data, and '${K}' stores none. Declare it with data<Data>`
-              : `The mapper at ${X["at"]} returns other data than '${K}' stores`
-            : `The mapper at ${X["at"]} emits an output that the contract does not declare`
-          : `The mapper at ${X["at"]} refuses with a reason that the contract does not declare`
+    : [Extract<D, PromiseLike<unknown>>] extends [never]
+      ? ReturnedNow<X, Pass, B, K, D>
+      : `The mapper at ${X["at"]} returns a promise, and a mapper cannot wait. Await it in work such as run(service, { ... })`
+type ReturnedNow<X extends Spot, Pass, B, K extends string, D> =
+  Fits<B, symbol, D> extends true
+    ? `The mapper at ${X["at"]} always returns skip, so its route to '${K}' never applies. Remove that route`
+    : [Fits<B, typeof skip, D>, Pass] extends [true, never]
+      ? `The last route at ${X["at"]} returns skip, and no route follows it. Return data or refuse(reason)`
+      : Fits<B, Reasons<B>, X["reason"]> extends true
+        ? Fits<B, Outputs<B>, X["output"]> extends true
+          ? IsVoid<B, Expected<X["entry"][K & keyof X["entry"]]>> extends true
+            ? `The mapper at ${X["at"]} returns data, and '${K}' stores none. Declare it with data<Data>`
+            : `The mapper at ${X["at"]} returns other data than '${K}' stores`
+          : `The mapper at ${X["at"]} emits an output that the contract does not declare`
+        : `The mapper at ${X["at"]} refuses with a reason that the contract does not declare`
 type Diagnose<T, Map, N, Pub, Rep extends string> = {
   [F in keyof T & keyof N & string]: T[F] extends InferredRow<unknown>
     ? DiagnoseRow<T, Map, N, Pub, Rep, F>

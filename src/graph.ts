@@ -182,6 +182,7 @@ export function compile(
     rowFor(state.state)
     return flow.start?.(state) ?? state
   }
+  flow.wrap?.()
   const first = settle(snapshot(entry))
   const finish = flow.finish ?? record
   function attempt(source: Snapshot | string, input: Event | string): Result {

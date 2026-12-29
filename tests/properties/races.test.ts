@@ -127,7 +127,7 @@ it(
           }
           let page = open()
           const settled = async () => {
-            if (page.app.get().state === "saving") await waitFor(page.app, ["idle", "failed"])
+            if (page.app.get().state === "saving") await waitFor(page.app, ["saved", "failed"])
           }
           let edits = 0
           for (const next of steps) {
@@ -144,7 +144,7 @@ it(
             } else page.clock.advance(next.wait)
           }
           // The user stops typing and retries until the page says that it saved.
-          while (page.app.get().state !== "idle") {
+          while (!["idle", "saved"].includes(page.app.get().state)) {
             page.clock.advance(1_500)
             await settled()
             page.app.attempt("retry")

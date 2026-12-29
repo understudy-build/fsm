@@ -3,7 +3,7 @@ import type { Shape } from "./author.js"
 import { shape } from "./edge.js"
 import { capital, code, jobOf, names } from "./facts.js"
 import type { Target } from "./graph.js"
-import type { Model } from "./journal.js"
+import type { RuntimeModel } from "./machine.js"
 import { bind, runtime, type Snapshot } from "./model.js"
 import { keeps } from "./select.js"
 import { near, span, table } from "./show.js"
@@ -12,13 +12,13 @@ type Row = readonly string[]
 type Job = Exclude<Plan, { members: unknown }>
 
 /** What a machine does in each state, without running it. Name an event to see only that event. */
-export function describe(model: Model, event?: string): string {
-  const titles = new Map<Model, string[]>([[model, []]])
+export function describe(model: RuntimeModel, event?: string): string {
+  const titles = new Map<RuntimeModel, string[]>([[model, []]])
   for (const [part] of titles)
     for (const plan of part.plans)
       if ("members" in plan)
         for (const member of plan.members) {
-          const inner = member.model as Model
+          const inner = member.model as RuntimeModel
           titles.set(inner, [...(titles.get(inner) ?? []), `${partOf(plan)} ${member.name}`])
         }
   const parts: string[] = []
@@ -38,7 +38,7 @@ export function describe(model: Model, event?: string): string {
 }
 const partOf = ({ kind }: Plan) => (kind === "parallel" ? "region" : "child")
 
-function absent(models: Model[], event: string) {
+function absent(models: RuntimeModel[], event: string) {
   const internal = new Set(models.flatMap((model): readonly string[] => model.internal))
   const all = models.flatMap(({ edges }) => edges.map((edge) => edge.event))
   const close = near(
@@ -49,7 +49,7 @@ function absent(models: Model[], event: string) {
 }
 
 /** What holds for every machine, as far as this one can show it. */
-function rules(models: Model[], text: string) {
+function rules(models: RuntimeModel[], text: string) {
   const all = ["A state takes no event that it does not list."]
   if (/^ +(\S+ +)?1\. /m.test(text))
     all.push("Numbered branches are tried in order, until one takes the event.")
@@ -62,7 +62,7 @@ function rules(models: Model[], text: string) {
 }
 
 /** The rows of one state. The first cell names the event that a row belongs to. */
-function rowsOf(model: Model, state: string): Row[] {
+function rowsOf(model: RuntimeModel, state: string): Row[] {
   const events = [
     ...new Set(model.edges.flatMap(({ from, event }) => (from === state ? [event] : []))),
   ]
@@ -103,27 +103,27 @@ function rowsOf(model: Model, state: string): Row[] {
 }
 
 /** The regions of one state. Only its own rows know which plan it runs. */
-function regionsAt(model: Model, state: string) {
+function regionsAt(model: RuntimeModel, state: string) {
   const sites = model[runtime].children
   return model.plans.flatMap((plan) =>
     plan.kind === "parallel" ? plan.members.filter(({ name }) => sites?.get(name)?.has(state)) : [],
   )
 }
 /** A reply to work of a region. The region lists it itself. */
-const regionReply = (model: Model, state: string, event: string) =>
+const regionReply = (model: RuntimeModel, state: string, event: string) =>
   regionsAt(model, state).some(({ name, model }) =>
-    (model as Model).internal.some((reply) => `${name}.${String(reply)}` === event),
+    (model as RuntimeModel).internal.some((reply) => `${name}.${String(reply)}` === event),
   )
 
-function ruleOf(model: Model, { state, event }: { state: string; event: string }) {
+function ruleOf(model: RuntimeModel, { state, event }: { state: string; event: string }) {
   const rule = model[runtime].rules?.get(state)?.find((rule) => rule.event === event)
   return (rule && code(rule.test)) || "its test passes"
 }
 
 /** Where an event leads, one text for each branch. */
-function routes(model: Model, { state, event }: { state: string; event: string }): string[] {
+function routes(model: RuntimeModel, { state, event }: { state: string; event: string }): string[] {
   const taking = regionsAt(model, state).filter(({ model }) =>
-    (model as Model).edges.some((edge) => edge.event === event),
+    (model as RuntimeModel).edges.some((edge) => edge.event === event),
   )
   if (taking.length) return [`goes to the regions ${names(taking.map(({ name }) => name))}`]
   let targets: readonly Target[] | undefined
@@ -137,7 +137,7 @@ function routes(model: Model, { state, event }: { state: string; event: string }
 }
 
 function move(
-  model: Model,
+  model: RuntimeModel,
   { from, target, event }: { from: string; target: Target & { kind?: string }; event: string },
 ) {
   const { to, map } = target
@@ -177,7 +177,7 @@ function move(
   ].join(", ")
 }
 
-function jobText(model: Model, plan: Job): string {
+function jobText(model: RuntimeModel, plan: Job): string {
   const { kind, group, when, key } = plan
   const begins = group ? `on entry to ${groupOf(model, plan.from) ?? "its group"}` : "on entry"
   const unless = when ? `, only while ${code(when) || "its when passes"}` : ""
@@ -209,7 +209,7 @@ function follows({ key, input }: Exclude<Job, { kind: "timer" }>) {
   }
 }
 
-function groupOf(model: Model, from: ReadonlySet<string>) {
+function groupOf(model: RuntimeModel, from: ReadonlySet<string>) {
   const groups = (model as { groups?: Record<string, { names: readonly string[] }> }).groups ?? {}
   return Object.keys(groups).find((name) =>
     model.states.every((state) => groups[name]!.names.includes(state) === from.has(state)),

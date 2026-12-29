@@ -6,6 +6,7 @@ import { search, searchBox, type Lookup } from "../examples/search.js"
 import { watch } from "../src/activities.js"
 import { group } from "../src/compose.js"
 import { after, actor, machine, refuse, on, data, to, stay, type ActorOf } from "../src/index.js"
+import { virtualClock } from "../src/verify.js"
 import { emit, match as matchOutput, Stopped, waitFor } from "../src/workflow.js"
 import { record } from "./record.js"
 
@@ -396,6 +397,51 @@ test("synchronous feedback has a hard boundary and leaves no mail for the next s
   app.subscribe((s) => seen.push(s.state))
   app.attempt("close")
   expect(seen).toEqual(["off"])
+})
+
+test("feedback that a timer or a source starts goes to onError instead of the host", () => {
+  const model = machine("off", {
+    off: { feed: watch<void>()({ each: "on" }), wake: after(5, "on") },
+    on: { tick: stay() },
+  })
+  const clock = virtualClock()
+  const errors: unknown[] = []
+  const run = (feed: (push: () => void) => void) => {
+    const app = actor(model, {
+      clock,
+      maxSteps: 8,
+      onError: (cause) => errors.push(cause),
+      watch: { feed: (_, { push }) => feed(push) },
+    })
+    app.subscribe(() => app.attempt("tick"))
+    return app
+  }
+  const timed = run(() => {})
+  clock.advance(5)
+  expect(errors).toEqual([expect.objectContaining({ name: "FeedbackLoop", limit: 8 })])
+  let push = () => {}
+  const fed = run((send) => (push = send))
+  push()
+  expect(errors).toHaveLength(2)
+  expect([timed.get().state, fed.get().state]).toEqual(["on", "on"])
+  timed.stop()
+  fed.stop()
+})
+
+test("a wait settles when the actor stops while the commit cleans up", async () => {
+  const model = machine("idle", {
+    idle: { listen: watch({}), go: "busy" },
+    busy: { finish: "done" },
+    done: {},
+  })
+  const app = actor(model, {
+    watch: {
+      listen: (_, { signal }) => signal.addEventListener("abort", () => app.stop()),
+    },
+  })
+  const step = app.view.send.go!()
+  expect(step.status).toBe("accepted")
+  expect(await waitFor(step, "done")).toEqual({ status: "stopped" })
 })
 
 test("a reader can return inside an abort listener without inheriting older work", () => {

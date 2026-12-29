@@ -329,7 +329,7 @@ test("group, join and follow preserve __proto__ as an own property", () => {
   app.stop()
 
   const taskFn = () => "ok"
-  const forwarded = callbacks(() => ({
+  const forwarded = callbacks({ plans: [] }, () => ({
     tasks: Object.fromEntries([["__proto__", taskFn]]),
     children: Object.fromEntries([["__proto__", {}]]),
   }))

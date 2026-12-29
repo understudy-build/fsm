@@ -147,12 +147,12 @@ order.stop()
 - Children start in declaration order. If one starts already in a finishing state, the parent handles it before starting the next child.
 - Provide child services matching the tree shape (`children: { document: { initial, children: { draft: { tasks } } } }`). `f.actor` requires services for every declared child, even those not yet active.
 
-| Parent event                                 | Effect on child                                                                                                                                                                     |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Re-enters a single owning state              | Starts a fresh child (even on `f.to("same")`).                                                                                                                                      |
-| Moves between states inside a shared `group` | Keeps the same child alive. A child that already completed stays closed until the group is re-entered.                                                                              |
-| Loses last subscriber with `run: "observed"` | Saves child states and partial joins and revokes handles; resubscribing creates fresh handles at the saved states.                                                                  |
-| Calls `stop()`                               | Closes every child permanently. `initial: app.get()` restores only the parent — use [`persist.tree`](persistence.md#save-a-child-tree-and-resume-a-partial-join) for the full tree. |
+| Parent event                                 | Effect on child                                                                                                                                                                                                |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Re-enters a single owning state              | Starts a fresh child (even on `f.to("same")`).                                                                                                                                                                 |
+| Moves between states inside a shared `group` | Keeps the same child alive. A child that already completed stays closed until the group is re-entered.                                                                                                         |
+| Loses last subscriber with `run: "observed"` | Pauses the work of every child, even one with its own subscribers. Handles, states and partial joins stay, and a task with `onUnsubscribe: "finish"` completes. The next subscriber resumes the same children. |
+| Calls `stop()`                               | Closes every child permanently. `initial: app.get()` restores only the parent — use [`persist.tree`](persistence.md#save-a-child-tree-and-resume-a-partial-join) for the full tree.                            |
 
 ## Join several children
 

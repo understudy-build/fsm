@@ -490,7 +490,7 @@ type Job = Home & {
   /** What the last subscriber leaving does. A run without it also survives its own reply. */
   readonly onUnsubscribe?: Lifetime | undefined
 }
-const implementation = Symbol()
+export const implementation = Symbol()
 export type TaskPlan = Job & {
   readonly [implementation]?: unknown
   readonly kind: "task"
@@ -754,15 +754,7 @@ export function request(
     unbound?: boolean
   },
 ) {
-  const has = Object.hasOwn
-  if (
-    !spec ||
-    typeof spec !== "object" ||
-    !has(spec, "fail") ||
-    has(spec, "done") === has(spec, "match")
-  )
-    invalid("Task needs fail and exactly one of done or match")
-  const job = spec as {
+  const job = (spec ?? {}) as {
     when?: (data: unknown) => boolean
     key?: (data: unknown) => unknown
     input?: string
@@ -770,6 +762,8 @@ export function request(
     fail: Outcome
     onUnsubscribe?: Lifetime
   } & SuccessCases
+  if (job.fail === undefined || (job.done === undefined) === (job.match === undefined))
+    invalid("Task needs fail and exactly one of done or match")
   return {
     kind: "task",
     spec,
@@ -909,7 +903,8 @@ export function takeTask(
 ) {
   const { name } = plan
   const tasks = opts?.tasks as Record<string, unknown> | undefined
-  const service = tasks && Object.hasOwn(tasks, name) ? tasks[name] : plan[implementation]
+  const override = tasks && Object.hasOwn(tasks, name) ? tasks[name] : undefined
+  const service = override === undefined ? plan[implementation] : override
   if (typeof service !== "function") invalid(`Missing task for "${name}"`)
   return service
 }

@@ -1,8 +1,9 @@
 import * as v from "valibot"
-import { expect, expectTypeOf, it } from "vitest"
+import { describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest"
 import { z } from "zod"
 
 import { watch } from "../src/activities.js"
+import { own } from "../src/binding.js"
 import * as compose from "../src/compose.js"
 import * as f from "../src/index.js"
 import {
@@ -11,10 +12,13 @@ import {
   persister,
   snapshot,
   type AsyncStorage,
+  type Loaded,
+  type PersistFailure,
   type Restored,
   type Saved,
   type SyncStorage,
 } from "../src/persist.js"
+import { emit } from "../src/workflow.js"
 import { accepted, at } from "./record.js"
 
 const Draft = z.strictObject({
@@ -479,6 +483,21 @@ it("sync persister loads, saves, removes, handles storage errors, and attaches p
   resumed.stop()
 })
 
+it("says that nothing was removed when the storage cannot remove", async () => {
+  const entries = new Map([["q", file({ state: "idle" })]])
+  const kept = {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => void entries.set(key, value),
+  }
+  const failure = {
+    status: "storageError",
+    cause: expect.objectContaining({ message: "This storage has no removeItem" }),
+  }
+  expect(persister(kept, snapshot(State)).remove("q")).toEqual(failure)
+  expect(await asyncPersister(kept, snapshot(State)).remove("q")).toEqual(failure)
+  expect(entries.has("q")).toBe(true)
+})
+
 it("asyncPersister serializes concurrent writes, coalesces throttled edits, and flushes cleanly", async () => {
   const model = f.machine(
     { state: "edit", data: { text: "" } },
@@ -577,6 +596,130 @@ it("asyncPersister serializes concurrent writes, coalesces throttled edits, and 
   ])
 })
 
+describe("changes to one async entry", () => {
+  const note = f.machine(
+    { state: "editing", data: "" },
+    { editing: f.on(f.schema(z.string()), { type: f.stay() }) },
+  )
+  /** A storage whose writes land when the test says so. */
+  function slowStorage() {
+    const entries = new Map<string, string>()
+    const waiting: (() => void)[] = []
+    const storage: AsyncStorage = {
+      getItem: async (key) => entries.get(key) ?? null,
+      setItem: (key, value) =>
+        new Promise((resolve) => {
+          waiting.push(() => {
+            entries.set(key, value)
+            resolve()
+          })
+        }),
+      removeItem: async (key) => void entries.delete(key),
+    }
+    return {
+      entries,
+      storage,
+      land: () => waiting.shift()!(),
+      get writing() {
+        return waiting.length
+      },
+    }
+  }
+  const text = (data: string) => file({ state: "editing", data })
+  function editor(data = "") {
+    const app = f.actor(note, { initial: { state: "editing", data } })
+    onTestFinished(() => app.stop())
+    return app
+  }
+
+  it("keeps an entry removed when a write of a stopped binding is still on its way", async () => {
+    const disk = slowStorage()
+    const store = asyncPersister(disk.storage, snapshot(note))
+    const app = editor()
+    const binding = store.attach(app, "draft")
+    app.view.send.type("secret")
+    binding.stop()
+    const removed = store.remove("draft")
+    disk.land()
+
+    expect(await removed).toEqual({ status: "ok" })
+    await binding.flush()
+    expect([disk.writing, disk.entries.has("draft")]).toEqual([0, false])
+  })
+
+  it("lands the write of a new binding after the last one of the old binding", async () => {
+    const disk = slowStorage()
+    const store = asyncPersister(disk.storage, snapshot(note))
+    const old = editor("a")
+    const unmount = store.bind("draft").attach(old, { moved: true })
+    old.view.send.type("old")
+    unmount()
+    const binding = store.attach(editor("new"), "draft")
+    const flushed = binding.flush()
+    expect(disk.writing).toBe(1)
+    disk.land()
+    await vi.waitFor(() => expect(disk.writing).toBe(1))
+    disk.land()
+    await flushed
+
+    expect(disk.entries.get("draft")).toBe(text("new"))
+    expect(disk.writing).toBe(0)
+  })
+
+  it("orders explicit saves with the writes of a binding, and leaves other entries alone", async () => {
+    const disk = slowStorage()
+    const store = asyncPersister(disk.storage, snapshot(note))
+    store.attach(editor("a"), "draft")
+    const saved = store.save("draft", { state: "editing", data: "b" })
+    void store.save("other", { state: "editing", data: "c" })
+    expect(disk.writing).toBe(2)
+    disk.land()
+    disk.land()
+    await vi.waitFor(() => expect(disk.writing).toBe(1))
+    expect(disk.entries).toEqual(
+      new Map([
+        ["draft", text("a")],
+        ["other", text("c")],
+      ]),
+    )
+    disk.land()
+
+    expect(await saved).toEqual({ status: "ok", value: text("b") })
+    expect(disk.entries.get("draft")).toBe(text("b"))
+  })
+
+  it("spaces writes by throttleMs even when each one lands before the next edit", async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    const at: [ms: number, value: string][] = []
+    const start = Date.now()
+    const store = asyncPersister(
+      {
+        getItem: async () => null,
+        setItem: async (_, value) => void at.push([Date.now() - start, value]),
+        removeItem: async () => {},
+      },
+      snapshot(note),
+      { throttleMs: 250 },
+    )
+    const app = editor()
+    const binding = store.attach(app, "draft")
+    for (let i = 1; i <= 10; i++) {
+      await vi.advanceTimersByTimeAsync(20)
+      app.view.send.type(String(i))
+    }
+    // Stopping ends the following, not the write that waits for its turn.
+    binding.stop()
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(at).toEqual([
+      [0, text("")],
+      [250, text("10")],
+    ])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
 it("saves what the actor committed while it was being created", async () => {
   const count = f.machine(
     { state: "n", data: 0 },
@@ -625,27 +768,150 @@ it("a codec made from a union schema saves the state of a step or a view", () =>
   app.stop()
 })
 
-it("stops following an actor when the first save makes onError throw", () => {
-  const door = f.machine("shut", { shut: { open: "opened" }, opened: {} })
-  let writes = 0
+/** Collect what reaches the process instead of failing the test. */
+function uncaught() {
+  const causes: unknown[] = []
+  const events = ["uncaughtException", "unhandledRejection"] as const
+  const previous = events.map((event) => process.listeners(event as "uncaughtException"))
+  const capture = (cause: unknown) => void causes.push(cause)
+  for (const event of events) process.removeAllListeners(event).on(event, capture)
+  onTestFinished(() => {
+    events.forEach((event, i) => {
+      process.removeListener(event, capture)
+      for (const listener of previous[i]!) process.on(event, listener)
+    })
+  })
+  return causes
+}
+const door = f.machine("shut", {
+  shut: { open: f.to("opened", () => emit(undefined, "creak")) },
+  opened: { shut: "shut" },
+})
+const bug = Error("bug in onError")
+const buggy = () => {
+  throw bug
+}
+
+it("a persister's onError that throws cannot stop a commit from reaching subscribers and outputs", async () => {
+  const causes = uncaught()
+  const { map, storage } = memorySyncStorage()
+  let full = true
   const doors = persister(
     {
-      getItem: () => null,
-      setItem() {
-        writes++
-        throw Error("quota")
+      ...storage,
+      setItem(key, value) {
+        if (full) throw Error("quota")
+        storage.setItem(key, value)
       },
     },
     snapshot(door),
+    { onError: buggy },
+  )
+  const outputs: string[] = []
+  const seen: string[] = []
+  const app = f.actor(door, { onOutput: (sound) => outputs.push(sound) })
+  onTestFinished(() => app.stop())
+  const stop = doors.attach(app, "door")
+  app.subscribe(({ state }) => seen.push(state))
+  expect(app.view.send.open!().status).toBe("accepted")
+  expect({ seen, outputs }).toEqual({ seen: ["opened"], outputs: ["creak"] })
+  await vi.waitFor(() => expect(causes).toEqual([bug, bug]))
+  full = false
+  app.attempt("shut")
+  expect(map.get("door")).toBe(file({ state: "shut" }))
+  stop()
+  app.attempt("open")
+  expect(map.get("door")).toBe(file({ state: "shut" }))
+})
+
+it("an async persister keeps writing after its onError throws", async () => {
+  const causes = uncaught()
+  const { map, storage } = memorySyncStorage()
+  let full = true
+  const doors = asyncPersister(
     {
-      onError(failure) {
-        throw failure
+      ...storage,
+      async setItem(key, value) {
+        if (full) throw Error("quota")
+        storage.setItem(key, value)
       },
     },
+    snapshot(door),
+    { onError: buggy },
   )
-  const app = f.actor(door)
-  expect(() => doors.attach(app, "door")).toThrow()
-  expect(app.view.send.open!().status).toBe("accepted")
-  expect(writes).toBe(1)
-  app.stop()
+  const app = f.actor(door, { onOutput() {} })
+  onTestFinished(() => app.stop())
+  const binding = doors.attach(app, "door")
+  await binding.flush()
+  await vi.waitFor(() => expect(causes).toEqual([bug]))
+  full = false
+  app.attempt("open")
+  await binding.flush()
+  expect(map.get("door")).toBe(file({ state: "opened" }))
+})
+
+it("a persister whose first save throws follows nothing", () => {
+  const { map, storage } = memorySyncStorage()
+  let saves = 0
+  const store = persister(storage, {
+    save(): Saved {
+      if (!saves++) throw new Error("Cannot encode")
+      return { status: "ok", value: "saved" }
+    },
+    restore: (): Restored<State> => ({ status: "invalidJSON", cause: undefined }),
+  } as never)
+  const app = f.actor(f.machine("shut", { shut: { open: "opened" }, opened: {} }))
+  onTestFinished(() => app.stop())
+  expect(() => store.attach(app as never, "door")).toThrow("Cannot encode")
+  app.attempt("open")
+  expect(map.size).toBe(0)
+})
+
+it("a storage that denies access to removeItem gives a storage error", async () => {
+  const denied = new Error("Access denied")
+  const light = f.machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
+  const { map, storage } = memorySyncStorage()
+  const locked: SyncStorage = {
+    getItem: storage.getItem,
+    setItem: storage.setItem,
+    get removeItem(): never {
+      throw denied
+    },
+  }
+  const failure = { status: "storageError", cause: denied }
+  expect(persister(locked, snapshot(light)).remove("light")).toEqual(failure)
+
+  // The write that waits still goes out, since nothing removed the entry.
+  const store = asyncPersister(locked, snapshot(light))
+  const app = f.actor(light)
+  onTestFinished(() => app.stop())
+  const binding = store.attach(app, "light")
+  app.attempt("toggle")
+  expect(await store.remove("light")).toEqual(failure)
+  await binding.flush()
+  expect(map.get("light")).toBe(file({ state: "on" }))
+})
+
+it("an unreadable failure tells every way a read can fail, and no other", () => {
+  type Failure = Extract<PersistFailure, { status: "unreadable" }>["loaded"]
+  expectTypeOf<Failure["status"]>().toEqualTypeOf<
+    Exclude<Loaded<State>["status"], "ok" | "missing">
+  >()
+})
+
+it("reads an unreadable entry once, however many states it keeps out", () => {
+  const { map, storage } = memorySyncStorage()
+  map.set("light", "from another app")
+  const light = f.machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
+  const codec = snapshot(light)
+  const restore = vi.fn(codec.restore)
+  const store = persister(storage, { ...codec, restore }, { onError() {} })
+  const app = own(light, { persist: store.bind("light") })
+  onTestFinished(app.subscribe(() => {}))
+  for (let i = 0; i < 5; i++) app.get().send.toggle()
+  expect(restore).toHaveBeenCalledTimes(1)
+  expect(map.get("light")).toBe("from another app")
+  store.remove("light")
+  app.get().send.toggle()
+  expect(map.get("light")).toBe(file({ state: "off" }))
 })

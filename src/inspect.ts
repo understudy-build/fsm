@@ -27,15 +27,19 @@ import {
   descend,
   entryOf,
   follow,
+  forget,
+  placed,
   running,
   teller,
   type Entry,
-  type Model,
+  type Member,
+  type Place,
   type Scope,
 } from "./journal.js"
+import type { RuntimeModel } from "./machine.js"
 import { invalid, runtime, toEvent, type Event, type Snapshot } from "./model.js"
 import { observers, cursorOf } from "./ref.js"
-import type { Waiter } from "./send.js"
+import type { Waiters } from "./send.js"
 import { show, table } from "./show.js"
 import { tape } from "./tape.js"
 import type { Handles, Live, Node } from "./tree.js"
@@ -62,7 +66,7 @@ export function explain(...args: [] | [object] | [object, string | Event, unknow
   if (!target || (typeof target !== "object" && typeof target !== "function"))
     return `explain needs a machine, an actor, a view or the result of a send, and got ${show(target)}.`
   if (runtime in target)
-    return describe(target as Model, input === undefined ? undefined : toEvent(input).type)
+    return describe(target as RuntimeModel, input === undefined ? undefined : toEvent(input).type)
   const sent = cursorOf(target)
   if (sent) {
     const entry = entryOf(sent)
@@ -158,10 +162,11 @@ function work(scope: Scope): string[] {
   return [...section("Waiting for", rows(true)), ...section("Not running", rows(false))]
 }
 
-/** Keystrokes, a loop and the start of many keyed children each read as one. */
+const opens = ({ kind }: Entry) => kind === "start" || kind === "pause" || kind === "resume"
+/** Keystrokes, a loop and what many keyed children do together each read as one. */
 function similar(a: Entry, b: Entry) {
   if (a.kind !== b.kind) return false
-  if (a.kind === "start")
+  if (opens(a))
     return (
       a.source.id !== undefined &&
       a.source.name === b.source.name &&
@@ -183,12 +188,12 @@ function history(scope: Scope, entries: readonly Entry[], title: string) {
   }
   // A few children are worth their names.
   const lines = runs.flatMap((run) =>
-    run[0]!.kind === "start" && run.length < 5 ? run.map((entry) => [entry]) : [run],
+    opens(run[0]!) && run.length < 5 ? run.map((entry) => [entry]) : [run],
   )
   const shown = lines.slice(-12)
   const rows = shown.map((run): Row => {
     const entry = run.at(-1)!
-    if (run.length > 1 && entry.kind === "start")
+    if (run.length > 1 && opens(entry))
       return [ago(scope, entry.at), `${entry.source.name} ×${run.length}`, outcome(entry)]
     const path = entry.source === scope ? "" : pathOf(entry.source)
     const what = entry.event ? wrote(entry.event) + (run.length > 1 ? ` ×${run.length}` : "") : "·"
@@ -225,7 +230,7 @@ export type Recorded = {
   /** Milliseconds since the start of the recording. */
   readonly at: number
   /** The child that did it, from the root down. A keyed child adds its encoded key. */
-  readonly in?: readonly (readonly [name: string, key?: string])[]
+  readonly in?: Place
   readonly status:
     | "started"
     | "accepted"
@@ -253,6 +258,13 @@ export type Recording = {
   readonly since: number
   /** The position before the first step, as `restore` takes it. */
   readonly start: Node
+  /** Whether the actor had a subscriber then. Work starts only with one. */
+  readonly subscribed?: boolean
+  /**
+   * The actor and the children that were alive then, and whether the work of their state had begun. It
+   * had not for one that an event moved during a pause.
+   */
+  readonly actors?: readonly Member[]
   readonly steps: readonly Recorded[]
   /** Older steps that the limit pushed out. */
   readonly dropped: number
@@ -275,20 +287,22 @@ export function record(
   const { limit = 1000 } = options
   if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError(`Invalid limit: ${limit}`)
   let scope = actorOf(target)?.log.root
-  const own = !scope
   if (scope) scope.log.limit = Math.max(scope.log.limit, limit)
   else {
-    const waitersOf = (live: object) =>
-      (live as { [observers]?: Set<Waiter> })[observers] ?? new Set()
+    const waitersOf = (live: object): Waiters =>
+      (live as { [observers]?: Waiters })[observers] ?? new Set()
     const { get, children } = target as { get?: () => Snapshot; children?: Handles }
     if (!get || !children || !(observers in target))
       invalid("Pass record an actor. Production builds cannot find it from a view")
-    scope = follow(children, { get, waiters: waitersOf(target), limit, live: true })
+    const waiters = waitersOf(target)
+    scope = follow(children, { get, waiters, limit, found: true })
     descend(children, scope, waitersOf)
+    placed(children)
   }
   const { log } = scope
-  let frozen: Recording | undefined
-  function read(): Recording {
+  log.readers = (log.readers ?? 0) + 1
+  let frozen: Required<Recording> | undefined
+  function read(): Required<Recording> {
     if (frozen) return frozen
     return tape(log)
   }
@@ -299,6 +313,12 @@ export function record(
     },
     get start() {
       return read().start
+    },
+    get subscribed() {
+      return read().subscribed
+    },
+    get actors() {
+      return read().actors
     },
     get steps() {
       return read().steps
@@ -314,8 +334,9 @@ export function record(
         ),
       ) as Recording,
     stop() {
-      frozen ??= read()
-      if (own) log.closed = true
+      if (frozen) return
+      frozen = read()
+      if (!--log.readers!) forget(log.root)
     },
   }
 }

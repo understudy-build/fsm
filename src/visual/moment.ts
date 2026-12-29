@@ -31,6 +31,13 @@ export function find(tree: Scope, scope: Scope): Scope | undefined {
 const samePlace = (a: Scope, b: Scope): boolean =>
   a.above && b.above ? label(a) === label(b) && samePlace(a.above, b.above) : !a.above && !b.above
 
+/** The path of an actor below another one. */
+export function relative(scope: Scope, above: Scope) {
+  const whole = pathOf(scope)
+  const prefix = pathOf(above)
+  return prefix && whole.startsWith(prefix) ? whole.slice(prefix.length + 3) : whole
+}
+
 /** An actor or a region below another one. */
 export const scopeAt = (now: Scope, path: string): Scope | undefined =>
   pathOf(now) === path

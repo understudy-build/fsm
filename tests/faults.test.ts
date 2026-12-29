@@ -160,6 +160,8 @@ async function visit({ name, at }: { name?: Name; at?: number } = {}) {
     tree(model),
     {
       onError: (failure) => {
+        // Every commit without the child that failed to start is one that the store cannot hold.
+        if (name === "child input" && failure.status === "invalid") return
         if (!("cause" in failure) || !isFault(failure.cause)) throw failure
         seen.push("storage")
       },

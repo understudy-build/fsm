@@ -17,7 +17,7 @@ import type { Observable, ActorRef, Key } from "./actor.js"
 import type { Item } from "./batch.js"
 import type { Delivery, Emission, Refusal } from "./edge.js"
 import { choices, expand } from "./graph.js"
-import type { Machine } from "./machine.js"
+import type { Machine, RuntimeModel } from "./machine.js"
 import {
   invalid,
   message,
@@ -319,7 +319,6 @@ export type Bindings<T, S extends Snapshot = Snapshot, CN extends string = Child
         }
     : never
 
-type RuntimeModel = Machine<Snapshot, Event, unknown, unknown, {}, unknown, never>
 type ChildMember = { name: string; model: RuntimeModel; done: Record<string, Outcome> }
 
 type Shape = {

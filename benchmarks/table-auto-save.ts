@@ -5,6 +5,7 @@ type State = {
   editing: { draft: string }
   saving: { current: string; queued?: string }
   failed: { draft: string }
+  saved: { draft: string }
 }
 
 type Event = { edit: { draft: string }; retry: void }
@@ -24,12 +25,13 @@ export const drafts = f.machine<{ state: State; event: Event }>()({
         onUnsubscribe: "finish",
         done: [
           f.to("saving", ({ queued }) => (queued === undefined ? f.skip : { current: queued })),
-          "idle",
+          f.to("saved", ({ current }) => ({ draft: current })),
         ],
         fail: f.to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
       }),
     },
     failed: { edit, retry: save },
+    saved: { edit },
   },
 })
 

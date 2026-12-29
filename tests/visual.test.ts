@@ -9,6 +9,8 @@ import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest"
 import { autoSave } from "../examples/auto-save.js"
 import { checkout, openCheckout } from "../examples/checkout.js"
 import { player } from "../examples/overlay.js"
+import { watch } from "../src/activities.js"
+import { child, group, join as all, parallel } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { record, type Recording } from "../src/inspect.js"
 import { inspect } from "../src/visual/index.js"
@@ -326,7 +328,9 @@ test("editing without the tool says how to start it", async () => {
   onTestFinished(() => offline.mockRestore())
   open(start(), { port: 1 })
   fireEvent.click(button("Edit"))
-  await waitFor(() => expect(form().getByText("npx fsm-visual --port 1")).toBeTruthy())
+  await waitFor(() =>
+    expect(form().getByText("npx -p @understudy-build/fsm fsm-visual --port 1")).toBeTruthy(),
+  )
   expect(form().getByRole("button", { name: "Connect" })).toBeTruthy()
   expect(offline).toHaveBeenCalledWith(
     "http://127.0.0.1:1/",
@@ -513,7 +517,7 @@ test("a simulation tries events on a copy, children included, and the app stays 
   expect(details().getByText(/^A copy: your app stays where it is/)).toBeTruthy()
   send(/^Send approval › reject, leads to denied/)
   expect(active()).toBe("State closed, active")
-  expect(details().getByText("Accepted: review → closed, stops approval.")).toBeTruthy()
+  expect(details().getByText("Accepted: review → closed.")).toBeTruthy()
   // Events in the diagram are pressed the same way.
   fireEvent.click(button(/^retry, leads to review/))
   expect(active()).toBe("State review, active")
@@ -590,7 +594,7 @@ test("a simulation answers for the services, and fires a timer when it is presse
   expect(active()).toBe("State failed, active")
   send(/^Send retry/)
   send(/^Send save\.done/)
-  expect(active()).toBe("State idle, active")
+  expect(active()).toBe("State saved, active")
   expect(save).not.toHaveBeenCalled()
   expect(app.get().state).toBe("editing")
 })
@@ -604,6 +608,186 @@ test("regions hear a simulated event together", () => {
   expect(button("State playing, active")).toBeTruthy()
   expect(button("State visible, active")).toBeTruthy()
   expect(app.get().data.playback.state).toBe("paused")
+})
+
+test("an event sent after a past step starts what it would have started then", () => {
+  const upload = f.machine("sending", { sending: { finish: "sent" }, sent: {} })
+  const files = f.machine(
+    { state: "on", data: { ids: [1, 2] } },
+    {
+      on: f.on(f.data<{ ids: readonly number[] }>, {
+        more: f.stay(({ ids }) => ({ ids: [...ids, ids.length + 1] })),
+        look: f.stay((files) => files),
+        close: "off",
+        uploads: child(upload).each("ids", { done: { sent: f.stay((files) => files) } }),
+      }),
+      off: {},
+    },
+  )
+  const app = f.actor(files)
+  onTestFinished(() => app.stop())
+  app.children.uploads!.get(1)!.attempt("finish")
+  app.attempt("look")
+  app.attempt("close")
+  open(app)
+  fireEvent.click(steps().find((step) => step.textContent.includes("look"))!)
+  fireEvent.click(button(/^more, /))
+  expect(details().getByText("Sent after this step:")).toBeTruthy()
+  expect(details().getByText(/^"more" would be accepted: .*, starts uploads\[3\]\.$/)).toBeTruthy()
+})
+
+/** What the panel says that an event does, sent after an earlier step. */
+function after(step: string, event: string) {
+  fireEvent.click(steps().find((item) => item.textContent.includes(step))!)
+  fireEvent.click(button(new RegExp(`^${event}, `)))
+  return details().getByText(new RegExp(`^"${event}" would be accepted: `)).textContent
+}
+
+test("a member of a group's join that finished does not start again after a past step", () => {
+  const half = f.machine("open", { open: { finish: "done" }, done: {} })
+  const model = f.machine("write", {
+    form: group(
+      { write: { look: "check" }, check: { edit: f.stay(), leave: "end" } },
+      { halves: all({ left: [half, "done"], right: [half, "done"] }, "end") },
+    ),
+    end: f.discard,
+  })
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  app.children.left!.attempt("finish")
+  app.attempt("look")
+  app.attempt("leave")
+  open(app)
+  expect(after("look", "edit")).toBe('"edit" would be accepted: stays in check.')
+})
+
+test("a finished child whose guard closed starts again after a past step that opens it", () => {
+  const job = f.machine("open", { open: { finish: "done" }, done: {} })
+  const start = { on: true }
+  const model = f.machine(
+    { state: "work", data: start },
+    {
+      work: f.on(f.data<typeof start>, {
+        set: f.stay((_, on: boolean) => ({ on })),
+        flip: f.stay(({ on }) => ({ on: !on })),
+        leave: "end",
+        job: child(job, { when: ({ on }) => on, done: { done: f.stay((data) => data) } }),
+      }),
+      end: f.discard,
+    },
+  )
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  app.children.job!.attempt("finish")
+  app.attempt("set", false)
+  app.attempt("leave")
+  open(app)
+  expect(after("set", "flip")).toMatch(/, starts job\.$/)
+})
+
+test("a past step does not start again the children that it started", () => {
+  const leaf = f.machine("on", { on: {} })
+  const model = f.machine("shut", {
+    shut: { enter: "page" },
+    page: { leaf: child(leaf), look: f.stay(), leave: "shut" },
+  })
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  app.attempt("enter")
+  app.attempt("leave")
+  open(app)
+  expect(after("enter", "look")).toBe('"look" would be accepted: stays in page.')
+})
+
+test("a child that failed to start does not run after a past step", () => {
+  const leaf = f.machine({ state: "on" }, { on: {} })
+  const model = f.machine("shut", {
+    shut: { enter: "page" },
+    page: { leaf: child(leaf), look: f.stay(), leave: "shut" },
+  })
+  let ready = false
+  const app = f.actor(model, {
+    onError() {},
+    children: {
+      leaf: {
+        initial: () => {
+          if (!ready) throw new Error("not ready")
+          return { state: "on" }
+        },
+      },
+    },
+  } as never)
+  onTestFinished(() => app.stop())
+  app.attempt("enter")
+  ready = true
+  app.attempt("look")
+  app.attempt("leave")
+  open(app)
+  expect(after("enter", "leave")).toBe('"leave" would be accepted: page → shut.')
+  expect(after("enter", "look")).toMatch(/, starts leaf\.$/)
+  expect(after("look", "leave")).toMatch(/, stops leaf\.$/)
+})
+
+test("looking at a past step does not read the keys of a list that was off", () => {
+  const leaf = f.machine("on", { on: {} })
+  const model = f.machine("page", {
+    page: {
+      one: child(leaf),
+      many: child(leaf).each(
+        (): string[] => {
+          throw new Error("No list yet")
+        },
+        { when: () => false },
+      ),
+      leave: "end",
+    },
+    end: {},
+  })
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  app.attempt("leave")
+  open(app)
+  fireEvent.click(steps()[0]!)
+  expect(active()).toBe("State page, active")
+})
+
+test("a watch that lost one of its items still runs after a past step", () => {
+  const files = f.machine(
+    { state: "on", data: { ids: ["a"] } },
+    {
+      on: f.on(f.data<{ ids: readonly string[] }>, {
+        more: f.stay(({ ids }) => ({ ids: [...ids, "b"] })),
+        less: f.stay(({ ids }) => ({ ids: ids.slice(1) })),
+        close: "off",
+        progress: watch<number>()("ids", { each: f.stay((files) => files) }),
+      }),
+      off: {},
+    },
+  )
+  const app = f.actor(files, { watch: { progress: () => {} } })
+  onTestFinished(() => app.stop())
+  app.attempt("more")
+  app.attempt("less")
+  app.attempt("close")
+  open(app)
+  expect(after("less", "close")).toMatch(/, stops progress\.$/)
+})
+
+test("a step from before the regions ran can be looked at", () => {
+  const lamp = f.machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
+  const room = f.machine("shut", {
+    shut: { enter: "open" },
+    open: parallel({ lamp })({ leave: "shut" }),
+  })
+  const app = f.actor(room)
+  onTestFinished(() => app.stop())
+  app.attempt("enter")
+  app.attempt("leave")
+  open(app)
+  fireEvent.click(steps()[0]!)
+  expect(button("State shut, active")).toBeTruthy()
+  fireEvent.click(steps()[1]!)
+  expect(button("State open, active")).toBeTruthy()
 })
 
 test("actors of one machine are told apart by a number", () => {

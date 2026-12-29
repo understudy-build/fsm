@@ -185,11 +185,12 @@ console.log(entries.get("onboarding") === newer) // true
 
 - `attach` writes immediately and on every commit until you call the returned detach function or `app.stop()`. On a failed read, preserve the original entry until the user can recover it or choose to reset.
 - Attaching does not count as subscribing and will not wake a `run: "observed"` actor.
-- Pass `onError` to handle post-commit write failures (such as quota exceeded); otherwise they are silent.
+- Pass `onError` to handle post-commit write failures (such as quota exceeded); otherwise they are silent. If `onError` itself throws, the commit still reaches every subscriber and the error is rethrown in a microtask.
+- `store.remove(key)` needs a storage with `removeItem`. Without one it removes nothing and returns `storageError`.
 
 ### Persist in UI frameworks
 
-Pass `persist: store.bind(key)` to `useMachine` in [React, Vue, Svelte, or Solid](frameworks.md). By default a sync binding starts fresh when a read fails. To protect a saved draft, [check the load result](#sync-storage-localstorage-sessionstorage) before mounting the editor and pass the snapshot as `initial`.
+Pass `persist: store.bind(key)` to `useMachine` in [React, Vue, Svelte, or Solid](frameworks.md). To tell the user that a saved draft did not open, [check the load result](#sync-storage-localstorage-sessionstorage) before mounting the editor and pass the snapshot as `initial`.
 
 This React example runs in the browser. Mount it after hydration when rendering on the server.
 
@@ -252,12 +253,14 @@ function Editor({ storageKey, initial }: Props) {
 ```
 
 - A **sync** binding loads before the first render (unless `initial` or `restore` is passed) and saves every commit.
+- When a sync binding finds an entry that it cannot read, such as one from a newer version, the component starts fresh and saves nothing over it. `onError` receives `{ status: "unreadable", key, loaded }` on mount and for each state that is not saved. Call `store.remove(key)` to give the entry up and save again.
+- Passing `initial` or `restore` skips that check, and the first commit replaces whatever the entry holds.
 - An **async** binding cannot load synchronously before render: load first (e.g. route loader, React `use()`, or `await store.load(key)`) and pass a successful result’s `value` as `initial` or `restore`. Unmounting starts a flush of the last pending write.
 - For server-rendered HTML, pass the same `initial` value on the server and the first client render to skip the synchronous storage read.
 
 ### Async storage (IndexedDB, AsyncStorage)
 
-`asyncPersister` keeps at most one write in flight at a time, coalescing intermediate states that were superseded before the write starts. Use `throttleMs` (default `0`) to space out rapid writes:
+`asyncPersister` keeps at most one write in flight at a time, coalescing intermediate states that were superseded before the write starts. Use `throttleMs` (default `0`) to space out rapid writes. Bindings, `save` and `remove` for one key take turns, so an older write never lands after a newer change:
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -289,15 +292,17 @@ const binding = store.attach(app, "draft-1")
 
 app.view.send.type("First")
 app.view.send.type("Final")
-// Wait for any throttled/in-flight write before calling binding.stop().
-await binding.flush()
+// Stop following the actor, then wait for the throttled and in-flight writes.
 binding.stop()
+await binding.flush()
 app.stop()
 
 const reloaded = await store.load("draft-1")
 if (reloaded.status !== "ok") throw Error(reloaded.status)
 console.log(reloaded.value) // { state: "editing", data: "Final" }
 ```
+
+`binding.stop()` lets a write that still waits go out. `store.remove(key)` and `store.save(key, app)` replace it, so call `binding.stop()` before `remove` to keep the entry removed.
 
 ## Persist to a database on the backend
 
@@ -525,6 +530,6 @@ next.stop()
 ```
 
 - Pass either `restore` or `initial`, never both. Restoring [continues tasks and timers](#continue-running-work-after-a-restart) and skips join members that already completed.
-- `store.save` also accepts a pure [`position`](composition.md#step-a-child-tree-without-an-actor), and `persister` / `asyncPersister` accept a tree codec in `attach` and `bind` (saving child commits too).
+- `store.save` also accepts a pure [`position`](composition.md#step-a-child-tree-without-an-actor), and `persister` / `asyncPersister` accept a tree codec in `attach` and `bind` (saving child commits too). They save once every child of the current state has started. A child that failed to start keeps the tree from being saved, and `onError` receives `invalid` for each commit until it is replaced.
 - When writing `migrate` schemas for keyed children, JSON keys carry a type prefix: `s:` (string), `n:` (number), or `b:` (bigint).
 - A child whose completion the parent refused is saved with `completion: "refused"` and stays closed on restore (without saving the refusal reason). If a parent transition threw while handling a child's completion, `save` returns `invalid` until the parent leaves that state.

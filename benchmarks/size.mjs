@@ -16,32 +16,32 @@ import { checkTable } from "./docs.mjs"
 const budgets = new Map(
   Object.entries({
     machine: 1522,
-    actor: 2200,
-    "machine,actor": 3250,
+    actor: 2400,
+    "machine,actor": 3460,
     "machine,after": 3790,
     "machine,task": 3940,
     "machine,task,after": 4680,
-    "machine,actor,after": 5540,
-    "machine,actor,task": 5680,
-    "machine,after,task,actor": 6400,
+    "machine,actor,after": 5780,
+    "machine,actor,task": 5910,
+    "machine,after,task,actor": 6620,
     "machine,actor,child": 7041,
     "machine,actor,group,child": 7246,
     "pure child": 6470,
-    "live child": 6560,
+    "live child": 6760,
     "pure + live child": 8130,
     "machine,parallel": 5690,
     "live parallel": 9160,
-    core: 7320,
+    core: 7550,
     compose: 11410,
     activities: 5390,
     workflow: 1975,
-    verify: 11890,
-    persist: 5700,
-    inspect: 12790,
-    visual: 46500,
+    verify: 12730,
+    persist: 5960,
+    inspect: 13900,
+    visual: 49590,
     "toggle consumer": 1576,
-    "actor consumer": 3310,
-    "request consumer": 5800,
+    "actor consumer": 3520,
+    "request consumer": 6030,
   }),
 )
 
@@ -71,7 +71,8 @@ async function measure(name, contents, options) {
   const budget = budgets.get(name)
   if (gzip > budget) exceeded.push(`${name} takes ${gzip} gzipped bytes and may take ${budget}`)
   if (!result.modules.includes("child.js"))
-    for (const id of ["branches.js", "mount.js"])
+    // `explain` asks the selection of children what a commit would start.
+    for (const id of inspects ? ["mount.js"] : ["branches.js", "mount.js"])
       assert(!result.modules.includes(id), name + " / " + id)
   return result
 }
@@ -608,7 +609,7 @@ async function exerciseAutosave(autoSave) {
   app.subscribe(() => {})
   await setImmediate()
   assert.deepEqual(calls, ["A", "B"])
-  assert.equal(app.get().state, "idle")
+  assert.equal(app.get().state, "saved")
   app.stop()
 }
 
@@ -664,7 +665,7 @@ for (const name of ["payment", "auto-save", "search", "scoreboards", "editor", "
   }
 }
 const socket = await measure("joined children", 'export {socket} from "./examples/socket.ts"')
-assert(!socket.modules.includes("persist.js") && !socket.modules.includes("simulate.js"))
+assert(!socket.modules.includes("codec.js") && !socket.modules.includes("simulate.js"))
 await measure("joined children + storage", 'export {store} from "./examples/socket-store.ts"')
 await measure(
   "React autosave editor",

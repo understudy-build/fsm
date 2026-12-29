@@ -205,8 +205,11 @@ type ArmOk<Site, D, O, R, Pass, Res> = Res extends typeof skip
         : false
       : DataOk<Site, D, Res>
 
-/** A signal carries a value only into a declared destination. */
-type Mode = "trusted" | "parsed" | "empty" | "inferred"
+/**
+ * A signal carries a value only into a declared destination. The data of a row without a declaration is
+ * `inferred` from the routes that lead there, or `supplied` by the contract of the machine.
+ */
+type Mode = "trusted" | "parsed" | "empty" | "inferred" | "supplied"
 export type Entry<D, Marked extends Mode> = readonly [data: D, marked: Marked]
 export type Expected<A> = A extends Entry<infer D, Mode> ? D : never
 export type Accepts<A, Payload, Site> =
@@ -224,7 +227,7 @@ type BranchOk<Map, F extends string, From, Event, O, R, C, Pass, Delivery = "val
   ? [Pass] extends [never]
     ? Target<C, F> extends infer K extends keyof Map
       ? Delivery extends "signal"
-        ? Map[K] extends Entry<unknown, "inferred">
+        ? Map[K] extends Entry<unknown, "inferred" | "supplied">
           ? Accepts<Map[K], undefined, C>
           : Accepts<Map[K], Event, C>
         : Accepts<Map[K], Event, C>
@@ -235,7 +238,9 @@ type BranchOk<Map, F extends string, From, Event, O, R, C, Pass, Delivery = "val
       ? false
       : (K extends null ? F : K) extends infer Dest
         ? Dest extends keyof Map
-          ? DecisionOk<C, Expected<Map[Dest]>, O, R, Pass, Res>
+          ? Waits<C, Map[Dest] extends Entry<unknown, "inferred"> ? Ready<Res> : true> extends true
+            ? false
+            : DecisionOk<C, Expected<Map[Dest]>, O, R, Pass, Res>
           : false
         : false
     : false
@@ -301,6 +306,14 @@ export type Reasons<C> =
           : never
       : never
     : never
+/** Whether a mapper returns a promise. An open T might, so it is not refused for it. */
+type Waits<Site, A> =
+  Proved<Site, A> extends true ? false : Fits<Site, false, A> extends true ? true : false
+/**
+ * Whether result D is never a promise, which a mapper cannot wait for. An inferred state would take its
+ * type from it, so only a state that declares a promise stores one.
+ */
+type Ready<D> = 0 extends 1 & D ? true : D extends PromiseLike<unknown> ? false : true
 /** Whether result D is unknown or any, which declares nothing. Stores asks the first question too. */
 type Silent<Site, D> = IsKnown<Site, D> extends true ? false : IsUnknown<Site, D>
 // Everything but the name unknown, which would swallow the rest of a union.

@@ -218,7 +218,7 @@ export function DraftEditor({ id }: { id: string }) {
 ```
 
 - `key` is a React-only option on `useMachine`. In Vue, Svelte, and Solid, key the component itself.
-- Inline `tasks`, `watch`, `onOutput`, and `onError` callbacks always use the latest committed render without restarting running work. Keep the same set of task, watch, and child names for a given `key`.
+- Inline `tasks`, `watch`, `onOutput`, and `onError` callbacks always use the latest committed render without restarting running work. A task made with `f.run` can gain or lose its override between renders, and its next run uses the latest one. Keep the same set of other tasks and of watches for a given `key`.
 
 ## Share an actor across screens
 
@@ -260,7 +260,7 @@ Suppose write `A` is in flight and a newer edit `C` is queued when the last UI c
 | `useActor(session)`                                | Keeps running: finishes `A` and immediately starts `C`, even with zero readers.                 |
 | `useActor(session)` created with `run: "observed"` | Finishes in-flight `A` (`onUnsubscribe: "finish"`), then pauses until a reader returns for `C`. |
 
-- With `run: "observed"`, work starts when the first component subscribes and pauses when the last unsubscribes. Pausing does not leave the state, so captured views stay valid.
+- With `run: "observed"`, work starts when the first component subscribes and pauses when the last unsubscribes. Pausing does not leave the state, so captured views and child handles stay valid.
 - `session.stop()` is permanent and aborts even `"finish"` tasks. `session.get()` still holds the final snapshot if you want to resume later with `f.actor(drafts, { initial: session.get(), tasks })`.
 - See [`examples/auto-save-react.tsx`](../examples/auto-save-react.tsx) for restoring textarea text across remounts, or [bind a persister](persistence.md#persist-in-ui-frameworks) to survive page reloads.
 

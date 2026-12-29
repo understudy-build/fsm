@@ -1,6 +1,8 @@
 import type { Key } from "./actor.js"
+import type { Result } from "./graph.js"
 import type { Run } from "./lifetime.js"
 import { snapshot, type Path, type Snapshot } from "./model.js"
+import type { Moves } from "./parallel.js"
 import type { views } from "./view.js"
 import type { Clock } from "./work.js"
 
@@ -35,7 +37,8 @@ export function hold({ work, regions }: Required<Held>): Held {
 
 export type Node = Snapshot &
   Held & {
-    readonly completion?: "pending" | "refused"
+    /** Why the parent has not taken the result of a finished child. One that threw on it `failed`. */
+    readonly completion?: "pending" | "refused" | "failed"
     readonly children: Readonly<Record<string, Node | Readonly<Record<string, Node>>>>
   }
 
@@ -45,6 +48,12 @@ export type Position<S extends Snapshot, T> = Node & S & { readonly [rows]: T }
 
 // The session owns positions across worker restarts. Keep them out of public child lookups.
 export const tree = Symbol("tree")
+/**
+ * How each region moved in a step of its parent. Every decision belongs to one step, so a second preview
+ * from the same data is independent.
+ */
+export const decided = /* @__PURE__ */ new WeakMap<Snapshot | Result, Moves>()
+
 export const jobs = Symbol("jobs")
 /** The work of a session, for a save to read. The scheduler knows nothing of how it is written. */
 export type Working = {
@@ -72,7 +81,11 @@ export type Branch = {
   readonly clock: Clock | undefined
   readonly views: ReturnType<typeof views>
   readonly branches: () => BranchMap<{ readonly ref: Live }> | undefined
-  readonly busy: () => boolean
+  /**
+   * Whether children are starting now, or still have to start or hand over a result. Once settled,
+   * a child that is missing failed.
+   */
+  readonly phase: () => "starting" | "waiting" | "settled"
   readonly hooks: Set<() => void>
 }
 export type Handles = { readonly [tree]?: Branch; readonly [jobs]?: Working } & Record<
@@ -83,6 +96,11 @@ export type Live = { get: () => Snapshot; children: Handles }
 /** A pure position, which has no session. */
 type Placed = Snapshot & { readonly [tree]?: BranchMap<Placed>; readonly [jobs]?: Held }
 export type SnapshotTarget = Live | Placed
+
+/** Whether a child finishes in this state, so that its parent takes the result. */
+export function terminal(member: { readonly done: object }, { state }: Snapshot) {
+  return Object.hasOwn(member.done, state)
+}
 
 export function encodeKey(id: Key): string {
   if (typeof id === "string") return "s:" + id

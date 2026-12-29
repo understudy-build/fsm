@@ -1,41 +1,39 @@
 import type { Services } from "./activity.js"
 import type { Flow } from "./automatic.js"
-import type { Result } from "./graph.js"
 import { alias, bound as remember, heed, moved, region as follow } from "./journal.js"
-import type { Commit, Host, Reply, Work } from "./lifetime.js"
-import { bind, invalid, rawBrowser, runtime, stopped, type Event, type Snapshot } from "./model.js"
-import type { Data, Member, Move, Moves, Site } from "./parallel.js"
+import type { Commit, Host, Work } from "./lifetime.js"
+import {
+  bind,
+  cancelled,
+  invalid,
+  rawBrowser,
+  runtime,
+  stopped,
+  type Event,
+  type Snapshot,
+} from "./model.js"
+import type { Data, Member, Move, Site } from "./parallel.js"
 import { expose, observers, sent } from "./ref.js"
 import { origins } from "./select.js"
-import type { Call, Moment, Waiter } from "./send.js"
-import { jobs, tree, type Handles, type Working } from "./tree.js"
+import type { Mail, Moment } from "./send.js"
+import { decided, jobs, tree, type Branch, type Handles, type Working } from "./tree.js"
 import { render, views } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
-type Sending = Moment & { waiters: Set<Waiter> }
 type Mount = NonNullable<Flow["mount"]>
-/** A send from the view of a region. It moves the whole machine, but reports to that region. */
-type Post = Omit<Reply, "accept"> & {
-  accept?: (() => boolean) | undefined
-  event: Event
-  moment?: Sending
-  request?: Call | undefined
-  /** Answer a region that ignored its own send while another one took it. */
-  settle?: () => void
-}
 /** The part of a message that the work of a region may read. */
-type Mail = {
-  readonly moment?: Sending | undefined
-  readonly request?: Call | undefined
+type Part = {
   readonly event?: Event | undefined
+  readonly request?: Mail["request"]
+  readonly origin?: Mail["origin"] | undefined
   readonly idle?: boolean | undefined
   /** Every signal of the tree aborts before a subscriber of any region hears of the step. */
   readonly tells?: (() => void)[]
 }
 type RegionHost = Omit<Host, "send" | "entry"> & {
   entry?: Host["entry"]
-  send: (mail: Post) => { status: string }
+  send: (mail: Mail) => { status: string }
   /** The parent preview already contains every nested decision. */
   preview?: (event: Event) => Move | undefined
 }
@@ -45,8 +43,6 @@ type Regional = Work & { open?(state: Snapshot): void }
 const ignored = Object.freeze({ status: "ignored" } as const)
 const stale = Object.freeze({ status: "stale" } as const)
 const none = new Map<never, never>()
-// Every decision belongs to one step. A second preview from the same data is independent.
-export const decided = new WeakMap<Snapshot | Result, Moves>()
 
 function unused({ tasks, watch, children }: Services) {
   if (
@@ -63,7 +59,7 @@ function region(
   options: { host: RegionHost; site: Site; services: Services },
 ) {
   const { host, site, services } = options
-  const { report, notify, session, inbox, receipt, queue, listeners, opts } = host
+  const { report, notify, session, inbox, receipt, queue, running, opts } = host
   const handles: Handles = Object.create(null)
   const internal = new Set<string>(model.internal)
   let current: ReturnType<typeof visit> | undefined
@@ -86,13 +82,15 @@ function region(
     get: () => current!.app.get(),
     internal,
     queue,
-    listeners,
+    running,
     preview,
     send(mail) {
-      // Keep the envelope: it tells which nested region is waiting for this step.
-      if (internal.has(mail.event.type))
-        mail.event = { ...mail.event, type: name + "." + mail.event.type }
-      return host.send(mail)
+      const { event } = mail
+      return host.send(
+        internal.has(event.type)
+          ? { ...mail, event: { ...event, type: name + "." + event.type } }
+          : mail,
+      )
     },
   }
   const start = (model[runtime].mount ?? model.plans[0]?.[runtime]) as Mount | undefined
@@ -110,50 +108,43 @@ function region(
 
   /** One stay in the parent state. A handle to an earlier one reads its last state and sends nothing. */
   function visit(state: Snapshot) {
-    const [waiters, cursor, trace] = inbox()
+    const [waiters, cursor, trace, place] = inbox()
     if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") heed(handles, waiters)
     const subscribers = new Set<(state: Snapshot) => void>()
     let open = true
     let actions: object | undefined
     let view: ReturnType<typeof render> & { children?: object | undefined }
     let seen: Snapshot | undefined
-    function deliver(moment: Sending, owns?: () => boolean) {
-      const mail: Post = {
-        event: moment.event as Event,
-        moment,
-        accept() {
-          // Past this check an error belongs to the caller, as for any direct send.
-          mail.accept = undefined
-          return open && owns?.() !== false
-        },
-        settle() {
-          if (!moment.step) trace(ignored, moment)
-        },
-        // The parent reports a dropped or refused message here. Its own work ignores the rest.
-        request: {
-          tasks: {},
-          jobs: {},
-          owns: () => false,
+    function deliver(moment: Mail) {
+      const step = host.send({
+        event: moment.event,
+        accept: () => open && (!moment.actions || moment.actions === actions),
+        origin: {
+          waiters,
+          moment,
           end: (reason) => void trace(reason, moment),
+          settle() {
+            if (!moment.step) trace(ignored, moment)
+          },
         },
-      }
-      const step = host.send(mail)
+      })
       return "state" in step ? moment.step! : step
     }
 
     function bound() {
-      const methods: object = model[bind](state, {
+      // The region can move on while a caller still holds these methods.
+      const from = state.state
+      const current: object = model[bind](state, {
         internal,
         send(event, routes) {
-          const request = routes && model[runtime].open?.(routes, { from: state.state, receipt })
-          const moment = { event, request, waiters, cursor: cursor() }
-          const owns = () => methods === actions
-          return sent(owns() ? deliver(moment, owns) : trace(stale, moment), moment)
+          const request = routes && model[runtime].open?.(routes, { from, receipt })
+          const mail = { event, actions: current, request, cursor: cursor() }
+          return sent(current === actions ? deliver(mail) : trace(stale, mail), mail)
         },
       })
       if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
-        remember(handles, methods)
-      return methods
+        remember(handles, current)
+      return current
     }
 
     // The scheduler outlives this handle. Pin its descendants to their last
@@ -182,7 +173,7 @@ function region(
           view = render((seen = state), { send, children })
         return view
       },
-      enqueue: ({ event }: { event: Event }) => deliver({ event, waiters }),
+      enqueue: deliver,
       subscribe(listener: (state: Snapshot) => void) {
         const entry = (next: Snapshot) => listener(next)
         if (open) subscribers.add(entry)
@@ -197,20 +188,23 @@ function region(
     return {
       app,
       ref,
-      move({ step, state: next, event }: Move, mail: Mail) {
+      move({ step, state: next, event }: Move, mail: Part) {
         const prev = state
         state = next
         if (step.kind === "enter") actions = undefined
         if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
           moved(handles, next, step.kind)
+        const moment: Moment = mail.origin?.waiters === waiters ? mail.origin.moment : { event }
+        place(step, moment)
         return () => {
-          trace(step, waiters === mail.moment?.waiters ? mail.moment : { event })
+          trace(step, moment)
           control?.onStep({ prev, event, step })
           for (const listener of Array.from(subscribers))
             if (subscribers.has(listener)) notify(listener, state)
           if (control) for (const output of step.outputs) control.onOutput(output)
         }
       },
+      cancel: (): undefined => void trace(cancelled),
       close() {
         app.view()
         if (nested) refs = { ...handles }
@@ -223,10 +217,10 @@ function region(
         }
       },
       /** The part of a message that the work of this region may read. */
-      own: (mail: Mail, event: Event): Mail => ({
+      own: (mail: Part, event: Event): Part => ({
         event,
-        moment: mail.moment,
-        request: waiters === mail.moment?.waiters ? mail.moment.request : undefined,
+        origin: mail.origin,
+        request: mail.origin?.waiters === waiters ? mail.origin.moment.request : undefined,
       }),
     }
   }
@@ -248,29 +242,30 @@ function region(
       open(state)
       work?.open?.(state)
     },
-    enter(state: Snapshot, mail: Mail): Commit {
+    enter(state: Snapshot, mail: Part): Commit {
       const commit = work?.prepare({ kind: "enter", ...state }, { ...mail, fresh: true })
       return (after) => {
         open(state)
         commit?.(after)
       }
     },
-    move(move: Move, mail: Mail): Commit {
+    move(move: Move, mail: Part): Commit {
       const own = current!.own(mail, move.event)
       const commit = work?.prepare(move.step, {
         ...own,
         idle: mail.idle,
         tells: mail.tells,
-      } as Mail)
+      } as Part)
       return (after) => {
         commit?.(after)
         mail.tells!.push(current!.move(move, mail))
       }
     },
-    leave(kind: "leave" | "pause" | "stop", mail: Mail): Commit {
-      const commit = work?.prepare({ kind, ...current!.app.get() }, { tells: mail.tells } as Mail)
+    leave(kind: "leave" | "pause" | "stop", mail: Part): Commit {
+      const commit = work?.prepare({ kind, ...current!.app.get() }, { tells: mail.tells } as Part)
       return (after) => {
-        const tell = kind !== "pause" && current!.close()
+        // A cleanup can start the work again, so end the waits before any of them runs.
+        const tell = kind === "pause" ? current!.cancel() : current!.close()
         commit?.(after)
         if (tell) mail.tells!.push(tell)
       }
@@ -279,7 +274,10 @@ function region(
     adopt: (...args: Parameters<Working["adopt"]>) => handles[jobs]?.adopt(...args),
     prime: () => work?.prime?.(current!.app.get()),
     start: () => work?.start(current!.app.get()),
-    interrupt: () => work?.interrupt(),
+    interrupt() {
+      work?.interrupt()
+      current!.cancel()
+    },
   }
 }
 type Region = ReturnType<typeof region>
@@ -314,9 +312,9 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
           clock: opts?.clock,
           views: views(),
           branches: () => none,
-          busy: () => false,
+          phase: () => "settled",
           hooks: new Set(),
-        },
+        } satisfies Branch,
       })
     const store = handles[tree]!.views
     let active: Region[] = []
@@ -351,7 +349,7 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
     const working: Working = {
       clock: opts?.clock,
       hooks: new Set(),
-      active: () => host.listeners.size > 0,
+      active: host.running,
       each: (visit) => own?.each(visit),
       regions: () =>
         active.flatMap(({ name, working }) => {
@@ -392,8 +390,8 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
         for (const item of active) item.interrupt()
       },
       prepare(step, options) {
-        const outer: Mail & { settle?: () => void } = options ?? {}
-        const mail: Mail = { ...outer, tells: outer.tells ?? [] }
+        const outer: Part = options ?? {}
+        const mail: Part = { ...outer, tells: outer.tells ?? [] }
         const { kind } = step
         const { event } = mail
         if (event) resume()
@@ -444,7 +442,7 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
           for (const part of parts) part?.(after)
           if (outer.tells) return
           after.push(...mail.tells!)
-          if (outer.settle) after.push(outer.settle)
+          if (outer.origin) after.push(outer.origin.settle)
         }
       },
     }

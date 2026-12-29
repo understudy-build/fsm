@@ -176,7 +176,7 @@ test("an initial completion passes stored fields to a schema before any child wo
   app.stop()
 })
 
-test("the last unsubscribe and stop revoke a draft, including a retained reader", () => {
+test("the last unsubscribe pauses a draft and stop revokes it, including a retained reader", () => {
   const clock = virtualClock()
   const app = f.actor(editor, {
     clock,
@@ -199,13 +199,15 @@ test("the last unsubscribe and stop revoke a draft, including a retained reader"
   first.view.send.edit!({ draft: "A" })
   leave()
   expect(clock.pending).toBe(0)
-  expect(app.children.draft).toBeUndefined()
+  expect(app.children.draft).toBe(first)
+  first.view.send.edit!({ draft: "B" })
+  expect(clock.pending).toBe(0)
   app.subscribe(() => {})
-  const second = app.children.draft!
-  expect(second).not.toBe(first)
-  expect(second.get()).toEqual({ state: "editing", data: { draft: "A" } })
+  expect(app.children.draft).toBe(first)
+  expect(first.get()).toEqual({ state: "editing", data: { draft: "B" } })
+  expect(clock.pending).toBe(1)
   app.stop()
-  expect(second.attempt("edit", { draft: "stale" })).toEqual({ status: "stale" })
+  expect(first.attempt("edit", { draft: "stale" })).toEqual({ status: "stale" })
   expect(app.children.draft).toBeUndefined()
   detach()
 })
@@ -218,7 +220,10 @@ test("simulation shares virtual time and replays across the editor group", () =>
   const job = page.children.draft!.job("save")
   expect(job.input).toBe("A")
   job.resolve()
-  expect(simulate(editor, page.trace).children.draft!.get()).toEqual({ state: "idle" })
+  expect(simulate(editor, page.trace).children.draft!.get()).toEqual({
+    state: "saved",
+    data: { draft: "A" },
+  })
 })
 
 test("invalid child declarations fail when the parent graph is built", () => {

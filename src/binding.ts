@@ -81,7 +81,14 @@ export function observe<V>(app: Viewed<V>): Source<V> {
 export interface PersistBinding<S extends Snapshot = Snapshot, T = any> {
   readonly key: Key
   readonly load?:
-    | (() => { readonly initial?: S; readonly restore?: Position<S, T> } | undefined)
+    | (() =>
+        | {
+            readonly initial?: S
+            readonly restore?: Position<S, T>
+            /** Replaces the `attach` of the binding for the component that loaded this. */
+            readonly attach?: PersistBinding<S, T>["attach"]
+          }
+        | undefined)
     | undefined
   readonly attach: (
     app: Observable<S> & { readonly children?: unknown },
@@ -118,7 +125,8 @@ export function own<S extends Snapshot, E extends Event, O, R, T, I, P extends E
     get: app.view,
     subscribe(notify: () => void) {
       // Work starts with the subscription and can commit at once.
-      const unpersist = binding?.attach(app, { moved: app.get() !== seen })
+      const change = { moved: app.get() !== seen }
+      const unpersist = loaded?.attach ? loaded.attach(app, change) : binding?.attach(app, change)
       try {
         app.subscribe(notify)
       } catch (cause) {

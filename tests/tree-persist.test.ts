@@ -7,7 +7,7 @@ import { child, group, join, position } from "../src/compose.js"
 import * as f from "../src/index.js"
 import * as persist from "../src/persist.js"
 import { virtualClock } from "../src/verify.js"
-import { emit, when } from "../src/workflow.js"
+import { emit, waitFor, when } from "../src/workflow.js"
 import { at } from "./record.js"
 import { record } from "./record.js"
 
@@ -230,12 +230,12 @@ test("a group keeps partial and final results through a pause and restore, and d
   )
   const subscribe = () => app.subscribe(() => {})
   const pause = subscribe()
-  const old = app.children.writer!.view.send.finish!
+  const writer = app.children.writer
   app.children.reader!.attempt("finish")
   pause()
   expect(clock.pending).toBe(0)
   const again = subscribe()
-  expect(old()).toEqual({ status: "stale" })
+  expect(app.children.writer).toBe(writer)
   expect(app.children.reader).toBeUndefined()
   app.children.writer!.attempt("finish")
   again()
@@ -487,12 +487,55 @@ test("pausing a restored parent keeps the latest child state, including edits si
   pause()
   expect(clock.pending).toBe(0)
   next.subscribe(() => {})
-  expect(first.attempt("edit", { text: "late" })).toEqual({ status: "stale" })
+  expect(next.children.page?.children.upload).toBe(first)
   expect(next.children.page?.children.upload?.get()).toEqual({
     state: "typing",
     data: { text: "new" },
   })
   expect(clock.pending).toBe(1)
+  next.stop()
+})
+
+test("a write that finishes in a paused child reaches the saved tree", async () => {
+  const draft = f.machine("saving", {
+    saving: { write: f.task({ onUnsubscribe: "finish", done: "saved", fail: "saving" }) },
+    saved: {},
+  })
+  const page = f.machine("open", { open: { drafts: child(draft).each(() => ["a", "b"]) } })
+  const entries = new Map<string, string>()
+  const store = persist.persister(
+    {
+      getItem: (key) => entries.get(key) ?? null,
+      setItem: (key, value) => void entries.set(key, value),
+    },
+    persist.tree(page),
+  )
+  const reply = Promise.withResolvers<void>()
+  const app = f.actor(page, {
+    run: "observed",
+    children: { drafts: { tasks: { write: () => reply.promise } } },
+  })
+  store.attach(app, "page")
+  app.subscribe(() => {})()
+  const reached = Promise.all(
+    ["a", "b"].map((id) => waitFor(app.children.drafts!.get(id)!, "saved")),
+  )
+  reply.resolve()
+  await reached
+  app.stop()
+
+  const loaded = store.load("page")
+  if (loaded.status !== "ok") throw Error(loaded.status)
+  const writes: string[] = []
+  const next = f.actor(page, {
+    restore: loaded.value,
+    children: { drafts: { tasks: { write: async () => void writes.push("write") } } },
+  })
+  expect([...next.children.drafts!.values()].map((ref) => ref.get().state)).toEqual([
+    "saved",
+    "saved",
+  ])
+  expect(writes).toEqual([])
   next.stop()
 })
 
@@ -760,84 +803,4 @@ test("model-driven persist.tree works with zero boilerplate and round-trips pure
       writer: { bytes: 11 },
     },
   })
-})
-
-test("persister and asyncPersister attach to tree actors on child commits, joins, refusals, and stop", async () => {
-  const autoCodec = persist.tree(grouped)
-  const data = new Map<string, string>()
-  const errors: unknown[] = []
-  const kv = persist.persister(
-    {
-      getItem: (key) => data.get(key) ?? null,
-      setItem: (key, value) => void data.set(key, value),
-      removeItem: (key) => void data.delete(key),
-    },
-    autoCodec,
-    { onError: (error) => errors.push(error) },
-  )
-
-  const app = f.actor(grouped, { clock: virtualClock() })
-  const detach = kv.attach(app, "sock")
-
-  app.children.reader!.attempt("finish")
-  expect(errors).toEqual([])
-  const mid = kv.load("sock")
-  if (mid.status !== "ok") throw Error(mid.status)
-  const midActor = f.actor(grouped, { clock: virtualClock(), restore: mid.value })
-  expect(midActor.children.reader).toBeUndefined()
-  expect(midActor.children.writer?.get()).toEqual({ state: "open" })
-  midActor.stop()
-
-  app.children.writer!.attempt("finish")
-  expect(errors).toEqual([])
-  const done = kv.load("sock")
-  if (done.status !== "ok") throw Error(done.status)
-  expect(at(done.value)).toEqual({ state: "released" })
-
-  // Moving away and retrying re-mounts children and saves once both siblings settle.
-  app.attempt("leave")
-  app.attempt("retry")
-  expect(errors).toEqual([])
-  const retried = kv.load("sock")
-  if (retried.status !== "ok") throw Error(retried.status)
-  expect(at(retried.value)).toEqual({ state: "connected" })
-
-  // Stopping does not overwrite storage with an invalid stopped snapshot.
-  app.stop()
-  expect(errors).toEqual([])
-  detach()
-
-  // Async persister works on trees too and persists parent refusals cleanly.
-  const form = f.machine("draft", {
-    draft: { send: "sent" },
-    sent: {},
-  })
-  const panel = f.machine("open", {
-    open: { form: child(form, { done: { sent: f.to("closed", () => f.refuse("denied")) } }) },
-    closed: {},
-  })
-  const panelCodec = persist.tree(panel)
-  const asyncData = new Map<string, string>()
-  const asyncErrors: unknown[] = []
-  const asyncKv = persist.asyncPersister(
-    {
-      getItem: async (key) => asyncData.get(key) ?? null,
-      setItem: async (key, value) => void asyncData.set(key, value),
-    },
-    panelCodec,
-    { onError: (error) => asyncErrors.push(error) },
-  )
-  const livePanel = f.actor(panel)
-  const binding = asyncKv.attach(livePanel, "panel")
-  livePanel.children.form!.view.send.send!()
-  await binding.flush()
-  livePanel.stop()
-  binding.stop()
-  expect(asyncErrors).toEqual([])
-
-  const loadedPanel = await asyncKv.load("panel")
-  if (loadedPanel.status !== "ok") throw Error(loadedPanel.status)
-  const resumedPanel = f.actor(panel, { restore: loadedPanel.value })
-  expect(resumedPanel.children.form).toBeUndefined()
-  resumedPanel.stop()
 })

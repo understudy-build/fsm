@@ -5,7 +5,7 @@ import { watch } from "../src/activities.js"
 import { child, type ChildOf } from "../src/compose.js"
 import { actor, after, machine, on, data, stay, task, to } from "../src/index.js"
 import { virtualClock } from "../src/verify.js"
-import { emit } from "../src/workflow.js"
+import { emit, waitFor } from "../src/workflow.js"
 import { record } from "./record.js"
 
 test("the draft survives preview, uses the editor clock and is revoked when the editor closes", async () => {
@@ -44,7 +44,7 @@ test("the draft survives preview, uses the editor clock and is revoked when the 
   expect(draft()!.get()).toEqual({ state: "saving", data: { current: "B" } })
   expect(writes[1]!.signal.aborted).toBe(false)
   fresh.resolve()
-  await expect.poll(() => draft()!.get()).toEqual({ state: "idle" })
+  await expect.poll(() => draft()!.get()).toEqual({ state: "saved", data: { draft: "B" } })
   screen.stop()
   expect(draft()).toBeUndefined()
 })
@@ -67,7 +67,7 @@ test("a write can fail in preview and retry on the same draft after returning", 
   expect(screen.children.draft).toBe(draft)
   draft.view.send.retry!()
   jobs[1]!.resolve()
-  await expect.poll(() => draft.get().state).toBe("idle")
+  await expect.poll(() => draft.get().state).toBe("saved")
   screen.stop()
 })
 
@@ -305,7 +305,7 @@ test("a result queued after an exit cannot target a replacement visit", () => {
   app.stop()
 })
 
-test("the last parent reader releases descendants even if the child has readers", () => {
+test("the last parent reader pauses descendants even if the child has readers", () => {
   const cleanups: string[] = []
   const dialogModel = machine("asking", {
     asking: { approve: "approved", reject: "denied", observe: watch({}) },
@@ -333,14 +333,112 @@ test("the last parent reader releases descendants even if the child has readers"
   const detach = first.subscribe(() => {})
   leave()
   expect(cleanups).toEqual(["dismiss"])
-  expect(first.attempt("reject")).toEqual({ status: "stale" })
-  expect(order.children.dialog).toBeUndefined()
+  expect(order.children.dialog).toBe(first)
   const reopen = order.subscribe(() => {})
-  expect(order.children.dialog?.get().state).toBe("asking")
+  expect(order.children.dialog).toBe(first)
+  expect(first.get().state).toBe("asking")
   detach()
   expect(cleanups).toEqual(["dismiss"])
   reopen()
   expect(cleanups).toEqual(["dismiss", "dismiss"])
+})
+
+test("a paused child finishes its write once, keeps spent work spent and restarts the rest", async () => {
+  const calls: string[] = []
+  const saved = Promise.withResolvers<void>()
+  const spent = Promise.withResolvers<void>()
+  const draft = machine("saving", {
+    saving: {
+      charge: task({ done: stay(() => {}), fail: "saving" }),
+      poll: task({ done: stay(() => {}), fail: "saving" }),
+      write: task({ onUnsubscribe: "finish", done: "saved", fail: "saving" }),
+    },
+    saved: { edit: "saving" },
+  })
+  const editor = machine("open", { open: { draft: child(draft) } })
+  const page = machine("shown", { shown: { editor: child(editor) } })
+  const app = actor(page, {
+    run: "observed",
+    children: {
+      editor: {
+        children: {
+          draft: {
+            tasks: {
+              async charge() {
+                calls.push("charge")
+                spent.resolve()
+              },
+              poll(_, { signal }) {
+                calls.push("poll")
+                signal.addEventListener("abort", () => calls.push("poll aborted"))
+                return new Promise<void>(() => {})
+              },
+              write(_, { signal }) {
+                calls.push("write")
+                signal.addEventListener("abort", () => calls.push("write aborted"))
+                return saved.promise
+              },
+            },
+          },
+        },
+      },
+    },
+  })
+  const leave = app.subscribe(() => {})
+  const held = app.children.editor!.children.draft!
+  await spent.promise
+  await Promise.resolve()
+  leave()
+  app.subscribe(() => {})()
+  expect(calls).toEqual(["charge", "poll", "write", "poll aborted", "poll", "poll aborted"])
+
+  const reached = waitFor(held, "saved")
+  saved.resolve()
+  await reached
+  expect(app.children.editor!.view.children.draft?.state).toBe("saved")
+  // A paused child takes sends, and starts their work with the next reader.
+  const before = calls.length
+  expect(held.view.send.edit!().status).toBe("accepted")
+  expect(calls).toHaveLength(before)
+  app.subscribe(() => {})
+  expect(calls.slice(before)).toEqual(["charge", "poll", "write"])
+  app.stop()
+  expect(held.attempt("edit")).toEqual({ status: "stale" })
+})
+
+test("a child that finishes while paused moves its parent, which starts nothing yet", async () => {
+  const job = machine("busy", {
+    busy: { load: task({ onUnsubscribe: "finish", done: "done", fail: "busy" }) },
+    done: {},
+  })
+  const flow = machine("first", {
+    first: { job: child(job, { done: { done: "second" } }) },
+    second: { next: child(job) },
+  })
+  const loaded = Promise.withResolvers<void>()
+  let nexts = 0
+  const app = actor(flow, {
+    run: "observed",
+    children: {
+      job: { tasks: { load: () => loaded.promise } },
+      next: {
+        tasks: {
+          async load() {
+            nexts++
+          },
+        },
+      },
+    },
+  })
+  const leave = app.subscribe(() => {})
+  leave()
+  const reached = waitFor(app, "second")
+  loaded.resolve()
+  await reached
+  expect([app.children.job, app.children.next, nexts]).toEqual([undefined, undefined, 0])
+  app.subscribe(() => {})
+  expect(nexts).toBe(1)
+  app.stop()
 })
 
 test("a failing result mapper closes its child and reports to the parent", () => {

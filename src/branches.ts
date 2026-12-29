@@ -2,12 +2,12 @@ import type { ChildPlan, Plan } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { Path, Snapshot } from "./model.js"
 import { select, type Runs } from "./select.js"
-import { encodeKey, type Node } from "./tree.js"
+import { encodeKey, terminal, type Node } from "./tree.js"
 
 export type Member = ChildPlan["members"][number]
 
 // A slot belongs to one visit. A retained slot keeps its identity across updates,
-// even when its child has finished or the parent has paused.
+// even when its child has finished.
 export type Slot<T> = {
   readonly member: Member
   readonly id: Key | undefined
@@ -50,10 +50,6 @@ export function choose<T>(
   })
 }
 
-export function terminal(member: Member, { state }: Snapshot) {
-  return Object.hasOwn(member.done, state)
-}
-
 // Start one child at a time. If it delivers mail, the parent gets the next
 // decision before a later sibling can start or produce an output.
 export function start<T>(
@@ -66,6 +62,7 @@ export function start<T>(
   }: {
     plans: readonly Plan[]
     ready: () => boolean
+    /** Start a child, or leave or resume the one that is there. */
     launch: (slot: Slot<T>, plan: ChildPlan) => void
     work?: (index: number) => void
   },
@@ -80,8 +77,8 @@ export function start<T>(
     const family = branches.get(plan)
     if (!family) continue
     for (const slot of family.values()) {
-      const { active, saved } = slot.child
-      if (active || (saved && terminal(slot.member, saved))) continue
+      const { saved } = slot.child
+      if (saved && terminal(slot.member, saved)) continue
       launch(slot, plan)
       if (!ready()) return
     }

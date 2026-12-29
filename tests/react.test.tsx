@@ -781,6 +781,21 @@ const page = machine("idle", {
 })
 type PageProps = { read: () => Promise<string>; onRead: (text: string) => void }
 
+it("runs the default service when a component's optional prop is left out", async () => {
+  const model = machine("loading", {
+    loading: { read: run(async () => "Hello", { done: "ready", fail: "failed" }) },
+    ready: {},
+    failed: {},
+  })
+  function Page({ read }: { read?: () => Promise<string> }) {
+    const view = useMachine(model, { tasks: { read } })
+    return <output>{view.state === "ready" ? view.data : "Loading"}</output>
+  }
+  const screen = render(<Page />)
+  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Hello"))
+  screen.unmount()
+})
+
 // React runs these effects before useMachine subscribes.
 it.each(["a child's effect", "a layout effect"])(
   "reports a task started from %s",
@@ -870,5 +885,60 @@ it("a component can run a complete machine without wiring its services again", a
   )
   fireEvent.click(screen.getByRole("button", { name: "Measure" }))
   expect((await screen.findByText("16 km")).tagName).toBe("OUTPUT")
+  screen.unmount()
+})
+
+it("a task takes the override of the latest render, and its own service without one", async () => {
+  const lamp = machine("off", { off: { press: "on" }, on: {} })
+  const quote = machine("idle", {
+    idle: { ask: "asking" },
+    asking: {
+      read: run(async () => "default", { done: "told", fail: "failed" }),
+      lamp: child(lamp),
+    },
+    told: on(data<string>, { ask: to("asking") }),
+    failed: {},
+  })
+  type Read = () => Promise<string>
+  function Quote({ read, bare }: { read?: Read | undefined; bare?: boolean }) {
+    const view = useMachine(quote, bare ? {} : { tasks: { read } })
+    return (
+      <button onClick={() => view.send.ask?.()}>{view.is("told") ? view.data : view.state}</button>
+    )
+  }
+  const custom = async () => "custom"
+  const screen = render(<Quote bare />)
+  const button = screen.getByRole("button")
+  for (const [props, text] of [
+    [{ read: undefined }, "default"],
+    [{ read: custom }, "custom"],
+    [{ read: undefined }, "default"],
+    [{ bare: true }, "default"],
+    [{ read: custom }, "custom"],
+  ] as const) {
+    screen.rerender(<Quote {...props} />)
+    await act(async () => void fireEvent.click(button))
+    expect(button.textContent).toBe(text)
+  }
+  screen.unmount()
+})
+
+it("a child task takes an override that arrives after the first render", async () => {
+  const quote = machine("asking", {
+    asking: { read: run(async () => "default", { done: "told", fail: "failed" }) },
+    told: data<string>,
+    failed: {},
+  })
+  const page = machine("home", { home: { open: "page" }, page: { quote: child(quote) } })
+  function Page({ read }: { read?: (() => Promise<string>) | undefined }) {
+    const view = useMachine(page, { children: { quote: { tasks: { read } } } })
+    const { quote: inner } = view.children
+    if (inner?.is("told")) return <output>{inner.data}</output>
+    return <button onClick={() => view.send.open?.()}>Open</button>
+  }
+  const screen = render(<Page />)
+  screen.rerender(<Page read={async () => "custom"} />)
+  await act(async () => void fireEvent.click(screen.getByRole("button")))
+  expect(screen.getByRole("status").textContent).toBe("custom")
   screen.unmount()
 })

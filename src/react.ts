@@ -15,7 +15,7 @@ import {
   type OwnOptions,
 } from "./binding.js"
 import { callbacks } from "./follow.js"
-import type { Machine } from "./machine.js"
+import type { Machine, RuntimeModel } from "./machine.js"
 import type { Event, Readable, Snapshot } from "./model.js"
 
 /** Follow an existing actor. The caller retains ownership. */
@@ -70,7 +70,7 @@ export function useMachine<S extends Snapshot, E extends Event, O, R, T, I, P ex
     let current = options
     const source = own<S, E, O, R, T, I, P>(
       model,
-      callbacks(() => current) as OwnOptions<S, E, O, T>,
+      callbacks(model as unknown as RuntimeModel, () => current) as OwnOptions<S, E, O, T>,
     )
     let listener: (() => void) | undefined
     let dispose: (() => void) | undefined

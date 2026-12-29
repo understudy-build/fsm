@@ -45,6 +45,21 @@ export type GroupCheck<K extends string, Input = never> = {
   }
 }
 
+/** Every name in front of a dot, which a state name also answers to. */
+export type Prefixes<K extends string> = [Extract<K, `${string}.${string}`>] extends [never]
+  ? never
+  : K extends `${infer Head}.${infer Rest}`
+    ? Head | `${Head}.${Prefixes<Rest>}`
+    : never
+/** The cases of V that a state name or a prefix covers. */
+export type Matches<V, P extends string> = [
+  Extract<keyof V & string, `${string}.${string}`>,
+] extends [never]
+  ? V[P & keyof V]
+  : P extends keyof V
+    ? V[P | Extract<keyof V & string, `${P}.${string}`>]
+    : V[Extract<keyof V & string, `${P}.${string}`>]
+
 // Shared work is declared before the surrounding machine can infer a plain
 // leaf's data. The flattened table checks each leaf against the shared handler.
 export type Common<T, S = Stored<T[keyof T]>> = unknown extends S

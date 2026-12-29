@@ -220,7 +220,7 @@ it("a rerender updates the next save handler without restarting the debounce", a
     await vi.advanceTimersByTimeAsync(500)
   })
   expect(saved).toEqual(["newA"])
-  expect(view.getByRole("button", { name: "idle" })).toBeDefined()
+  expect(view.getByRole("button", { name: "saved" })).toBeDefined()
 })
 
 it.each(["pause", "continue"] as const)(
@@ -280,5 +280,10 @@ it("runs a document's debounce after the view closes and restores a failed draft
   reply(retried, 200)
   await until(() => expect(reopened.getByRole("status").textContent).toBe("Saved"))
   reopened.unmount()
+
+  const again = open()
+  expect(again.getByRole("textbox")).toHaveProperty("value", "offline")
+  expect(again.getByRole("status").textContent).toBe("Saved")
+  again.unmount()
   session.stop()
 })

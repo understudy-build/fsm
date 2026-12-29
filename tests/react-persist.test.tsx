@@ -2,7 +2,7 @@
 import { fireEvent, render } from "@testing-library/react"
 import type { DetachedWindowAPI } from "happy-dom"
 import { Component, StrictMode, useLayoutEffect, type ReactNode } from "react"
-import { expect, it, onTestFinished, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { z } from "zod"
 
 import { store } from "../examples/socket-store.js"
@@ -216,6 +216,59 @@ it("persists and restores child trees and flushes asyncPersister.bind on unmount
   expect(writes).toHaveLength(2)
 })
 
+describe("a component bound to an entry that it cannot read", () => {
+  const count = machine(
+    { state: "n", data: 0 },
+    { n: on(schema(z.number()), { inc: stay((n) => n + 1) }) },
+  )
+  const newer = JSON.stringify({ version: 2, value: { state: "n", data: 7 } })
+  function setup({ entry = newer }: { entry?: string } = {}) {
+    const { data, storage } = memory()
+    data.set("n", entry)
+    const errors: persist.PersistFailure[] = []
+    const disk = { ...storage, removeItem: (key: string) => void data.delete(key) }
+    const stored = persist.persister(disk, persist.snapshot(count), {
+      onError: (error) => errors.push(error),
+    })
+    function Count() {
+      const view = useMachine(count, { persist: stored.bind("n") })
+      return <button onClick={() => view.send.inc()}>{view.data}</button>
+    }
+    const screen = render(<Count />)
+    onTestFinished(screen.unmount)
+    const inc = () => fireEvent.click(screen.getByRole("button"))
+    return { data, disk, errors, stored, inc, shown: () => screen.getByRole("button").textContent }
+  }
+  const wrongVersion = { status: "wrongVersion", expected: 1, found: 2 }
+
+  it("starts fresh, leaves the entry alone and reports every state that it does not save", () => {
+    const { data, errors, inc, shown } = setup()
+    const unreadable = { status: "unreadable", key: "n", loaded: wrongVersion }
+    expect(errors).toEqual([unreadable])
+    inc()
+    expect(shown()).toBe("1")
+    expect(errors).toEqual([unreadable, unreadable])
+    expect(data.get("n")).toBe(newer)
+  })
+
+  it("saves again once the entry is removed", () => {
+    const { data, errors, stored, inc } = setup()
+    expect(stored.remove("n")).toEqual({ status: "ok" })
+    inc()
+    expect(data.get("n")).toBe(JSON.stringify({ version: 1, value: { state: "n", data: 1 } }))
+    expect(errors).toHaveLength(1)
+  })
+
+  it("keeps an entry that becomes readable after the component started without it", () => {
+    const { data, errors, inc } = setup()
+    const good = JSON.stringify({ version: 1, value: { state: "n", data: 7 } })
+    data.set("n", good)
+    inc()
+    expect(data.get("n")).toBe(good)
+    expect(errors).toHaveLength(2)
+  })
+})
+
 it("a persisted component stores what its work commits on mount", () => {
   const map = new Map<string, string>()
   const count = machine(
@@ -355,4 +408,28 @@ it("detaches the persister of a component whose machine fails to start", () => {
   expect(screen.getByRole("alert")).toBeDefined()
   expect(attached).toBe(0)
   screen.unmount()
+})
+
+it("a component that starts elsewhere saves through a binding that met an unreadable entry", () => {
+  const door = machine("shut", { shut: { open: "opened" }, opened: { close: "shut" } })
+  const { data, storage } = memory()
+  data.set("door", "from another app")
+  const stored = persist.persister(storage, persist.snapshot(door), { onError() {} })
+  const binding = stored.bind("door")
+  function Door({ fresh }: { fresh?: boolean }) {
+    const { state, send } = useMachine(door, {
+      persist: binding,
+      ...(fresh && { initial: "shut" as const }),
+    })
+    return <button onClick={() => send.open?.()}>{state}</button>
+  }
+  const first = render(<Door />)
+  fireEvent.click(first.getByRole("button"))
+  expect(data.get("door")).toBe("from another app")
+  first.unmount()
+
+  const second = render(<Door fresh />)
+  fireEvent.click(second.getByRole("button", { name: "shut" }))
+  expect(stored.load("door")).toEqual({ status: "ok", value: { state: "opened" } })
+  second.unmount()
 })

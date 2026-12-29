@@ -27,7 +27,11 @@ export function editor(desk: Desk, hands: Hands): Drawn[] {
         {},
         "A browser cannot write files, so a tool on your machine does. Run it in your project:",
       ),
-      h("pre", {}, port === 4700 ? "npx fsm-visual" : `npx fsm-visual --port ${port}`),
+      h(
+        "pre",
+        {},
+        "npx -p @understudy-build/fsm fsm-visual" + (port === 4700 ? "" : ` --port ${port}`),
+      ),
       h("button", { type: "button", class: "write", onclick: desk.ask }, "Connect"),
     ]
   if (answer?.status === "several")

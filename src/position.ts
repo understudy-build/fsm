@@ -5,7 +5,6 @@ import {
   choose,
   start,
   complete,
-  terminal,
   type Branches,
   type Member as Owner,
   type Slot,
@@ -25,9 +24,17 @@ import type {
 } from "./child.js"
 import type { Send } from "./direct.js"
 import type { Destinations } from "./edge.js"
-import type { GroupCheck } from "./hierarchy.js"
+import type { GroupCheck, Matches, Prefixes } from "./hierarchy.js"
 import type { Job } from "./lifetime.js"
-import type { AutoTable, Machine, Reach, RequiredEvents, Strict, StateName } from "./machine.js"
+import type {
+  AutoTable,
+  Machine,
+  Reach,
+  RequiredEvents,
+  RuntimeModel,
+  Strict,
+  StateName,
+} from "./machine.js"
 import {
   bind,
   invalid,
@@ -44,13 +51,8 @@ import {
   type Variant,
 } from "./model.js"
 import { origins, select, type Runs } from "./select.js"
-import { hold, jobs, tree, type Held, type Node, type Position } from "./tree.js"
+import { hold, jobs, terminal, tree, type Held, type Node, type Position } from "./tree.js"
 
-type Prefixes<K extends string> = [Extract<K, `${string}.${string}`>] extends [never]
-  ? never
-  : K extends `${infer Head}.${infer Rest}`
-    ? Head | `${Head}.${Prefixes<Rest>}`
-    : never
 type PublicOf<E extends Event, P extends string> = [P] extends [never] ? E : Exclude<E, { type: P }>
 
 type RowChildNames<T, K extends string> = K extends keyof T ? DirectRowChildNames<T[K]> : never
@@ -373,14 +375,6 @@ type TreeCases<
       : never)
 }
 
-type Matches<V, K extends string> = [Extract<keyof V & string, `${string}.${string}`>] extends [
-  never,
-]
-  ? V[K & keyof V]
-  : K extends keyof V
-    ? V[K | Extract<keyof V & string, `${K}.${string}`>]
-    : V[Extract<keyof V & string, `${K}.${string}`>]
-
 type NarrowChild<V, N extends string, T> = {
   [K in keyof V & string]: N extends RowChildNames<T, K>
     ? V[K] & { readonly children: { readonly [P in N]: ChildValue<T, N> } }
@@ -429,9 +423,9 @@ export type TreeOf<M, K extends string = never, Exit extends string = never> =
 
 export type TreePosition<M> = TreeOf<M>
 
-type RuntimeModel = Machine<Snapshot, Event, unknown, unknown, {}, unknown, never> & ChildModel
+type TreeModel = RuntimeModel & ChildModel
 type RuntimeContext = {
-  readonly model: RuntimeModel
+  readonly model: TreeModel
   readonly plans: readonly ChildPlan[]
   readonly owner?: Owner | undefined
   readonly internal: Set<string>
@@ -450,7 +444,7 @@ type Update = (
 ) => RuntimeNode | TreeStep | { status: "refused"; reason: unknown }
 
 function create(
-  model: RuntimeModel,
+  model: TreeModel,
   options: {
     owner?: Owner
     initial?: Input<Snapshot> | undefined
@@ -603,7 +597,8 @@ function settle(ctx: RuntimeContext, change: Change): TreeStep {
       plans: ctx.plans,
       ready: () => !event,
       launch(slot, plan) {
-        const child = create(slot.member.model as RuntimeModel, {
+        if (slot.child.active) return
+        const child = create(slot.member.model as TreeModel, {
           owner: slot.member,
           restore: slot.child.saved,
         })
@@ -742,7 +737,7 @@ export function position(
   arg?: Input<Snapshot> | { readonly restore?: Node | undefined },
 ): unknown {
   return create(
-    model as RuntimeModel,
+    model as TreeModel,
     arg && typeof arg === "object" && "restore" in arg
       ? { restore: arg.restore }
       : { initial: arg as Input<Snapshot> | undefined },

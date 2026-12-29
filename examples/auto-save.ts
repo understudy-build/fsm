@@ -19,12 +19,13 @@ export const drafts = f.machine("idle", {
       onUnsubscribe: "finish",
       done: [
         f.to("saving", ({ queued }) => (queued === undefined ? f.skip : { current: queued })),
-        "idle",
+        f.to("saved", ({ current }) => ({ draft: current })),
       ],
       fail: f.to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
     }),
   }),
   failed: f.on(draft, { edit: "editing", retry: save }),
+  saved: f.on(draft, { edit: "editing" }),
 })
 
 type Save = (draft: string, signal: AbortSignal) => Promise<void>

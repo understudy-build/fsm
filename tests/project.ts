@@ -14,7 +14,7 @@ import { dirname, join, resolve } from "node:path"
 import { onTestFinished } from "vitest"
 
 import { outline } from "../src/facts.js"
-import type { Model } from "../src/journal.js"
+import type { RuntimeModel } from "../src/machine.js"
 import type { Request, Response } from "../src/visual/graph.js"
 import { compiler } from "../src/visual/source/compiler.js"
 import { project } from "../src/visual/source/project.js"
@@ -39,7 +39,18 @@ const config = {
 /** An app of its own on disk, with the examples it names, and the editor that listens for it. */
 export async function workshop(
   files: Readonly<Record<string, string>> | readonly string[],
-  { typescript = "typescript", include = ["examples"], caseSensitive = false } = {},
+  {
+    typescript = "typescript",
+    include = ["examples"],
+    caseSensitive = false,
+    onCheck = () => {},
+  }: {
+    typescript?: string
+    include?: readonly string[]
+    caseSensitive?: boolean
+    /** Runs each time the compiler has checked a file, while the editor still works on its answer. */
+    onCheck?: () => void
+  } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "fsm-visual-")))
   const path = (name: string) => join(root, name)
@@ -72,9 +83,16 @@ export async function workshop(
     for (const [name, text] of Object.entries(files)) writeFileSync(path("examples/" + name), text)
 
   const tool = await compiler(root)
-  const server = await serve(project(tool, { root, editor: "vscode://file{file}:{line}" }), {
-    port: 0,
-  })
+  const checked: typeof tool = {
+    ...tool,
+    check(...args) {
+      const found = tool.check(...args)
+      onCheck()
+      return found
+    },
+  }
+  const respond = project(checked, { root, editor: "vscode://file{file}:{line}" })
+  const server = await serve(respond, { port: 0 })
   onTestFinished(async () => {
     await server.close()
     tool.close()
@@ -90,7 +108,7 @@ export async function workshop(
     async load(name: string, machine: string) {
       const module = (await import(`${path("examples/" + name)}?${++loads}`)) as Record<
         string,
-        Model
+        RuntimeModel
       >
       return outline(module[machine]!)
     },

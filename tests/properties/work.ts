@@ -407,7 +407,12 @@ class Session {
   }
   private open_(found: Child) {
     for (const [id, slot] of this.slots.get(found) ?? []) {
-      if (slot.session || slot.finished) continue
+      if (slot.finished) continue
+      if (slot.session) {
+        // It starts again what a pause of its parent cancelled.
+        slot.session.begin()
+        continue
+      }
       const session =
         slot.saved ??
         new Session(this.world, {
@@ -427,7 +432,9 @@ class Session {
 
   pause() {
     for (const { work: found } of this.plans) {
-      if (found.kind === "child") this.shelve(found)
+      // Children stay open and pause their own work.
+      if (found.kind === "child")
+        for (const { session } of this.slots.get(found)?.values() ?? []) session?.pause()
       // A pause does not leave the state, so work that settled stays settled.
       else if (!this.runs.get(found)?.settled && !(found.kind === "task" && found.finish))
         this.drop(found, "cancelled")
@@ -467,7 +474,7 @@ class Session {
       delete slot.session
     }
   }
-  /** A parent stops the children that it closes, even when it only pauses. */
+  /** A parent stops the children that it closes. */
   close() {
     this.closed = true
     this.visit = {}

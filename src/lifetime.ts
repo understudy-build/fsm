@@ -17,6 +17,7 @@ import {
 } from "./model.js"
 import { checkNames } from "./names.js"
 import { select, type Runs } from "./select.js"
+import type { Throw } from "./send.js"
 import { jobs, type Handles, type Node, type Working } from "./tree.js"
 import type { Clock, Control, Notify } from "./work.js"
 
@@ -49,15 +50,17 @@ export type Reply = {
   outcome?: Run["outcome"]
   event: Event
   accept: () => boolean
+  /** Hears the step before anyone else, or `cancelled` when a mapper or a guard threw on the event. */
   commit?: (step: { readonly status: string; readonly [fault]?: (report: Report) => void }) => void
 }
 export type Owner = {
+  /** Whether the parent runs its work now. */
+  running: () => boolean
   terminal: (state: Snapshot) => boolean
   commit: (state: Snapshot) => void
   report: Report
 }
-/** The machine handled a routed cause, even if it refused the reply. A missing listener is safe. */
-export type Report = (cause: unknown, routed?: true) => void
+export type Report = (cause: unknown, thrown?: Throw) => void
 export type Host = {
   owner: Owner | undefined
   entry: Entry<Snapshot> | undefined
@@ -73,7 +76,7 @@ export type Host = {
   send: (reply: Reply) => void
   internal: ReadonlySet<string>
   queue: ReadonlySet<unknown>
-  listeners: ReadonlySet<unknown>
+  running: () => boolean
 }
 /** A region leaves with the state that runs it. Its own machine does not move. */
 export type Change = Path &
@@ -97,6 +100,8 @@ export type Work = {
   prime?(state: Snapshot): void
   start(state: Snapshot, index?: number): void
   interrupt(): void
+  /** The run ended, maybe before the work of this visit could begin. It then waits for the next event. */
+  rest?(): void
 }
 
 type Selected = Parameters<Working["adopt"]>[1]
@@ -106,7 +111,7 @@ let turns = 0
 // A task, timer or watch installs the scheduler. Child-only trees need none of it.
 export function manage(plans: readonly Job[], host: Host): Work {
   const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
-  const { opts, control, report, get, internal, listeners, queue, handles } = host
+  const { opts, control, report, get, internal, running, queue, handles } = host
   if (!production && opts?.children && Object.keys(opts.children).length)
     invalid("Unknown child binding")
   const launchers = new Map(plans.map((plan) => [plan, plan[bind](host)]))
@@ -119,7 +124,7 @@ export function manage(plans: readonly Job[], host: Host): Work {
   let cold = true
   // The timers of a save, in the order in which they started then.
   const resumed: Run[] = []
-  const ready = () => listeners.size > 0 && !queue.size
+  const ready = () => running() && !queue.size && !control?.idle
   function each(visit: (run: Run) => void) {
     for (const family of runs.values()) for (const run of family.values()) visit(run)
   }
@@ -139,7 +144,11 @@ export function manage(plans: readonly Job[], host: Host): Work {
         run,
         signal,
         send(event, stream) {
-          if (!run.over)
+          if (run.over) {
+            if (!production && !stream) late(handles, event)
+            return
+          }
+          try {
             host.send({
               event,
               outcome: stream ? undefined : run.outcome,
@@ -159,11 +168,14 @@ export function manage(plans: readonly Job[], host: Host): Work {
                   )
                 }
                 // Every failure ends in the private reply that its declaration reserves.
-                if (event.type.endsWith(".fail")) report(event.data, true)
+                if (event.type.endsWith(".fail")) report(event.data, { routed: true })
                 return true
               },
             })
-          else if (!production && !stream) late(handles, event)
+          } catch (cause) {
+            // A timer or a source has no caller that could catch the step limit.
+            report(cause)
+          }
         },
       })
     } catch (cause) {
@@ -231,7 +243,7 @@ export function manage(plans: readonly Job[], host: Host): Work {
   const working: Working = {
     clock: opts?.clock,
     hooks: new Set(),
-    active: () => listeners.size > 0,
+    active: running,
     each,
     adopt({ work = [], ...at }, step) {
       const pick = (step: Selected, previous?: typeof runs) =>

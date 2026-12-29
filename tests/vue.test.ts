@@ -55,6 +55,58 @@ it("renders on the server, subscribes on mount and releases work on unmount", as
   expect(active()).toBe(0)
 })
 
+/** Two components that share one composable, which runs in a scope of its own. */
+function shared() {
+  const { lamp, active } = makeLamp()
+  const scope = effectScope(true)
+  let label: ReturnType<typeof useActor<ReturnType<typeof lamp.get>, string>> | undefined
+  const useLabel = () => (label ??= scope.run(() => useActor(lamp, (state) => state.state))!)
+  const mount = () => {
+    const root = document.createElement("div")
+    const app = createApp({
+      setup() {
+        const label = useLabel()
+        return () => h("output", label.value)
+      },
+    })
+    app.mount(root)
+    return {
+      text: () => within(root).getByRole("status").textContent,
+      unmount: () => app.unmount(),
+    }
+  }
+  return { lamp, active, scope, mount }
+}
+
+it("keeps a shared composable live when the component that ran it first unmounts", async () => {
+  const { lamp, active, scope, mount } = shared()
+  const first = mount()
+  const second = mount()
+  first.unmount()
+  lamp.attempt("toggle")
+  await nextTick()
+  expect(second.text()).toBe("on")
+  second.unmount()
+  expect(active()).toBe(1)
+  scope.stop()
+  expect(active()).toBe(0)
+})
+
+it("starts nothing for a scope that stopped before the component mounted", () => {
+  const { lamp, active } = makeLamp()
+  const app = createApp({
+    setup() {
+      const scope = effectScope(true)
+      scope.run(() => useActor(lamp))
+      scope.stop()
+      return () => null
+    },
+  })
+  app.mount(document.createElement("div"))
+  expect(active()).toBe(0)
+  app.unmount()
+})
+
 checkEditor((props) => {
   const root = document.createElement("div")
   const app = createApp({

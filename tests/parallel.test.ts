@@ -381,6 +381,58 @@ describe("visits and work", () => {
     app.stop()
   })
 
+  it("settles a wait on a region like one on a machine: on a pause, a feedback loop and a stop", async () => {
+    const job = f.machine("idle", {
+      idle: { start: "busy" },
+      busy: { tick: f.stay(), end: "done" },
+      done: {},
+    })
+    const other = f.machine("a", { a: { start: "b" }, b: {} })
+    const both = f.machine("on", { on: parallel({ job, other }) })
+    const observed = () => {
+      const app = f.actor(both, { run: "observed", maxSteps: 8 })
+      return { app, leave: app.subscribe(() => {}) }
+    }
+
+    const paused = observed()
+    const pause = waitFor(paused.app.children.job!.view.send.start!(), "done")
+    paused.leave()
+    expect(await pause).toEqual({ status: "cancelled" })
+
+    const looping = observed()
+    const loop = waitFor(looping.app.children.job!.view.send.start!(), "done")
+    looping.app.subscribe(() => looping.app.attempt("tick"))
+    expect(() => looping.app.attempt("tick")).toThrow("exceeded 8 synchronous steps")
+    expect(await loop).toEqual({ status: "cancelled" })
+
+    // The first region hears of the move first, and the second still has to.
+    const stopping = observed()
+    stopping.app.children.job!.subscribe(() => stopping.app.stop())
+    const step = stopping.app.children.other!.view.send.start!()
+    expect(step.status).toBe("accepted")
+    expect(await waitFor(step, "a")).toEqual({ status: "stopped" })
+  })
+
+  it("answers a late send of a region with every task it could have started", async () => {
+    const job = f.machine("edit", {
+      edit: {
+        save: f.task({ done: f.stay(() => {}), fail: "edit" }),
+        type: f.stay(),
+        leave: "read",
+      },
+      read: {},
+    })
+    const app = f.actor(f.machine("on", { on: parallel({ job }) }), {
+      children: { job: { tasks: { save: async () => {} } } },
+    })
+    const { type, leave } = app.children.job!.view.send
+    leave!()
+    const late = type!()
+    expect(late.status).toBe("stale")
+    expect(await late.tasks.save).toEqual({ status: "stale" })
+    app.stop()
+  })
+
   it("keeps the parent's save running when no region handles the event", async () => {
     const model = f.machine("on", {
       on: parallel({ lock })({ save: f.task({ input: "lock", done: "off", fail: "off" }) }),
@@ -730,4 +782,27 @@ it("rejects regions it cannot run", () => {
     b: {},
   })
   expect(() => f.machine("on", { on: parallel({ eager }) })).toThrow("cannot emit")
+})
+
+it("does not cancel a wait of a region that starts while its actor pauses", async () => {
+  const job = f.machine("idle", { idle: { start: "busy" }, busy: { finish: "done" }, done: {} })
+  const model = f.machine("on", { on: parallel({ job })({ listen: watch({}) }) })
+  let again = true
+  let outcome: Promise<unknown> | undefined
+  const app = f.actor(model, {
+    run: "observed",
+    watch: {
+      listen: () => () => {
+        if (!again) return
+        again = false
+        app.subscribe(() => {})
+        outcome = waitFor(app.children.job!.view.send.start!(), "done")
+      },
+    },
+  })
+  const leave = app.subscribe(() => {})
+  leave()
+  app.children.job!.attempt("finish")
+  expect(await outcome).toEqual({ status: "done", state: "done" })
+  app.stop()
 })
