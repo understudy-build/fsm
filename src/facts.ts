@@ -1,4 +1,3 @@
-import type { Key } from "./actor.js"
 import { choose, start, type Branches, type Slot } from "./branches.js"
 import { decision, skip } from "./edge.js"
 import type { Targets } from "./graph.js"
@@ -29,7 +28,7 @@ import {
 } from "./model.js"
 import { select } from "./select.js"
 import { near, show, showAs, span } from "./show.js"
-import { decided } from "./tree.js"
+import { decided, terminal, type Node } from "./tree.js"
 import type { Graph, WorkKind } from "./visual/graph.js"
 
 // What an actor can tell about itself. `explain` prints it, and the inspector draws it.
@@ -492,7 +491,7 @@ export function forecast(scope: Scope, event: Event, given = event.data !== unde
       rules: chain?.path,
     }
     lines.push(
-      `${says} would be accepted: ${movement(next)}${effects(consequences(root, { step, to, event }))}.`,
+      `${says} would be accepted: ${movement(next)}${effects(consequences(root, { step, event }))}.`,
     )
     if (step.outputs.length)
       lines.push(`It would emit ${step.outputs.map((item) => show(item, 40)).join(", ")}.`)
@@ -595,7 +594,6 @@ function branches(scope: Scope, event: Event): Choice[] {
 type Effects = Pick<Entry, "starts" | "stops">
 type Commit = {
   readonly step: Path & Snapshot & { readonly kind: "enter" | "stay" }
-  readonly to: Snapshot
   readonly event: Event
 }
 
@@ -613,30 +611,34 @@ function consequences(scope: Scope, commit: Commit): Effects {
   }
 
   function moves(part: Scope): Effects[] {
-    const { step, to, event } = commit
-    const next = (to.data as Record<string, Snapshot | undefined> | undefined)?.[part.name!]
+    const { step, event } = commit
+    const next = (step.data as Record<string, Snapshot | undefined> | undefined)?.[part.name!]
     // A step that enters the parent closes every region, and opens the ones of the new state.
     if (step.kind === "enter")
       return [
-        consequences(part, { step: { kind: "enter", ...nowhere }, to: nowhere, event }),
-        ...(next
-          ? [consequences(idle(part), { step: { kind: "enter", ...next }, to: next, event })]
-          : []),
+        closing(part),
+        ...(next ? [consequences(idle(part), { step: { kind: "enter", ...next }, event })] : []),
       ]
     if (part.over || !next || next === part.read()) return []
     const move = decided.get(step)?.get(part.name!)
     return [
-      consequences(
-        part,
-        move?.state === next
-          ? { step: move.step as Commit["step"], to: next, event: move.event }
-          : { step: { kind: "enter", ...next }, to: next, event },
-      ),
+      consequences(part, {
+        step: move?.state === next ? (move.step as Commit["step"]) : { kind: "enter", ...next },
+        event: move?.state === next ? move.event : event,
+      }),
     ]
   }
 }
-/** No machine names a state like this, so all work ends there. */
-const nowhere: Snapshot = { state: "" }
+/** What a region stops when it closes: all that runs in it. */
+const closing = (part: Scope): Effects => ({
+  starts: [],
+  stops: [
+    ...[...part.running.values()].flatMap(({ plan, settled }) =>
+      settled ? [] : [title(part, plan.name)],
+    ),
+    ...regionsOf(part).flatMap((inner) => closing(inner).stops),
+  ],
+})
 /** A region before any of its work started. */
 const idle = (part: Scope): Scope => ({
   ...part,
@@ -644,11 +646,11 @@ const idle = (part: Scope): Scope => ({
   below: new Set(regionsOf(part).map(idle)),
 })
 
-function ownEffects(scope: Scope, { step, to, event }: Commit): Effects {
+function ownEffects(scope: Scope, { step, event }: Commit): Effects {
   const { model } = scope
   const starts: string[] = []
   const stops: string[] = []
-  const closing = finished(scope, to)
+  const finishing = finished(scope, step)
   const running = new Map([...scope.running.values()].map((job) => [job.plan, job]))
   const jobs = model!.plans.filter((plan): plan is Work => !("members" in plan))
   const open = ({ plan }: { plan: Work }) => ({ plan })
@@ -663,7 +665,7 @@ function ownEffects(scope: Scope, { step, to, event }: Commit): Effects {
     step,
     previous: before,
     input: !(model!.internal as readonly string[]).includes(event.type),
-    closing,
+    closing: finishing,
     open,
   })
   for (const [plan, family] of before ?? [])
@@ -672,7 +674,7 @@ function ownEffects(scope: Scope, { step, to, event }: Commit): Effects {
 
   const children = model!.plans.filter((plan) => plan.kind === "child")
   const previous = scope.branches()
-  const next = closing ? new Map() : choose(children, { step, previous })
+  const next = finishing ? new Map() : choose(children, { step, previous })
   for (const [plan, family] of previous ?? [])
     for (const [key, slot] of family)
       if (slot.child.active && next.get(plan)?.get(key) !== slot) stops.push(nameOf(slot))
@@ -724,13 +726,17 @@ export function rewind(root: Scope, entry: Entry): Scope {
   const [past, later] = [all.slice(0, end), all.slice(end)]
   const latest = [...past].reverse()
   const sources = new Set(all.map(({ source }) => source))
+  const ends = new Map(past.map((item) => [item.source, item]))
+  const births = new Map(
+    all.flatMap(({ source, kind }, i) => (kind === "start" ? [[source, i] as const] : [])),
+  )
   const log = { ...root.log }
 
   function stateOf(scope: Scope, above?: Scope): Snapshot | undefined {
     if (scope.region)
       return (above!.read().data as Record<string, Snapshot | undefined> | undefined)?.[scope.name!]
-    const last = latest.find(({ source }) => source === scope)
-    if (last) return last.to ?? last.from
+    const own = ends.get(scope)
+    if (own) return own.to ?? own.from
     return later.find(({ source }) => source === scope)?.from ?? scope.read()
   }
   function overOf(scope: Scope): Scope["over"] {
@@ -742,20 +748,50 @@ export function rewind(root: Scope, entry: Entry): Scope {
       ? "wait"
       : undefined
   }
-  /** The state in which a child had finished by then. */
-  function ended(child: Scope) {
-    const last = latest.find(({ source }) => source === child)
-    const state = last && (last.to ?? last.from)
-    return state && finished(child, state) ? state : undefined
-  }
-  /** Whether a child ran then. Its parent writes down that it closed. */
-  function present(child: Scope) {
-    const own = all.findIndex(({ source, kind }) => source === child && kind === "start")
-    if (own >= end || ended(child)) return false
-    const owner = teller(child.above!)
-    return !past
-      .slice(own + 1)
-      .some(({ source, stops }) => source === owner && stops.includes(label(child)))
+  /**
+   * The children that a scope held then. The scheduler chooses them again for each step, from where the
+   * log starts. A slot is one visit to a child, and `since` is the step that opened it. The slots in
+   * `waiting` opened while no work ran, so their children had not started.
+   */
+  function held(scope: Scope, node: Node) {
+    const plans = (scope.model?.plans ?? []).filter((plan) => plan.kind === "child")
+    const since = new Map<Slot<unknown>, number>()
+    const waiting = new Set<Slot<unknown>>()
+    let idle = overOf(scope) === "wait"
+    let branches: Branches<unknown> | undefined
+    function hold(index: number, entry: Parameters<typeof choose<unknown>>[1]) {
+      branches = finished(scope, entry.step) ? new Map() : choose(plans, entry)
+      for (const family of branches.values())
+        for (const slot of family.values()) {
+          if (since.has(slot)) continue
+          since.set(slot, index)
+          if (idle) waiting.add(slot)
+        }
+    }
+    function open(index: number, step: Snapshot, restore: Node["children"] = {}) {
+      try {
+        hold(index, { step, restore })
+      } catch {
+        // A key or guard that throws kept every child from starting.
+      }
+    }
+    open(-1, node, node.children)
+    for (const [index, { source, kind, via, rules, from, to }] of past.entries()) {
+      if (source !== scope) continue
+      if (kind === "pause") idle = true
+      else if (kind === "stop") branches = undefined
+      else if (kind === "resume") {
+        idle = false
+        waiting.clear()
+        if (!branches) open(index, from)
+      } else if (to) {
+        const entered = via === "enter" || rules?.some((rule) => rule.kind === "enter")
+        const trailed = rules && { [trail]: { path: [...rules], kind: via! } }
+        const step = { ...to, ...trailed, kind: entered ? "enter" : "stay" } as const
+        hold(index, { step, previous: branches })
+      }
+    }
+    return { branches, since, waiting }
   }
   function workOf(scope: Scope): Scope["running"] {
     const running: Scope["running"] = new Map()
@@ -786,7 +822,7 @@ export function rewind(root: Scope, entry: Entry): Scope {
     }
     return running
   }
-  function build(scope: Scope, above?: Scope): Scope | undefined {
+  function build(scope: Scope, node: Node, above?: Scope): Scope | undefined {
     const state = stateOf(scope, above)
     if (!state) return undefined
     const owner = teller(scope)
@@ -799,7 +835,7 @@ export function rewind(root: Scope, entry: Entry): Scope {
             (from.data as Record<string, unknown> | undefined)?.[scope.name!] !==
               (to?.data as Record<string, unknown> | undefined)?.[scope.name!])),
     )
-    const visited = entered ? all.indexOf(entered) : -1
+    const { branches, since, waiting } = held(scope, node)
     const made: Scope = {
       ...scope,
       ...(above && { above }),
@@ -813,31 +849,45 @@ export function rewind(root: Scope, entry: Entry): Scope {
       over: scope.region ? above!.over : overOf(scope),
       branches: () => branches,
     }
-    const branches: Branches<unknown> = new Map()
-    for (const plan of scope.model?.plans ?? [])
-      if (plan.kind === "child" && plan.from.has(state.state)) branches.set(plan, new Map())
     for (const child of new Set([...scope.below, ...sources])) {
       if (child.above !== scope) continue
-      const active = child.region || present(child)
-      const below = active && build(child, made)
-      if (below) made.below.add(below)
-      // A finished child keeps its place in the visit that started it, while its key stays.
-      const saved = active ? undefined : ended(child)
-      if (!active && !(saved && all.findIndex(({ source }) => source === child) > visited)) continue
-      const { id } = child
-      for (const [{ members, keys, items }, family] of branches) {
-        if (keys && !(items!(state.data) as ReadonlySet<Key>).has(id!)) continue
-        const member = members.find(({ name }) => name === child.name)
-        if (!member) continue
-        const place = active ? { active } : { saved: { ...saved!, children: {} } }
-        // A key can come back, and its new child then replaces the finished one.
-        if (active || !family.has(id ?? member))
-          family.set(id ?? member, { member, id, child: place })
+      if (child.region) {
+        const below = build(child, { ...child.state, children: {} }, made)
+        if (below) made.below.add(below)
+        continue
+      }
+      const slot = slotOf(branches, child)
+      const birth = births.get(child) ?? -1
+      if (!slot || birth < since.get(slot)! || birth >= end) continue
+      const own = ends.get(child)
+      const now = own ? (own.to ?? own.from) : slot.child.saved
+      if (now && finished(child, now)) slot.child = { saved: { ...now, children: {} } }
+      else {
+        const start = slot.child.saved ?? { ...(all[birth]?.from ?? child.state), children: {} }
+        const below = build(child, start, made)!
+        made.below.add(below)
+        slot.child = { active: below }
       }
     }
+    // The log can forget a child, and a step can be looked at before its children wrote anything.
+    for (const family of branches?.values() ?? [])
+      for (const slot of family.values()) {
+        const { active, saved } = slot.child
+        if (active || waiting.has(slot) || (saved && terminal(slot.member, saved))) continue
+        slot.child = { active: true }
+      }
     return made
   }
-  return build(root)!
+  return build(root, log.segments[0]!.start)!
+}
+
+/** The visit to a child that it belongs to, if its parent still holds one. */
+function slotOf(branches: Branches<unknown> | undefined, { name, id }: Scope) {
+  for (const [{ members }, family] of branches ?? []) {
+    const member = members.find((item) => item.name === name)
+    if (member) return family.get(id ?? member)
+  }
+  return undefined
 }
 
 /** What a machine declares, by name. Mappers and guards do not run. */

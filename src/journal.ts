@@ -399,8 +399,8 @@ function note(scope: Scope, step: NonNullable<Moment["step"]>, moment: Moment) {
   })
   if (moment.cursor) told.set(moment.cursor, entry)
   // A send from the view of a region arrives in an envelope of its own.
-  const { moment: inner } = moment as { moment?: Moment }
-  if (inner?.cursor) told.set(inner.cursor, entry)
+  const inner = moment.origin?.moment.cursor
+  if (inner) told.set(inner, entry)
   for (const visit of scope.closing.splice(0)) visit.by = entry
   if (!accepted) return
   if (step.kind === "enter") turn(scope, to!, entry)

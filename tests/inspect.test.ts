@@ -682,6 +682,15 @@ test("a mapper that threw on the result of a child throws again without a differ
   ).toMatchObject({ status: "different", step: 2 })
 })
 
+test("explain follows a send from the view of a region", () => {
+  const door = f.machine("shut", { shut: { open: "opened" }, opened: { shut: "shut" } })
+  const app = f.actor(f.machine("page", { page: parallel({ door })({}) }))
+  onTestFinished(() => app.stop())
+  const { open } = app.children.door!.view.send
+  expect(explain(open!())).toMatch("Accepted: stays in page: door shut → opened.")
+  expect(explain(open!())).toMatch("Dropped: it was sent from an earlier shut")
+})
+
 test("explain does not say that a child of a paused parent resumed", () => {
   const clock = virtualClock()
   const leaf = f.machine("on", { on: { tick: f.after(50, "on") } })
@@ -697,6 +706,14 @@ test("explain does not say that a child of a paused parent resumed", () => {
   expect(explain(kid)).not.toMatch("resumes")
   onTestFinished(app.subscribe(() => {}))
   expect(explain(kid)).toMatch(/resumes with its parent, starts tick/)
+})
+
+test("explain foretells the end of a region whose state has an empty name", () => {
+  const inner = f.machine("", { "": { tick: f.after(50, "") } })
+  const app = f.actor(f.machine("page", { page: parallel({ inner })({ close: "home" }), home: {} }))
+  onTestFinished(() => app.stop())
+  const stops = ", stops inner.tick"
+  expect(foretold(app, "close")).toEqual({ asked: stops, did: stops })
 })
 
 const seeded = f.machine("open", { open: { finish: "done" }, done: {} })

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest"
 import { autoSave } from "../examples/auto-save.js"
 import { checkout, openCheckout } from "../examples/checkout.js"
 import { player } from "../examples/overlay.js"
-import { child, parallel } from "../src/compose.js"
+import { child, group, join as all, parallel } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { record, type Recording } from "../src/inspect.js"
 import { inspect } from "../src/visual/index.js"
@@ -633,6 +633,92 @@ test("an event sent after a past step starts what it would have started then", (
   fireEvent.click(button(/^more, /))
   expect(details().getByText("Sent after this step:")).toBeTruthy()
   expect(details().getByText(/^"more" would be accepted: .*, starts uploads\[3\]\.$/)).toBeTruthy()
+})
+
+/** What the panel says that an event does, sent after an earlier step. */
+function after(step: string, event: string) {
+  fireEvent.click(steps().find((item) => item.textContent.includes(step))!)
+  fireEvent.click(button(new RegExp(`^${event}, `)))
+  return details().getByText(new RegExp(`^"${event}" would be accepted: `)).textContent
+}
+
+test("a member of a group's join that finished does not start again after a past step", () => {
+  const half = f.machine("open", { open: { finish: "done" }, done: {} })
+  const model = f.machine("write", {
+    form: group(
+      { write: { look: "check" }, check: { edit: f.stay(), leave: "end" } },
+      { halves: all({ left: [half, "done"], right: [half, "done"] }, "end") },
+    ),
+    end: f.discard,
+  })
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  app.children.left!.attempt("finish")
+  app.attempt("look")
+  app.attempt("leave")
+  open(app)
+  expect(after("look", "edit")).toBe('"edit" would be accepted: stays in check.')
+})
+
+test("a finished child whose guard closed starts again after a past step that opens it", () => {
+  const job = f.machine("open", { open: { finish: "done" }, done: {} })
+  const start = { on: true }
+  const model = f.machine(
+    { state: "work", data: start },
+    {
+      work: f.on(f.data<typeof start>, {
+        set: f.stay((_, on: boolean) => ({ on })),
+        flip: f.stay(({ on }) => ({ on: !on })),
+        leave: "end",
+        job: child(job, { when: ({ on }) => on, done: { done: f.stay((data) => data) } }),
+      }),
+      end: f.discard,
+    },
+  )
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  app.children.job!.attempt("finish")
+  app.attempt("set", false)
+  app.attempt("leave")
+  open(app)
+  expect(after("set", "flip")).toMatch(/, starts job\.$/)
+})
+
+test("a past step does not start again the children that it started", () => {
+  const leaf = f.machine("on", { on: {} })
+  const model = f.machine("shut", {
+    shut: { enter: "page" },
+    page: { leaf: child(leaf), look: f.stay(), leave: "shut" },
+  })
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  app.attempt("enter")
+  app.attempt("leave")
+  open(app)
+  expect(after("enter", "look")).toBe('"look" would be accepted: stays in page.')
+})
+
+test("looking at a past step does not read the keys of a list that was off", () => {
+  const leaf = f.machine("on", { on: {} })
+  const model = f.machine("page", {
+    page: {
+      one: child(leaf),
+      many: child(leaf).each(
+        (): string[] => {
+          throw new Error("No list yet")
+        },
+        { when: () => false },
+      ),
+      leave: "end",
+    },
+    end: {},
+  })
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  app.attempt("leave")
+  open(app)
+  fireEvent.click(steps()[0]!)
+  expect(active()).toBe("State page, active")
 })
 
 test("a step from before the regions ran can be looked at", () => {
