@@ -87,7 +87,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsrs --noEmit && tsrs -p tests/integration/tsconfig.json",
-    "test": "pnpm build && vitest run && vitest run --mode dist",
+    "test": "pnpm build && vitest run && vitest run --mode dist && vitest run --mode compiler",
+    "test:browser": "vitest run --config vitest.browser.config.ts",
     "test:package": "pnpm build && node tests/package/check.mjs",
     "test:peers": "node tests/peers.mjs",
     "format": "oxfmt",
@@ -99,6 +100,7 @@
     "bench:types": "pnpm build && node benchmarks/types.mjs"
   },
   "devDependencies": {
+    "@babel/core": "7.29.21",
     "@changesets/changelog-github": "2.0.1",
     "@changesets/cli": "3.2.0",
     "@solidjs/web": "2.0.6",
@@ -110,6 +112,7 @@
     "@types/react-dom": "19.3.0",
     "@understudy-build/figure": "0.8.0",
     "@vitest/browser-playwright": "5.1.2",
+    "babel-plugin-react-compiler": "1.0.0",
     "esbuild": "0.28.2",
     "fallow": "4.1.0",
     "fast-check": "5.0.1",
