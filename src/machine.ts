@@ -29,6 +29,8 @@ import type {
   Built,
   CheckContract,
   Names as TreeNames,
+  Draft,
+  Hints,
   Initial,
   InitialData,
   InitialRow,
@@ -237,12 +239,15 @@ type NeedsData<D, I, Row = unknown> =
       : Problem<`'${I & string}' needs its starting data. Write { state: '${I & string}', data: ... } instead of its name`>
 // Data belongs to one state. With several possible names it could reach the wrong one.
 type OneName<I> = [Single<I>] extends [never] ? Problem<"Name one state of this machine"> : unknown
+// I is a const parameter, which would also make the data beside it read-only and literal. TypeScript looks
+// for one among the types that the whole argument can have, and does not find it in a conditional type.
+type Name<I> = I extends unknown ? I : never
 /** The place where a machine starts, written like the `initial` of an actor. */
 type Place<Row, D, I, V> =
   IsVoid<I, D> extends true
-    ? { readonly state: I; readonly data?: undefined }
+    ? { readonly state: I & (string | keyof NoInfer<V>); readonly data?: undefined }
     : {
-        readonly state: I & OneName<NoInfer<I>>
+        readonly state: I & OneName<NoInfer<I>> & (string | keyof NoInfer<V>)
         readonly data: Stored<NoInfer<Row>, NoInfer<D>, V>
       }
 type Rows<T, S extends Snapshot> = ResolveResults<DeclaredRows<T>, S>
@@ -288,27 +293,28 @@ type Grouped<T> = { readonly [K in keyof T]?: T[K] } & { readonly [name: string]
  * Start in a state, or in `{ state, data }` when it stores data. The rows determine the public
  * events and the services an actor needs.
  */
-export function machine<const T extends Layout, const I extends Initial<T>, const D = never>(
+export function machine<const T extends Layout, H, const I extends Initial<T>, D = never>(
   initial:
-    | (I & NoInfer<NeedsData<InitialData<T, I>, I, InitialRow<T, I>>>)
-    | Place<InitialRow<T, I>, InitialData<T, I>, I, D>,
-  states: T & NoInfer<CheckTree<T, I>>,
-): Built<T, I>
+    | (Name<I> & NoInfer<NeedsData<InitialData<T, I>, I, InitialRow<T, I>>>)
+    | Place<InitialRow<T, I, D>, InitialData<T, I, D>, I, D>,
+  states: T & Draft<H> & NoInfer<Hints<H, I, D> & CheckTree<T, I, D>>,
+): Built<T, I, never, D>
 export function machine<
   const T extends Layout,
+  H,
   const I extends Initial<T>,
   const P extends TreeNames<T> = never,
-  const D = never,
+  D = never,
   const X extends Initial<T> = never,
 >(definition: {
   readonly initial:
-    | (I & NoInfer<NeedsData<InitialData<T, I>, I, InitialRow<T, I>>>)
-    | Place<InitialRow<T, I>, InitialData<T, I>, I, D>
-  readonly states: T & NoInfer<CheckTree<T, I | X>>
+    | (Name<I> & NoInfer<NeedsData<InitialData<T, I>, I, InitialRow<T, I>>>)
+    | Place<InitialRow<T, I, D>, InitialData<T, I, D>, I, D>
+  readonly states: T & Draft<H> & NoInfer<Hints<H, I, D> & CheckTree<T, I, D, X>>
   readonly internal?: readonly P[]
   /** Other states an actor can start in. No event has to lead to them. */
   readonly starts?: readonly X[]
-}): Built<T, I, P>
+}): Built<T, I, P, D>
 // Keep this an intersection. If any overload returns a plain function type, TypeScript first checks
 // a call such as `actor(machine(...), options)` without its machine, and rejects the valid options.
 /** Declare the states and events up front. The table still determines each edge and its result. */

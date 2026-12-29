@@ -57,7 +57,7 @@ console.log(run.get()) // { state: "review", data: [{ id: "unit", value: 0 }, { 
 
 ### Compute the IDs
 
-When deriving IDs with a function, wrap the routes in a callback `({ to }) => ({ ... })` so TypeScript infers the narrowed ID union before checking your `done` and `fail` functions:
+Pass a function to derive the IDs. TypeScript infers their union before it checks your `done` and `fail` mappers:
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -68,14 +68,11 @@ type Job = { id: "unit" | "api"; enabled: boolean }
 export const checks = f.machine("idle", {
   idle: { run: "testing" },
   testing: f.on(f.data<{ jobs: readonly Job[] }>, {
-    check: batch<number>()(
-      ({ jobs }) => jobs.filter((job) => job.enabled).map((job) => job.id),
-      ({ to }) => ({
-        done: to("done", (_, items) => ({ total: items.reduce((n, item) => n + item.value, 0) })),
-        // `id` is inferred as `"unit" | "api"` here.
-        fail: to("failed", (_, { id }) => ({ id })),
-      }),
-    ),
+    check: batch<number>()(({ jobs }) => jobs.filter((job) => job.enabled).map((job) => job.id), {
+      done: f.to("done", (_, items) => ({ total: items.reduce((n, item) => n + item.value, 0) })),
+      // `id` is inferred as `"unit" | "api"` here.
+      fail: f.to("failed", (_, { id }) => ({ id })),
+    }),
   }),
   done: {}, // TypeScript infers { readonly total: number }.
   failed: {}, // The failure mapper preserves { readonly id: "unit" | "api" }.

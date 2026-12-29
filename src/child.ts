@@ -401,6 +401,8 @@ type ChildKeyField<S> = {
   [K in Field<S>]: S[K] extends Iterable<Key> ? K : never
 }[Field<S>]
 type ChildKeysArg<S> = ChildKeyField<S> | ((data: S) => Iterable<Key>)
+// A function already has its type from the constraint of I. A second one would leave its parameter without.
+type Selector<I, Keys> = I extends string ? Keys : unknown
 type ChildKeyOf<S, I> = I extends (data: never) => Iterable<infer K extends Key>
   ? K
   : I extends keyof S
@@ -426,10 +428,10 @@ type HasWhen<R> = "when" extends KeysOf<R> ? true : false
 export interface EachChild<M, S extends Snapshot> {
   readonly each: {
     <Parent, const KI extends string | ((data: Parent) => Iterable<Key>)>(
-      keys: KI & ChildKeysArg<Parent>,
+      keys: KI & Selector<KI, ChildKeysArg<Parent>>,
     ): Child<M, {}, Parent, readonly [ChildKeyOf<Parent, KI>], false>
     <Parent, const KI extends string | ((data: Parent) => Iterable<Key>), const R extends object>(
-      keys: KI & ChildKeysArg<Parent>,
+      keys: KI & Selector<KI, ChildKeysArg<Parent>>,
       options: R &
         ChildOptions<Parent, S, readonly [ChildKeyOf<Parent, KI>]> &
         NoInfer<FixedExits<R, S>>,

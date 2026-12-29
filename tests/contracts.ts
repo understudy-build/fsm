@@ -1079,8 +1079,8 @@ machine({ state: "list", data: [1] }, { list: data<string[]> })
 anything.next.count({ next: () => 1 })
 // @ts-expect-error a state that stores data needs it from the start
 machine("list", { list: data<string[]> })
-// @ts-expect-error a state without data takes none
-machine({ state: "idle", data: { extra: 1 } }, { idle: {} })
+// @ts-expect-error a state that discards its data takes none
+machine({ state: "idle", data: { extra: 1 } }, { idle: discard })
 // Plain records holding built-in values remain valid, as do open dictionaries.
 const records = machine("empty", {
   empty: { read: "record", reject: "failure", decode: "fields" },

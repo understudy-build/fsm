@@ -79,8 +79,8 @@ type Declare<V> = {
         failure: unknown
       }>
   >
-  <S, const I extends string | ((data: S) => Iterable<Key>), const R>(
-    keys: I & KeysArg<S>,
+  <S, const I extends KeysArg<S>, const R>(
+    keys: I,
     spec: Spec<KeyedWatchSpec<S, KeyOf<S, I>, V>, R> & Exact<R>,
   ): Stream<
     S,
@@ -251,8 +251,8 @@ export function watch<S, const R>(
       failure: unknown
     }>
 >
-export function watch<S, const I extends string | ((data: S) => Iterable<Key>), const R>(
-  keys: I & KeysArg<S>,
+export function watch<S, const I extends KeysArg<S>, const R>(
+  keys: I,
   spec: Spec<KeyedWatchSpec<S, KeyOf<S, I>, void>, R> & Exact<R>,
 ): Stream<
   S,

@@ -1091,7 +1091,7 @@ test("entering a state again starts the work of its regions, whatever data it ca
   // One round out and back, since a rule that always holds would never end.
   let rounds = 0
   const side = f.machine("on", { on: { limit: f.after(10, "off") }, off: {} })
-  const model = f.machine("page", {
+  const states = {
     page: parallel({ side })({
       again: f.to("page", (data: object) => data),
       out: when(
@@ -1105,7 +1105,8 @@ test("entering a state again starts the work of its regions, whatever data it ca
         f.to("page", ({ data }: { data: object }) => data),
       ),
     }),
-  } as never) as never
+  }
+  const model = f.machine("page", states as never) as never
   const codec = persist.tree(model)
   const app = f.actor(model, { clock: clockAt(0) } as never)
   const restore = ok(codec.restore(ok(codec.save(app as never))))
