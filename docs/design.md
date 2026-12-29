@@ -253,9 +253,9 @@ The nested player declares the same machine as the flat one, so the difference i
 
 | Compiler       | Current | Budget |
 | -------------- | ------: | -----: |
-| TypeScript 5.9 |  15,367 | 15,600 |
-| TypeScript 6.0 |  15,446 | 15,700 |
-| TypeScript 7.1 |  15,471 | 15,750 |
+| TypeScript 5.9 |  15,452 | 15,600 |
+| TypeScript 6.0 |  15,531 | 15,700 |
+| TypeScript 7.1 |  15,556 | 15,750 |
 
 TypeScript compares every member of a generic type twice per parameter to learn how it varies. Without variance modifiers, checking `Machine` expands the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members. `observe` and the `useActor` hooks infer from the type of `actor.view` alone, which spares the compiler from taking the whole actor type apart to rebuild the same view.
 
