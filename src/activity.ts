@@ -476,7 +476,7 @@ export type Home = {
   /** All of these states share it. Otherwise it belongs to one visit of one state. */
   readonly group: boolean
   /** One run for each of these. Without it a single run has the key of the plan. */
-  readonly items?: ((data: unknown) => Iterable<unknown>) | undefined
+  readonly items?: ((data: unknown) => readonly unknown[]) | undefined
   /** An event from a caller starts it again. */
   readonly debounce?: true
 }

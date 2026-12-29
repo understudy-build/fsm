@@ -201,18 +201,24 @@ export function manage(plans: readonly Job[], host: Host): Work {
 
     return (after) => {
       // Revoke every run before firing any abort listener. Listeners can resubscribe.
-      each((run) => {
-        const { plan, key, outcome, controller } = run
-        if (kind === "pause" && (run.done || (controller && plan.onUnsubscribe === "finish")))
-          next.set(plan, new Map([[key, run]]))
-        else if (next.get(plan)?.get(key) !== run) {
-          run.over = true
-          if (!production) ended(handles, run, kind)
-          after.push(() => {
-            outcome?.complete(kind === "stop" ? stopped : cancelled)
-            controller?.abort()
+      runs.forEach((family, plan) => {
+        const kept = next.get(plan)
+        if (kept !== family)
+          family.forEach((run, key) => {
+            if (
+              kind === "pause" &&
+              (run.done || (run.controller && plan.onUnsubscribe === "finish"))
+            )
+              next.set(plan, new Map([[key, run]]))
+            else if (kept?.get(key) !== run) {
+              run.over = true
+              if (!production) ended(handles, run, kind)
+              after.push(() => {
+                run.outcome?.complete(kind === "stop" ? stopped : cancelled)
+                run.controller?.abort()
+              })
+            }
           })
-        }
       })
       runs = next
       selected = live
@@ -278,7 +284,8 @@ export function manage(plans: readonly Job[], host: Host): Work {
     start(state, index) {
       prime(state)
       if (ready()) resumed.splice(0).forEach(begin)
-      for (const plan of index == null ? plans : [plans[index]!]) runs.get(plan)?.forEach(begin)
+      if (index == null) each(begin)
+      else runs.get(plans[index]!)?.forEach(begin)
       if (cold) for (const tell of working.hooks) tell()
       cold = false
     },
