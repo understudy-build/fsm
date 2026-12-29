@@ -8,6 +8,7 @@ import type {
   Direct,
   ChoiceOk,
   Keys as UnionKeys,
+  Late,
   One,
   Route,
   Quiet,
@@ -76,11 +77,14 @@ export type Label<V, B> = [B] extends [never]
       : never
     : never
 export type Matched<V, K, B> = [B] extends [never] ? V & K : Case<V, B, K>
-type RequiredArms<V, B> = [V] extends [string]
-  ? string extends V
-    ? never
-    : { readonly by?: never; readonly match: Record<V, unknown> }
-  : { readonly by: B & Discriminant<V>; readonly match: Record<Label<V, B>, unknown> }
+// V is unknown until TypeScript has read an inline service. The table checks the arms once it knows V.
+type RequiredArms<V, B> = unknown extends V
+  ? { readonly by?: unknown; readonly match: object }
+  : [V] extends [string]
+    ? string extends V
+      ? never
+      : { readonly by?: never; readonly match: Record<V, unknown> }
+    : { readonly by: B & Discriminant<V>; readonly match: Record<Label<V, B>, unknown> }
 // Keep both forms available for contextual typing. Once we know the spec,
 // a missing success route should ask for done, even for a tagged result.
 type Finish<V, B, R> = [R] extends [{ done: {}; match: {} }]
@@ -103,7 +107,7 @@ type NoProgress<R> = [R] extends [{ each: {} }]
 type Operation<S, V, R, M = never, B = never, Progress = NoProgress<R>> = Options<S> & {
   readonly input?: keyof S & string
   readonly done?: Choice<S, V>
-  readonly by?: B & Discriminant<V>
+  readonly by?: B & NoInfer<unknown extends V ? unknown : Discriminant<V>>
   readonly match?: {
     readonly [K in keyof M]: Choice<
       S,
@@ -113,7 +117,7 @@ type Operation<S, V, R, M = never, B = never, Progress = NoProgress<R>> = Option
 } & Progress &
   // Capture the caller's whole spec before checking the two ways to finish.
   // Distributing over them first can erase a guard present in just one member.
-  Capture<Finish<V, B, R>, R>
+  Capture<NoInfer<Finish<V, B, R>>, R>
 /**
  * A spec that is checked against D and keeps its own type R. If D were the constraint of R, a typo in
  * `input` would replace R by D, and the table around it could no longer tell where the work leads.
@@ -217,6 +221,11 @@ type MatchOk<Map, F extends string, From, J, V, O, R, M> = [ExtraLabel<J, V>] ex
       }[keyof M]
     >
   : false
+/**
+ * TypeScript can lose the spec of a call that it rejects, and reports why there. The table accepts the
+ * rest and takes every state as a possible destination, so that the mistake is reported once.
+ */
+type Lost<J> = [keyof J & string] extends [never] ? true : false
 type OperationOk<Map, F extends string, From, J, V, P, O, R> = J extends { fail: infer X }
   ? [Exclude<keyof J, OperationKeys>] extends [never]
     ? ChoiceOk<Map, F, From, Failure<J>, O, R, X, "signal"> extends true
@@ -233,7 +242,7 @@ type OperationOk<Map, F extends string, From, J, V, P, O, R> = J extends { fail:
         : false
       : false
     : false
-  : false
+  : Lost<J>
 type WatchOk<Map, F extends string, From, J, V, O, R> = [Exclude<keyof J, WatchKeys<J>>] extends [
   never,
 ]
@@ -436,6 +445,7 @@ export type Branches<C, IncludeWhen extends boolean> = One<
     ? | Success<J>
       | (J extends { each: infer Ep } ? Ep : never)
       | (J extends { fail: infer X } ? X : never)
+      | (Lost<J> extends true ? string : never)
     : C extends { readonly kind: "watch"; readonly spec: infer J }
       ? WatchSuccess<J> | (J extends { fail: infer X } ? X : never)
       : C extends { readonly kind: "timer"; readonly next: infer D }
@@ -654,7 +664,12 @@ export function task<V, S, P, const R, const M, const B extends string = never>(
   types:
     | (DataType<V> & (NoInfer<R> extends { each: unknown } ? Problem<MissingProgress> : unknown))
     | (WithProgress<V, P> &
-        (NoInfer<R> extends { each: unknown } ? unknown : Problem<MissingEach>)),
+        // R is unknown until TypeScript reads the mappers of the spec.
+        (unknown extends R
+          ? unknown
+          : NoInfer<R> extends { each: unknown }
+            ? unknown
+            : Problem<MissingEach>)),
   spec: Settings<S, R> &
     Operation<NoInfer<S>, V, R, M, B, { readonly each?: Choice<NoInfer<S>, P> }>,
 ): Request<S, V, R, R extends { each: unknown } ? P : never>
@@ -676,8 +691,7 @@ type ServiceInput<S, I, K extends keyof S> = unknown extends S
   ? I
   : NoInfer<[K] extends [never] ? S : S[K]>
 
-// TypeScript checks a nested to() against the first overload while a plain
-// row's data is still never. Only a service that takes the whole state can
+// TypeScript checks a nested to() while a plain row's data is still never. Only a service that takes the whole state can
 // supply that type. Check for input before inferring its key from the spec.
 type Whole<S, K, I> = [S] extends [never]
   ? Parameter<K, I>
@@ -696,12 +710,16 @@ type Mapped<S, V, D> = Options<S> & {
 
 // On an invalid call TypeScript keeps the partial spec. Leave a missing
 // failure route unreachable so only run() reports it, not the whole machine.
-type RunSpec<R> = (R extends { fail: unknown } ? R : R & { readonly fail: never }) &
+type RunSpec<R> = (unknown extends R
+  ? unknown
+  : R extends { fail: unknown }
+    ? R
+    : R & { readonly fail: never }) &
   Provider<{ bound: true }>
 
 // Keep S visible in the return type so on(data<T>, ...) can supply it before
 // TypeScript checks an inline service. Otherwise I comes from the function.
-/** Bind an async service. Use `done: { to, map }` when the service and mapper are both inline. */
+/** Bind an async service. A mapper in `done` or `match` knows its result, even of an inline service. */
 export function run<S, I, V, const D, const R, const K extends keyof S & string = never>(
   run: Task<ServiceInput<S, I, K>, V>,
   spec: Settings<S, R> &
@@ -723,7 +741,7 @@ export function run<
 >(
   run: Task<ServiceInput<S, I, K>, V>,
   spec: Settings<S, R> &
-    Operation<NoInfer<unknown extends S ? Parameter<K, I> : S>, V, R, M, B> & {
+    Operation<NoInfer<Whole<S, K, I>>, V, R, M, B> & {
       readonly input?: K
     },
 ): Request<S & (unknown extends S ? Parameter<K, I> : unknown), V, RunSpec<R>>
@@ -822,6 +840,7 @@ export function after<S, const C extends Choice<S, void>>(
         readonly next: C
       },
 ): Timer<C, S>
+export function after<T>(...late: Late): () => T
 export function after(
   ms: number,
   options:

@@ -247,10 +247,13 @@ const mistakes = {
     missingData,
   'f.machine("idle", { idle: { submit: f.to("loaded", () => ({ id: 42 })) }, loaded: { cancel: f.to("other", order => order.id) }, other: {} })':
     missingData,
-  'f.run(count, { input: "city", done: f.to("ready", (order, n) => order.city), fail: "idle" })':
-    missingData,
-  'f.run(count, { input: "city", done: "ready", fail: f.to("failed", (order, e) => order.id) })':
-    missingData,
+  'f.run(count, { input: "city", done: "ready", fail: f.to("failed", (order, e) => order.id) })': {
+    only: "Property 'id' does not exist on type",
+  },
+  [`f.machine("a", { a: { go: "b" }, b: f.on(${city}, { load: f.task({ input: "cty", done: "c", fail: f.to("d", () => 1) }) }), c: {}, d: {} })`]:
+    { only: `Type '"cty"' is not assignable to type '"city"'.` },
+  [`f.machine("a", { a: { go: "b" }, b: f.on(${city}, { load: f.run(count, { input: "city", dne: "c", fail: f.to("d", () => 1) }) }), c: {}, d: {} })`]:
+    { only: "'dne' does not exist" },
   'f.run(count, { done: "ready", fail: f.to("failed", (city, error) => city.missing) })': {
     only: "Property 'missing' does not exist on type 'string'",
   },

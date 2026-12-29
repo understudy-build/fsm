@@ -2,7 +2,7 @@ import type { Context, Row } from "./activity.js"
 import type { Definition, InvalidRows } from "./author.js"
 import { shape } from "./edge.js"
 import { checkRow, compile, compound, expand, type Definition as Table } from "./graph.js"
-import type { Group, Common } from "./hierarchy.js"
+import type { Common, Draft, Group } from "./hierarchy.js"
 import { membership, invalid } from "./model.js"
 
 // Every row has to be a table that is always there.
@@ -19,8 +19,8 @@ type CheckRows<T> = [keyof T & string] extends [never]
  * Share events and work across states. The states keep the names you write, and
  * `machine.groups` tests whether one of them is active. A local event handler always wins.
  */
-export function group<const T extends Definition, const C extends Common<T> = {}>(
-  states: T & NoInfer<CheckRows<T>>,
+export function group<const T extends Definition, H, const C extends Common<H> = {}>(
+  states: T & Draft<H> & NoInfer<CheckRows<T>>,
   common?: C,
 ): Group<T, C>
 export function group(states: Definition, common: object = {}): unknown {

@@ -253,15 +253,21 @@ The nested player declares the same machine as the flat one, so the difference i
 
 | Compiler       | Current | Budget |
 | -------------- | ------: | -----: |
-| TypeScript 5.9 |  15,452 | 15,600 |
-| TypeScript 6.0 |  15,531 | 15,700 |
-| TypeScript 7.1 |  15,556 | 15,750 |
+| TypeScript 5.9 |  16,401 | 16,550 |
+| TypeScript 6.0 |  16,483 | 16,650 |
+| TypeScript 7.1 |  16,512 | 16,700 |
 
 TypeScript compares every member of a generic type twice per parameter to learn how it varies. Without variance modifiers, checking `Machine` expands the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members. `observe` and the `useActor` hooks infer from the type of `actor.view` alone, which spares the compiler from taking the whole actor type apart to rebuild the same view.
 
 After changing public types, run `pnpm run bench:types` to measure them and `pnpm run test:package` to compile the declarations that a second package emits.
 
 `f.task` and the other calls that take settings infer the type of what you wrote, then check it against what the call accepts (`Settings` in `src/activity.ts`). Checking it as the constraint of the type parameter would lose it: after one misspelled setting, TypeScript infers the constraint instead, and `done` and `fail` get blamed for a mistake in `input`.
+
+TypeScript types the arguments of a call in two passes, and `f.machine` uses both to type a mapper from the table around it:
+
+- TypeScript leaves a nested call for the second pass when one of its overloads is generic and returns a function. `f.to`, `f.stay`, `f.after`, `when`, `debounce` and `deadline` have such an overload (`Late` in `src/edge.ts`), which nothing can call. The first pass then types every service.
+- An unfinished cell stops TypeScript from inferring the type parameter of the whole table, but a mapped type still infers the finished cells. `Draft` in `src/hierarchy.ts` collects them, and `Hints` works out from them what each undeclared state receives.
+- `f.run`, `f.task` and `batch` settle in the first pass, so in an undeclared state they cannot read what other work supplies. Starting data is known by then, and `Hints` offers it to them.
 
 [A machine inside a generic function](reference/types.md#reuse-a-machine-for-any-type) stores a type parameter `T` that TypeScript cannot take apart yet. It holds back the answer to a conditional type such as `[T] extends [void]`, and every type built on that answer stays unsettled: the machine's own states and events, then the parameter of `f.actor`, which matched nothing. The types in `src/model.ts` therefore never ask that question about user data directly:
 

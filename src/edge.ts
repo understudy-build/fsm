@@ -91,19 +91,37 @@ type Mapper<S, E, D> = <State>(
   payload: E,
 ) => D
 
+/** A mapper without parameters runs on any data, so its route says nothing about the state it is in. */
+type Mapped<F, S, E, K extends string | null, D> = F extends (...args: infer A) => unknown
+  ? A extends []
+    ? Fixed<K, D>
+    : Route<S, E, K, D>
+  : Route<S, E, K, D>
+type Fixed<K extends string | null, D> = { readonly to: K; readonly map: () => D }
+
+/**
+ * TypeScript types the arguments of a call from left to right, but the mapper of a nested call at once, before
+ * the call around it knows more. It leaves a nested call for last when one of its overloads is generic
+ * and returns a function. So each function that takes a mapper has this overload, which nothing can call:
+ * `run(async (city) => ..., { done: to("ready", (_, result) => ...) })` then knows its result.
+ */
+export type Late = [never, never, never]
+
 /** Enter a state, which starts a new visit even from the same state. A mapper computes its data. */
 export function to<const K extends string>(target: K): Direct<K>
-export function to<const K extends string, S, E, const D>(
+export function to<const K extends string, S, E, const D, F>(
   target: K,
-  map: Mapper<S, E, D>,
-): Route<S, E, K, D>
+  map: Mapper<S, E, D> & F,
+): Mapped<F, S, E, K, D>
+export function to<T>(...late: Late): () => T
 export function to(target: string, map?: unknown): unknown {
   return { to: target, map }
 }
 
 /** Replace the current state's data without leaving its visit. */
 export function stay(): Direct<null>
-export function stay<S, E, const D>(map: Mapper<S, E, D>): Route<S, E, null, D>
+export function stay<S, E, const D, F>(map: Mapper<S, E, D> & F): Mapped<F, S, E, null, D>
+export function stay<T>(...late: Late): () => T
 export function stay(map?: unknown): unknown {
   return { to: null, map }
 }
@@ -233,7 +251,7 @@ type BranchOk<Map, F extends string, From, Event, O, R, C, Pass, Delivery = "val
         : Accepts<Map[K], Event, C>
       : false
     : false
-  : Takes<C, From, Event> extends Mapped<infer K extends string | null, infer Res>
+  : Takes<C, From, Event> extends Computed<infer K extends string | null, infer Res>
     ? [string | null] extends [K]
       ? false
       : (K extends null ? F : K) extends infer Dest
@@ -244,7 +262,7 @@ type BranchOk<Map, F extends string, From, Event, O, R, C, Pass, Delivery = "val
           : false
         : false
     : false
-type Mapped<K extends string | null, D> = {
+type Computed<K extends string | null, D> = {
   readonly to: K
   readonly map: (...args: never[]) => D
 }

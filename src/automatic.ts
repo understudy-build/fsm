@@ -1,5 +1,5 @@
 import { reply, type Context, type Outcome, type Branch } from "./activity.js"
-import { deliver, type Batch } from "./edge.js"
+import { deliver, type Batch, type Late } from "./edge.js"
 import { expand, type Result } from "./graph.js"
 import {
   trail,
@@ -85,6 +85,7 @@ export function when<S, const C extends Branch<S, void>>(
   test: (data: S) => boolean,
   next: C,
 ): Rule<C, S>
+export function when<T>(...late: Late): () => T
 export function when(test: (data: unknown) => boolean, next: Outcome): unknown {
   return {
     kind: "when",

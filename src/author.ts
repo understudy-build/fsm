@@ -258,28 +258,54 @@ type InferRow<
   A extends [unknown],
   K extends string,
   S extends Snapshot,
+  Z,
   D extends [unknown] = IsNever<R, A[0]> extends true ? Requirements<R, A> : A,
-> = [D] extends [never] ? R : R & InferredRow<InputData<D[0], K, S>>
-type InputData<V, K extends string, S extends Snapshot> = [S] extends [never]
+> = [D] extends [never]
+  ? IsVoid<K, Sown<K, Z>> extends true
+    ? R
+    : R & InferredRow<Sown<K, Z>>
+  : R & InferredRow<InputData<D[0], K, S, Z>>
+type InputData<V, K extends string, S extends Snapshot, Z> = [S] extends [never]
   ? IsAny<K, V> extends true
     ? unknown
-    : IsNever<K, V> extends true
-      ? void
-      : V
+    : IsVoid<K, Sown<K, Z>> extends true
+      ? IsNever<K, V> extends true
+        ? void
+        : V
+      : Fits<K, V, Sown<K, Z>> extends true
+        ? Sown<K, Z>
+        : V
   : Variant<S, K>["data"]
+/** The state where a machine starts, and the data that it starts with. */
+export type Seed<I = unknown, D = unknown> = { readonly state: I; readonly data: D }
+// TypeScript asks about any string before it has read the table, and then takes the data as given.
+type Sown<K, Z> = [Z] extends [never]
+  ? void
+  : Z extends Seed<infer I, infer D>
+    ? K extends I
+      ? D
+      : string extends K
+        ? D
+        : void
+    : void
 // Skip inference unless a plain row could receive a value or own a bound service.
 type Plain<T> = { [K in keyof T]: typeof shape extends keyof T[K] ? never : K }[keyof T]
 type Producers<C> = C extends string ? never : C extends Bound ? string : Branches<C, true>
-export type ResolveResults<T, S extends Snapshot = never> = [
-  Plain<T> & Target<Producers<CellValues<T>>>,
+export type ResolveResults<T, S extends Snapshot = never, Z = never> = [
+  Plain<T> & (Target<Producers<CellValues<T>>> | Z["state" & keyof Z]),
 ] extends [never]
   ? T
-  : ResolveRows<T, S>
-type ResolveRows<T, S extends Snapshot, A = Arrivals<CellValues<T>, never>> = {
+  : ResolveRows<T, S, Z>
+type ResolveRows<T, S extends Snapshot, Z = never, A = Arrivals<CellValues<T>, never>> = {
   [K in keyof T]: T[K] extends Discard | State<unknown, unknown>
     ? T[K]
-    : InferRow<T[K], Delivered<A, K & string>, K & string, S>
+    : InferRow<T[K], Delivered<A, K & string>, K & string, S, Z>
 }
+
+/** The data that a table and a seed supply to the undeclared state K, before the table lists all of K. */
+export type Supplied<T, K extends string, Z> = Data<
+  InferRow<K extends keyof T ? T[K] : {}, Delivered<Arrivals<CellValues<T>, never>, K>, K, never, Z>
+>
 
 // A direct success receives the input of its destination, before any schema transforms it.
 type ResultOf<T, F, J> = J extends { done: infer C extends string | Unmapped<string | null> }

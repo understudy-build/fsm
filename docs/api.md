@@ -277,7 +277,7 @@ app.stop()
 ```
 
 - A caller can override `fetch` with `f.actor(report, { tasks: { fetch: anotherFetch } })`. Use [`f.task`](work.md#read-a-task-outcome) to require an implementation from every caller.
-- `done` and `fail` accept a state name, `f.to`, `f.stay` or an array of branches. For `f.run`, use [`done: { to, map }`](work.md#map-a-service-result) to infer the result when both the service and mapper are inline.
+- `done` and `fail` accept a state name, `f.to`, `f.stay` or an array of branches. A mapper [knows the result](work.md#map-a-service-result) of an inline service.
 - If an `f.stay` can update data while a task runs, TypeScript requires `input` or `key` on the task so you decide [when it restarts](work.md#choose-when-work-restarts).
 - Task and timer replies are private: callers cannot forge them through `view.send`.
 
@@ -288,6 +288,7 @@ A direct transition such as `open: "draft"` takes its payload type from the dest
 1. An explicit `f.data<T>`, `f.returns(fn)` or `f.schema(validator)` fixes the type. A schema accepts its input type and stores its parsed output. Use `f.discard` to keep the state empty.
 2. Otherwise, TypeScript combines incoming values from mappers, successful tasks, watches and child completions into a union. With `emit`, only the first argument becomes data. Neither `f.skip` nor `f.refuse` contributes a value.
 3. Without incoming values, the state must satisfy [all its `f.run` parameters](work.md#race-two-lookups). If nothing requires data, the event takes no argument.
+4. Starting data, `{ state, data }`, types the first state when the rules above find nothing, or only values that fit it.
 
 A timer carries no payload. A bare failure or string `match` label selects a state without supplying data unless the destination declares it. Use `f.to("ready", data => data)` to carry existing state data forward.
 

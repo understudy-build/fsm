@@ -3,11 +3,11 @@ import { check, pipe, string, unknown } from "valibot"
 import { account, type Permissions } from "../examples/account.js"
 import { search as city } from "../examples/city.js"
 import { search } from "../examples/search.js"
-import { watch } from "../src/activities.js"
+import { batch, deadline, debounce, watch } from "../src/activities.js"
 import { child, join } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { simulate } from "../src/verify.js"
-import { emit, waitFor, type OutputOf } from "../src/workflow.js"
+import { emit, waitFor, when, type OutputOf } from "../src/workflow.js"
 import { report } from "./data-contracts.js"
 import {
   combined,
@@ -526,3 +526,164 @@ same<Account["profile"], { name: string }>(true)
 same<Account["permissions"], Permissions>(true)
 same<f.DataOf<typeof account, "failed">["reason"], "profile" | "permissions" | "timeout">(true)
 same<f.ReasonOf<typeof account>, "current team">(true)
+
+// A nested mapper waits for the inline service beside it.
+const find = async (name: string): Promise<Place> => ({ place: name })
+const nested = f.machine("idle", {
+  idle: { search: "loading" },
+  loading: f.on(f.data<string>, {
+    lookup: f.run(async (name) => ({ place: name.trim() }), {
+      done: f.to("ready", (from, found) => {
+        same<typeof from, string>(true)
+        same<typeof found, Place>(true)
+        return { from, found }
+      }),
+      fail: "idle",
+    }),
+  }),
+  ready: {},
+})
+same<f.DataOf<typeof nested, "ready">, { readonly from: string; readonly found: Place }>(true)
+
+// Without a declaration, the parameter of the service types the mapper of either outcome.
+const failing = f.machine("idle", {
+  idle: { search: "loading" },
+  loading: {
+    lookup: f.run(find, {
+      done: "ready",
+      fail: f.to("failed", (from) => {
+        same<typeof from, string>(true)
+        return { from }
+      }),
+    }),
+  },
+  ready: {},
+  failed: {},
+})
+same<f.DataOf<typeof failing, "failed">, { readonly from: string }>(true)
+
+// A selected field is what the mapper of an undeclared state can read of its data.
+f.run(find, {
+  input: "city",
+  done: f.to("ready", (from) => {
+    same<typeof from.city, string>(true)
+  }),
+  fail: "failed",
+})
+
+// `match` reads the tag and each variant from an inline service.
+const opened = f.machine("idle", {
+  idle: { open: "loading" },
+  loading: f.on(f.data<string>, {
+    fetch: f.run(
+      async (name): Promise<{ kind: "found"; rows: number } | { kind: "none" }> =>
+        name ? { kind: "found", rows: name.length } : { kind: "none" },
+      {
+        by: "kind",
+        match: { found: f.to("ready", (_, { rows }) => rows), none: f.to("idle", () => {}) },
+        fail: "idle",
+      },
+    ),
+  }),
+  ready: {},
+})
+same<f.DataOf<typeof opened, "ready">, number>(true)
+
+// A state without a declaration takes its data from the work that leads to it, in every kind of entry.
+const undeclared = f.machine("idle", {
+  idle: { search: "loading" },
+  loading: { lookup: f.run(find, { done: "ready", fail: "idle" }) },
+  ready: {
+    rename: f.stay((data, place: string) => {
+      same<typeof data, Place>(true)
+      return { ...data, place }
+    }),
+    save: [f.to("saved", ({ place }) => (place ? place.length : f.skip)), "idle"],
+    expire: f.after(
+      10,
+      f.to("saved", ({ place }) => place.length),
+    ),
+    settle: debounce(
+      10,
+      f.to("saved", ({ place }) => place.length),
+    ),
+    end: deadline(({ place }) => place.length, "idle"),
+    skip: when(
+      ({ place }) => place === "",
+      f.to("saved", ({ place }) => place.length),
+    ),
+  },
+  saved: {},
+})
+same<f.DataOf<typeof undeclared, "ready">, Place>(true)
+same<f.DataOf<typeof undeclared, "saved">, number>(true)
+
+// The data a machine starts with types its first state, and the work in it.
+const seeded = f.machine(
+  { state: "draft", data: { title: "", ids: ["a"] } },
+  {
+    draft: {
+      edit: f.stay((data, title: string) => ({ ...data, title })),
+      save: f.task(f.data<number>, {
+        input: "title",
+        done: f.to("saved", ({ title }, size) => ({ title, size })),
+        fail: f.to("failed", ({ title }) => title),
+      }),
+      load: batch<number>()(({ ids }) => ids, {
+        done: f.to("saved", ({ title }, items) => ({ title, size: items.length })),
+        fail: f.to("failed", (_, { id }) => id),
+      }),
+    },
+    saved: {},
+    failed: {},
+  },
+)
+same<f.DataOf<typeof seeded, "draft">, { title: string; ids: string[] }>(true)
+same<f.TaskOf<typeof seeded, "save">, f.Task<string, number>>(true)
+same<f.DataOf<typeof seeded, "failed">, string>(true)
+const edited = seeded.next.edit("Field notes")
+same<typeof edited.data.title, string>(true)
+// @ts-expect-error the starting data does not hold a number as title
+seeded.next.edit(1)
+
+// Each distinct way to get the mapper of an undeclared state wrong.
+f.machine("idle", {
+  idle: { search: "loading" },
+  loading: { lookup: f.run(find, { done: "ready", fail: "idle" }) },
+  ready: {
+    // @ts-expect-error the work supplies no such field
+    save: f.to("idle", (data) => void data.city),
+  },
+})
+f.machine("idle", {
+  idle: { search: "loading" },
+  loading: { lookup: f.run(find, { done: "ready", fail: "idle" }) },
+  ready: {
+    // @ts-expect-error the mapper reads other data than the work supplies
+    save: f.to("idle", (data: { city: string }) => void data.city),
+  },
+})
+f.machine("idle", {
+  // @ts-expect-error nothing supplies data to idle
+  idle: { open: f.to("ready", (data) => data.title) },
+  ready: {},
+})
+
+// An inline selector reads the state that holds the watch or the children.
+type Room = { id: string }
+const rooms = f.machine("closed", {
+  closed: { open: "open" },
+  open: f.on(f.data<{ rooms: readonly Room[] }>, {
+    beds: watch<number>()(({ rooms }) => rooms.map((room) => room.id), {
+      each: f.stay(({ rooms }, { id, value }) => {
+        same<typeof id, string>(true)
+        same<typeof value, number>(true)
+        return { rooms: rooms.filter((room) => room.id !== id) }
+      }),
+    }),
+    lamps: child(f.machine("off", { off: { toggle: "on" }, on: {} })).each(({ rooms }) =>
+      rooms.map((room) => room.id),
+    ),
+  }),
+})
+same<f.InputOf<typeof rooms, "open">, { rooms: readonly Room[] }>(true)

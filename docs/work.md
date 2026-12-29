@@ -79,7 +79,7 @@ console.log(declined.data.id) // 42
 
 With `input: "id"`, the service only describes one field. To read the whole order in a mapper or another handler, declare `paying` with `f.on(f.data<Order>, { ... })`.
 
-When the service and mapper are both inline, use `done: { to, map }`. TypeScript can then infer the service's return type before checking `map`. A nested `f.to` call can leave `result` typed as `unknown` unless you annotate it.
+The service and the mapper can both be inline. TypeScript reads the service first, so the mapper knows its result.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -91,11 +91,8 @@ const search = f.machine("idle", {
       // TypeScript infers city as string from the loading state.
       async (city) => ({ place: city === "Lyon" ? "Fourvière" : "No match" }),
       {
-        done: {
-          to: "ready",
-          // TypeScript infers result as { place: string } from the service.
-          map: (_, result) => result.place,
-        },
+        // TypeScript infers result as { place: string } from the service.
+        done: f.to("ready", (_, result) => result.place),
         fail: "idle",
       },
     ),
@@ -113,7 +110,7 @@ if (view.is("idle")) {
 app.stop()
 ```
 
-Both forms run the same transition. The mapper receives the full state data and the raw service result, even when `input` selects one field for the service. The task promise keeps the raw result.
+`done: { to: "ready", map }` runs the same transition. The mapper receives the full state data and the raw service result, even when `input` selects one field for the service. The task promise keeps the raw result.
 
 ### Chain two services
 
@@ -187,7 +184,26 @@ Here `next` supplies the winning reply by hand. In a live actor, the first succe
 
 ### Give an inline handler its data type
 
-An inline handler may need the state type before TypeScript has checked the whole table. Use `f.returns(fn)` to infer the data from a mapper or service without calling it.
+A mapper in a plain state reads the data that a service, or the start of the machine, puts there:
+
+```ts
+import * as f from "@understudy-build/fsm"
+
+const lookup = async (city: string) => ({ place: city === "Lyon" ? "Fourvière" : "No match" })
+const places = f.machine("idle", {
+  idle: { search: "loading" },
+  loading: { read: f.run(lookup, { done: "ready", fail: "idle" }) },
+  ready: {
+    // TypeScript infers { place: string } from lookup.
+    uppercase: f.stay(({ place }) => ({ place: place.toUpperCase() })),
+  },
+})
+
+const ready = places.next.search("Lyon").next["read.done"]({ place: "Fourvière" })
+console.log(ready.next.uppercase().data) // { place: "FOURVIÈRE" }
+```
+
+Declare the state in two cases: its data comes from another mapper, or an inline service or task in the state reads the data. TypeScript types those before it has checked the whole table. The first state of a machine that starts with data needs no declaration in either case. Use `f.returns(fn)` to infer the data from a mapper or service without calling it.
 
 ```ts
 import * as f from "@understudy-build/fsm"

@@ -1,4 +1,4 @@
-import type { Bound, Declaration, Local, Request, Timer } from "./activity.js"
+import type { Bound, Declaration, Handler, Local, Scheduled, Request, Timer } from "./activity.js"
 import type {
   CheckReach,
   Data,
@@ -10,13 +10,15 @@ import type {
   Definition,
   EventNames,
   Inferred,
+  Seed,
+  Supplied,
   Valid,
 } from "./author.js"
 import type { Rule } from "./automatic.js"
 import type { Child, Join, DeclarationOf } from "./child.js"
 import type { Direct, Route } from "./edge.js"
 import type { compound } from "./graph.js"
-import type { Single, Snapshot, StateAt, Variant } from "./model.js"
+import type { IsNever, Single, Snapshot, StateAt, Variant } from "./model.js"
 import type { History } from "./scope.js"
 import type { Stream } from "./watch.js"
 
@@ -59,6 +61,57 @@ export type Matches<V, P extends string> = [
   : P extends keyof V
     ? V[P | Extract<keyof V & string, `${P}.${string}`>]
     : V[Extract<keyof V & string, `${P}.${string}`>]
+
+/**
+ * A table as TypeScript knows it before it reads the last mappers, which are unknown until then. It
+ * infers nothing for a type parameter from such a table, but does for each cell of a mapped type.
+ * Inference looks into both arms of a conditional type. The answer is always unknown, so that the
+ * draft neither checks the table nor gives its cells a type.
+ */
+export type Draft<H> = [H] extends [never]
+  ? unknown
+  : [H, 0] extends [unknown, 1]
+    ? Cells<H>
+    : unknown
+type Cells<H> = {
+  readonly [F in keyof H]: H[F] & { readonly [J in keyof H[F]]: H[F][J] }
+}
+
+type Unread<R> = { [J in keyof R]: unknown extends R[J] ? J : never }[keyof R]
+// A row of nothing but unread mappers is unknown as a whole.
+type Read<H> = {
+  [F in keyof H]: unknown extends H[F]
+    ? {}
+    : [Unread<H[F]>] extends [never]
+      ? H[F]
+      : Omit<H[F], Unread<H[F]>>
+}
+/**
+ * What an unread mapper of a draft receives in a state without a declaration: the data that the work and
+ * the start of the machine supply.
+ *
+ * TypeScript looks for the type of a cell in both arms of a conditional type when the row is an object
+ * literal, and settles the condition first when the row is a call. So a row built by `on` or
+ * `group`, which types its own cells, gets the neutral arm.
+ */
+export type Hints<H, I, D> = {
+  readonly [F in keyof H]: [H, 0] extends [unknown, 1] ? HintRow<H, F, I, D> : object
+}
+type HintRow<H, F extends keyof H, I, D> = {
+  readonly [J in string]: Hint<
+    [H] extends [never] ? (F extends I ? Reads<D> : unknown) : HintData<H, F, I, D>
+  >
+}
+// Work that learned of unknown data would stop reading its input from its own service.
+type Hint<S> = Handler<S> | readonly Handler<S>[] | ([unknown] extends [S] ? never : Scheduled<S>)
+// The tuple keeps TypeScript from working out what the data could be for any table.
+type HintData<H, F, I, D> = [
+  Supplied<DeclaredRows<Read<H>>, F & string, Sow<Enter<I, Entries<Read<H>>>, D>>,
+] extends [infer S]
+  ? Reads<S>
+  : unknown
+// A state without data gives its mappers the usual advice to declare some.
+type Reads<S> = [S] extends [void] ? unknown : S
 
 // Shared work is declared before the surrounding machine can infer a plain
 // leaf's data. The flattened table checks each leaf against the shared handler.
@@ -218,20 +271,24 @@ type Leaves<T, G, P extends string = "", A = {}, Common = {}> = {
     : { name: Path<P, K>; row: Inherit<Row<T[K], A, G>, Common> }
 }[keyof T & string]
 type LeavesByName<T> = { [L in Leaves<T, Entries<T>> as L["name"]]: L["row"] }
-type Flat<T> = ResolveResults<LeavesByName<T>>
+type Flat<T, Z = never> = ResolveResults<LeavesByName<T>, never, Z>
 type Nested<T> = Extract<T[keyof T], { readonly [compound]: unknown }>
 export type DeclaredRows<T> = [Nested<T>] extends [never] ? T : LeavesByName<T>
-export type Table<T> = [Nested<T>] extends [never] ? ResolveResults<T> : Flat<T>
+export type Table<T, I = never, D = never> = [Nested<T>] extends [never]
+  ? ResolveResults<T, never, Sow<I, D>>
+  : Flat<T, Sow<Enter<I, Entries<T>>, D>>
+/** Starting data supplies a state that nothing else does. */
+type Sow<I, D> = IsNever<I, D> extends true ? never : Seed<I, D>
 /** Every state or group a machine can start in. */
 export type Initial<T> =
   | (keyof Table<T> & string)
   | ([Nested<T>] extends [never] ? never : keyof Entries<T> & string)
 /** The stored data of the state where the machine starts. */
-export type InitialData<T, I> =
-  InitialRow<T, I> extends { readonly "(regions)": unknown } ? void : Data<InitialRow<T, I>>
-export type InitialRow<T, I> = [Nested<T>] extends [never]
-  ? ResolveResults<T>[I & keyof T]
-  : Flat<T>[Enter<I, Entries<T>> & keyof Flat<T>]
+export type InitialData<T, I, D = never> =
+  InitialRow<T, I, D> extends { readonly "(regions)": unknown } ? void : Data<InitialRow<T, I, D>>
+export type InitialRow<T, I, D = never> = [Nested<T>] extends [never]
+  ? Table<T, I, D>[I & keyof Table<T, I, D>]
+  : Table<T, I, D>[Enter<I, Entries<T>> & keyof Table<T, I, D>]
 export type Names<T> = EventNames<Table<T>>
 type Conflicts<Row, Parent> = {
   [K in keyof Row & keyof Parent & string]: Extract<Row[K] | Parent[K], Declaration> extends never
@@ -306,19 +363,23 @@ type LocatedAt<T, K extends keyof T & string, V, P extends string, Common> =
 type Located<T, V, P extends string = "", Common = never> = {
   readonly [K in keyof T & string]: LocatedAt<T, K, V, P, Common>
 }
-type CheckEntry<T, K extends keyof T & string, V> = [InvalidNames<T, K>] extends [never]
-  ? Flat<T> extends V
+type CheckEntry<T, K extends keyof T & string, V, R = Flat<T>> = [InvalidNames<T, K>] extends [
+  never,
+]
+  ? R extends V
     ? unknown
     : LocatedAt<T, K, V, "", never>
   : { readonly invalidStateOrActivityName: InvalidNames<T, K> }
 // TypeScript resolves both arms of a conditional type for a generic table, but waits to read a
 // mapped type. Keep both checks mapped over plain keys, so that a machine without groups never
 // pays for them.
-type CheckLayout<T, I> = {
-  readonly [K in keyof T & string]: CheckEntry<T, K, Valid<Flat<T>, Enter<I, Entries<T>>>>
+type CheckLayout<T, I, R> = {
+  readonly [K in keyof T & string]: CheckEntry<T, K, Valid<R, Enter<I, Entries<T>>>, R>
 }
-/** Check a table whose actors start in I. */
-export type CheckTree<T, I> = [Nested<T>] extends [never] ? Valid<Table<T>, I> : CheckLayout<T, I>
+/** Check a table whose actors start in I, or in one of X. */
+export type CheckTree<T, I, D = never, X = never> = [Nested<T>] extends [never]
+  ? Valid<Table<T, I, D>, I | X>
+  : CheckLayout<T, I | X, Table<T, I, D>>
 type Saved<C> = C extends readonly [History<infer P>, unknown] ? P : never
 type HistoryNames<R> = { [K in keyof R]: Saved<R[K][keyof R[K]]> }[keyof R]
 // Declared here, not imported: an exported alias would appear in the declarations an app emits,
@@ -357,13 +418,13 @@ type MissingStates<K> = [K] extends [never] ? unknown : { readonly missingState:
  * and not as its flat rows. Memberships are an argument of `Machine`, because a type that wraps it
  * makes every caller infer from it member by member.
  */
-export type Chart<T, I, P extends string> = Inferred<
-  Flat<T>,
+export type Chart<T, I, P extends string, D = never> = Inferred<
+  Table<T, I, D>,
   Enter<I, Entries<T>>,
   P,
-  Remembered<Flat<T>>,
+  Remembered<Table<T, I, D>>,
   Memberships<T>
 >
-export type Built<T, I, P extends string = never> = [Nested<T>] extends [never]
-  ? Inferred<Table<T>, I, P>
-  : Chart<T, I, P>
+export type Built<T, I, P extends string = never, D = never> = [Nested<T>] extends [never]
+  ? Inferred<Table<T, I, D>, I, P>
+  : Chart<T, I, P, D>
