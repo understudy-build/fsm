@@ -6,10 +6,10 @@ import {
   type Services as Bound,
 } from "./activity.js"
 import type { Key, Options } from "./actor.js"
-import { complete, select, start, terminal, type Branches, type Slot } from "./branches.js"
+import { choose, complete, start, terminal, type Branches, type Slot } from "./branches.js"
 import type { ChildRef } from "./child.js"
 import { adopt } from "./journal.js"
-import type { Host, Owner, Selection, Work } from "./lifetime.js"
+import type { Host, Job, Owner, Work } from "./lifetime.js"
 import type { Machine } from "./machine.js"
 import { fault, invalid, runtime, rawBrowser, type Event, type Snapshot } from "./model.js"
 import { expose } from "./ref.js"
@@ -58,17 +58,14 @@ export function mount(plans: readonly Plan[], host: Host): Work {
   const children = plans.filter((plan) => plan.kind === "child")
   const services = new Map(Object.entries(opts?.children ?? {}))
   // Regions take their own plans off this list.
-  const jobs = plans.filter((plan) => plan.kind !== "child") as Exclude<
-    Plan,
-    { members: unknown }
-  >[]
+  const jobs = plans.filter((plan) => plan.kind !== "child") as Job[]
   const work = jobs[0]?.[runtime](jobs, { ...host, opts: { ...opts, children: undefined } })
   if (!control) validate(plans, opts)
   const store = views()
   const restore = opts?.restore
   let branches: Branches<Handle> | undefined =
     restore && !host.owner?.terminal(host.entry)
-      ? select(children, { step: host.entry, restore: restore.children })
+      ? choose(children, { step: host.entry, restore: restore.children })
       : undefined
   // Read handles and snapshots in selection order, including retained visits.
   function keyed(plan: ChildPlan, field: "ref" | "view") {
@@ -137,13 +134,6 @@ export function mount(plans: readonly Plan[], host: Host): Work {
     const owner: Owner = {
       report: host.report,
       terminal: exits,
-      retain(state, live) {
-        if (!exits(state)) return
-        const retained: Selection = new Map()
-        for (const [job, activation] of live)
-          if (job.keep?.(state.state)) retained.set(job, activation)
-        return retained
-      },
       commit(state) {
         if (!current()) return
         if (!exits(state)) return show(true)
@@ -199,7 +189,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
 
   return {
     start(state) {
-      branches ??= select(children, { step: { kind: "enter", ...state } })
+      branches ??= choose(children, { step: { kind: "enter", ...state } })
       starting = true
       try {
         start(branches, {
@@ -222,35 +212,36 @@ export function mount(plans: readonly Plan[], host: Host): Work {
     interrupt() {
       work?.interrupt()
     },
-    release(step, mail) {
+    jobs: () => work?.jobs() ?? {},
+    adopt: (entry, saved) => work?.adopt(entry, saved),
+    prepare(step, mail) {
       const { kind } = step
       const previous = branches
       const next =
-        step.kind === "stop" || host.owner?.terminal(step)
+        kind === "stop" || host.owner?.terminal(step)
           ? undefined
-          : step.kind === "pause"
+          : kind === "pause"
             ? previous
-            : select(children, { step, previous })
-      const abort = work?.release(step, mail)
-      branches = next
-      if (kind === "stop") store.clear()
-      const leaving: (() => void)[] = []
-      if (previous)
-        for (const [plan, family] of previous) {
+            : choose(children, { step, previous })
+      const commit = work?.prepare(step, mail)
+      return (after) => {
+        branches = next
+        if (kind === "stop") store.clear()
+        for (const [plan, family] of previous ?? []) {
           for (const [key, slot] of family) {
             const { active } = slot.child
             if (!active || (kind !== "pause" && next?.get(plan)?.get(key) === slot)) continue
-            slot.child = { saved: kind === "pause" ? capture(active.ref) : undefined }
+            slot.child = {
+              saved: kind === "pause" ? capture(active.ref, { rest: true }) : undefined,
+            }
             const cleanup = active.detach()
-            if (cleanup) leaving.push(cleanup)
+            if (cleanup) after.push(cleanup)
           }
           // The parent commit will notify observers, even if no child changed.
           if (plan.keys && mail && next?.has(plan))
             store.publish({ name: plan.name }, keyed(plan, "view"))
         }
-      return () => {
-        for (const stop of leaving) stop()
-        abort?.()
+        commit?.(after)
       }
     },
   }

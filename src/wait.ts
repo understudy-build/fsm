@@ -8,7 +8,7 @@ import {
   type Snapshot,
   type Variant,
 } from "./model.js"
-import { cursors } from "./ref.js"
+import { cursorOf } from "./ref.js"
 import type { Cursor, Followed, Waiter } from "./send.js"
 
 export class Stopped extends Error {
@@ -57,7 +57,7 @@ export function waitFor(
       ? { state: target, signal: undefined }
       : target
   const names = typeof state === "string" ? [state] : [...state]
-  const sent = cursors.get(source)
+  const sent = cursorOf(source)
   if (sent) return trackSend(sent, names)
   if (!("get" in source)) invalid("Pass waitFor the send itself, not a copy or a proxy of it")
   return observe(source, { names, signal })

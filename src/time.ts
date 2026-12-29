@@ -1,14 +1,6 @@
-import {
-  lifetime,
-  timer,
-  delay,
-  type TimerPlan,
-  type Timer,
-  type Choice,
-  type Outcome,
-} from "./activity.js"
+import { timer, delay, type TimerPlan, type Timer, type Choice, type Outcome } from "./activity.js"
 import { bind, message } from "./model.js"
-import { schedule, type Runner } from "./work.js"
+import { schedule, type Launcher } from "./work.js"
 
 /** Restart on every accepted public input. Private replies leave the delay alone. */
 export function debounce<S, const C extends Choice<S, void>>(ms: number, next: C): Timer<C, S>
@@ -27,28 +19,22 @@ export function deadline(at: (data: unknown) => number, next: Outcome): unknown 
     if (!Number.isFinite(time) || time < 0) throw new RangeError("Invalid deadline")
     return time
   }
-  function bindDeadline(this: TimerPlan): Runner {
+  function bindDeadline(this: TimerPlan): Launcher {
     const { event } = this
-    return {
-      ...lifetime(this),
-      key: this.key,
-      when: this.when,
-      onUnsubscribe: "cancel",
-      run(_, { parent: { clock }, signal, send, key }) {
-        const target = key as number
-        const now = () => clock?.now ?? Date.now()
-        function arm() {
-          schedule(Math.max(0, target - now()), {
-            clock,
-            signal,
-            fire() {
-              if (now() < target) arm()
-              else send(message(event))
-            },
-          })
-        }
-        arm()
-      },
+    return (_, { parent: { clock }, signal, send, key }) => {
+      const target = key as number
+      const now = () => clock?.now ?? Date.now()
+      function arm() {
+        schedule(Math.max(0, target - now()), {
+          clock,
+          signal,
+          fire() {
+            if (now() < target) arm()
+            else send(message(event))
+          },
+        })
+      }
+      arm()
     }
   }
   return timer(next, { key, [bind]: bindDeadline })

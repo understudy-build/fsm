@@ -317,7 +317,11 @@ export function takes(scope: Scope): string[] {
 
 /** Whether a state runs this work. */
 export const belongs = (plan: Exclude<Plan, { members: unknown }>, state: string) =>
-  plan.keep ? plan.keep(state) : plan.state === state
+  plan.from.has(state)
+
+/** Whether a group owns this work, so that it outlasts a visit to one state. */
+export const shared = ({ from, keeps }: Exclude<Plan, { members: unknown }>) =>
+  [...from].some(keeps)
 
 /** A guard or a key as its author wrote it. */
 export function code(test: (data: never) => unknown) {
@@ -400,7 +404,8 @@ export function jobs(scope: Scope, prefix = ""): Job[] {
         found.push({ name, kind, live: true, says })
         continue
       }
-      const due = plan.ms !== undefined ? plan.ms - spent : Number(plan.key?.(data)) - nowOf(scope)
+      const left = plan.ms !== undefined ? plan.ms - spent : Number(plan.key?.(data)) - nowOf(scope)
+      const due = job.due === undefined ? left : job.due - nowOf(scope)
       const of = plan.ms !== undefined ? ` of ${span(plan.ms)},` : ""
       const when = due < 0 ? `${span(-due)} ago` : `in ${span(due)}`
       found.push({ name, kind, live: true, due, says: `timer${of} due ${when}: ${next}` })
@@ -677,21 +682,16 @@ function ownEffects(scope: Scope, { step, to, event }: Commit): Effects {
     const leaving =
       job &&
       (!stay ||
-        (plan.keep ? left(plan.keep) : step.kind === "enter") ||
+        (step.kind === "enter" && left(plan.keeps)) ||
         (plan.kind === "timer" &&
           plan.debounce &&
           !(model!.internal as readonly string[]).includes(event.type)) ||
-        !alike(plan.key?.(from.data), plan.key?.(to.data)))
+        !(plan.same ?? Object.is)(plan.key?.(from.data), plan.key?.(to.data)))
     if (leaving && !job.settled) stops.push(plan.name)
     if (stay && !over && (!job || leaving)) starts.push(plan.name)
   }
   return { starts, stops }
 }
-/** A batch compares its list of ids by value. */
-const alike = (a: unknown, b: unknown) =>
-  Object.is(a, b) ||
-  (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((id, i) => id === b[i]))
-
 /** What one step did, and why. `then` is the actor before the step, when it is not live any more. */
 export function tell(entry: Entry, then?: Scope): Line[] {
   const { source, event, read, status, from, to } = entry
@@ -770,7 +770,7 @@ export function rewind(root: Scope, entry: Entry): Scope {
           running.set(plan, live ?? { plan, since: log.segments[0]!.at })
       } else if (began >= ended) {
         const settled = mine.slice(began + 1).some(replied)
-        if (settled && !plan.keep && began < visit) continue
+        if (settled && !shared(plan) && began < visit) continue
         running.set(plan, { plan, since: mine[began]!.at, ...(settled && { settled }) })
       }
       function touches(item: Entry, name: string) {

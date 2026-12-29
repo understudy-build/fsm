@@ -212,7 +212,8 @@ test("exploration and replay treat invalid input as an ordinary refusal", () => 
     depth: 1,
     invariants: { "invalid orders stay idle": (view) => view.get().state === "idle" },
   })
-  expect(report).toEqual({ status: "limited", reason: "depth", schedules: 2 })
+  // The refusal changed nothing, so the search has no new situation to go on from.
+  expect(report).toEqual({ status: "checked", schedules: 2 })
   const replay = simulate(checkout, [{ kind: "send", event }])
   expect(replay.steps[0]?.step).toMatchObject({
     status: "refused",

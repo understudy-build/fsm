@@ -3,7 +3,7 @@ import type { ChildRef, Children, Checked, Omitted } from "./child.js"
 import type { Deliver, Send, Ways } from "./direct.js"
 import { deliver, type Batch, type Delivery } from "./edge.js"
 import { bound, failed, follow, looped, placed, resumed, threw } from "./journal.js"
-import type { Owner, Reply } from "./lifetime.js"
+import type { Commit, Owner, Reply } from "./lifetime.js"
 import type { Machine, RequiredEvents, Strict } from "./machine.js"
 import {
   bind,
@@ -29,7 +29,7 @@ import {
 } from "./model.js"
 import { expose, observers, receipt, sent } from "./ref.js"
 import type { Cursor, Inbox, Moment, Sent, Turn, Waiter } from "./send.js"
-import { tree } from "./tree.js"
+import { jobs, tree } from "./tree.js"
 import type { Handles, Position } from "./tree.js"
 import { render } from "./view.js"
 import type { Clock, ServiceOptions, Control } from "./work.js"
@@ -242,6 +242,11 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     Object.keys({ ...opts.children, ...opts.tasks, ...opts.watch }).length
   )
     invalid("Unknown binding")
+  const hooks = new Set<() => void>()
+  if (work) {
+    if (entry && opts?.restore?.work) work.adopt(entry, opts.restore.work)
+    Object.defineProperty(handles, jobs, { value: { read: work.jobs, hooks } })
+  }
   if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") placed(handles)
 
   /** Actors and regions follow the same delivery order, including dropped messages. */
@@ -333,20 +338,15 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     const prev = state
     const step = (model as Model<S, E, O, R>).attempt(prev, mail.event)
     const accepted = "state" in step
-    // A guard or key can still throw here, before anything changes.
-    const abort = accepted && batch === lifetime && work?.release(step, mail)
-    if (batch !== lifetime) {
-      // A guard can close the actor while the scheduler is choosing its jobs.
-      // Discard any reservations it made after the close.
-      stopWork()?.()
-      return trace(stale, mail)
-    }
+    // A guard or key can still throw here, or close the actor, before anything changes.
+    const commit = accepted && batch === lifetime ? work?.prepare(step, mail) : undefined
+    if (batch !== lifetime) return trace(stale, mail)
     mail.commit?.(step)
     if (accepted) {
       if (step.kind === "enter") actions = undefined
       view = undefined
       state = snapshot<S>(step)
-      if (abort) abort()
+      flush(commit)()
     }
     trace(step, mail)
     control?.onStep({ prev, event: mail.event, step })
@@ -422,11 +422,18 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     discard(stopped)
     listeners.clear()
     trace(stopped)
-    return stopWork()
+    return end("stop")
   }
 
-  function stopWork() {
-    return work?.release({ kind: "stop", ...state })
+  /** Revoke the work now, and return what aborts it. */
+  function end(kind: "pause" | "stop") {
+    return flush(work?.prepare({ kind, ...state }))
+  }
+
+  function flush(commit: Commit | undefined) {
+    const after: (() => void)[] = []
+    commit?.(after)
+    return () => after.forEach((run) => run())
   }
 
   // The actor itself subscribes at start. Its subscription ends only on close.
@@ -434,16 +441,18 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     if (!lifetime) return () => {}
     // Each subscription to the same callback has an independent lifetime.
     const entry = (state: S) => listener?.(state)
+    const first = !listeners.size
     listeners.add(entry)
     if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") resumed(handles)
     function remove() {
       if (listeners.delete(entry) && !listeners.size) {
         trace(cancelled)
-        work?.release({ kind: "pause", ...state })()
+        end("pause")()
       }
     }
     try {
       drain()
+      if (first) for (const tell of hooks) tell()
     } catch (error) {
       if (listener) remove()
       else release()?.()

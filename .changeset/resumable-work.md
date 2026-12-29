@@ -1,0 +1,17 @@
+---
+"@understudy-build/fsm": minor
+---
+
+Continue running work after a restart. `persist.tree` now saves the tasks and timers of the current visit, so `f.actor(machine, { restore })` picks up where the last process stopped:
+
+- `f.after` and `debounce` fire at their original time, counting the time while nothing ran. They used to start over.
+- A task that had not replied runs again with the same `runId`, a new field of the task's second argument that works as an idempotency key.
+- A task that replied and a timer that fired stay finished for the rest of the visit.
+
+Older saves still load and start their work from the beginning. A `migrate` schema for a tree now receives a `work` field.
+
+`explore` goes on from each situation once, so searches that ran into a limit can finish as `"checked"` with far fewer `schedules`. A rule that reads `steps`, `outputs` or an operation `id` still searches every history.
+
+A `view.send` call costs about half as much as before, and so does a pure `next` step. Bundles with an actor grow by 0.2 kB gzipped, and those with tasks or timers by 0.8 kB.
+
+If a guard stops the actor during its own send, the tasks of that send now settle as `"stale"`, like the send itself.

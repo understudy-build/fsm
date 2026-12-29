@@ -1,6 +1,5 @@
 import {
   invoke,
-  lifetime,
   request,
   takeTask,
   select,
@@ -12,7 +11,7 @@ import {
   type TaskPlan,
 } from "./activity.js"
 import { message } from "./model.js"
-import type { Runner } from "./work.js"
+import type { Launcher } from "./work.js"
 
 type Settings<S, R> = {
   readonly input?: keyof S & string
@@ -41,69 +40,62 @@ export class ReleaseFailed extends Error {
 /** Bind acquisition as tasks[name] and compensation as tasks[name + ".release"]. */
 export function resource<R>(): Declare<R>
 export function resource(): unknown {
-  function bind(this: TaskPlan, { services, control }: Bindings): Runner {
+  function bind(this: TaskPlan, { services, control }: Bindings): Launcher {
     const { name, done, fail, release, input } = this
     const acquire = control ? undefined : takeTask(services, this)
     const refund = control ? undefined : takeTask(services, { name: release! })
-    // Streams stay live after the acquisition reply, including a stay in the owner.
-    return {
-      ...lifetime(this),
-      taskName: name,
-      key: this.key,
-      when: this.when,
-      run(data, { signal, send, parent }) {
-        const read = () => (input === undefined ? data : select(data, input))
-        function acquired(receipt: unknown) {
-          function releaseReceipt() {
-            const independent = new AbortController().signal
-            let failed = false
-            function reject(cause: unknown) {
-              failed = true
-              parent.report(
-                new ReleaseFailed(name, {
-                  receipt,
-                  cause,
-                  retry() {
-                    if (!failed) return
-                    failed = false
-                    releaseReceipt()
-                  },
-                }),
-              )
-            }
-            if (control)
-              control.task({
-                name: release!,
-                input: receipt,
-                signal: independent,
-                resolve: () => {},
-                reject,
-              })
-            else
-              void invoke(
-                () => refund!(receipt, { signal: independent }),
-                () => {},
-                reject,
-              )
+    return (data, { signal, send, parent, runId }) => {
+      const read = () => (input === undefined ? data : select(data, input))
+      function acquired(receipt: unknown) {
+        function releaseReceipt() {
+          const independent = new AbortController().signal
+          let failed = false
+          function reject(cause: unknown) {
+            failed = true
+            parent.report(
+              new ReleaseFailed(name, {
+                receipt,
+                cause,
+                retry() {
+                  if (!failed) return
+                  failed = false
+                  releaseReceipt()
+                },
+              }),
+            )
           }
-          if (signal.aborted) return releaseReceipt()
-          signal.addEventListener("abort", releaseReceipt, { once: true })
-          send(message(done, receipt))
+          if (control)
+            control.task({
+              name: release!,
+              input: receipt,
+              signal: independent,
+              resolve: () => {},
+              reject,
+            })
+          else
+            void invoke(
+              () => refund!(receipt, { signal: independent, runId }),
+              () => {},
+              reject,
+            )
         }
-        function reject(error: unknown) {
-          if (!signal.aborted) send(message(fail, error))
-        }
-        if (control)
-          return control.task({
-            name,
-            input: read(),
-            signal,
-            resolve: acquired,
-            reject,
-            detached: true,
-          })
-        void invoke(() => acquire!(read(), { signal }), acquired, reject).catch(parent.report)
-      },
+        if (signal.aborted) return releaseReceipt()
+        signal.addEventListener("abort", releaseReceipt, { once: true })
+        send(message(done, receipt))
+      }
+      function reject(error: unknown) {
+        if (!signal.aborted) send(message(fail, error))
+      }
+      if (control)
+        return control.task({
+          name,
+          input: read(),
+          signal,
+          resolve: acquired,
+          reject,
+          detached: true,
+        })
+      void invoke(() => acquire!(read(), { signal, runId }), acquired, reject).catch(parent.report)
     }
   }
   return (spec: object) => request(spec, { bind, release: true })

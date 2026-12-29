@@ -313,7 +313,7 @@ app.stop()
 
 You can also await a task directly, as in the [React form](frameworks.md#build-a-form-in-react). The result then includes every possible outcome of the send.
 
-A send from an old view resolves its tasks as `"stale"`. If a guard stops the actor during a transition, the send can also be stale after the scheduler has selected work. A task may then report `"stopped"` or `"skipped"`.
+A send from an old view resolves its tasks as `"stale"`. So does a send whose own guard stops the actor, because no work was reserved yet.
 
 ## Await a subset of tasks
 
@@ -544,6 +544,7 @@ app.stop()
 - Return a primitive from `key` (such as `key: ({ query }) => query.city`) because objects compare by identity (`Object.is`). After an `f.schema` parse, unchanged plain objects keep their original reference.
 - Pass `when: (data) => boolean` to run a task (or `f.after`) only while a condition holds; turning `false` aborts it.
 - To stream progress updates before a task resolves, declare `f.task({ result: f.data<Result>, progress: f.data<Progress> }, { ... })` with an `each` route and call `push(value)` from the task's second argument (`{ signal, push }`), as in [`examples/search.ts`](../examples/search.ts).
+- The second argument also holds `runId`, a unique string for this run. Send it as an idempotency key: a run that [continues after a restart](persistence.md#continue-running-work-after-a-restart) keeps its ID.
 
 ### Declare `input` or `key` when the data can change
 

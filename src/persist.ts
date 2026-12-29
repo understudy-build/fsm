@@ -1,4 +1,4 @@
-import { validKey, type ChildModel, type ChildPlan } from "./activity.js"
+import type { ChildModel, ChildPlan } from "./activity.js"
 import { observers, type ActorOf, type Observable } from "./actor.js"
 import type { Codable, Shape, State, InferredRow } from "./author.js"
 import type { PersistBinding } from "./binding.js"
@@ -18,11 +18,14 @@ import {
 } from "./model.js"
 import type { TreeOf } from "./position.js"
 import type { Issue, Schema } from "./schema.js"
+import { validKey } from "./select.js"
 import type { Waiter } from "./send.js"
 import {
   capture,
   encodeKey,
+  jobs,
   tree as treeSymbol,
+  type Jobs,
   type Live,
   type Node,
   type Position,
@@ -469,6 +472,21 @@ type TreeStatePart<M> =
 
 type TreeSchemaNode<M> = TreeStatePart<M> & ChildConfigs<RowsOf<M>>
 
+// A name can belong to work that a newer machine renamed. That work starts like any other.
+function isWork(value: unknown): value is Jobs {
+  return (
+    record(value) &&
+    Object.values(value).every(
+      (saved) =>
+        record(saved) &&
+        Object.keys(saved).length === 1 &&
+        ((typeof saved.id === "string" && saved.id !== "") ||
+          Number.isFinite(saved.due) ||
+          saved.done === true),
+    )
+  )
+}
+
 type NodeParser = {
   readonly parse: (input: unknown, path: Path) => Decoded<Node>
   readonly encode?: (node: Node) => Node
@@ -515,7 +533,8 @@ function parser(
   const parse = (input: unknown, path: Path): Decoded<Node> => {
     const fail = (message: string, field: string[] = []) => reject([...path, ...field], message)
     if (!record(input) || !record(input.children)) return fail("Expected a state and its children")
-    const { children: nodes, completion, ...own } = input
+    const { children: nodes, completion, work, ...own } = input
+    if (work !== undefined && !isWork(work)) return fail("Expected saved work", ["work"])
     if (completion === "pending") return fail("Parent did not accept child completion")
     const refused = completion === "refused"
     if (completion !== undefined && !refused) return fail("Unexpected completion", ["completion"])
@@ -583,6 +602,7 @@ function parser(
       status: "ok",
       value: {
         ...snapshotOf<Snapshot>(checked.value),
+        ...(work && { work }),
         children,
         ...(refused && { completion: "refused" as const }),
       },
@@ -591,7 +611,7 @@ function parser(
 
   if (!stateEncode && !childHasEncoder) return { parse }
   const encodeNode = (node: Node): Node => {
-    const { children: _, completion, ...own } = node
+    const { children: _, completion, work, ...own } = node
     let nextChildren = node.children
     if (childHasEncoder) {
       const encoded: Record<string, Node | Record<string, Node>> = Object.create(null)
@@ -618,6 +638,7 @@ function parser(
     return {
       ...(stateEncode ? stateEncode(own) : own),
       ...(completion && { completion }),
+      ...(work && { work }),
       children: nextChildren,
     }
   }
@@ -629,7 +650,7 @@ export interface Tree<M> {
   readonly restore: (text: unknown) => Restored<Position<StateOf<M>, RowsOf<M>>>
 }
 
-/** Validate a whole declared tree as one versioned envelope. Work restarts on entry. */
+/** Validate a whole declared tree, with its running work, as one versioned envelope. */
 export function tree<const M extends ChildModel>(
   model: M,
   ...args: HasRequiredTreeConfig<NoInfer<M>> extends false
@@ -748,20 +769,19 @@ function watchActor(
     if (!isTree) onCommit(app.get())
     else if (!isTreeBusy(app as Live)) onCommit(app)
   }
-  function onState(step: Parameters<Waiter>[0]) {
+  function onState(...[step, moment]: Parameters<Waiter>) {
     if (step === stopped) detach()
-    else if ("state" in step) save()
+    // A reply that the machine refused still spent its task or timer.
+    else if ("state" in step || (isTree && "accept" in moment && step.status !== "stale")) save()
   }
   waiters.add(onState)
   if (isTree) {
-    const branch = app.children?.[treeSymbol]
-    if (branch) {
-      const onTree = () => {
-        if (active) save()
-      }
-      branch.hooks.add(onTree)
-      unlisten = () => branch.hooks.delete(onTree)
+    const onTree = () => {
+      if (active) save()
     }
+    const sources = [app.children?.[treeSymbol], app.children?.[jobs]]
+    for (const source of sources) source?.hooks.add(onTree)
+    unlisten = () => sources.forEach((source) => source?.hooks.delete(onTree))
   }
   // The caller gets no handle when its error handler throws here.
   try {

@@ -95,7 +95,7 @@ it("never expires a region's own send before it returns", async () => {
   app.stop()
 })
 
-it("releases a reservation if its own guard stopped the actor", async () => {
+it("reserves nothing if its own guard stopped the actor", async () => {
   const request = f.machine("idle", {
     idle: { start: "loading" },
     loading: {
@@ -116,6 +116,6 @@ it("releases a reservation if its own guard stopped the actor", async () => {
   }
   const step = app.view.send.start!()
   expect(step.status).toBe("stale")
-  expect(await step.tasks.read).toEqual({ status: "stopped" })
+  expect(await step.tasks.read).toEqual({ status: "stale" })
   expect(app.get()).toEqual({ state: "idle" })
 })

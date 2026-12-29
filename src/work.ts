@@ -32,6 +32,11 @@ export const host = Symbol("host")
 export type Notify = <A>(listener: (value: A) => void, value: A) => void
 export type TaskScope<P = never> = {
   readonly signal: AbortSignal
+  /**
+   * Names this run of the task. A restored run keeps it, so a write that sends it as an idempotency
+   * key happens once.
+   */
+  readonly runId: string
 } & ([P] extends [never]
   ? {}
   : { readonly push: [P] extends [void] ? () => void : (value: P) => void })
@@ -59,7 +64,7 @@ type TaskFn<
   ? ProviderOf<J> extends { item: infer K; result: infer R }
     ? (
         item: K,
-        scope: { readonly id: K; readonly signal: AbortSignal },
+        scope: { readonly id: K; readonly signal: AbortSignal; readonly runId: string },
       ) => Promise<R> | PromiseLike<R>
     : J extends Request<infer _S, infer V, infer C, infer P>
       ? C extends { each: unknown }
@@ -245,25 +250,16 @@ export interface ParentHost {
 export interface Launch {
   readonly key: unknown
   readonly signal: AbortSignal
-  readonly send: (event: Event, options?: { stream?: true; guard?: () => boolean }) => void
+  /** Milliseconds until a timer fires. A restored one has part of its delay behind it. */
+  readonly delay: number
+  readonly runId: string
+  /** A stream can reply many times. Any other reply spends the run. */
+  readonly send: (event: Event, stream?: true) => void
   readonly current: () => boolean
-  readonly ready: () => boolean
   readonly parent: ParentHost
 }
-export type Lifetime =
-  | { readonly state: string; readonly keep?: never }
-  | { readonly state?: never; readonly keep: (state: string) => boolean }
-export type Runner = Lifetime & {
-  readonly taskName?: string
-  readonly when?: ((data: unknown) => boolean) | undefined
-  readonly same?: (before: unknown, after: unknown) => boolean
-  readonly debounce?: true | undefined
-  readonly reconcile?: ((nextKey: unknown) => (() => void) | undefined) | undefined
-  readonly sync?: ((data: unknown, key: unknown) => void) | undefined
-  readonly run: (data: unknown, launch: Launch) => void
-  readonly key?: ((data: unknown) => unknown) | undefined
-  readonly onUnsubscribe?: "finish" | "cancel"
-}
+/** Start one run of a job. */
+export type Launcher = (data: unknown, launch: Launch) => void
 
 export interface Control {
   child(
@@ -276,6 +272,8 @@ export interface Control {
   ): Control
   onStep(step: Transition<Snapshot, Event, unknown, unknown>): void
   onOutput(output: unknown): void
+  /** A run started. The object keeps telling how far it is. */
+  began(run: import("./lifetime.js").Run): void
   task(operation: {
     name: string
     input: unknown

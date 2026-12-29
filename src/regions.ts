@@ -2,12 +2,21 @@ import type { Services } from "./activity.js"
 import type { Flow } from "./automatic.js"
 import type { Result } from "./graph.js"
 import { alias, bound as remember, heed, moved, region as follow } from "./journal.js"
-import type { Host, Reply, Schedule, Work } from "./lifetime.js"
-import { bind, invalid, rawBrowser, runtime, stopped, type Event, type Snapshot } from "./model.js"
+import type { Commit, Host, Reply, Work } from "./lifetime.js"
+import {
+  bind,
+  invalid,
+  rawBrowser,
+  runtime,
+  stopped,
+  trail,
+  type Event,
+  type Snapshot,
+} from "./model.js"
 import type { Data, Member, Move, Moves, Site } from "./parallel.js"
 import { expose, observers, sent } from "./ref.js"
 import type { Call, Moment, Waiter } from "./send.js"
-import { tree, type Handles } from "./tree.js"
+import { tree, type Handles, type Jobs } from "./tree.js"
 import { render, views } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -23,30 +32,23 @@ type Post = Omit<Reply, "accept"> & {
   /** Answer a region that ignored its own send while another one took it. */
   settle?: () => void
 }
+/** The part of a message that the work of a region may read. */
+type Mail = {
+  readonly moment?: Sending | undefined
+  readonly request?: Call | undefined
+  readonly event?: Event | undefined
+  readonly idle?: boolean | undefined
+  /** Every signal of the tree aborts before a subscriber of any region hears of the step. */
+  readonly tells?: (() => void)[]
+}
 type RegionHost = Omit<Host, "send" | "entry"> & {
   entry?: Host["entry"]
   send: (mail: Post) => { status: string }
   /** The parent preview already contains every nested decision. */
   preview?: (event: Event) => Move | undefined
 }
-type Step = Parameters<Work["release"]>[0]
-// One commit, even for regions inside regions. A subscriber must see all
-// siblings detached and their signals aborted before it can send again.
-type Commit = {
-  schedule: Schedule
-  aborts: (() => void)[]
-  tells: (() => void)[]
-}
-type Change = { commit: Commit; mail: Post }
-type Leave = "pause" | "enter" | "stop"
-type Regional = Work & {
-  regions?: {
-    work: Work | undefined
-    open(state: Snapshot, change?: Change): void
-    move(step: Step, change: Change): void
-    leave(kind: Leave, commit: Commit): void
-  }
-}
+/** Regions open with the state that runs them, which can be before anyone subscribes. */
+type Regional = Work & { open?(state: Snapshot): void }
 
 const ignored = Object.freeze({ status: "ignored" } as const)
 const stale = Object.freeze({ status: "stale" } as const)
@@ -102,7 +104,7 @@ function region(
     },
   }
   const start = (model[runtime].mount ?? model.plans[0]?.[runtime]) as Mount | undefined
-  const work: Regional | undefined = start?.(model.plans, inner as unknown as Host)
+  const work = start?.(model.plans, inner as unknown as Host) as Regional | undefined
   if (!work) unused(services)
 
   function preview(event: Event): Move | undefined {
@@ -165,6 +167,7 @@ function region(
     // The scheduler outlives this handle. Pin its descendants to their last
     // visits on close, before that same scheduler can open new ones.
     let refs = handles
+    const nested = !!work?.open
     const children: Handles = nested ? Object.create(null) : handles
     if (nested) {
       for (const key of Object.keys(handles))
@@ -202,7 +205,7 @@ function region(
     return {
       app,
       ref,
-      move({ step, state: next, event }: Move, mail: Post) {
+      move({ step, state: next, event }: Move, mail: Mail) {
         const prev = state
         state = next
         if (step.kind === "enter") actions = undefined
@@ -228,48 +231,61 @@ function region(
         }
       },
       /** The part of a message that the work of this region may read. */
-      own: (mail: Post, event: Event): Post => ({
-        ...mail,
+      own: (mail: Mail, event: Event): Mail => ({
         event,
+        moment: mail.moment,
         request: waiters === mail.moment?.waiters ? mail.moment.request : undefined,
       }),
     }
   }
 
-  // The root owns the commit. Nested schedulers add their own work and
-  // descendants to it without starting another delivery.
-  const nested = work?.regions
-  const local = nested ? nested.work : work
-  function retire(step: Step, { commit, mail }: { commit: Commit; mail?: Post }) {
-    if (local)
-      commit.aborts.push(local.release(step, mail && { ...mail, schedule: commit.schedule }))
+  function open(state: Snapshot) {
+    current = visit(state)
+    if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
+      moved(handles, state, "open")
   }
 
+  // The root owns the commit. A region adds its work and its nested regions to the
+  // same one, without starting another delivery.
   return {
     name,
     ref: () => current?.ref,
     view: () => current!.app.view(),
     get: () => current!.app.get(),
-    prepare: (step: Step, schedule?: Schedule) => work?.prepare?.(step, schedule),
-    open(state: Snapshot, change?: Change) {
-      current = visit(state)
-      if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
-        moved(handles, state, "open")
-      if (change) retire({ kind: "enter", ...state }, change)
-      nested?.open(state, change)
+    open(state: Snapshot) {
+      open(state)
+      work?.open?.(state)
     },
-    move(move: Move, { mail, commit }: Change) {
-      const change = { commit, mail: current!.own(mail, move.event) }
-      retire(move.step, change)
-      nested?.move(move.step, change)
-      commit.tells.push(current!.move(move, mail))
+    enter(state: Snapshot, mail: Mail): Commit {
+      const commit = work?.prepare({ kind: "enter", ...state }, { ...mail, fresh: true })
+      return (after) => {
+        open(state)
+        commit?.(after)
+      }
     },
-    leave(kind: Leave, commit: Commit) {
-      retire({ kind, ...current!.app.get() }, { commit })
-      const tell = kind !== "pause" && current!.close()
-      nested?.leave(kind, commit)
-      if (tell) commit.tells.push(tell)
+    move(move: Move, mail: Mail): Commit {
+      const own = current!.own(mail, move.event)
+      const commit = work?.prepare(move.step, {
+        ...own,
+        idle: mail.idle,
+        tells: mail.tells,
+      } as Mail)
+      return (after) => {
+        commit?.(after)
+        mail.tells!.push(current!.move(move, mail))
+      }
     },
+    leave(kind: "leave" | "pause" | "stop", mail: Mail): Commit {
+      const commit = work?.prepare({ kind, ...current!.app.get() }, { tells: mail.tells } as Mail)
+      return (after) => {
+        const tell = kind !== "pause" && current!.close()
+        commit?.(after)
+        if (tell) mail.tells!.push(tell)
+      }
+    },
+    jobs: () => work?.jobs() ?? {},
+    adopt: (saved: Jobs) => work?.adopt(current!.app.get(), saved),
+    prime: () => work?.prime?.(current!.app.get()),
     start: () => work?.start(current!.app.get()),
     interrupt: () => work?.interrupt(),
   }
@@ -315,75 +331,28 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
     const show = (item: Region) => store.publish({ name: item.name }, item.view())
     let status: "cold" | "live" | "detached" = "cold"
 
-    function open({ state, data }: Snapshot, change?: Change) {
+    function open({ state, data }: Snapshot) {
       if (status === "detached") status = "cold"
       active = all.get(state) ?? []
       for (const item of active) {
-        item.open((data as Data)[item.name]!, change)
+        item.open((data as Data)[item.name]!)
         show(item)
       }
     }
     // A stopped session can start again, as when React shows a hidden tree. Its handles cannot.
     const resume = () => status === "detached" && open(host.get())
-    // A cold start primes the selected jobs only when observed. A move gathers
-    // them in a private schedule first, so a failed sibling leaves no changes.
-    function prepare(step: Step, schedule?: Schedule) {
-      const moves = decided.get(step)
-      for (const item of all.get(step.state) ?? []) {
-        const state = (step.data as Data)[item.name]!
-        if (schedule && step.kind === "stay" && state === item.get()) continue
-        const move = moves?.get(item.name)
-        item.prepare(move?.state === state ? move.step : { kind: "enter", ...state }, schedule)
-      }
-    }
-    function leave(kind: Leave, commit: Commit) {
-      for (const item of active) {
-        item.leave(kind, commit)
-        if (kind === "enter") store.publish({ name: item.name }, undefined)
-      }
-      if (kind !== "enter") status = kind === "stop" ? "detached" : "cold"
-    }
-
-    function move(step: Step, { commit, mail }: Change) {
-      const { kind } = step
-      const moves = decided.get(step)
-      // An automatic exit may also re-enter this same site. The selection
-      // belongs to the new visit, never to the one about to close.
-      const departing = kind === "enter" && moves ? { ...commit, schedule: none } : commit
-      for (const item of active) {
-        const move = moves?.get(item.name)
-        const state = kind === "enter" ? move?.state : (step.data as Data)[item.name]!
-        if (!state || state === item.get()) continue
-        // A parent replacement starts a fresh visit in just that region.
-        item.move(
-          move?.state === state
-            ? move
-            : {
-                step: { status: "accepted", kind: "enter", ...state, outputs: [] },
-                state,
-                event: mail.event,
-              },
-          { commit: departing, mail },
-        )
-        if (kind === "stay") show(item)
-      }
-      if (kind === "enter") {
-        leave(kind, commit)
-        open(step, { commit, mail: { event: mail.event } })
-      }
-    }
     if (host.entry) open(host.entry)
 
+    // An observed start selects the work of every region before any service starts. A commit
+    // prepares all of it first, so a failed sibling leaves no changes.
+    const prime = () => active.forEach((item) => item.prime())
     const result: Regional = {
-      prepare(step, schedule) {
-        work?.prepare?.(step, schedule)
-        prepare(step, schedule)
-      },
-      regions: { work, open, move, leave },
+      open,
+      prime,
       start(state) {
         resume()
         if (host.entry && status === "cold") {
-          prepare({ kind: "enter", ...state })
+          prime()
           status = "live"
         }
         work?.start(state)
@@ -393,19 +362,79 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
         work?.interrupt()
         for (const item of active) item.interrupt()
       },
-      release(step, mail: Post | undefined) {
-        const commit: Commit = { schedule: new Map(), aborts: [], tells: [] }
-        if (mail) {
-          resume()
-          if (!host.owner?.terminal(step)) prepare(step, commit.schedule)
+      jobs() {
+        const saved = { ...work?.jobs() }
+        for (const { name, jobs } of active)
+          for (const [job, state] of Object.entries(jobs())) saved[name + "." + job] = state
+        return saved
+      },
+      adopt(entry, saved) {
+        work?.adopt(entry, saved)
+        // An automatic rule moved on from the saved position, so the regions start their work.
+        if (entry[trail]?.path.length) return
+        for (const { name, adopt } of active)
+          adopt(
+            Object.fromEntries(
+              Object.entries(saved).flatMap(([job, state]) =>
+                job.startsWith(name + ".") ? [[job.slice(name.length + 1), state]] : [],
+              ),
+            ),
+          )
+      },
+      prepare(step, options) {
+        const outer: Mail & { settle?: () => void } = options ?? {}
+        const mail: Mail = { ...outer, tells: outer.tells ?? [] }
+        const { kind } = step
+        const { event } = mail
+        if (event) resume()
+        const idle = mail.idle || !!host.owner?.terminal(step)
+        const moves = decided.get(step)
+        const parts: (Commit | undefined)[] = [work?.prepare(step, options)]
+        const hide = (item: Region) => store.publish({ name: item.name }, undefined)
+        if (kind === "leave" || kind === "pause" || kind === "stop") {
+          for (const item of active)
+            parts.push(item.leave(kind, mail), () => kind === "leave" && hide(item))
+          if (kind !== "leave")
+            parts.push(() => void (status = kind === "stop" ? "detached" : "cold"))
+        } else {
+          const data = step.data as Data
+          const leaving = kind === "enter"
+          for (const item of active) {
+            const move = moves?.get(item.name)
+            const state = leaving ? move?.state : data[item.name]!
+            if (!state || state === item.get()) continue
+            parts.push(
+              item.move(
+                move?.state === state
+                  ? move
+                  : // A parent replacement starts a fresh visit in just that region.
+                    {
+                      step: { status: "accepted", kind: "enter", ...state, outputs: [] },
+                      state,
+                      event: event!,
+                    },
+                // An automatic exit can enter this same site again. The next work belongs to
+                // the new visit, never to the one about to close.
+                { ...mail, idle: idle || leaving },
+              ),
+            )
+            if (!leaving) parts.push(() => show(item))
+          }
+          if (leaving) {
+            const entering = all.get(step.state) ?? []
+            for (const item of active) parts.push(item.leave("leave", mail), () => hide(item))
+            parts.push(() => void (active = entering))
+            for (const item of entering)
+              parts.push(item.enter(data[item.name]!, { event, idle, tells: mail.tells! }), () =>
+                show(item),
+              )
+          }
         }
-        if (work) commit.aborts.push(work.release(step, mail))
-        if (step.kind === "stop" || step.kind === "pause") leave(step.kind, commit)
-        else move(step, { commit, mail: mail! })
-        return () => {
-          for (const abort of commit.aborts) abort()
-          for (const tell of commit.tells) tell()
-          mail?.settle?.()
+        return (after) => {
+          for (const part of parts) part?.(after)
+          if (outer.tells) return
+          after.push(...mail.tells!)
+          if (outer.settle) after.push(outer.settle)
         }
       },
     }

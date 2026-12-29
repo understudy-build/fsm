@@ -72,10 +72,10 @@ type Pending<R> = {
   readonly settled: Promise<R>
 }
 // Split on the immediate status, retaining all possible replies for queued sends.
-// A stale send can also have reserved work if a guard stopped the actor.
+// Anything but an accepted or queued send reserved nothing, so its tasks report its own status.
 type WithTasks<Row, Step, Later = Extract<Step, Denied>> = Step extends { status: "accepted" }
   ? Step & Pending<Tasks<Row, Interrupted>>
-  : Step extends Denied
+  : Step extends Denied | { status: "stale" }
     ? Step & Pending<{ readonly [J in Names<Row>]: Matched & Step }>
     : Step & Pending<Tasks<Row, Interrupted | { status: "stale" } | Later>>
 // A list declares every destination. A union typed into one route names just one of them.

@@ -29,17 +29,17 @@ const internal = [
   "targets",
   "complete",
   "detach",
-  "reconcile",
+  "idle",
   "same",
-  "sync",
+  "closing",
   "enqueue",
   "commit",
-  "taskName",
+  "prepare",
   "onStep",
   "accept",
   "ready",
   "stream",
-  "retain",
+  "fresh",
   "mount",
   "controller",
   "entry",
@@ -60,6 +60,9 @@ const internal = [
   "deliveries",
   "carries",
   "inferred",
+  "adopt",
+  "restored",
+  "delay",
 ]
 
 rmSync("dist", { recursive: true, force: true })
@@ -98,7 +101,9 @@ for (const file of readdirSync("dist/visual")) if (!kept.test(file)) rmSync("dis
 chmodSync("dist/visual/source/cli.js", 0o755)
 
 const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-const mangleCache = Object.fromEntries(internal.map((key, i) => [key, alphabet[i]]))
+const mangleCache = Object.fromEntries(
+  internal.map((key, i) => [key, i < 52 ? alphabet[i] : "$" + alphabet[i - 52]]),
+)
 const mangleProps = new RegExp("^(" + internal.join("|") + ")$")
 for (const file of readdirSync("dist")) {
   if (!file.endsWith(".js")) continue

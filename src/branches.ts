@@ -1,6 +1,7 @@
-import { selectKeys, type ChildPlan, type Plan } from "./activity.js"
+import type { ChildPlan, Plan } from "./activity.js"
 import type { Key } from "./actor.js"
-import { trail, type Path, type Snapshot } from "./model.js"
+import type { Path, Snapshot } from "./model.js"
+import { select, type Runs } from "./select.js"
 import { encodeKey, type Node } from "./tree.js"
 
 export type Member = ChildPlan["members"][number]
@@ -8,59 +9,47 @@ export type Member = ChildPlan["members"][number]
 // A slot belongs to one visit. A retained slot keeps its identity across updates,
 // even when its child has finished or the parent has paused.
 export type Slot<T> = {
+  /** The member itself, or the key of a keyed child. */
+  readonly key: Member | Key
   readonly member: Member
   readonly id: Key | undefined
   child: { active: T; saved?: never } | { saved: Node | undefined; active?: never }
 }
-type Family<T> = Map<Member | Key, Slot<T>>
-export type Branches<T> = Map<ChildPlan, Family<T>>
-type Entry<T> =
-  | {
-      step: Path & Snapshot & { kind: "enter" | "stay" }
-      previous?: Branches<T> | undefined
-      restore?: never
-    }
-  | { step: Path & Snapshot; restore: Node["children"]; previous?: never }
+export type Branches<T> = Runs<ChildPlan, Slot<T>>
+type Family<T> = ReadonlyMap<unknown, Slot<T>>
 
-// Compute the entire selection before retiring any live child. Only a group
-// visited throughout the automatic path can retain children across an entry.
-export function select<T>(plans: readonly ChildPlan[], entry: Entry<T>): Branches<T> {
-  const { step, previous, restore } = entry
-  const { state, data } = step
-  // A restore starts at the saved visit. Only automatic entries can have
-  // replaced it before the first child starts.
-  const path = step[trail]?.path
-  const stay = restore ? !path?.some((edge) => edge.kind === "enter") : step.kind === "stay"
-  const next: Branches<T> = new Map()
-  for (const plan of plans) {
-    if (!plan.from.has(state) || (plan.when && !plan.when(data))) continue
-    const keep = stay || (plan.keeps(state) && !path?.some(({ from }) => !plan.keeps(from)))
-    const prior = keep ? previous?.get(plan) : undefined
-    const family: Family<T> = new Map()
-    const keys = plan.keys ? selectKeys(plan.keys, data) : plan.members
-    for (const key of keys) {
-      let slot = prior?.get(key)
-      if (!slot) {
-        const member = typeof key === "object" ? key : plan.members[0]!
-        const id = typeof key === "object" ? undefined : key
-        const saved =
-          keep && restore && Object.hasOwn(restore, member.name) ? restore[member.name] : undefined
-        slot = {
-          member,
-          id,
-          child: {
-            saved:
-              id === undefined
-                ? (saved as Node | undefined)
-                : (saved as Record<string, Node> | undefined)?.[encodeKey(id)],
-          },
-        }
+/** Compute the entire selection before retiring any live child. */
+export function choose<T>(
+  plans: readonly ChildPlan[],
+  options: {
+    step: Path & Snapshot & { kind?: string }
+    previous?: Branches<T> | undefined
+    restore?: Node["children"] | undefined
+  },
+): Branches<T> {
+  const { step, previous, restore } = options
+  return select<ChildPlan, Slot<T>>(
+    plans,
+    { step, previous, restored: !!restore },
+    (plan, item, kept) => {
+      const key = item as Member | Key
+      const member = typeof key === "object" ? key : plan.members[0]!
+      const id = typeof key === "object" ? undefined : key
+      const saved =
+        kept && restore && Object.hasOwn(restore, member.name) ? restore[member.name] : undefined
+      return {
+        key,
+        member,
+        id,
+        child: {
+          saved:
+            id === undefined
+              ? (saved as Node | undefined)
+              : (saved as Record<string, Node> | undefined)?.[encodeKey(id)],
+        },
       }
-      family.set(key, slot)
-    }
-    next.set(plan, family)
-  }
-  return next
+    },
+  )
 }
 
 export function terminal(member: Member, { state }: Snapshot) {

@@ -23,6 +23,8 @@ declare const process: { env: { NODE_ENV?: string } }
 const freeze = Object.freeze
 const ignored = freeze({ status: "ignored" } as const)
 const noOutputs = freeze([])
+// An object whose prototype is null itself is slow to fill. One below it is not, and inherits as little.
+const bare = /* @__PURE__ */ freeze(/* @__PURE__ */ Object.create(null))
 
 export type Result = Step<Snapshot, unknown, unknown>
 type Dispatch = (state: Snapshot, payload?: unknown) => Result
@@ -191,10 +193,9 @@ export function compile(
   }
   // Pure, live and tree sends all build the same event.
   const actions: Bind = (state, { send, internal }) => {
-    const methods: Record<string, (payload?: unknown) => unknown> = Object.create(null)
-    rowFor(state.state).routes.forEach((targets, type) => {
+    const methods: Record<string, (payload?: unknown) => unknown> = Object.create(bare)
+    for (const [type, targets] of rowFor(state.state).routes)
       if (!internal?.has(type)) methods[type] = (payload) => send(message(type, payload), targets)
-    })
     return freeze(methods)
   }
   function next(state: Snapshot): object {

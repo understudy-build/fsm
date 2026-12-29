@@ -173,31 +173,31 @@ it("resolves the tasks of a send from an ended visit as stale", async () => {
   app.stop()
 })
 
-it.each([
-  { selected: true, outcome: "stopped" },
-  { selected: false, outcome: "skipped" },
-])("can report a $outcome task when its guard stops the actor", async ({ selected, outcome }) => {
-  const form = f.machine("draft", {
-    draft: { submit: "saving" },
-    saving: {
-      save: f.task({
-        when: (): boolean => {
-          app.stop()
-          return selected
-        },
-        done: "saved",
-        fail: "draft",
-      }),
-    },
-    saved: {},
-  })
-  const app = f.actor(form, { tasks: { save: async () => {} } })
-  const step = app.view.send.submit!()
-  if (step.status !== "stale") throw Error(step.status)
-  const task = await step.tasks.save
-  expectTypeOf<"stopped" | "skipped">().toExtend<typeof task.status>()
-  expect(task.status).toBe(outcome)
-})
+it.each([true, false])(
+  "tells every task that a send went stale in its own guard (%s)",
+  async (selected) => {
+    const form = f.machine("draft", {
+      draft: { submit: "saving" },
+      saving: {
+        save: f.task({
+          when: (): boolean => {
+            app.stop()
+            return selected
+          },
+          done: "saved",
+          fail: "draft",
+        }),
+      },
+      saved: {},
+    })
+    const app = f.actor(form, { tasks: { save: async () => {} } })
+    const step = app.view.send.submit!()
+    if (step.status !== "stale") throw Error(step.status)
+    const task = await step.tasks.save
+    expectTypeOf(task.status).toEqualTypeOf<"stale">()
+    expect(task.status).toBe("stale")
+  },
+)
 
 it("settles every task by name without rejecting", async () => {
   const { app, draft } = open(() => Promise.reject("offline"))

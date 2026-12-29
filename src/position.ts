@@ -2,7 +2,7 @@ import type { ChildPlan, ChildModel } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { ReasonsFor } from "./author.js"
 import {
-  select,
+  choose,
   start,
   complete,
   terminal,
@@ -26,12 +26,14 @@ import {
 import type { Send } from "./direct.js"
 import type { Destinations } from "./edge.js"
 import type { GroupCheck } from "./hierarchy.js"
+import type { Job } from "./lifetime.js"
 import type { AutoTable, Machine, Reach, RequiredEvents, Strict, StateName } from "./machine.js"
 import {
   bind,
   invalid,
   startup,
   snapshot,
+  trail,
   type Accepted,
   type Input,
   type Path,
@@ -41,7 +43,8 @@ import {
   type Snapshot,
   type Variant,
 } from "./model.js"
-import { tree, type Node, type Position } from "./tree.js"
+import { select } from "./select.js"
+import { jobs, tree, type Jobs, type Node, type Position, type Saved } from "./tree.js"
 
 type Prefixes<K extends string> = [Extract<K, `${string}.${string}`>] extends [never]
   ? never
@@ -462,17 +465,51 @@ function create(
     internal: new Set<string>(model.internal),
   }
   const entry = model[startup](restore ?? initial) as Snapshot & { outputs?: readonly unknown[] }
-  return settle(ctx, {
-    step: { outputs: [], ...entry, status: "accepted", kind: "enter" },
-    restore: restore?.children,
+  const step: Step = { outputs: [], ...entry, status: "accepted", kind: "enter" }
+  return settle(ctx, { step, restore, work: restore?.work })
+}
+
+/** The saved work that a step leaves running. There is no clock here, so a session starts the rest. */
+function carry(
+  model: RuntimeModel,
+  { step, saved, from, input }: { step: Step; saved: Jobs; from?: Snapshot; input?: boolean },
+): Jobs | undefined {
+  const plans = model.plans.filter((plan) => plan.kind !== "child" && plan.kind !== "parallel")
+  const open = (plan: Job, key: unknown, kept: boolean) => ({
+    key,
+    saved: kept ? saved[plan.name] : undefined,
   })
+  type Held = ReturnType<typeof open>
+  const previous = from && select<Job, Held>(plans, { step: { ...from, kind: "stay" } }, open)
+  const runs = select<Job, Held>(plans, { step, previous, restored: !from, input }, (...run) =>
+    from ? { key: run[1], saved: undefined } : open(...run),
+  )
+  const kept: Record<string, Saved> = {}
+  for (const [plan, family] of runs)
+    for (const run of family.values()) if (run.saved) kept[plan.name] = run.saved
+  // A region that a step moved starts its work again.
+  const read = (state: Snapshot | undefined, name: string) =>
+    (state?.data as Record<string, unknown> | undefined)?.[name]
+  for (const plan of model.plans)
+    if (plan.kind === "parallel" && !step[trail]?.path.length)
+      for (const { name } of plan.members)
+        if (!from || (step.kind === "stay" && read(from, name) === read(step, name)))
+          for (const [job, run] of Object.entries(saved))
+            if (job.startsWith(name + ".")) kept[job] = run
+  return Object.keys(kept).length ? kept : undefined
 }
 
 const empty: Branches<RuntimeNode> = new Map()
 const noChildren = Object.freeze(Object.create(null)) as RuntimeNode["children"]
 
-type Change =
-  | { step: Step; previous?: Branches<RuntimeNode>; restore?: Node["children"] | undefined }
+type Change = { work?: Jobs | undefined } & (
+  | {
+      step: Step
+      /** The state before the step. A new position has none. */
+      from?: Snapshot
+      previous?: Branches<RuntimeNode>
+      restore?: Node | undefined
+    }
   | {
       state: Snapshot
       previous: Branches<RuntimeNode>
@@ -480,10 +517,12 @@ type Change =
       slot: Slot<RuntimeNode>
       child: TreeStep | undefined
     }
+)
 
 // A child exit is committed before the parent sees its reply. A refusal leaves
 // the parent and its remaining slots alone, even during startup cascades.
 function settle(ctx: RuntimeContext, change: Change): TreeStep {
+  let { work } = change
   let branches = change.previous ?? empty
   let state: Snapshot
   let kind: Step["kind"] = "stay"
@@ -492,18 +531,25 @@ function settle(ctx: RuntimeContext, change: Change): TreeStep {
   const outputs: unknown[] = []
   const refusals: unknown[] = []
 
-  function apply(step: Step, restore?: Node["children"]) {
+  function apply(step: Step, options: { from?: Snapshot; input?: boolean; restore?: Node } = {}) {
+    const { restore, ...rest } = options
+    const closed = ctx.owner && terminal(ctx.owner, step)
     if (step.kind === "enter") kind = "enter"
     outputs.push(...step.outputs)
+    if (work) work = closed ? undefined : carry(ctx.model, { step, saved: work, ...rest })
     branches =
-      !ctx.plans.length || (ctx.owner && terminal(ctx.owner, step))
+      !ctx.plans.length || closed
         ? empty
-        : select(ctx.plans, restore ? { step, restore } : { step, previous: branches })
+        : choose(
+            ctx.plans,
+            restore ? { step, restore: restore.children } : { step, previous: branches },
+          )
     return snapshot<Snapshot>(step)
   }
 
   if ("step" in change) {
-    state = apply(change.step, change.restore)
+    const { step, from, restore } = change
+    state = apply(step, { ...(from && { from, input: true }), ...(restore && { restore }) })
   } else {
     state = change.state
     event = change.event
@@ -517,7 +563,7 @@ function settle(ctx: RuntimeContext, change: Change): TreeStep {
     if (event) {
       if (++replies > 10_000) invalid("Exceeded maximum pure tree settlement steps")
       const result = ctx.model.attempt(state, event)
-      if (result.status === "accepted") state = apply(result)
+      if (result.status === "accepted") state = apply(result, { from: state })
       else if (result.status === "refused") {
         if (completing?.child.saved)
           completing.child = { saved: { ...completing.child.saved, completion: "refused" } }
@@ -550,14 +596,15 @@ function settle(ctx: RuntimeContext, change: Change): TreeStep {
     outputs,
     refusals,
     kind,
-    position: makeNode(ctx, { state, branches }),
+    position: makeNode(ctx, { state, branches, work }),
   })
 }
 
 function makeNode(
   ctx: RuntimeContext,
-  { state, branches }: { state: Snapshot; branches: Branches<RuntimeNode> },
+  placed: { state: Snapshot; branches: Branches<RuntimeNode>; work: Jobs | undefined },
 ): RuntimeNode {
+  const { state, branches, work } = placed
   const { model, internal } = ctx
   const children: RuntimeNode["children"] = branches.size ? Object.create(null) : noChildren
   for (const [plan, family] of branches) {
@@ -581,7 +628,9 @@ function makeNode(
     internal,
     send(event) {
       const step = model.attempt(state, event)
-      return step.status === "accepted" ? settle(ctx, { step, previous: branches }) : step
+      return step.status === "accepted"
+        ? settle(ctx, { step, from: state, previous: branches, work })
+        : step
     },
   })
 
@@ -606,14 +655,14 @@ function makeNode(
         ? complete(copy, { plan, family: updated, state: snapshot(child) })
         : undefined
       const step = "status" in result ? result : undefined
-      if (event) return settle(ctx, { state, previous: fork, event, slot: copy, child: step })
+      if (event) return settle(ctx, { state, previous: fork, event, slot: copy, child: step, work })
       return Object.freeze({
         status: "accepted",
         kind: "stay",
         ...state,
         outputs: step?.outputs ?? [],
         refusals: step?.refusals ?? [],
-        position: makeNode(ctx, { state, branches: fork }),
+        position: makeNode(ctx, { state, branches: fork, work }),
       })
     }
     invalid(`Child "${name}" is not active in "${state.state}"`)
@@ -624,9 +673,11 @@ function makeNode(
       ? state.state === target || state.state.startsWith(target + ".")
       : target.matches(state)
   }
-  if (!ctx.plans.length) return Object.freeze({ ...state, children, next, is })
+  const held = work && { [jobs]: work }
+  if (!ctx.plans.length) return Object.freeze({ ...state, ...held, children, next, is })
   return Object.freeze({
     ...state,
+    ...held,
     children: Object.freeze(children),
     next,
     is,

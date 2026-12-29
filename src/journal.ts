@@ -23,7 +23,13 @@ export type Visit = {
  * One activation of a job, as the journal saw it. The scheduler keeps no start time, and does not mark
  * an acquired resource as spent, so neither fact can be read from there.
  */
-export type Running = { readonly plan: Work; readonly since: number; settled?: true }
+export type Running = {
+  readonly plan: Work
+  readonly since: number
+  /** When a timer fires. A restored one started before this process did. */
+  readonly due?: number | undefined
+  settled?: true
+}
 /** One thing that an actor did, with what it did to the work of the actor. */
 export type Entry = {
   readonly at: number
@@ -320,20 +326,11 @@ function write(
     log.turning = true
     queueMicrotask(() => {
       log.turning = false
-      // A restored timer starts over, so wait for a moment without one, but not forever.
-      if (entries.length < log.limit * 4 && timed(log.root)) return
       log.segments.push({ start: log.capture(), at: scope.now(), entries: [] })
       if (log.segments.length > 2) log.dropped += log.segments.shift()!.entries.length
     })
   }
   return entry
-}
-
-function timed(scope: Scope): boolean {
-  for (const { plan, settled } of scope.running.values())
-    if (plan.kind === "timer" && !settled) return true
-  for (const child of scope.below) if (timed(child)) return true
-  return false
 }
 
 function note(scope: Scope, step: NonNullable<Moment["step"]>, moment: Moment) {
@@ -415,17 +412,27 @@ export function title(scope: Scope, name: string): string {
   return scope.region && scope.above ? title(scope.above, `${scope.name}.${name}`) : name
 }
 
-export function began(handles: object, plan: Work, activation: object) {
+export function began(
+  handles: object,
+  plan: Work,
+  activation: { readonly due?: number | undefined },
+) {
   const scope = scopes.get(handles)
   if (!scope) return
-  scope.running.set(activation, { plan, since: scope.now() })
+  scope.running.set(activation, { plan, since: scope.now(), due: activation.due })
   teller(scope).last?.starts.push(title(scope, plan.name))
+}
+
+/** A restored run had replied before the save, so it never starts here. */
+export function spent(handles: object, plan: Work, activation: object) {
+  const scope = scopes.get(handles)
+  scope?.running.set(activation, { plan, since: scope.now(), settled: true })
 }
 
 export function ended(
   handles: object,
   activation: object,
-  kind: "enter" | "stay" | "pause" | "stop",
+  kind: "enter" | "stay" | "leave" | "pause" | "stop",
 ) {
   const scope = scopes.get(handles)
   const job = scope?.running.get(activation)

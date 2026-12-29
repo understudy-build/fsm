@@ -10,6 +10,7 @@ TypeScript checks inferred state data at compile time. Use `f.schema` to parse u
 | Store and step a machine in a backend DB      | [`snapshot` + pure transitions](#persist-to-a-database-on-the-backend) |
 | Upgrade snapshots from an older release       | [`migrate`](#migrate-versions-and-encode-non-json-values)              |
 | Save a parent actor together with children    | [`tree`](#save-a-child-tree-and-resume-a-partial-join)                 |
+| Continue timers and tasks after a reload      | [`tree`](#continue-running-work-after-a-restart)                       |
 
 ## Validate state fields
 
@@ -370,7 +371,80 @@ export async function handle(orders: Orders, { id, body }: { id: string; body: u
 
 ### Restore a running actor
 
-Passing `{ initial: restored.value, tasks }` to `f.actor` restarts any tasks and relative `f.after` delays on the restored state. Use idempotency keys on side-effecting writes so retries are safe, and use [`deadline`](timing.md#absolute-deadlines-and-debounce) with a stored timestamp when an expiry must survive restarts.
+Passing `{ initial: restored.value, tasks }` to `f.actor` enters the restored state again, with its tasks and full `f.after` delays. To carry on instead, save with `persist.tree` and pass `restore`: [running work continues](#continue-running-work-after-a-restart).
+
+## Continue running work after a restart
+
+`persist.snapshot` saves a state, and restoring it enters that state again: its tasks run anew and its timers get their full delay. `persist.tree` also saves the work of the current visit, so a reload or another process carries on from there. It takes any machine, with or without children:
+
+```ts
+import * as f from "@understudy-build/fsm"
+import * as persist from "@understudy-build/fsm/persist"
+import { virtualClock } from "@understudy-build/fsm/verify"
+
+const checkout = f.machine("cart", {
+  cart: { pay: "paying" },
+  paying: {
+    charge: f.task({ done: "paid", fail: "cart" }),
+    expiry: f.after(60_000, "cart"),
+  },
+  paid: {},
+})
+
+const entries = new Map<string, string>()
+const storage: persist.SyncStorage = {
+  getItem: (key) => entries.get(key) ?? null,
+  setItem: (key, value) => void entries.set(key, value),
+}
+const store = persist.persister(storage, persist.tree(checkout))
+const runs: string[] = []
+
+function open(now: number) {
+  const clock = virtualClock() // Omit the clock in real apps.
+  clock.advance(now)
+  const loaded = store.load("order-1")
+  if (loaded.status !== "ok" && loaded.status !== "missing") throw Error(loaded.status)
+  const app = f.actor(checkout, {
+    clock,
+    restore: loaded.status === "ok" ? loaded.value : undefined,
+    tasks: {
+      charge(_, { runId }) {
+        runs.push(runId) // Send it to the payment API as the idempotency key.
+        return new Promise<void>(() => {})
+      },
+    },
+  })
+  store.attach(app, "order-1")
+  return { app, clock }
+}
+
+const first = open(0)
+first.app.view.send.pay?.()
+first.app.stop() // The page closes while the charge is in flight.
+
+const second = open(45_000) // It opens again 45 seconds later.
+console.log(runs[0] === runs[1]) // true
+second.clock.advance(15_000)
+console.log(second.app.get().state) // cart
+second.app.stop()
+```
+
+| Work of the saved visit                 | After `restore`                                                                                   |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| A task or `batch` that has not replied  | Runs again with the same `runId`                                                                  |
+| A task that replied, a timer that fired | Stays finished until its key changes or the state is entered again                                |
+| `f.after`, `debounce`                   | Fires at its original time, or at once if that time has passed. The time while nothing ran counts |
+| `deadline`                              | Keeps its timestamp                                                                               |
+| `resource`, `watch`                     | Starts again, since a receipt or connection belongs to the old process                            |
+| Work of children and regions            | Follows the same rules                                                                            |
+
+- The task itself starts from the beginning, so a write can reach the server twice. `runId` lets the server recognize it: the ID stays the same for one run and differs for a retry that enters the state again. Every item of a `batch` gets the ID of the batch, so combine it with `id`.
+- An attached sync store writes the ID in the same tick in which the service starts. `asyncPersister` writes it a moment later, so a crash in between can repeat a run under a new ID. For such a write, store your own key in the state data before you enter the state that sends it.
+- Several timers can be overdue in one machine. They fire in the order in which they were due. A child orders its own timers.
+- Save a running actor. After `stop()` there is no work left to save. A `run: "observed"` actor without subscribers also has none, apart from tasks with `onUnsubscribe: "finish"`.
+- A custom `clock` needs a `now` that goes on between processes, as `Date.now()` does.
+- A step of a pure [`position`](composition.md#step-a-child-tree-without-an-actor) keeps the work that the step leaves running. A region that the step moves starts its work again.
+- An older save has no `work` field. It loads, and its work starts from the beginning. A `migrate` schema receives the field: pass it on to continue, or drop it to start over, for example because the input of a task changed.
 
 ## Migrate versions and encode non-JSON values
 
@@ -446,7 +520,7 @@ if (state === "released") console.log(data.reader.bytes + data.writer.bytes) // 
 next.stop()
 ```
 
-- Pass either `restore` or `initial`, never both. Restoring restarts active tasks and `f.after` delays, preserves `deadline` timestamps, and skips re-running join members that already completed.
+- Pass either `restore` or `initial`, never both. Restoring [continues tasks and timers](#continue-running-work-after-a-restart) and skips join members that already completed.
 - `store.save` also accepts a pure [`position`](composition.md#step-a-child-tree-without-an-actor), and `persister` / `asyncPersister` accept a tree codec in `attach` and `bind` (saving child commits too).
 - When writing `migrate` schemas for keyed children, JSON keys carry a type prefix: `s:` (string), `n:` (number), or `b:` (bigint).
 - A child whose completion the parent refused is saved with `completion: "refused"` and stays closed on restore (without saving the refusal reason). If a parent transition threw while handling a child's completion, `save` returns `invalid` until the parent leaves that state.

@@ -1,7 +1,7 @@
 import type { Plan } from "./activity.js"
 import type { Shape } from "./author.js"
 import { shape } from "./edge.js"
-import { belongs, capital, code, jobOf, names } from "./facts.js"
+import { belongs, capital, code, jobOf, names, shared } from "./facts.js"
 import type { Target } from "./graph.js"
 import type { Model } from "./journal.js"
 import { bind, runtime, type Snapshot } from "./model.js"
@@ -67,9 +67,7 @@ function rowsOf(model: Model, state: string): Row[] {
   ]
   const internal = new Set<string>(model.internal)
   const jobs = model.plans.filter((plan) => plan.kind !== "parallel")
-  const here = jobs.filter((plan) =>
-    plan.kind === "child" ? plan.from.has(state) : belongs(plan, state),
-  )
+  const here = jobs.filter((plan) => plan.from.has(state))
   const own = new Set(
     here.flatMap((plan) => ("members" in plan ? plan.members.map(({ name }) => name) : plan.name)),
   )
@@ -168,7 +166,7 @@ function move(
       return plan.from.has(to) && !(plan.keeps(from) && plan.from.has(from) && from !== to)
         ? plan.members.map(({ name }) => name)
         : []
-    return belongs(plan, to) && !(plan.keep && plan.keep(from)) ? [plan.name] : []
+    return belongs(plan, to) && !plan.keeps(from) ? [plan.name] : []
   })
   const where = to === from ? `enters ${to} again` : `→ ${to}`
   return [
@@ -179,9 +177,8 @@ function move(
 }
 
 function jobText(model: Model, plan: Job): string {
-  const { kind, keep, when, key } = plan
-  const group = keep && groupOf(model, keep)
-  const begins = keep ? `on entry to ${group ?? "its group"}` : "on entry"
+  const { kind, keeps, when, key } = plan
+  const begins = shared(plan) ? `on entry to ${groupOf(model, keeps) ?? "its group"}` : "on entry"
   const unless = when ? `, only while ${code(when) || "its when passes"}` : ""
   if (kind === "timer") {
     if (plan.debounce) return `timer, fires ${span(plan.ms!)} after the last event${unless}`

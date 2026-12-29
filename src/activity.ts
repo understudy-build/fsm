@@ -40,14 +40,7 @@ import type { History } from "./scope.js"
 import { install } from "./send.js"
 import type { Node } from "./tree.js"
 import type { Stream, KeyedWatchKeys } from "./watch.js"
-import {
-  schedule,
-  type Runner,
-  type Lifetime as Owner,
-  type Launch,
-  type Control,
-  type Task,
-} from "./work.js"
+import { schedule, type Launcher, type Launch, type Control, type Task } from "./work.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
@@ -476,12 +469,26 @@ export type Select<Row, E, Fallback> = E extends {
     ? Selected<Row, N, "watch", V, Fallback>
     : Fallback
 
-type Job = Owner & {
+/** Where work runs, and how often. A group keeps it for as long as the machine stays inside. */
+type Home = {
+  readonly from: ReadonlySet<string>
+  readonly keeps: (state: string) => boolean
+  /** One run for each of these keys. */
+  readonly items: (data: unknown) => Iterable<unknown>
+  /** Whether two keys name the same run. Defaults to identity. */
+  readonly same?: ((a: unknown, b: unknown) => boolean) | undefined
+  /** An event from a caller starts it again. */
+  readonly debounce?: true
+}
+type Job = Home & {
   readonly [runtime]: typeof manage
-  readonly [bind]: (options: Bindings) => Runner
+  readonly [bind]: (options: Bindings) => Launcher
   readonly name: string
   readonly key: ((data: unknown) => unknown) | undefined
   readonly when?: ((data: unknown) => boolean) | undefined
+  readonly keys?: ((data: unknown) => Iterable<Key>) | undefined
+  /** What the last subscriber leaving does. A run without it also survives its own reply. */
+  readonly onUnsubscribe?: Lifetime | undefined
 }
 const implementation = Symbol()
 export type TaskPlan = Job & {
@@ -492,30 +499,25 @@ export type TaskPlan = Job & {
   readonly done: string
   readonly fail: string
   readonly each?: string | undefined
-  readonly onUnsubscribe: Lifetime
 }
 export type WatchPlan = Job & {
   readonly kind: "watch"
   readonly input: string | undefined
-  readonly keys: ((data: unknown) => Iterable<Key>) | undefined
   readonly each: string | undefined
   readonly fail: string | undefined
 }
 export type TimerPlan = Job & {
   readonly kind: "timer"
   readonly ms?: number
-  readonly debounce?: true
   readonly event: string
 }
 export type ChildModel = { readonly plans: readonly Plan[]; readonly states: readonly string[] }
-export type ChildPlan = {
+export type ChildPlan = Home & {
   readonly members: readonly {
     readonly name: string
     readonly model: ChildModel
     readonly done: Readonly<Record<string, readonly { to: string | null; mapped: boolean }[]>>
   }[]
-  readonly keeps: (state: string) => boolean
-  readonly from: ReadonlySet<string>
   readonly when?: ((data: unknown) => boolean) | undefined
   readonly keys?: ((data: unknown) => Iterable<Key>) | undefined
   readonly kind: "child"
@@ -566,9 +568,16 @@ export type Context = {
   resolve?: (name: string) => string
 }
 
-/** Resolve single-state vs group ownership. */
-export function lifetime(plan: Owner): Owner {
-  return plan.keep ? { keep: plan.keep } : { state: plan.state! }
+const nowhere = () => false
+function once(this: Pick<Job, "key">, data: unknown) {
+  return [this.key?.(data)]
+}
+export function home({ scope, state }: Pick<Context, "scope" | "state">): Home {
+  return {
+    from: scope ?? new Set([state]),
+    keeps: scope ? (state) => scope.has(state) : nowhere,
+    items: once,
+  }
 }
 
 // A declaration owns its reply names. Lower them to ordinary routes here so
@@ -746,6 +755,7 @@ export function request(
     release?: true
     service?: Pick<TaskPlan, typeof implementation>
     unbound?: boolean
+    same?: TaskPlan["same"]
   },
 ) {
   const has = Object.hasOwn
@@ -790,7 +800,7 @@ export function request(
       if (scope?.size) return
       jobs.push(
         Object.freeze({
-          ...(scope ? { keep: (state: string) => scope.has(state) } : { state }),
+          ...home(context),
           name,
           kind: "task",
           [runtime]: manage,
@@ -800,10 +810,12 @@ export function request(
           input,
           when,
           key,
+          same: options.same,
           done,
           fail,
           each,
-          onUnsubscribe: job.onUnsubscribe ?? "cancel",
+          // A resource stays held after its reply, and a pause releases it.
+          onUnsubscribe: options.release ? undefined : (job.onUnsubscribe ?? "cancel"),
         }),
       )
     },
@@ -840,15 +852,10 @@ export function after(
 }
 
 type Delay = Pick<TimerPlan, "key" | "when" | "debounce"> & { ms: number }
-function bindTimer(this: TimerPlan & Delay): Runner {
-  const { event, ms } = this
-  return {
-    ...this,
-    onUnsubscribe: "cancel",
-    run(_, { signal, parent, send }) {
-      schedule(ms, { signal, clock: parent.clock, fire: () => send(message(event)) })
-    },
-  }
+function bindTimer(this: TimerPlan): Launcher {
+  const { event } = this
+  return (_, { signal, parent, send, delay }) =>
+    void schedule(delay, { signal, clock: parent.clock, fire: () => send(message(event)) })
 }
 
 export function delay(next: Outcome, spec: Delay) {
@@ -866,16 +873,17 @@ export function timer(
     kind: "timer",
     next,
     [expand](context: Context) {
-      const { name, timers, state, scope } = context
+      const { name, timers, scope } = context
       const event = name + ".after"
       reply(context, { event, choice: next })
       if (scope?.size) return
       timers.push(
         Object.freeze({
-          ...(scope ? { keep: (state: string) => scope.has(state) } : { state }),
+          ...home(context),
           name,
           kind: "timer",
           [runtime]: manage,
+          onUnsubscribe: "cancel" as const,
           ...spec,
           event,
         }),
@@ -917,23 +925,6 @@ export function takeWatch(watches: Map<string, unknown>, name: string) {
   return fn as (input: unknown, channel: object) => unknown
 }
 
-export function validKey(key: unknown): key is Key {
-  return (
-    typeof key === "string" ||
-    typeof key === "bigint" ||
-    (typeof key === "number" && Number.isFinite(key))
-  )
-}
-
-export function selectKeys(read: (data: unknown) => Iterable<Key>, data: unknown): Set<Key> {
-  const ids = new Set<Key>()
-  for (const id of read(data)) {
-    if (!validKey(id)) invalid("Work keys must be strings, finite numbers or bigints")
-    ids.add(id)
-  }
-  return ids
-}
-
 export async function invoke(
   call: () => unknown,
   resolve: (value: unknown) => void,
@@ -948,27 +939,28 @@ export async function invoke(
   resolve(value)
 }
 
-function bindTask(this: TaskPlan, { services, control }: Bindings): Runner {
+function bindTask(this: TaskPlan, { services, control }: Bindings): Launcher {
   const { name, input, done, fail, each } = this
   const service = control ? undefined : takeTask(services, this)
-  return {
-    ...this,
-    taskName: name,
-    run(data, { signal, send, parent }) {
-      const read = () => (input === undefined ? data : select(data, input))
-      const resolve = (value: unknown) => send(message(done, value))
-      const reject = (error: unknown) => send(message(fail, error))
-      const push = each
-        ? (value?: unknown) => send(message(each, value), { stream: true })
-        : undefined
-      if (control) return control.task({ name, input: read(), signal, push, resolve, reject })
-      const scope = push ? { signal, push } : { signal }
-      // A getter can throw. The transition has already committed, so it fails like the service would.
-      void invoke(
-        () => (service as Task<unknown, unknown, unknown>)(read(), scope as never),
-        resolve,
-        reject,
-      ).catch(parent.report)
-    },
+  return (data, launch) => {
+    const { signal, send, parent } = launch
+    const read = () => (input === undefined ? data : select(data, input))
+    const resolve = (value: unknown) => send(message(done, value))
+    const reject = (error: unknown) => send(message(fail, error))
+    const push = each ? (value?: unknown) => send(message(each, value), true) : undefined
+    if (control) return control.task({ name, input: read(), signal, push, resolve, reject })
+    const scope = {
+      signal,
+      get runId() {
+        return launch.runId
+      },
+      ...(push && { push }),
+    }
+    // A getter can throw. The transition has already committed, so it fails like the service would.
+    void invoke(
+      () => (service as Task<unknown, unknown, unknown>)(read(), scope as never),
+      resolve,
+      reject,
+    ).catch(parent.report)
   }
 }
