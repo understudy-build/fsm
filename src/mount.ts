@@ -14,7 +14,7 @@ import type { Machine } from "./machine.js"
 import { fault, invalid, runtime, rawBrowser, type Event, type Snapshot } from "./model.js"
 import { checkNames } from "./names.js"
 import { expose } from "./ref.js"
-import { capture, tree, type Branch } from "./tree.js"
+import { tree, type Branch } from "./tree.js"
 import { views, descendants, type render } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -50,13 +50,16 @@ function validate(plans: readonly Plan[], host: Pick<Host, "opts">) {
 type Handle = {
   ref: RuntimeRef
   view: ReturnType<typeof render> | undefined
+  paused: boolean
+  pause: () => (() => void) | undefined
+  resume: () => void
   detach: () => (() => void) | undefined
 }
 
 // Only the live adapter owns handles. The selection, join results and order
 // of activation come from the same slots as an immutable position.
 export function mount(plans: readonly Plan[], host: Host): Work {
-  const { opts, control, handles, queue, listeners } = host
+  const { opts, control, handles, queue, running } = host
   const children = plans.filter((plan) => plan.kind === "child")
   const services = new Map(Object.entries(opts?.children ?? {}))
   // Regions take their own plans off this list.
@@ -137,9 +140,10 @@ export function mount(plans: readonly Plan[], host: Host): Work {
     } as Options<Snapshot, Event, unknown, {}>
     const retained = () => branches?.get(plan)?.get(id ?? member) === slot
     const current = () => slot.child.active?.ref === ref
-    if (!retained() || !listeners.size) return
+    if (!retained() || !running()) return
     const exits = (state: Snapshot) => terminal(member, state)
     const owner: Owner = {
+      running,
       report: host.report,
       terminal: exits,
       commit(state) {
@@ -187,7 +191,8 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       show(false, notify)
       return cleanup
     }
-    const handle: Handle = { ref, detach, view: undefined }
+    const { pause, resume } = session
+    const handle: Handle = { ref, detach, pause, resume, paused: false, view: undefined }
     slot.child = { active: handle }
     try {
       session.start()
@@ -212,18 +217,23 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       try {
         start(branches!, {
           plans,
-          ready: () => listeners.size > 0 && !queue.size,
+          ready: () => running() && !queue.size,
           work: (index) => work!.start(state, index),
           launch(slot, plan) {
+            const { active } = slot.child
             try {
-              launch(slot, plan)
+              if (!active) launch(slot, plan)
+              else if (active.paused) {
+                active.paused = false
+                active.resume()
+              }
             } catch (cause) {
               host.report(cause)
             }
           },
         })
       } finally {
-        phase = queue.size || !listeners.size ? "waiting" : "settled"
+        phase = queue.size || !running() ? "waiting" : "settled"
       }
       if (!queue.size) ping()
     },
@@ -247,11 +257,15 @@ export function mount(plans: readonly Plan[], host: Host): Work {
         for (const [plan, family] of previous ?? []) {
           for (const [key, slot] of family) {
             const { active } = slot.child
-            if (!active || (kind !== "pause" && next?.get(plan)?.get(key) === slot)) continue
-            slot.child = {
-              saved: kind === "pause" ? capture(active.ref) : undefined,
+            if (!active) continue
+            let end = active.pause
+            if (kind === "pause") active.paused = true
+            else if (next?.get(plan)?.get(key) === slot) continue
+            else {
+              slot.child = { saved: undefined }
+              end = active.detach
             }
-            const cleanup = active.detach()
+            const cleanup = end()
             if (cleanup) after.push(cleanup)
           }
           // The parent commit will notify observers, even if no child changed.

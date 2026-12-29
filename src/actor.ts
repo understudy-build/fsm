@@ -231,7 +231,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     notify,
     get,
     internal,
-    listeners,
+    running,
     queue,
     send: drain,
   })
@@ -243,6 +243,11 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   )
     invalid("Unknown binding")
   if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") placed(handles)
+
+  // A child subscribes to itself at start, and pauses with its parent whoever else reads it.
+  function running(): boolean {
+    return listeners.size > 0 && (!owner || owner.running())
+  }
 
   /** Actors and regions follow the same delivery order, including dropped messages. */
   function inbox(): Inbox {
@@ -403,7 +408,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
             report(cause)
           }
         }
-        if (listeners.size) work?.start(state)
+        if (running()) work?.start(state)
       } while (queue.size)
       // The queue is empty now. A send without a step was dropped by a stop or by the end of its visit.
       return first
@@ -436,6 +441,12 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     return () => after.forEach((run) => run())
   }
 
+  // The visit stays open, and with it every handle and each task that may finish.
+  function pause() {
+    trace(cancelled)
+    return end("pause")
+  }
+
   // The actor itself subscribes at start. Its subscription ends only on close.
   function subscribe(listener?: (state: S) => void) {
     if (!lifetime) return () => {}
@@ -444,10 +455,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     listeners.add(entry)
     if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") resumed(handles)
     function remove() {
-      if (listeners.delete(entry) && !listeners.size) {
-        trace(cancelled)
-        end("pause")()
-      }
+      if (listeners.delete(entry) && !listeners.size) pause()()
     }
     try {
       drain()
@@ -476,6 +484,11 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
       return view
     },
     subscribe,
+    pause,
+    resume() {
+      if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") resumed(handles)
+      drain()
+    },
     detach: () => release({}),
     close: release,
   }

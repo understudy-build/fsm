@@ -7,7 +7,7 @@ import { child, group, join, position } from "../src/compose.js"
 import * as f from "../src/index.js"
 import * as persist from "../src/persist.js"
 import { virtualClock } from "../src/verify.js"
-import { emit, when } from "../src/workflow.js"
+import { emit, waitFor, when } from "../src/workflow.js"
 import { at } from "./record.js"
 import { record } from "./record.js"
 
@@ -230,12 +230,12 @@ test("a group keeps partial and final results through a pause and restore, and d
   )
   const subscribe = () => app.subscribe(() => {})
   const pause = subscribe()
-  const old = app.children.writer!.view.send.finish!
+  const writer = app.children.writer
   app.children.reader!.attempt("finish")
   pause()
   expect(clock.pending).toBe(0)
   const again = subscribe()
-  expect(old()).toEqual({ status: "stale" })
+  expect(app.children.writer).toBe(writer)
   expect(app.children.reader).toBeUndefined()
   app.children.writer!.attempt("finish")
   again()
@@ -569,12 +569,55 @@ test("pausing a restored parent keeps the latest child state, including edits si
   pause()
   expect(clock.pending).toBe(0)
   next.subscribe(() => {})
-  expect(first.attempt("edit", { text: "late" })).toEqual({ status: "stale" })
+  expect(next.children.page?.children.upload).toBe(first)
   expect(next.children.page?.children.upload?.get()).toEqual({
     state: "typing",
     data: { text: "new" },
   })
   expect(clock.pending).toBe(1)
+  next.stop()
+})
+
+test("a write that finishes in a paused child reaches the saved tree", async () => {
+  const draft = f.machine("saving", {
+    saving: { write: f.task({ onUnsubscribe: "finish", done: "saved", fail: "saving" }) },
+    saved: {},
+  })
+  const page = f.machine("open", { open: { drafts: child(draft).each(() => ["a", "b"]) } })
+  const entries = new Map<string, string>()
+  const store = persist.persister(
+    {
+      getItem: (key) => entries.get(key) ?? null,
+      setItem: (key, value) => void entries.set(key, value),
+    },
+    persist.tree(page),
+  )
+  const reply = Promise.withResolvers<void>()
+  const app = f.actor(page, {
+    run: "observed",
+    children: { drafts: { tasks: { write: () => reply.promise } } },
+  })
+  store.attach(app, "page")
+  app.subscribe(() => {})()
+  const reached = Promise.all(
+    ["a", "b"].map((id) => waitFor(app.children.drafts!.get(id)!, "saved")),
+  )
+  reply.resolve()
+  await reached
+  app.stop()
+
+  const loaded = store.load("page")
+  if (loaded.status !== "ok") throw Error(loaded.status)
+  const writes: string[] = []
+  const next = f.actor(page, {
+    restore: loaded.value,
+    children: { drafts: { tasks: { write: async () => void writes.push("write") } } },
+  })
+  expect([...next.children.drafts!.values()].map((ref) => ref.get().state)).toEqual([
+    "saved",
+    "saved",
+  ])
+  expect(writes).toEqual([])
   next.stop()
 })
 

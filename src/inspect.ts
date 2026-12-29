@@ -158,10 +158,11 @@ function work(scope: Scope): string[] {
   return [...section("Waiting for", rows(true)), ...section("Not running", rows(false))]
 }
 
-/** Keystrokes, a loop and the start of many keyed children each read as one. */
+const opens = ({ kind }: Entry) => kind === "start" || kind === "pause" || kind === "resume"
+/** Keystrokes, a loop and what many keyed children do together each read as one. */
 function similar(a: Entry, b: Entry) {
   if (a.kind !== b.kind) return false
-  if (a.kind === "start")
+  if (opens(a))
     return (
       a.source.id !== undefined &&
       a.source.name === b.source.name &&
@@ -183,12 +184,12 @@ function history(scope: Scope, entries: readonly Entry[], title: string) {
   }
   // A few children are worth their names.
   const lines = runs.flatMap((run) =>
-    run[0]!.kind === "start" && run.length < 5 ? run.map((entry) => [entry]) : [run],
+    opens(run[0]!) && run.length < 5 ? run.map((entry) => [entry]) : [run],
   )
   const shown = lines.slice(-12)
   const rows = shown.map((run): Row => {
     const entry = run.at(-1)!
-    if (run.length > 1 && entry.kind === "start")
+    if (run.length > 1 && opens(entry))
       return [ago(scope, entry.at), `${entry.source.name} ×${run.length}`, outcome(entry)]
     const path = entry.source === scope ? "" : pathOf(entry.source)
     const what = entry.event ? wrote(entry.event) + (run.length > 1 ? ` ×${run.length}` : "") : "·"

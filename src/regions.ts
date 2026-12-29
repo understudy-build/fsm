@@ -72,7 +72,7 @@ function region(
   options: { host: RegionHost; site: Site; services: Services },
 ) {
   const { host, site, services } = options
-  const { report, notify, session, inbox, receipt, queue, listeners, opts } = host
+  const { report, notify, session, inbox, receipt, queue, running, opts } = host
   const handles: Handles = Object.create(null)
   const internal = new Set<string>(model.internal)
   let current: ReturnType<typeof visit> | undefined
@@ -95,7 +95,7 @@ function region(
     get: () => current!.app.get(),
     internal,
     queue,
-    listeners,
+    running,
     preview,
     send(mail) {
       // Keep the envelope: it tells which nested region is waiting for this step.
@@ -368,7 +368,7 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
     const working: Working = {
       clock: opts?.clock,
       hooks: new Set(),
-      active: () => host.listeners.size > 0,
+      active: host.running,
       each: (visit) => own?.each(visit),
       regions: () =>
         active.flatMap(({ name, working }) => {

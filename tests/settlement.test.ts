@@ -313,19 +313,24 @@ test("stopping the parent while computing child input prevents startup", () => {
   expect(app.children.child).toBeUndefined()
 })
 
-test("a reader returning during cleanup keeps the replacement sibling visible", () => {
+test("a reader returning during cleanup keeps every sibling running and visible", () => {
   const item = f.machine("live", { live: { listen: watch({}) } })
   const model = f.machine("open", {
     open: { first: compose.child(item), second: compose.child(instant) },
   })
   let restart = true
+  let listening = 0
   const app = f.actor(model, {
     run: "observed",
     children: {
       first: {
         watch: {
-          listen: () => () => {
-            if (restart) app.subscribe(() => {})
+          listen: () => {
+            listening++
+            return () => {
+              listening--
+              if (restart) app.subscribe(() => {})
+            }
           },
         },
       },
@@ -335,7 +340,8 @@ test("a reader returning during cleanup keeps the replacement sibling visible", 
   const ref = app.children.second
   leave()
   restart = false
-  expect(app.children.second).not.toBe(ref)
+  expect(listening).toBe(1)
+  expect(app.children.second).toBe(ref)
   expect(compose.observe(app).get().children.second).toMatchObject({ state: "done" })
   app.stop()
 })

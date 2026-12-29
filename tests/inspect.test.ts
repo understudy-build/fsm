@@ -289,9 +289,9 @@ test("regions and children answer for themselves and in the history of their par
   expect(explain(page)).toMatch(/comment: discard +writing → gone/)
 })
 
-test("the parent records child starts and stops on the lifecycle steps that caused them", () => {
+test("the parent records child starts and stops, and a child its own pauses", () => {
   const page = f.machine("open", {
-    open: { edit: f.stay(), note: child(f.machine("on", { on: {} })) },
+    open: { edit: f.stay(), note: child(f.machine("on", { on: { fade: f.after(5, "on") } })) },
   })
   const sim = simulate(page)
   sim.pause()
@@ -300,9 +300,9 @@ test("the parent records child starts and stops on the lifecycle steps that caus
   sim.stop()
   const answer = explain(sim)
   expect(answer).toContain("starts in open, starts note")
-  expect(answer).toContain("the last subscriber left, stops note")
+  expect(answer).toMatch(/note: · +pauses with its parent, stops fade$/m)
   expect(answer).toMatch(/edit +stays in open$/m)
-  expect(answer).toContain("a subscriber arrived, starts note")
+  expect(answer).toMatch(/note: · +resumes with its parent, starts fade$/m)
   expect(answer).toContain("stops in open, stops note")
 })
 

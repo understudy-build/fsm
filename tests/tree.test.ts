@@ -149,13 +149,17 @@ test("exploration schedules both joined tasks by child even with identical servi
   })
 })
 
-test("explore replays a paused grandchild with fresh work and preserves its latest state", () => {
+test("explore pauses a grandchild, which restarts its work on resume in the same visit", () => {
   const job = f.machine("idle", {
     idle: { run: "busy" },
-    busy: { load: f.task({ done: "idle", fail: "idle" }) },
+    busy: { load: f.task({ done: "over", fail: "over" }) },
+    over: {},
   })
   const page = f.machine("here", { here: { job: child(job) } })
   const root = f.machine("view", { view: { page: child(page) } })
+  const first = simulate(root)
+  first.children.page!.children.job!.send("run")
+  const firstId = first.children.page!.children.job!.job("load").id
   const result = explore(root, {
     events: [],
     tasks: {},
@@ -168,8 +172,9 @@ test("explore replays a paused grandchild with fresh work and preserves its late
       },
     },
     invariants: {
+      // Serial ids tell the task that a resume started from the first one.
       firstAttempt: ({ children }) =>
-        !children.page?.children.job?.pending.length || children.page.children.job.steps.length > 0,
+        !children.page?.children.job?.pending.some(({ id }) => id > firstId),
     },
   })
   if (result.status !== "broken") throw Error("missing restart")
@@ -177,6 +182,7 @@ test("explore replays a paused grandchild with fresh work and preserves its late
   const app = simulate(root, result.trace)
   expect(app.children.page?.children.job?.get().state).toBe("busy")
   expect(app.children.page?.children.job?.pending).toHaveLength(1)
+  expect(app.children.page?.children.job?.steps).toHaveLength(1)
   app.stop()
 })
 

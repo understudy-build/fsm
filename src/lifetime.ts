@@ -52,6 +52,8 @@ export type Reply = {
   commit?: (step: { readonly status: string; readonly [fault]?: (report: Report) => void }) => void
 }
 export type Owner = {
+  /** Whether the parent runs its work now. */
+  running: () => boolean
   terminal: (state: Snapshot) => boolean
   commit: (state: Snapshot) => void
   report: Report
@@ -73,7 +75,7 @@ export type Host = {
   send: (reply: Reply) => void
   internal: ReadonlySet<string>
   queue: ReadonlySet<unknown>
-  listeners: ReadonlySet<unknown>
+  running: () => boolean
 }
 /** A region leaves with the state that runs it. Its own machine does not move. */
 export type Change = Path &
@@ -106,7 +108,7 @@ let turns = 0
 // A task, timer or watch installs the scheduler. Child-only trees need none of it.
 export function manage(plans: readonly Job[], host: Host): Work {
   const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
-  const { opts, control, report, get, internal, listeners, queue, handles } = host
+  const { opts, control, report, get, internal, running, queue, handles } = host
   if (!production && opts?.children && Object.keys(opts.children).length)
     invalid("Unknown child binding")
   const launchers = new Map(plans.map((plan) => [plan, plan[bind](host)]))
@@ -119,7 +121,7 @@ export function manage(plans: readonly Job[], host: Host): Work {
   let cold = true
   // The timers of a save, in the order in which they started then.
   const resumed: Run[] = []
-  const ready = () => listeners.size > 0 && !queue.size
+  const ready = () => running() && !queue.size
   function each(visit: (run: Run) => void) {
     for (const family of runs.values()) for (const run of family.values()) visit(run)
   }
@@ -238,7 +240,7 @@ export function manage(plans: readonly Job[], host: Host): Work {
   const working: Working = {
     clock: opts?.clock,
     hooks: new Set(),
-    active: () => listeners.size > 0,
+    active: running,
     each,
     adopt({ work = [], ...at }, step) {
       const pick = (step: Selected, previous?: typeof runs) =>

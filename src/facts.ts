@@ -137,11 +137,13 @@ export function headline(scope: Scope) {
 }
 
 /** Why an actor runs no work at all. */
-export const waits = ({ over }: Scope) =>
+export const waits = ({ over, above }: Scope) =>
   over &&
   {
     wait: "Nothing runs yet, because nobody has subscribed to it.",
-    pause: "Its work is paused, because its last subscriber left.",
+    pause: above
+      ? "Its work is paused with that of its parent."
+      : "Its work is paused, because its last subscriber left.",
     stop: "It drops every event, because it stopped.",
   }[over]
 
@@ -168,8 +170,10 @@ export function outcome(entry: Entry): string {
   const { kind, status, from, to, source, event, reason, cause } = entry
   if (kind === "start") return `starts in ${place(from, source)}${effects(entry)}`
   if (kind === "error") return `reports ${thrown(cause)}`
-  if (kind === "pause") return `the last subscriber left${effects(entry)}`
-  if (kind === "resume") return `a subscriber arrived${effects(entry)}`
+  if (kind === "pause")
+    return (source.above ? "pauses with its parent" : "the last subscriber left") + effects(entry)
+  if (kind === "resume")
+    return (source.above ? "resumes with its parent" : "a subscriber arrived") + effects(entry)
   if (kind === "stop") return `stops in ${place(from, source)}${effects(entry)}`
   if (kind === "late") return `dropped: ${tardy(entry)}`
   if (to) return movement(entry) + effects(entry)

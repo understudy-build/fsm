@@ -343,9 +343,10 @@ function note(scope: Scope, step: NonNullable<Moment["step"]>, moment: Moment) {
     scope.over = kind
     scope.visit.until = scope.now()
     // A child closes with the step of its parent, which lists it.
-    if (scope.above) {
+    if (scope.above && kind === "stop") {
       scope.above.below.delete(scope)
-      stop(scope.above, { name: label(scope), closes: !!teller(scope.above).over })
+      const during = teller(scope.above).over === "stop" ? "stop" : undefined
+      stop(scope.above, { name: label(scope), during })
     } else write(scope, { kind })
     return
   }
@@ -447,16 +448,22 @@ export function ended(
   if (!scope || !job) return
   scope.running.delete(activation)
   if (job.settled) return
-  stop(scope, { name: job.plan.name, closes: kind === "pause" || kind === "stop" })
+  stop(scope, {
+    name: job.plan.name,
+    during: kind === "pause" || kind === "stop" ? kind : undefined,
+  })
 }
 
 /** Tell the step that stopped this work. */
-function stop(scope: Scope, { name, closes }: { name: string; closes: boolean }) {
+function stop(
+  scope: Scope,
+  { name, during }: { name: string; during: "pause" | "stop" | undefined },
+) {
   const owner = teller(scope)
   // A pause and a stop are written before their work ends. A step is written after. The step of a
   // parent already tells that its child closed.
-  const stops = closes ? (owner.log.root === owner ? owner.last?.stops : undefined) : owner.ending
-  stops?.push(title(scope, name))
+  if (!during) owner.ending.push(title(scope, name))
+  else if (owner.last?.kind === during) owner.last.stops.push(title(scope, name))
 }
 
 export function settled(handles: object, activation: object) {

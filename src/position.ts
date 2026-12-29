@@ -603,6 +603,7 @@ function settle(ctx: RuntimeContext, change: Change): TreeStep {
       plans: ctx.plans,
       ready: () => !event,
       launch(slot, plan) {
+        if (slot.child.active) return
         const child = create(slot.member.model as RuntimeModel, {
           owner: slot.member,
           restore: slot.child.saved,
