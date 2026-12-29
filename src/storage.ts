@@ -86,7 +86,7 @@ export function persister(
   options?: PersisterOptions,
 ): SyncPersister<any, any, any, any, any> {
   const isTree = Boolean((codec as unknown as Record<PropertyKey, unknown>)[treeCodec])
-  const onError = options?.onError
+  const report = reporter(options)
   function load(key: string): Loaded<unknown> {
     let raw: string | null
     try {
@@ -116,7 +116,7 @@ export function persister(
       moved,
       onCommit(target) {
         const result = write(target)
-        if (result.status !== "ok") onError?.(result)
+        if (result.status !== "ok") report(result)
       },
     })
   }
@@ -189,7 +189,7 @@ export function asyncPersister(
   if (typeof throttleMs !== "number" || !Number.isFinite(throttleMs) || throttleMs < 0)
     throw new RangeError("throttleMs must be a finite non-negative number")
   const isTree = Boolean((codec as unknown as Record<PropertyKey, unknown>)[treeCodec])
-  const onError = options?.onError
+  const report = reporter(options)
   const lanes = new Map<string, ReturnType<typeof lane>>()
   // Bindings, saves and removals of one key share a lane, so that none can land on a later one.
   function laneOf(key: string) {
@@ -208,12 +208,12 @@ export function asyncPersister(
         moved,
         onCommit(target) {
           const saved = (codec.save as (value: unknown) => Saved)(target)
-          if (saved.status !== "ok") return onError?.(saved)
+          if (saved.status !== "ok") return report(saved)
           laneOf(key).push(async () => {
             try {
               await storage.setItem(key, saved.value)
             } catch (cause) {
-              onError?.({ status: "storageError", cause })
+              report({ status: "storageError", cause })
             }
           })
         },
@@ -275,6 +275,19 @@ const unremovable = (): StorageError => ({
   status: "storageError",
   cause: new TypeError("This storage has no removeItem"),
 })
+
+/** A handler that throws must not cut short the commit or the write that it hears about. */
+function reporter(options: PersisterOptions | undefined) {
+  return (failure: PersistFailure) => {
+    try {
+      options?.onError?.(failure)
+    } catch (cause) {
+      queueMicrotask(() => {
+        throw cause
+      })
+    }
+  }
+}
 
 type Job<A> = () => Promise<A>
 /** The changes to one entry, one at a time. Only the last of the writes that wait goes out. */

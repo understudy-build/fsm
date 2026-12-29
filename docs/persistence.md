@@ -185,7 +185,7 @@ console.log(entries.get("onboarding") === newer) // true
 
 - `attach` writes immediately and on every commit until you call the returned detach function or `app.stop()`. On a failed read, preserve the original entry until the user can recover it or choose to reset.
 - Attaching does not count as subscribing and will not wake a `run: "observed"` actor.
-- Pass `onError` to handle post-commit write failures (such as quota exceeded); otherwise they are silent.
+- Pass `onError` to handle post-commit write failures (such as quota exceeded); otherwise they are silent. If `onError` itself throws, the commit still reaches every subscriber and the error is rethrown in a microtask.
 - `store.remove(key)` needs a storage with `removeItem`. Without one it removes nothing and returns `storageError`.
 
 ### Persist in UI frameworks

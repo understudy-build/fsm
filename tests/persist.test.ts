@@ -15,6 +15,7 @@ import {
   type Saved,
   type SyncStorage,
 } from "../src/persist.js"
+import { emit } from "../src/workflow.js"
 import { accepted, at } from "./record.js"
 
 const Draft = z.strictObject({
@@ -764,27 +765,84 @@ it("a codec made from a union schema saves the state of a step or a view", () =>
   app.stop()
 })
 
-it("stops following an actor when the first save makes onError throw", () => {
-  const door = f.machine("shut", { shut: { open: "opened" }, opened: {} })
-  let writes = 0
+/** Collect what reaches the process instead of failing the test. */
+function uncaught() {
+  const causes: unknown[] = []
+  const events = ["uncaughtException", "unhandledRejection"] as const
+  const previous = events.map((event) => process.listeners(event as "uncaughtException"))
+  const capture = (cause: unknown) => void causes.push(cause)
+  for (const event of events) process.removeAllListeners(event).on(event, capture)
+  onTestFinished(() => {
+    events.forEach((event, i) => {
+      process.removeListener(event, capture)
+      for (const listener of previous[i]!) process.on(event, listener)
+    })
+  })
+  return causes
+}
+const door = f.machine("shut", {
+  shut: { open: f.to("opened", () => emit(undefined, "creak")) },
+  opened: { shut: "shut" },
+})
+const bug = Error("bug in onError")
+const buggy = () => {
+  throw bug
+}
+
+it("a persister's onError that throws cannot stop a commit from reaching subscribers and outputs", async () => {
+  const causes = uncaught()
+  const { map, storage } = memorySyncStorage()
+  let full = true
   const doors = persister(
     {
-      getItem: () => null,
-      setItem() {
-        writes++
-        throw Error("quota")
+      ...storage,
+      setItem(key, value) {
+        if (full) throw Error("quota")
+        storage.setItem(key, value)
       },
     },
     snapshot(door),
+    { onError: buggy },
+  )
+  const outputs: string[] = []
+  const seen: string[] = []
+  const app = f.actor(door, { onOutput: (sound) => outputs.push(sound) })
+  onTestFinished(() => app.stop())
+  const stop = doors.attach(app, "door")
+  app.subscribe(({ state }) => seen.push(state))
+  expect(app.view.send.open!().status).toBe("accepted")
+  expect({ seen, outputs }).toEqual({ seen: ["opened"], outputs: ["creak"] })
+  await vi.waitFor(() => expect(causes).toEqual([bug, bug]))
+  full = false
+  app.attempt("shut")
+  expect(map.get("door")).toBe(file({ state: "shut" }))
+  stop()
+  app.attempt("open")
+  expect(map.get("door")).toBe(file({ state: "shut" }))
+})
+
+it("an async persister keeps writing after its onError throws", async () => {
+  const causes = uncaught()
+  const { map, storage } = memorySyncStorage()
+  let full = true
+  const doors = asyncPersister(
     {
-      onError(failure) {
-        throw failure
+      ...storage,
+      async setItem(key, value) {
+        if (full) throw Error("quota")
+        storage.setItem(key, value)
       },
     },
+    snapshot(door),
+    { onError: buggy },
   )
-  const app = f.actor(door)
-  expect(() => doors.attach(app, "door")).toThrow()
-  expect(app.view.send.open!().status).toBe("accepted")
-  expect(writes).toBe(1)
-  app.stop()
+  const app = f.actor(door, { onOutput() {} })
+  onTestFinished(() => app.stop())
+  const binding = doors.attach(app, "door")
+  await binding.flush()
+  await vi.waitFor(() => expect(causes).toEqual([bug]))
+  full = false
+  app.attempt("open")
+  await binding.flush()
+  expect(map.get("door")).toBe(file({ state: "opened" }))
 })

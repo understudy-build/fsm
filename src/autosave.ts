@@ -107,12 +107,6 @@ export function watchActor(
       hear(new Set())
     }
   }
-  // The caller gets no handle when its error handler throws here.
-  try {
-    if (moved) save()
-  } catch (cause) {
-    detach()
-    throw cause
-  }
+  if (moved) save()
   return detach
 }
