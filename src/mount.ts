@@ -171,7 +171,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       handle.view = visible ? session.view() : undefined
       store.publish(
         { name, notify: notify ? host.notify : undefined },
-        id === undefined ? handle.view : keyed(plan, "view"),
+        id === undefined ? handle.view : () => keyed(plan, "view"),
       )
       if (notify) ping()
     }
@@ -252,7 +252,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
           }
           // The parent commit will notify observers, even if no child changed.
           if (plan.keys && mail && next?.has(plan))
-            store.publish({ name: plan.name }, keyed(plan, "view"))
+            store.publish({ name: plan.name }, () => keyed(plan, "view"))
         }
         commit?.(after)
       }

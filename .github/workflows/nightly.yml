@@ -31,3 +31,26 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm exec vitest run --config vitest.nightly.config.ts
+
+  scale:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: growth
+            run: pnpm bench:growth
+          - name: editor (ts5)
+            run: pnpm bench:editor ts5
+          - name: editor (ts6)
+            run: pnpm bench:editor ts6
+          - name: editor (typescript)
+            run: pnpm bench:editor typescript
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: ${{ matrix.run }}
