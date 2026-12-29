@@ -49,9 +49,13 @@ Build a checkout of the revision to compare with, then run `node benchmarks/disp
 
 `pnpm run bench:growth` times the same operations with 16, 128 and 1,024 actors, children, regions or states. It fails when the time grows faster than the operation allows. `pnpm run bench:editor` times completions after `send.` in machines with 10, 50 and 300 states, on each TypeScript version. Both run every night.
 
+### Weigh an actor
+
+After a build, `node benchmarks/memory.mjs` prints the bytes that a machine, an actor, a running task or a child keeps on the heap in production. It holds 2,000 of each in a new Node process and divides. Pass another built checkout to weigh that one. Nothing fails on the result: read it in the report below.
+
 ### Read the report on a pull request
 
-CI comments on each pull request with the bundle sizes, type instantiations and speed of the base branch and of the change. The report never blocks a merge. The size and type budgets do, in the checks above. For a pull request from a fork, read the summary of the `report` job.
+CI comments on each pull request with the bundle sizes, type instantiations, memory and speed of the base branch and of the change. The report never blocks a merge. The size and type budgets do, in the checks above. For a pull request from a fork, read the summary of the `report` job.
 
 To print the same report locally, build a checkout of `main`, then run `pnpm run bench:size && node benchmarks/report.mjs /path/to/that/checkout main`.
 
