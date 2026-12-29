@@ -199,8 +199,9 @@ function region(
         return () => {
           inbox.trace(step, moment)
           control?.onStep({ prev, event, step })
-          for (const entry of Array.from(subscribers ?? []))
-            if (subscribers?.has(entry)) notify(entry.listener, state)
+          if (subscribers)
+            for (const entry of Array.from(subscribers))
+              if (subscribers?.has(entry)) notify(entry.listener, state)
           if (control) for (const output of step.outputs) control.onOutput(output)
         }
       },

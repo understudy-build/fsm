@@ -205,7 +205,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   let started = false
   // Each subscription to the same callback has an independent lifetime.
   let listeners: Set<{ readonly listener: ((state: S) => void) | undefined }> | undefined
-  // Every send wraps its event in a fresh envelope, including repeated events. Only a run needs the set.
+  // Every send wraps its event in a fresh envelope, including repeated events. The first send makes the set.
   let queue: Set<Mail<E>> | undefined
   const maxSteps = opts?.maxSteps ?? 10_000
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) throw new RangeError("Invalid maxSteps")
@@ -324,8 +324,9 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     control?.onStep({ prev, event: mail.event, step })
     if (accepted) {
       // New subscriptions start with the next commit.
-      for (const entry of Array.from(listeners ?? []))
-        if (listeners?.has(entry)) notify(entry.listener!, state)
+      if (listeners)
+        for (const entry of Array.from(listeners))
+          if (listeners?.has(entry)) notify(entry.listener!, state)
       emit(step, batch)
     }
     return step
@@ -380,7 +381,8 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
       return first
     } finally {
       inbox.discard(queue, cancelled)
-      queue = undefined
+      // A start needs the set only while it runs. An actor that got a message will get more.
+      if (!message) queue = undefined
       steps = 0
       work?.rest?.()
     }
