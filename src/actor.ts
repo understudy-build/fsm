@@ -238,7 +238,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     get,
     internal,
     running,
-    waiting: () => !!queue?.size,
+    waiting: () => queue?.size,
     send: drain,
   })
   if (
@@ -380,9 +380,9 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
       // The queue is empty now. A send without a step was dropped by a stop or by the end of its visit.
       return first
     } finally {
-      inbox.discard(queue, cancelled)
+      if (queue.size) inbox.discard(queue, cancelled)
       // A start needs the set only while it runs. An actor that got a message will get more.
-      if (!message) queue = undefined
+      queue = message && queue
       steps = 0
       work?.rest?.()
     }

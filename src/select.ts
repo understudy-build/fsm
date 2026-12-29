@@ -13,10 +13,11 @@ export function validKey(key: unknown): key is Key {
 /** The `items` of a plan that runs once per key. */
 export function perKey(keys: (data: unknown) => Iterable<Key>) {
   return (data: unknown) => {
-    const ids = new Set<Key>()
+    const ids: Key[] = []
     for (const id of keys(data)) {
       if (!validKey(id)) invalid("Work keys must be strings, finite numbers or bigints")
-      ids.add(id)
+      // A map holds -0 as 0, and a service must see the same.
+      ids.push(id === 0 ? 0 : id)
     }
     return ids
   }
@@ -71,10 +72,14 @@ export function select<P extends Exclude<Plan, { kind: "parallel" }>, T>(
     if (closing) {
       if (prior && inside) next.set(plan, prior)
     } else if (!plan.when || plan.when(data)) {
-      const runs = new Map<unknown, T>()
-      for (const key of plan.items?.(data) ?? [plan.key?.(data)])
-        runs.set(key, prior?.get(key) ?? open({ plan, key, kept }))
-      next.set(plan, runs)
+      const keys = plan.items?.(data) ?? [plan.key?.(data)]
+      // Most commits keep the only run of a plan. They keep its map too, so nothing compares runs.
+      if (!plan.items && prior?.has(keys[0])) next.set(plan, prior)
+      else
+        next.set(
+          plan,
+          new Map(keys.map((key) => [key, prior?.get(key) ?? open({ plan, key, kept })])),
+        )
     }
   }
   return next

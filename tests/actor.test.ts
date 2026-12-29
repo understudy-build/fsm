@@ -721,6 +721,14 @@ test("a cleanup cannot read the next state through an outgoing sibling's narrowe
   app.stop()
 })
 
+test("a keyed watch opens one source for 0 and -0, and gives it 0", () => {
+  const model = machine("on", { on: { rows: watch()(() => [0, -0], {}) } })
+  const ids: number[] = []
+  const app = actor(model, { watch: { rows: (id) => void ids.push(id) } })
+  expect(ids).toEqual([0])
+  app.stop()
+})
+
 test("keyed membership validation throws before watches start", () => {
   const started: string[] = []
   const model = machine("off", {
