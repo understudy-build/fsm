@@ -231,7 +231,7 @@ If the schema transforms its input, [provide an encoder](persistence.md#migrate-
 
 ## Check the translation
 
-Use `f.task` when each caller must supply a service. The [packed consumer tests](development.md#commands) check every `@ts-expect-error` below on TypeScript 5.9, 6.0 and 7.1.
+Use `f.task` when each caller must supply a service. Every `@ts-expect-error` below is a compile-time error the library enforces:
 
 ```ts
 import * as f from "@understudy-build/fsm"

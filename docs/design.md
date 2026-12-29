@@ -48,7 +48,7 @@ A discriminant inside your data is yours. `match` and a task's `match` read the 
 
 ### Declare data once
 
-`f.data<T>` is a TypeScript instantiation expression. Each use shares one runtime value. Its type carries `T` to the row or task that consumes it. A terminal row needs only the declaration. `f.on(declaration, events)` adds handlers while TypeScript infers their names and parameter types. A tuple also makes a short row, but TypeScript lost the source type inside nested mappers in that design.
+`f.data<T>` is a TypeScript instantiation expression. Each use shares one runtime value. Its type carries `T` to the row or task that consumes it. A terminal row needs only the declaration. `f.on(declaration, events)` adds handlers while TypeScript infers their names and parameter types. A tuple also makes a short row, but loses the source type inside nested mappers.
 
 `f.run(fn, options)` binds a default task by name. The actor resolves it when opening a session. `f.task(options)` leaves that binding to the caller. Required services are checked throughout a tree, including children that have yet to start. A simulation supplies its own outcomes and never invokes the default.
 
@@ -128,9 +128,9 @@ The actor checks work guards and restart keys once before committing a transitio
 - Both kinds of group sit under a key of the state table and compile to one flat edge representation for pure replay, verification, and simulation. They share the lifetimes of tasks, timers, watches, children and joins, the membership test at `machine.groups`, and the rule that a local handler wins. They differ in naming. `group(rows, common)` keeps names and targets as written, so grouping existing states changes no snapshot. `nest(initial, rows)(common)` prefixes names with its key and resolves targets outward, which lets two groups reuse a name and makes the group a destination with history.
 - State and group names share one space, checked in types and again when the machine is created. Spreading a group's rows into the table would let a later row replace an earlier one without an error.
 - The table entry carries its own compiler, so `machine` imports neither `group.js` nor `scope.js`, and `group` does not import `scope.js`. A flat group that contains a `nest` hands the whole table to the compiler of that `nest`.
-- `position` and the actor use the same compiled child plans and visit slots, but separate adapters: a pure step can fork its tree, while a live one must stop and start sessions in delivery order. [The shared functions](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/src/branches.ts) select children, start work in declaration order, record exits and submit one private reply when the last join member finishes. A reply runs before the next sibling starts. A slot survives a stay or a move inside its owning group, unless its key disappears or its condition becomes false. Keyed views follow the selected order and keep the snapshots of unchanged children.
+- `position` and the actor use the same compiled child plans and visit slots, but separate adapters: a pure step can fork its tree, while a live one must stop and start sessions in delivery order. [The shared functions](https://github.com/understudy-build/fsm/blob/main/src/branches.ts) select children, start work in declaration order, record exits and submit one private reply when the last join member finishes. A reply runs before the next sibling starts. A slot survives a stay or a move inside its owning group, unless its key disappears or its condition becomes false. Keyed views follow the selected order and keep the snapshots of unchanged children.
 - A child skips descendant selectors and work guards on an exit claimed by its parent. It commits the exit and delivers its final outputs before the parent processes the completion. A parent refusal leaves the child closed. Pure steps collect completion reasons in `refusals`, and simulations record the refused step.
-- An immutable step copies only the changed path. [The live adapter](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/src/mount.ts) detaches every departing session before running cleanup. Pausing captures child positions, while stopping closes them. Simulation runs the same sessions and reports startup errors on the command that triggered them.
+- An immutable step copies only the changed path. [The live adapter](https://github.com/understudy-build/fsm/blob/main/src/mount.ts) detaches every departing session before running cleanup. Pausing captures child positions, while stopping closes them. Simulation runs the same sessions and reports startup errors on the command that triggered them.
 - `persist.tree` captures active single, conditional, and keyed children plus completed join members synchronously and validates them in one versioned envelope (for both live actors and pure `position` trees). Restoring seeds the first visit and partial join results and skips completed members.
 - `persist.tree` also saves one record per task and timer of each node: the ID of a run, the time at which a timer fires, or the fact that it replied. The time is absolute, because a save taken at the commit stays right for as long as the visit lasts, and nothing has to run when a process dies. A saved delay would need a write per tick. A record never holds a result or a receipt. The scheduler creates an ID only when a service or a save reads it.
 - Loading drops a record that the machine cannot use in the saved state, such as that of a renamed timer, so a release keeps what people saved. A malformed record makes the whole save `invalid`.
@@ -141,15 +141,15 @@ The actor checks work guards and restart keys once before committing a transitio
 
 - Each public event reaches its listening regions in declaration order. A private reply belongs only to its region, even if a sibling accepts a public event with the same name. The first refusal ends the decision. If every region ignores the event, the result is `ignored`.
 - One decision records every region's move on the accepted step. A nested `can` checks that same decision for a move in the selected region. A preview from an identical snapshot cannot replace a live decision.
-- Before a commit, every region evaluates its work. [The scheduler](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/src/lifetime.ts) evaluates guards and keys once for each region that moves and keeps running, and returns the commit that stops and reserves work. A throw leaves every visit intact, because no commit has run yet. On first subscription, all regions select their work before any service starts.
+- Before a commit, every region evaluates its work. [The scheduler](https://github.com/understudy-build/fsm/blob/main/src/lifetime.ts) evaluates guards and keys once for each region that moves and keeps running, and returns the commit that stops and reserves work. A throw leaves every visit intact, because no commit has run yet. On first subscription, all regions select their work before any service starts.
 - A root send belongs to the visit of the parent state. A region's send belongs to its own visit. A sibling's move leaves that visit and its work alone, including any pending debounce. A task reply requires its original activation.
-- [The actor](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/src/regions.ts) aborts all departing work across the whole tree before any region subscriber runs. It delivers each region's waits and subscriptions, then the parent's, then outputs in declaration order. A send settles against its own region after all siblings have reported their moves.
+- [The actor](https://github.com/understudy-build/fsm/blob/main/src/regions.ts) aborts all departing work across the whole tree before any region subscriber runs. It delivers each region's waits and subscriptions, then the parent's, then outputs in declaration order. A send settles against its own region after all siblings have reported their moves.
 - Completion: none is implied, because a region has no `done` and a state without edges can still be left by its parent. `when` on the state writes the condition. `join` moves on by itself because its children close as they finish.
 - Data: there is no shared data. A region that read a sibling could no longer be tested or reused alone. A value that two regions need travels in the event or lives in a region of its own.
 - A region's machine cannot own a child, which is a compile error. A child is a session with its own queue, and a region has none. The state that runs the regions can own the child and start it from the data of a region.
 - An unknown destination inside a region is reported where its `f.machine` is written, with the state and event but not the name of the region, which that call cannot know. A destination in another region is unknown in the same way. Checks across regions name both.
 
-[The parallel benchmark](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/benchmarks/parallel.mjs) measures construction and shared sends with 4, 32 and 128 regions. Each region has one local event and one shared event. Construction indexes the public listeners once. Each broadcast copies the child dictionary only on its first write after a reader, so earlier renders keep their snapshots. After building, run `node benchmarks/parallel.mjs`, or pass a second build’s `dist` directory as an argument to compare the same workload.
+[The parallel benchmark](https://github.com/understudy-build/fsm/blob/main/benchmarks/parallel.mjs) measures construction and shared sends with 4, 32 and 128 regions. Each region has one local event and one shared event. Construction indexes the public listeners once. Each broadcast copies the child dictionary only on its first write after a reader, so earlier renders keep their snapshots. After building, run `node benchmarks/parallel.mjs`, or pass a second build’s `dist` directory as an argument to compare the same workload.
 
 ### Inspection
 
@@ -158,7 +158,7 @@ The actor checks work guards and restart keys once before committing a transitio
 - Development builds follow each session in `journal.ts`, behind the same `NODE_ENV` checks as the other diagnostics. `explain` reads that memory and asks the model the rest, so it holds no second copy of the rules of a machine, apart from the forecast of which work a commit stops and starts.
 - The memory keeps two segments. Each one opens with a position that `restore` accepts, which includes what each timer has left, so a recording that dropped its oldest steps can still run again. `explore` skips the memory, since it throws thousands of actors away.
 - `record` attaches the same memory to a production actor from the outside, so the runtime carries no code for it.
-- `reproduce` compares statuses, states, data and refusals after each step. [`tests/reproduce.test.ts`](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/tests/reproduce.test.ts) runs six machines at random, live, and requires each recording to take the same steps in a simulation.
+- `reproduce` compares statuses, states, data and refusals after each step. [`tests/reproduce.test.ts`](https://github.com/understudy-build/fsm/blob/main/tests/reproduce.test.ts) runs randomized live sessions across representative machines and requires each recording to take the same steps in a simulation.
 
 ## Verification and simulation limits
 
@@ -169,7 +169,7 @@ The actor checks work guards and restart keys once before committing a transitio
 
 ## Bundle costs
 
-`pnpm run bench:size` bundles compiled ESM for ES2022 browsers (`esbuild` 0.28.2, production minification, gzip level 9, framework peers external) and verifies tree-shaking boundaries in both esbuild and Vite (Rolldown).
+`pnpm run bench:size` bundles compiled ESM for ES2022 browsers (esbuild, production minification, gzip level 9, framework peers external) and verifies tree-shaking boundaries in both esbuild and Vite (Rolldown).
 
 ### Entry points and example workloads
 
@@ -222,7 +222,7 @@ Each row measures a separate production bundle. The optional helper rows include
 | `@understudy-build/fsm/persist` `snapshot` + `persister`                    |   7,152 B |  2,934 B |  2,662 B |
 | All `@understudy-build/fsm/persist` exports                                 |  14,895 B |  5,538 B |  5,039 B |
 
-The [review child fixture](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/benchmarks/size.mjs) finishes one child and reads the resulting parent state. The size check limits either API alone to about 6.5 KiB gzip and both to about 8 KiB. It also sets an upper bound on the gzip size of each flat machine, actor, task and timer bundle.
+The [review child fixture](https://github.com/understudy-build/fsm/blob/main/benchmarks/size.mjs) finishes one child and reads the resulting parent state. `benchmarks/size.mjs` enforces gzip budgets for each entry point, child API combination, and consumer workload.
 
 The nested player declares the same machine as the flat one, so the difference is the cost of `nest`. A flat `group` excludes `scope.js`.
 
@@ -243,45 +243,21 @@ The nested player declares the same machine as the flat one, so the difference i
 | `@understudy-build/fsm/visual`   | One bundled file with the panel, its styles and the drawing code of `figure`. It shares the other modules with the app. `fsm-visual` never enters a page. No other import loads it.                                  |
 | `@understudy-build/fsm/persist`  | `snapshot`, `tree`, `persister`, `asyncPersister`, and `decode` each tree-shake independently; framework adapters never import `persist.js`.                                                                         |
 
-### Historical measurements
-
-The benchmark consumers use the current API, so these columns are recorded results. The table above has the current sizes. Check out `89c0cd5` and run `pnpm run benchmark --baseline` there to rebuild the first four. Cells show minified bytes / gzip level 9 bytes (payment and auto-save include Valibot 1.6.0).
-
-| Consumer            | `14b14d6` (original) | `c746100` (reviewed) | `e298929` (pre-schema) | `ceb6286` (shared overload) | `9e00d86` (children) |      `0bbdc27` |
-| ------------------- | -------------------: | -------------------: | ---------------------: | --------------------------: | -------------------: | -------------: |
-| Toggle              |        3,400 / 1,512 |        3,205 / 1,474 |          2,801 / 1,402 |               2,848 / 1,432 |        2,925 / 1,472 |  2,976 / 1,524 |
-| Toggle with actor   |        9,606 / 4,129 |        6,921 / 3,101 |          5,979 / 2,829 |               6,026 / 2,863 |        6,444 / 3,020 |  5,530 / 2,698 |
-| Cancellable request |       11,526 / 4,850 |        8,231 / 3,626 |          7,203 / 3,330 |               7,963 / 3,627 |        7,765 / 3,556 |  9,597 / 4,430 |
-| Payment (Valibot)   |       12,432 / 5,148 |        9,871 / 4,233 |          9,241 / 4,100 |              12,397 / 5,208 |       12,988 / 5,453 | 15,677 / 6,626 |
-| Auto-save (Valibot) |       12,307 / 5,104 |        9,698 / 4,168 |          8,710 / 3,903 |              12,086 / 5,093 |       12,677 / 5,329 | 15,374 / 6,508 |
-
-The synchronous actor excludes the scheduler. Work and children share the selection in `select.js`. Keyed children use the completion logic in `branches.js` together with ordinary children and joins.
-
 ### Authoring cost
 
-`node benchmarks/authoring.mjs --baseline` counts non-whitespace characters across the complete `payment` and `auto-save` modules (imports, services, and outputs included). Inferred tables (`examples/`) take 2,372 combined characters and 7,928 gzip bytes. Explicit contract tables (`benchmarks/table-*`) take 2,422 characters and 6,295 gzip bytes. The inferred examples include Valibot validation and use package imports. The explicit examples use relative imports and trusted input.
-
-| Field declaration style           | Payment | Auto-save | Combined |
-| --------------------------------- | ------: | --------: | -------: |
-| Descriptors `14b14d6`             |   1,262 |       824 |    2,086 |
-| Projectors `c746100`              |   1,249 |       930 |    2,179 |
-| String helper `e298929`           |   1,153 |       849 |    2,002 |
-| Shared `state` overload `ceb6286` |   1,189 |       950 |    2,139 |
-| Automatic task promises `89c0cd5` |   1,293 |       949 |    2,242 |
-| Separate state data `c1495de`     |   1,276 |       995 |    2,271 |
-| Inferred data (current)           |   1,355 |     1,017 |    2,372 |
+`node benchmarks/authoring.mjs` compares non-whitespace characters and combined gzip size between inferred tables (`examples/payment.ts`, `examples/auto-save.ts`, with Valibot validation and package imports) and explicit contract tables (`benchmarks/table-payment.ts`, `benchmarks/table-auto-save.ts`, with relative imports and trusted input).
 
 ### Type checking cost
 
-[`benchmarks/types.ts`](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/benchmarks/types.ts) declares a search machine, starts an actor and matches its view. `pnpm run bench:types` counts its type instantiations against the built declarations with `skipLibCheck`, and fails when a compiler exceeds its budget or this table is out of date. TypeScript 7 counts with `--singleThreaded`, since parallel checkers repeat work.
+[`benchmarks/types.ts`](https://github.com/understudy-build/fsm/blob/main/benchmarks/types.ts) declares a search machine, starts an actor and matches its view. `pnpm run bench:types` counts its type instantiations against the built declarations with `skipLibCheck`, and fails when a compiler exceeds its budget or this table is out of date. TypeScript 7 counts with `--singleThreaded`, since parallel checkers repeat work.
 
-| Compiler       | `f25379a` | Current | Budget |
-| -------------- | --------: | ------: | -----: |
-| TypeScript 5.9 |    57,076 |  15,367 | 15,600 |
-| TypeScript 6.0 |    57,557 |  15,446 | 15,700 |
-| TypeScript 7.1 |    65,679 |  15,471 | 15,750 |
+| Compiler       | Current | Budget |
+| -------------- | ------: | -----: |
+| TypeScript 5.9 |  15,367 | 15,600 |
+| TypeScript 6.0 |  15,446 | 15,700 |
+| TypeScript 7.1 |  15,471 | 15,750 |
 
-TypeScript compares every member of a generic type twice per parameter to learn how it varies. For `Machine`, that expanded the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` now carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members. `observe` and the `useActor` hooks infer from the type of `actor.view` alone, which spares the compiler from taking the whole actor type apart to rebuild the same view.
+TypeScript compares every member of a generic type twice per parameter to learn how it varies. Without variance modifiers, checking `Machine` expands the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members. `observe` and the `useActor` hooks infer from the type of `actor.view` alone, which spares the compiler from taking the whole actor type apart to rebuild the same view.
 
 After changing public types, run `pnpm run bench:types` to measure them and `pnpm run test:package` to compile the declarations that a second package emits.
 
@@ -293,4 +269,4 @@ After changing public types, run `pnpm run bench:types` to measure them and `pnp
 - `IsNever`, `IsVoid`, `IsKnown` and `Holds` ask in a form that TypeScript settles as a no for an open `T`, at half the cost.
 - Both carry the name of the state, event or edge that asks. TypeScript would otherwise settle the question once, for the library's own type parameters.
 
-Against the same player written as plain rows, one flat group adds about 7,000 instantiations and one `nest` about 9,000. Groups travel in a type parameter of `Machine`: a chart type that extended `Machine` made the compiler infer an actor through every member. The checks on a table are mapped over its keys, so a table without groups never evaluates the checks for groups.
+Groups travel in a type parameter of `Machine` rather than a subtype, so the compiler does not infer an actor through every member of a chart subtype. The checks on a table are mapped over its keys, so a table without groups never evaluates the checks for groups.

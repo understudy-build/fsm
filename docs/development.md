@@ -8,9 +8,9 @@ Use Node 24.11 or later and pnpm 12. Run `pnpm install --frozen-lockfile` from t
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `pnpm run check`        | Checks formatting, lint, dead code and types, then runs tests, `test:model`, `test:package`, `bench:size` and `bench:types`.                                                                                       |
 | `pnpm run fallow`       | Reports unused files, exports and dependencies, import cycles, and imports that cross the [module boundaries](#work-on-the-inspector).                                                                             |
-| `pnpm test`             | Runs every test from `src` (`test:unit`), then from `dist` (`test:dist`), then the React tests with compiled components (`test:compiler`). CI splits each of the first two over three jobs.                        |
+| `pnpm test`             | Runs every test from `src` (`test:unit`), then from `dist` (`test:dist`), then the React tests with compiled components (`test:compiler`). CI shards `test:unit` and `test:dist` across parallel jobs.             |
 | `pnpm run test:model`   | Checks the rules of the [scheduler model](#choose-where-a-test-goes) in every situation that it can reach, with [TLA-ts](https://tla-ts.com).                                                                      |
-| `pnpm run test:package` | Checks the installed package, its CLI, guides, examples and declaration emit on TypeScript 5.9, 6.0 and 7.1.                                                                                                       |
+| `pnpm run test:package` | Checks the installed package, its CLI, guides, examples and declaration emit across the configured TypeScript versions.                                                                                            |
 | `pnpm run test:apps`    | Installs the packed library in an app on Next.js, TanStack Start (React and Solid), Nuxt and SvelteKit, then builds and uses each one in Chromium. Name an app, such as `next`, to run only that one.              |
 | `pnpm run test:peers`   | Runs the tests on the oldest React, Vue, Solid and Svelte that `peerDependencies` accepts, then the React tests on React 19.0, in a temporary copy.                                                                |
 | `pnpm run test:browser` | Runs the framework tests in Chromium, Firefox and WebKit, and the leak tests in Chromium. Run `pnpm exec playwright install --only-shell chromium firefox webkit` once first. Add `--project firefox` to pick one. |
@@ -20,7 +20,7 @@ Use Node 24.11 or later and pnpm 12. Run `pnpm install --frozen-lockfile` from t
 
 `bench:size` and `bench:types` also fail when the tables in [Design](design.md) are out of date. Add `--write` to update them.
 
-The [inference tests](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/tests/inference-contracts.ts) check the same calls against the machine definitions and the declarations they emit. When changing inference, cover the exact type a caller gets and a call TypeScript must reject. Keep inferred types in comments near the relevant expression in the guides.
+The [inference tests](https://github.com/understudy-build/fsm/blob/main/tests/inference-contracts.ts) check the same calls against the machine definitions and the declarations they emit. When changing inference, cover the exact type a caller gets and a call TypeScript must reject. Keep inferred types in comments near the relevant expression in the guides.
 
 The package check verifies local links and headings, typechecks every `ts` and `tsx` block and the scripts in Vue and Svelte components, and runs each `ts` block. It compares what each `console.log` prints with the comment beside it, the comment lines below it, or the `text` block after the snippet. It ignores durations, paths and quote style. A comment can explain a value after a comma or in parentheses, as in `// true, a draft accepts submit`.
 
@@ -29,7 +29,7 @@ The package check verifies local links and headings, typechecks every `ts` and `
 - `tests/network/` answers requests with [MSW](https://mswjs.io), below `fetch`. `endpoint` holds each request until the test replies, so a test decides the order of replies, failures and aborts. A request without a handler fails the test. `checkCatalog` runs the same screen and user on every framework: add a behavior there when all adapters should share it.
 - `tests/properties/` generates machines, events and reply orders with [fast-check](https://fast-check.dev), and compares the library with a small interpreter that shares none of its code. `machines.ts` covers transitions, and `work.ts` adds tasks, timers, children, groups and pauses. A rule that you change in the guides changes in the interpreter too.
 - `tests/faults.test.ts` makes each call from a machine to the application throw in turn: services, cleanups, subscribers, schemas, clocks and storage. `tests/properties/faults.test.ts` does the same to the mappers, guards and keys of generated machines.
-- `tests/model/scheduler.ts` describes how an actor runs one task, as a pure function from one situation to the next: sends, late replies, sends from a subscriber, pauses and stops. `pnpm run test:model` checks its rules in all 14,000 situations, and `scheduler.test.ts` takes each step on a real actor, with two unanswered calls at most. When you change how the scheduler orders work, change the model first. It has no timers, children or services that send while they start.
+- `tests/model/scheduler.ts` describes how an actor runs one task, as a pure function from one situation to the next: sends, late replies, sends from a subscriber, pauses and stops. `pnpm run test:model` checks its rules across the full reachable state space, and `scheduler.test.ts` takes each step on a real actor, with two unanswered calls at most. When you change how the scheduler orders work, change the model first. It has no timers, children or services that send while they start.
 - `tests/react-19.test.tsx` covers form actions, optimistic state, transitions, `use` and effect events. It skips itself on React 18.
 - `tests/browser/leaks.tsx` opens, uses and closes 1,000 screens per framework, collects garbage and counts what survived. Only Chromium lets a test do that. Track new objects with `see` in `room.ts`, and avoid `expect.poll`, which keeps what it closes over until the test ends.
 - `tests/apps/` holds one small app per framework, and `places.ts` is the machine that they share. `check.mjs` reads the markup of the server, watches hydration keep it, and edits the screen and the machine while the development server runs. No task may run on the server, and no work may stay behind after an edit. These checks run every night, before a release, and on pull requests that change an adapter. The apps have no lockfile, so they also find releases that break us.
@@ -41,7 +41,7 @@ The service worker that intercepts requests in a browser does not report aborts,
 
 A failed property prints a seed and the shortest case it found. Pass that `seed` and `path` to `fc.assert` to replay it, then add the case as an ordinary test before you fix the bug.
 
-Each property runs for a second or two on a pull request. `pnpm exec vitest run --config vitest.nightly.config.ts` tries 100 times as many cases, in four parts that keep every core busy. The nightly workflow does that on eight machines. Every part has its own seeds. Set `FSM_SCALE` to change how many cases a run tries.
+Each property runs for a second or two on a pull request. `pnpm exec vitest run --config vitest.nightly.config.ts` tries 100 times as many cases, in four parts that keep every core busy. The nightly workflow shards that across parallel CI runners. Every part has its own seeds. Set `FSM_SCALE` to change how many cases a run tries.
 
 ### Compare speed
 
@@ -80,4 +80,4 @@ Set `process.env.NODE_ENV` to `"production"` when bundling. A browser import wit
 | FSM4             | The source state does not exist.   |
 | FSM5             | The state cannot handle the event. |
 
-The build shortens the private property names listed in [`scripts/build.mjs`](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/scripts/build.mjs). Never add a public property to that list. The bundle checks run esbuild and Vite output with user-defined names that collide with the shortened ones.
+The build shortens the private property names listed in [`scripts/build.mjs`](https://github.com/understudy-build/fsm/blob/main/scripts/build.mjs). Never add a public property to that list. The bundle checks run esbuild and Vite output with user-defined names that collide with the shortened ones.

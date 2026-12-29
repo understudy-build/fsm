@@ -250,4 +250,4 @@ if (search.status === "broken") {
 
 `check.interleave` tries merges of ordered event streams (`lanes`) up to the configured limits. It preserves the order within each stream. If two orderings produce different states or outputs, it stops with `status: "different"` and returns both witness traces (optional `before` and `after` events bracket every run; defaults: `maxSchedules: 10_000`, `maxSteps: 100_000`).
 
-See [`examples/release.ts`](../examples/release.ts) and [`tests/interleave.test.ts`](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/tests/interleave.test.ts) for a release pipeline bug caught with `interleave`.
+See [`examples/release.ts`](../examples/release.ts) and [`tests/interleave.test.ts`](https://github.com/understudy-build/fsm/blob/main/tests/interleave.test.ts) for a release pipeline bug caught with `interleave`.
