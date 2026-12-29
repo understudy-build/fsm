@@ -2,18 +2,18 @@ import * as fc from "fast-check"
 import { expect, it } from "vitest"
 
 import { limit, runs } from "./budget.js"
-import { command, Rig, type Command } from "./rig.js"
+import { commands, Rig, type Command } from "./rig.js"
+import { swarm } from "./swarm.js"
 import { specs } from "./work.js"
 
 class Fault extends Error {}
 
 /** A command, which callback throws while it runs, and whether to run it again after that. */
-const history = fc.array(
-  fc.record({ next: command, fault: fc.option(fc.nat(6), { freq: 2 }), again: fc.boolean() }),
-  {
+const history = swarm(commands, (next) =>
+  fc.array(fc.record({ next, fault: fc.option(fc.nat(6), { freq: 2 }), again: fc.boolean() }), {
     maxLength: 30,
     size: "max",
-  },
+  }),
 )
 
 it(

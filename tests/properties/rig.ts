@@ -16,23 +16,25 @@ export type Command =
   | { kind: "advance"; ms: number }
   | { kind: "pause" | "resume" | "restart" }
 
-const event = fc.constantFrom(...events)
 const at = fc.nat(5)
 const kind = <K extends string>(name: K) => fc.constant(name)
-export const command: fc.Arbitrary<Command> = fc.oneof(
-  { weight: 5, arbitrary: fc.record({ kind: kind("send"), at, event }) },
-  {
+const settle = (value: fc.Arbitrary<number | "error">) =>
+  fc.record({ kind: kind("settle"), at, value })
+/** What a run can leave out: one event, every failure, every pause and so on. */
+export const commands: readonly fc.WeightedArbitrary<Command>[] = [
+  ...events.map((event) => ({
     weight: 5,
-    arbitrary: fc.record({
-      kind: kind("settle"),
-      at,
-      value: fc.constantFrom<number | "error">(0, 1, 2, "error"),
-    }),
-  },
-  { weight: 3, arbitrary: fc.record({ kind: kind("advance"), ms: fc.constantFrom(5, 10, 25) }) },
-  { weight: 1, arbitrary: fc.record({ kind: kind("stale"), event }) },
-  { weight: 2, arbitrary: fc.record({ kind: fc.constantFrom("pause", "resume", "restart") }) },
-)
+    arbitrary: fc.record({ kind: kind("send"), at, event: fc.constant(event) }),
+  })),
+  { weight: 11, arbitrary: settle(fc.constantFrom(0, 1, 2)) },
+  { weight: 4, arbitrary: settle(fc.constant("error")) },
+  { weight: 9, arbitrary: fc.record({ kind: kind("advance"), ms: fc.constantFrom(5, 10, 25) }) },
+  { weight: 3, arbitrary: fc.record({ kind: kind("stale"), event: fc.constantFrom(...events) }) },
+  ...(["pause", "resume", "restart"] as const).map((name) => ({
+    weight: 2,
+    arbitrary: fc.record({ kind: kind(name) }),
+  })),
+]
 
 type Any = f.ActorOf<ReturnType<typeof build>>
 /** The name of a closed child stays, without a value. */
