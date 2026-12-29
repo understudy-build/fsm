@@ -17,7 +17,7 @@ export type Spec = { initial: string; rows: Record<string, Record<string, Rule>>
 export type Place = { state: string; data: Data }
 export type Outcome = { status: "accepted" | "ignored" } | { status: "refused"; reason: string }
 
-export const wrap = (n: number) => ({ n: n % 5 })
+const wrap = (n: number) => ({ n: n % 5 })
 
 export function rule(states: Names["states"]): fc.Arbitrary<Rule> {
   const target = fc.constantFrom(...states)

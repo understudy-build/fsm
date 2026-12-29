@@ -15,7 +15,7 @@ type Shared = { name: string; when: boolean }
 type Task = Shared & { kind: "task"; key: Key; finish: boolean; done: Rule; fail: Rule }
 type Timer = Shared & { kind: "timer"; key: Key; ms: number; next: Rule }
 type Child = Shared & { kind: "child"; each: boolean; spec: Spec; done: Rule }
-export type Work = Task | Timer | Child
+type Work = Task | Timer | Child
 type Row = { on: Record<string, Rule>; work: readonly Work[] }
 export type Spec = { initial: string; n: number; rows: Record<string, Row>; common: Row }
 
@@ -242,9 +242,9 @@ export class World {
 
 type Slot = { session?: Session; saved?: Session; finished?: true }
 /** The tasks that a send follows, by name. */
-export type Follows = Map<string, Run | "skipped">
+type Follows = Map<string, Run | "skipped">
 
-export class Session {
+class Session {
   place: Place
   /** A new visit revokes the views of the one before. */
   visit = {}

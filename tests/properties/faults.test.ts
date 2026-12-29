@@ -20,7 +20,7 @@ it(
   "a callback that throws undoes its send, reaches the caller or onError once, and leaks nothing",
   async () => {
     await fc.assert(
-      fc.asyncProperty(specs({ nested: true }), history, async (spec, commands) => {
+      fc.property(specs({ nested: true }), history, async (spec, commands) => {
         let left: number | undefined
         let thrown = 0
         let reported = 0

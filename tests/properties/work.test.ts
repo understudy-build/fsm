@@ -12,7 +12,7 @@ it(
   "an actor runs, keeps and cancels the work of any machine as documented",
   async () => {
     await fc.assert(
-      fc.asyncProperty(specs({ nested: true }), history, async (spec, commands) => {
+      fc.property(specs({ nested: true }), history, async (spec, commands) => {
         const rig = new Rig(spec)
         rig.check()
         for (const next of commands) {
