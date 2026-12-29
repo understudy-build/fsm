@@ -35,6 +35,8 @@ export type Inbox = readonly [
   waiters: Set<Waiter>,
   cursor: () => Cursor,
   trace: <A extends NonNullable<Moment["step"]>>(step: A, moment?: Moment) => A,
+  /** Give a step its position before `trace` tells the waits, so a stop in between comes after it. */
+  place: (step: NonNullable<Moment["step"]>, moment: Moment) => void,
 ]
 
 type Denied =

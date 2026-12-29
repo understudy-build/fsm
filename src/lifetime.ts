@@ -139,7 +139,11 @@ export function manage(plans: readonly Job[], host: Host): Work {
         run,
         signal,
         send(event, stream) {
-          if (!run.over)
+          if (run.over) {
+            if (!production && !stream) late(handles, event)
+            return
+          }
+          try {
             host.send({
               event,
               outcome: stream ? undefined : run.outcome,
@@ -163,7 +167,10 @@ export function manage(plans: readonly Job[], host: Host): Work {
                 return true
               },
             })
-          else if (!production && !stream) late(handles, event)
+          } catch (cause) {
+            // A timer or a source has no caller that could catch the step limit.
+            report(cause)
+          }
         },
       })
     } catch (cause) {

@@ -3,7 +3,16 @@ import type { Flow } from "./automatic.js"
 import type { Result } from "./graph.js"
 import { alias, bound as remember, heed, moved, region as follow } from "./journal.js"
 import type { Commit, Host, Reply, Work } from "./lifetime.js"
-import { bind, invalid, rawBrowser, runtime, stopped, type Event, type Snapshot } from "./model.js"
+import {
+  bind,
+  cancelled,
+  invalid,
+  rawBrowser,
+  runtime,
+  stopped,
+  type Event,
+  type Snapshot,
+} from "./model.js"
 import type { Data, Member, Move, Moves, Site } from "./parallel.js"
 import { expose, observers, sent } from "./ref.js"
 import { origins } from "./select.js"
@@ -110,7 +119,7 @@ function region(
 
   /** One stay in the parent state. A handle to an earlier one reads its last state and sends nothing. */
   function visit(state: Snapshot) {
-    const [waiters, cursor, trace] = inbox()
+    const [waiters, cursor, trace, place] = inbox()
     if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") heed(handles, waiters)
     const subscribers = new Set<(state: Snapshot) => void>()
     let open = true
@@ -142,10 +151,12 @@ function region(
     }
 
     function bound() {
+      // The region can move on while a caller still holds these methods.
+      const from = state.state
       const methods: object = model[bind](state, {
         internal,
         send(event, routes) {
-          const request = routes && model[runtime].open?.(routes, { from: state.state, receipt })
+          const request = routes && model[runtime].open?.(routes, { from, receipt })
           const moment = { event, request, waiters, cursor: cursor() }
           const owns = () => methods === actions
           return sent(owns() ? deliver(moment, owns) : trace(stale, moment), moment)
@@ -203,14 +214,17 @@ function region(
         if (step.kind === "enter") actions = undefined
         if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
           moved(handles, next, step.kind)
+        const moment: Moment = waiters === mail.moment?.waiters ? mail.moment : { event }
+        place(step, moment)
         return () => {
-          trace(step, waiters === mail.moment?.waiters ? mail.moment : { event })
+          trace(step, moment)
           control?.onStep({ prev, event, step })
           for (const listener of Array.from(subscribers))
             if (subscribers.has(listener)) notify(listener, state)
           if (control) for (const output of step.outputs) control.onOutput(output)
         }
       },
+      cancel: () => void trace(cancelled),
       close() {
         app.view()
         if (nested) refs = { ...handles }
@@ -270,16 +284,19 @@ function region(
     leave(kind: "leave" | "pause" | "stop", mail: Mail): Commit {
       const commit = work?.prepare({ kind, ...current!.app.get() }, { tells: mail.tells } as Mail)
       return (after) => {
-        const tell = kind !== "pause" && current!.close()
+        const tell = kind === "pause" ? current!.cancel : current!.close()
         commit?.(after)
-        if (tell) mail.tells!.push(tell)
+        mail.tells!.push(tell)
       }
     },
     working: () => handles[jobs],
     adopt: (...args: Parameters<Working["adopt"]>) => handles[jobs]?.adopt(...args),
     prime: () => work?.prime?.(current!.app.get()),
     start: () => work?.start(current!.app.get()),
-    interrupt: () => work?.interrupt(),
+    interrupt() {
+      work?.interrupt()
+      current!.cancel()
+    },
   }
 }
 type Region = ReturnType<typeof region>

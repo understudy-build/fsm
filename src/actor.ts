@@ -203,7 +203,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   const features = model[runtime]
   const maxSteps = opts?.maxSteps ?? 10_000
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) throw new RangeError("Invalid maxSteps")
-  const [waiters, cursor, trace] = inbox()
+  const [waiters, cursor, trace, place] = inbox()
   // Detaching renews the lifetime. Closing revokes it for good.
   let lifetime: object | undefined = {}
   let actions: object | undefined
@@ -261,17 +261,21 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
       return { turn: (turn ??= { waiters, deliveries: [] }) }
     }
 
-    function trace<A extends NonNullable<Moment["step"]>>(step: A, moment: Moment = {}) {
+    function place(step: NonNullable<Moment["step"]>, moment: Moment) {
       if (turn && !moment.step) {
         if (moment.cursor) moment.cursor.index = turn.deliveries.length
         turn.deliveries.push(moment)
       }
       moment.step = step
+    }
+
+    function trace<A extends NonNullable<Moment["step"]>>(step: A, moment: Moment = {}) {
+      place(step, moment)
       if (!("state" in step)) moment.request?.end(step)
       for (const visit of waiters) visit(step, moment)
       return step
     }
-    return [waiters, cursor, trace]
+    return [waiters, cursor, trace, place]
   }
 
   function visit() {
@@ -337,6 +341,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     const commit = accepted && batch === lifetime ? work?.prepare(step, mail) : undefined
     if (batch !== lifetime) return trace(stale, mail)
     mail.commit?.(step)
+    place(step, mail)
     if (accepted) {
       if (step.kind === "enter") actions = undefined
       view = undefined
