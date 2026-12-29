@@ -257,7 +257,7 @@ function Editor({ storageKey, initial }: Props) {
 
 ### Async storage (IndexedDB, AsyncStorage)
 
-`asyncPersister` keeps at most one write in flight at a time, coalescing intermediate states that were superseded before the write starts. Use `throttleMs` (default `0`) to space out rapid writes:
+`asyncPersister` keeps at most one write in flight at a time, coalescing intermediate states that were superseded before the write starts. Use `throttleMs` (default `0`) to space out rapid writes. Bindings, `save` and `remove` for one key take turns, so an older write never lands after a newer change:
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -289,15 +289,17 @@ const binding = store.attach(app, "draft-1")
 
 app.view.send.type("First")
 app.view.send.type("Final")
-// Wait for any throttled/in-flight write before calling binding.stop().
-await binding.flush()
+// Stop following the actor, then wait for the throttled and in-flight writes.
 binding.stop()
+await binding.flush()
 app.stop()
 
 const reloaded = await store.load("draft-1")
 if (reloaded.status !== "ok") throw Error(reloaded.status)
 console.log(reloaded.value) // { state: "editing", data: "Final" }
 ```
+
+`binding.stop()` lets a write that still waits go out. `store.remove(key)` and `store.save(key, app)` replace it, so call `binding.stop()` before `remove` to keep the entry removed.
 
 ## Persist to a database on the backend
 
@@ -525,6 +527,6 @@ next.stop()
 ```
 
 - Pass either `restore` or `initial`, never both. Restoring [continues tasks and timers](#continue-running-work-after-a-restart) and skips join members that already completed.
-- `store.save` also accepts a pure [`position`](composition.md#step-a-child-tree-without-an-actor), and `persister` / `asyncPersister` accept a tree codec in `attach` and `bind` (saving child commits too).
+- `store.save` also accepts a pure [`position`](composition.md#step-a-child-tree-without-an-actor), and `persister` / `asyncPersister` accept a tree codec in `attach` and `bind` (saving child commits too). They save once every child of the current state has started. A child that failed to start keeps the tree from being saved, and `onError` receives `invalid` for each commit until it is replaced.
 - When writing `migrate` schemas for keyed children, JSON keys carry a type prefix: `s:` (string), `n:` (number), or `b:` (bigint).
 - A child whose completion the parent refused is saved with `completion: "refused"` and stays closed on restore (without saving the refusal reason). If a parent transition threw while handling a child's completion, `save` returns `invalid` until the parent leaves that state.

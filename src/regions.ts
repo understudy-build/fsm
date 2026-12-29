@@ -8,7 +8,7 @@ import type { Data, Member, Move, Moves, Site } from "./parallel.js"
 import { expose, observers, sent } from "./ref.js"
 import { origins } from "./select.js"
 import type { Call, Moment, Waiter } from "./send.js"
-import { jobs, tree, type Handles, type Working } from "./tree.js"
+import { jobs, tree, type Branch, type Handles, type Working } from "./tree.js"
 import { render, views } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -314,9 +314,9 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
           clock: opts?.clock,
           views: views(),
           branches: () => none,
-          busy: () => false,
+          phase: () => "settled",
           hooks: new Set(),
-        },
+        } satisfies Branch,
       })
     const store = handles[tree]!.views
     let active: Region[] = []

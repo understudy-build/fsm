@@ -781,6 +781,60 @@ export function persister(
   }
 }
 
+type Job<A> = () => Promise<A>
+/** The changes to one entry, one at a time. Only the last of the writes that wait goes out. */
+function lane({ throttleMs, idle }: { throttleMs: number; idle: () => void }) {
+  let next: Job<void> | undefined
+  let active: Promise<unknown> | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let flushes = 0
+
+  function start<A>(job: Job<A>): Promise<A> {
+    clearTimeout(timer)
+    timer = undefined
+    // An idle lane starts at once, since a page that closes gives no later turn.
+    const done = active ? active.then(job, job) : job()
+    const current = (active = done.finally(() => {
+      if (active !== current) return
+      active = undefined
+      if (throttleMs > 0 && !flushes) timer = setTimeout(pump, throttleMs)
+      else pump()
+    }))
+    return done
+  }
+  function pump() {
+    timer = undefined
+    const job = next
+    next = undefined
+    if (job) void start(job)
+    else idle()
+  }
+  return {
+    /** Write after `throttleMs`, unless a later change comes first. */
+    push(job: Job<void>) {
+      next = job
+      if (!active && !timer) pump()
+    },
+    /** Change the entry now. It replaces whatever still waits. */
+    run<A>(job: Job<A>): Promise<A> {
+      next = undefined
+      return start(job)
+    },
+    async flush() {
+      flushes++
+      try {
+        if (!active) {
+          clearTimeout(timer)
+          pump()
+        }
+        for (let job = active; job; job = active) await job
+      } finally {
+        flushes--
+      }
+    },
+  }
+}
+
 /** Bind an asynchronous key-value store (such as IndexedDB or AsyncStorage) to a snapshot or tree codec. */
 export function asyncPersister<M>(
   storage: AsyncStorage,
@@ -808,77 +862,34 @@ export function asyncPersister(
     throw new RangeError("throttleMs must be a finite non-negative number")
   const isTree = Boolean((codec as unknown as Record<PropertyKey, unknown>)[treeCodec])
   const onError = options?.onError
+  const lanes = new Map<string, ReturnType<typeof lane>>()
+  // Bindings, saves and removals of one key share a lane, so that none can land on a later one.
+  function laneOf(key: string) {
+    let found = lanes.get(key)
+    if (!found) lanes.set(key, (found = lane({ throttleMs, idle: () => lanes.delete(key) })))
+    return found
+  }
   function follow(
     app: Observable<Snapshot>,
     { key, moved }: { key: string; moved: boolean },
   ): AsyncBinding {
-    let queued: string | undefined
-    let inFlight: Promise<void> | undefined
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let flushing = false
-
-    function pump() {
-      const text = queued
-      queued = undefined
-      if (text === undefined) return
-      inFlight = (async () => {
-        try {
-          await storage.setItem(key, text)
-        } catch (cause) {
-          onError?.({ status: "storageError", cause })
-        } finally {
-          inFlight = undefined
-          if (queued !== undefined) {
-            if (throttleMs > 0 && !flushing) {
-              timer = setTimeout(() => {
-                timer = undefined
-                if (queued !== undefined && !inFlight) pump()
-              }, throttleMs)
-            } else {
-              pump()
-            }
-          }
-        }
-      })()
-    }
-
-    const detach = watchActor(app, {
-      isTree,
-      moved,
-      onCommit(target) {
-        const saved = (codec.save as (value: unknown) => Saved)(target)
-        if (saved.status !== "ok") {
-          onError?.(saved)
-          return
-        }
-        queued = saved.value
-        if (!inFlight && !timer) pump()
-      },
-    })
-
     return {
-      async flush() {
-        flushing = true
-        try {
-          if (timer !== undefined) {
-            clearTimeout(timer)
-            timer = undefined
-          }
-          while (inFlight || queued !== undefined) {
-            if (!inFlight && queued !== undefined) pump()
-            if (inFlight) await inFlight
-          }
-        } finally {
-          flushing = false
-        }
-      },
-      stop() {
-        detach()
-        if (timer !== undefined) {
-          clearTimeout(timer)
-          timer = undefined
-        }
-      },
+      flush: () => laneOf(key).flush(),
+      stop: watchActor(app, {
+        isTree,
+        moved,
+        onCommit(target) {
+          const saved = (codec.save as (value: unknown) => Saved)(target)
+          if (saved.status !== "ok") return onError?.(saved)
+          laneOf(key).push(async () => {
+            try {
+              await storage.setItem(key, saved.value)
+            } catch (cause) {
+              onError?.({ status: "storageError", cause })
+            }
+          })
+        },
+      }),
     }
   }
   return {
@@ -895,21 +906,24 @@ export function asyncPersister(
     async save(key, target) {
       const saved = (codec.save as (value: unknown) => Saved)(target)
       if (saved.status !== "ok") return saved
-      try {
-        await storage.setItem(key, saved.value)
-        return saved
-      } catch (cause) {
-        return { status: "storageError", cause }
-      }
+      return laneOf(key).run(async () => {
+        try {
+          await storage.setItem(key, saved.value)
+          return saved
+        } catch (cause) {
+          return { status: "storageError", cause }
+        }
+      })
     },
-    async remove(key) {
-      try {
-        await storage.removeItem?.(key)
-        return { status: "ok" }
-      } catch (cause) {
-        return { status: "storageError", cause }
-      }
-    },
+    remove: (key) =>
+      laneOf(key).run(async () => {
+        try {
+          await storage.removeItem?.(key)
+          return { status: "ok" }
+        } catch (cause) {
+          return { status: "storageError", cause }
+        }
+      }),
     attach: (app, key) => follow(app, { key, moved: true }),
     bind(key) {
       return {

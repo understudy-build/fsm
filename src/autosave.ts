@@ -3,24 +3,24 @@ import { stopped, type Snapshot } from "./model.js"
 import type { Waiter } from "./send.js"
 import { jobs, tree, type Live } from "./tree.js"
 
-function isTreeBusy(app: Live): boolean {
+/** Whether a child will still start or hand over its result, so that a later save can hold it. */
+function unsettled(app: Live): boolean {
   const branch = app.children[tree]
   if (!branch) return false
-  if (branch.busy()) return true
+  if (branch.phase() === "starting") return true
   const map = branch.branches()
   // Children exist only once the actor starts.
   if (!map) return true
-  for (const family of map.values()) {
+  for (const family of map.values())
     for (const {
       child: { active, saved },
     } of family.values()) {
       if (active) {
-        if (isTreeBusy(active.ref)) return true
-      } else if (!saved || saved.completion === "pending") {
+        if (unsettled(active.ref)) return true
+        // A child that failed stays missing. Let the codec reject the tree, so that `onError` hears it.
+      } else if ((!saved || saved.completion === "pending") && branch.phase() !== "settled")
         return true
-      }
     }
-  }
   return false
 }
 
@@ -59,7 +59,7 @@ export function watchActor(
     unlisten = undefined
   }
   function save() {
-    missed = isTree && isTreeBusy(app as Live)
+    missed = isTree && unsettled(app as Live)
     if (missed) return
     if (isTree) hear(descendants(app as Live))
     onCommit(isTree ? app : app.get())

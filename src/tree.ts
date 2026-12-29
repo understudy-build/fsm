@@ -72,7 +72,11 @@ export type Branch = {
   readonly clock: Clock | undefined
   readonly views: ReturnType<typeof views>
   readonly branches: () => BranchMap<{ readonly ref: Live }> | undefined
-  readonly busy: () => boolean
+  /**
+   * Whether children are starting now, or still have to start or hand over a result. Once settled,
+   * a child that is missing failed.
+   */
+  readonly phase: () => "starting" | "waiting" | "settled"
   readonly hooks: Set<() => void>
 }
 export type Handles = { readonly [tree]?: Branch; readonly [jobs]?: Working } & Record<

@@ -1,5 +1,5 @@
 import * as v from "valibot"
-import { expect, expectTypeOf, it } from "vitest"
+import { describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest"
 import { z } from "zod"
 
 import { watch } from "../src/activities.js"
@@ -575,6 +575,130 @@ it("asyncPersister serializes concurrent writes, coalesces throttled edits, and 
     { status: "storageError", cause: failed },
     { status: "storageError", cause: failed },
   ])
+})
+
+describe("changes to one async entry", () => {
+  const note = f.machine(
+    { state: "editing", data: "" },
+    { editing: f.on(f.schema(z.string()), { type: f.stay() }) },
+  )
+  /** A storage whose writes land when the test says so. */
+  function slowStorage() {
+    const entries = new Map<string, string>()
+    const waiting: (() => void)[] = []
+    const storage: AsyncStorage = {
+      getItem: async (key) => entries.get(key) ?? null,
+      setItem: (key, value) =>
+        new Promise((resolve) => {
+          waiting.push(() => {
+            entries.set(key, value)
+            resolve()
+          })
+        }),
+      removeItem: async (key) => void entries.delete(key),
+    }
+    return {
+      entries,
+      storage,
+      land: () => waiting.shift()!(),
+      get writing() {
+        return waiting.length
+      },
+    }
+  }
+  const text = (data: string) => file({ state: "editing", data })
+  function editor(data = "") {
+    const app = f.actor(note, { initial: { state: "editing", data } })
+    onTestFinished(() => app.stop())
+    return app
+  }
+
+  it("keeps an entry removed when a write of a stopped binding is still on its way", async () => {
+    const disk = slowStorage()
+    const store = asyncPersister(disk.storage, snapshot(note))
+    const app = editor()
+    const binding = store.attach(app, "draft")
+    app.view.send.type("secret")
+    binding.stop()
+    const removed = store.remove("draft")
+    disk.land()
+
+    expect(await removed).toEqual({ status: "ok" })
+    await binding.flush()
+    expect([disk.writing, disk.entries.has("draft")]).toEqual([0, false])
+  })
+
+  it("lands the write of a new binding after the last one of the old binding", async () => {
+    const disk = slowStorage()
+    const store = asyncPersister(disk.storage, snapshot(note))
+    const old = editor("a")
+    const unmount = store.bind("draft").attach(old, { moved: true })
+    old.view.send.type("old")
+    unmount()
+    const binding = store.attach(editor("new"), "draft")
+    const flushed = binding.flush()
+    expect(disk.writing).toBe(1)
+    disk.land()
+    await vi.waitFor(() => expect(disk.writing).toBe(1))
+    disk.land()
+    await flushed
+
+    expect(disk.entries.get("draft")).toBe(text("new"))
+    expect(disk.writing).toBe(0)
+  })
+
+  it("orders explicit saves with the writes of a binding, and leaves other entries alone", async () => {
+    const disk = slowStorage()
+    const store = asyncPersister(disk.storage, snapshot(note))
+    store.attach(editor("a"), "draft")
+    const saved = store.save("draft", { state: "editing", data: "b" })
+    void store.save("other", { state: "editing", data: "c" })
+    expect(disk.writing).toBe(2)
+    disk.land()
+    disk.land()
+    await vi.waitFor(() => expect(disk.writing).toBe(1))
+    expect(disk.entries).toEqual(
+      new Map([
+        ["draft", text("a")],
+        ["other", text("c")],
+      ]),
+    )
+    disk.land()
+
+    expect(await saved).toEqual({ status: "ok", value: text("b") })
+    expect(disk.entries.get("draft")).toBe(text("b"))
+  })
+
+  it("spaces writes by throttleMs even when each one lands before the next edit", async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    const at: [ms: number, value: string][] = []
+    const start = Date.now()
+    const store = asyncPersister(
+      {
+        getItem: async () => null,
+        setItem: async (_, value) => void at.push([Date.now() - start, value]),
+        removeItem: async () => {},
+      },
+      snapshot(note),
+      { throttleMs: 250 },
+    )
+    const app = editor()
+    const binding = store.attach(app, "draft")
+    for (let i = 1; i <= 10; i++) {
+      await vi.advanceTimersByTimeAsync(20)
+      app.view.send.type(String(i))
+    }
+    // Stopping ends the following, not the write that waits for its turn.
+    binding.stop()
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(at).toEqual([
+      [0, text("")],
+      [250, text("10")],
+    ])
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })
 
 it("saves what the actor committed while it was being created", async () => {

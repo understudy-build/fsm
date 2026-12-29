@@ -14,7 +14,7 @@ import type { Machine } from "./machine.js"
 import { fault, invalid, runtime, rawBrowser, type Event, type Snapshot } from "./model.js"
 import { checkNames } from "./names.js"
 import { expose } from "./ref.js"
-import { capture, tree } from "./tree.js"
+import { capture, tree, type Branch } from "./tree.js"
 import { views, descendants, type render } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -88,7 +88,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
           plan.keys ? keyed(plan, "ref") : branches?.get(plan)?.get(member)?.child.active?.ref,
       })
     }
-  let starting = false
+  let phase: ReturnType<Branch["phase"]> = "waiting"
   const hooks = new Set<() => void>()
   const ping = () => {
     for (const fn of hooks) fn()
@@ -98,9 +98,9 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       clock: opts?.clock,
       views: store,
       branches: () => branches,
-      busy: () => starting,
+      phase: () => phase,
       hooks,
-    },
+    } satisfies Branch,
   })
 
   function launch(slot: Slot<Handle>, plan: ChildPlan) {
@@ -147,7 +147,10 @@ export function mount(plans: readonly Plan[], host: Host): Work {
         if (!exits(state)) return show(true)
         const event = complete(slot, { family: branches!.get(plan)!, plan, state })
         const result = slot.child.saved!
-        if (event) slot.child = { saved: { ...result, completion: "pending" } }
+        if (event) {
+          slot.child = { saved: { ...result, completion: "pending" } }
+          phase = "waiting"
+        }
         detach(true)?.()
         if (event && retained())
           host.send({
@@ -205,7 +208,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
     prime,
     start(state) {
       prime(state)
-      starting = true
+      phase = "starting"
       try {
         start(branches!, {
           plans,
@@ -220,7 +223,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
           },
         })
       } finally {
-        starting = false
+        phase = queue.size || !listeners.size ? "waiting" : "settled"
       }
       if (!queue.size) ping()
     },
@@ -239,6 +242,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       const commit = work?.prepare(step, mail)
       return (after) => {
         branches = next
+        phase = "waiting"
         if (kind === "stop") store.clear()
         for (const [plan, family] of previous ?? []) {
           for (const [key, slot] of family) {

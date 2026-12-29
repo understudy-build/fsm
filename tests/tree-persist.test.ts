@@ -395,6 +395,88 @@ test("a thrown completion cannot be saved as a finished member, even inside a gr
   app.stop()
 })
 
+test("a persister reports each commit that a failed child keeps from being saved, then recovers", () => {
+  const leaf = f.machine("open", { open: { finish: "closed" }, closed: {} })
+  const flow = f.machine(
+    { state: "on", data: 0 },
+    {
+      on: f.on(f.schema(v.number()), {
+        leaf: child(leaf, {
+          done: {
+            closed: f.to("off", () => {
+              throw new Error("mapper")
+            }),
+          },
+        }),
+        count: f.stay((n) => n + 1),
+        leave: f.to("off", () => {}),
+      }),
+      off: { back: f.to("on", () => 0) },
+    },
+  )
+  const entries = new Map<string, string>()
+  const failures: unknown[] = []
+  const kv = persist.persister(
+    {
+      getItem: (key) => entries.get(key) ?? null,
+      setItem: (key, value) => void entries.set(key, value),
+      removeItem: (key) => void entries.delete(key),
+    },
+    persist.tree(flow),
+    { onError: (failure) => failures.push(failure) },
+  )
+  const lost = {
+    status: "invalid",
+    issues: [{ message: "Parent did not accept child completion", path: ["children", "leaf"] }],
+  }
+  const app = f.actor(flow, { onError: () => {} })
+  kv.attach(app, "flow")
+  app.attempt("count")
+  const before = entries.get("flow")
+  expect(failures).toEqual([])
+
+  app.children.leaf!.attempt("finish")
+  expect(failures).toEqual([lost])
+  app.attempt("count")
+  expect(failures).toEqual([lost, lost])
+  expect(entries.get("flow")).toBe(before)
+
+  app.attempt("leave")
+  app.attempt("back")
+  expect(failures).toHaveLength(2)
+  expect(kv.load("flow")).toMatchObject({
+    status: "ok",
+    value: { state: "on", data: 0, children: { leaf: { state: "open" } } },
+  })
+  app.stop()
+})
+
+test("a persister reports a child that could not start", () => {
+  const leaf = f.machine("open", { open: {} })
+  const flow = f.machine("off", { off: { enter: "on" }, on: { leaf: child(leaf) } })
+  const failures: { status: string }[] = []
+  const kv = persist.persister(
+    { getItem: () => null, setItem() {}, removeItem() {} },
+    persist.tree(flow),
+    { onError: (failure) => failures.push(failure) },
+  )
+  const app = f.actor(flow, {
+    onError() {},
+    children: {
+      leaf: {
+        initial() {
+          throw new Error("no draft")
+        },
+      },
+    },
+  })
+  kv.attach(app, "flow")
+  expect(failures).toEqual([])
+  app.attempt("enter")
+  expect(failures).toMatchObject([{ status: "invalid" }])
+  app.stop()
+})
+
 test("tree checks missing, extra and malformed descendant schemas at construction", () => {
   const panel = f.machine("hidden", {
     hidden: { show: "shown" },
