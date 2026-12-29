@@ -15,7 +15,7 @@
 - [Standard Schema integration](docs/persistence.md#validate-state-fields) lets you validate untrusted data before it enters a state.
 - [Pattern matching](docs/reference/matching.md) lets TypeScript flag missing cases when you handle states, send statuses and task outcomes.
 - [Framework adapters](docs/frameworks.md) connect your machine to React, Vue, Svelte and Solid.
-- [Bundle size](docs/design.md#bundle-costs) starts at 1.3 kB gzipped for pure transitions and 3.2 kB with an actor.
+- [Bundle size](docs/design.md#bundle-costs) starts at 1.3 kB gzipped for pure transitions and 3.4 kB with an actor.
 
 [Guides](docs/README.md) · [Examples](docs/examples.md) · [Reference](docs/README.md#reference) · [For coding agents](docs/agents.md)
 

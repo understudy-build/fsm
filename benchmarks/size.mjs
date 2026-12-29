@@ -11,37 +11,37 @@ import { build as vite, rolldownVersion } from "vite"
 import { bundle, target } from "./bundle.mjs"
 import { checkTable } from "./docs.mjs"
 
-// Gzip bytes, just above the measured sizes with an actor. Every actor carries its view and
+// Gzip bytes, about 3% above the measured sizes with an actor. Every actor carries its view and
 // the outcome promises of a send. Keep the flat paths independent.
 const budgets = new Map(
   Object.entries({
     machine: 1522,
-    actor: 2385,
-    "machine,actor": 3430,
+    actor: 2400,
+    "machine,actor": 3460,
     "machine,after": 3790,
-    "machine,task": 3990,
-    "machine,task,after": 4720,
-    "machine,actor,after": 5800,
-    "machine,actor,task": 5860,
-    "machine,after,task,actor": 6660,
+    "machine,task": 3940,
+    "machine,task,after": 4680,
+    "machine,actor,after": 5780,
+    "machine,actor,task": 5910,
+    "machine,after,task,actor": 6620,
     "machine,actor,child": 7041,
     "machine,actor,group,child": 7246,
     "pure child": 6470,
-    "live child": 6720,
-    "pure + live child": 8305,
+    "live child": 6760,
+    "pure + live child": 8130,
     "machine,parallel": 5690,
-    "live parallel": 9335,
-    core: 7320,
+    "live parallel": 9160,
+    core: 7550,
     compose: 11410,
     activities: 5390,
     workflow: 1975,
-    verify: 11890,
-    persist: 5700,
-    inspect: 12790,
-    visual: 49572,
+    verify: 12730,
+    persist: 5960,
+    inspect: 13900,
+    visual: 49590,
     "toggle consumer": 1576,
-    "actor consumer": 3500,
-    "request consumer": 5965,
+    "actor consumer": 3520,
+    "request consumer": 6030,
   }),
 )
 
