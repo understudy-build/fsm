@@ -1,4 +1,4 @@
-import { object, pipe, string, transform } from "valibot"
+import { object, pipe, string, transform, unknown } from "valibot"
 
 import { child, position } from "../src/compose.js"
 import * as f from "../src/index.js"
@@ -36,6 +36,17 @@ export const mayWait = f.machine("idle", {
   idle: { go: f.to("full", (_, id: string) => (id ? { id } : Promise.resolve({ id }))) },
   full: {},
 })
+export const waitsBeside = f.machine("idle", {
+  // @ts-expect-error another route that gives the state an object does not let a promise in
+  idle: { go: f.to("full", async () => f.refuse("no")), other: f.to("full", () => ({})) },
+  full: {},
+})
+// A schema takes unknown input, so a promise reaches it, and it refuses the promise.
+const coerced = f.machine("idle", {
+  idle: { go: f.to("full", async () => 1) },
+  full: f.schema(pipe(unknown(), transform(Number))),
+})
+export const refused = coerced.next.go().status === "refused"
 
 // @ts-expect-error the machine emits
 f.actor(inbox)

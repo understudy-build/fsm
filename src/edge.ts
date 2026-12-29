@@ -235,7 +235,9 @@ type BranchOk<Map, F extends string, From, Event, O, R, C, Pass, Delivery = "val
       ? false
       : (K extends null ? F : K) extends infer Dest
         ? Dest extends keyof Map
-          ? DecisionOk<C, Expected<Map[Dest]>, O, R, Pass, Res>
+          ? [Map[Dest], Waits<C, Res>] extends [Entry<unknown, "inferred">, true]
+            ? false
+            : DecisionOk<C, Expected<Map[Dest]>, O, R, Pass, Res>
           : false
         : false
     : false
@@ -301,6 +303,18 @@ export type Reasons<C> =
           : never
       : never
     : never
+/**
+ * Whether result D can be a promise, which a mapper cannot wait for. An inferred state would take its
+ * type from it, so only a state that declares a promise stores one. An open T never matches.
+ */
+type Waits<Site, D> = [Site, { data: D }] extends [
+  unknown,
+  { data: { then: (done: infer V) => unknown } | Any },
+]
+  ? [unknown] extends [V]
+    ? false
+    : true
+  : false
 /** Whether result D is unknown or any, which declares nothing. Stores asks the first question too. */
 type Silent<Site, D> = IsKnown<Site, D> extends true ? false : IsUnknown<Site, D>
 // Everything but the name unknown, which would swallow the rest of a union.

@@ -220,8 +220,7 @@ type PublicMap<T, R = T[keyof T]> = {
 type Public<T, M = PublicMap<T>> = M[keyof M]
 
 // Resolve state data before public events and unbound tasks, which depend on their destinations.
-// A mapper cannot wait, so a promise supplies no data and then does not fit the state.
-type StoredValue<D> = D extends typeof skip | Refusal<unknown> | PromiseLike<unknown>
+type StoredValue<D> = D extends typeof skip | Refusal<unknown>
   ? never
   : D extends Emission<infer V, unknown>
     ? V
