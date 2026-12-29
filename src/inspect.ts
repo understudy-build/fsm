@@ -246,6 +246,8 @@ export type Recording = {
   readonly since: number
   /** The position before the first step, as `restore` takes it. */
   readonly start: Node
+  /** Whether the actor had no subscriber then, so that no work ran. */
+  readonly idle?: boolean
   readonly steps: readonly Recorded[]
   /** Older steps that the limit pushed out. */
   readonly dropped: number
@@ -280,8 +282,8 @@ export function record(
     descend(children, scope, waitersOf)
   }
   const { log } = scope
-  let frozen: Recording | undefined
-  function read(): Recording {
+  let frozen: Required<Recording> | undefined
+  function read(): Required<Recording> {
     if (frozen) return frozen
     return tape(log)
   }
@@ -292,6 +294,9 @@ export function record(
     },
     get start() {
       return read().start
+    },
+    get idle() {
+      return read().idle
     },
     get steps() {
       return read().steps

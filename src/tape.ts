@@ -32,8 +32,8 @@ function recorded(entry: Entry, since: number): Recorded {
 }
 
 /** The history of an actor as `reproduce` takes it, up to and with one of its steps. */
-export function tape({ segments, dropped }: Log, until?: Entry): Recording {
-  const [{ start, at }] = segments as [Log["segments"][0]]
+export function tape({ segments, dropped }: Log, until?: Entry): Required<Recording> {
+  const [{ start, at, idle }] = segments as [Log["segments"][0]]
   const all = segments.flatMap(({ entries }) => entries)
   const past = until ? all.slice(0, all.indexOf(until) + 1) : all
   // The start already tells the first state.
@@ -42,6 +42,7 @@ export function tape({ segments, dropped }: Log, until?: Entry): Recording {
     version: 1,
     since: at,
     start,
+    idle,
     steps: steps.map((entry) => recorded(entry, at)),
     dropped,
   }

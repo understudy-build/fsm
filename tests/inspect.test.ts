@@ -615,3 +615,69 @@ test("explain foretells the work of a region inside a region", () => {
   expect(foretold(app, "open")).toEqual({ asked: starts, did: starts })
   expect(foretold(app, "close")).toEqual({ asked: stops, did: stops })
 })
+
+const opening = f.machine("idle", {
+  idle: { nudge: f.to("idle"), late: f.after(1000, "expired"), go: "busy" },
+  busy: {},
+  expired: { go: "busy" },
+})
+/** What a report that went through JSON gives on the same machine. */
+const rerun = (model: object, app: object) => {
+  const { sim, ...rest } = reproduce(
+    model as typeof opening,
+    JSON.parse(JSON.stringify(record(app))),
+  )
+  return { ...rest, state: sim.get().state }
+}
+
+test("a recording runs its timers from the first subscriber on", () => {
+  const clock = virtualClock()
+  const app = f.actor(opening, { run: "observed", clock })
+  clock.advance(5000)
+  onTestFinished(app.subscribe(() => {}))
+  clock.advance(500)
+  app.attempt("go")
+  expect(rerun(opening, app)).toEqual({ status: "same", state: "busy" })
+})
+
+test("a recording of an actor without subscribers runs no work", () => {
+  const clock = virtualClock()
+  const app = f.actor(opening, { run: "observed", clock })
+  app.attempt("nudge")
+  clock.advance(5000)
+  app.attempt("go")
+  expect(rerun(opening, app)).toEqual({ status: "same", state: "busy" })
+})
+
+test("a mapper that threw on the result of a child throws again without a difference", async () => {
+  const upload = f.machine("sending", {
+    sending: { send: f.task(f.data<{ url: string }>, { done: "sent", fail: "failed" }) },
+    sent: f.data<{ url: string }>,
+    failed: {},
+  })
+  const page = (read: (file: { url: string }) => string) =>
+    f.machine("open", {
+      open: {
+        look: f.stay(),
+        file: child(upload, {
+          done: { sent: f.to("done", (_, file) => read(file)), failed: "open" },
+        }),
+      },
+      done: f.data<string>,
+    })
+  const broken = page(({ url }) => url.trim())
+  const app = f.actor(broken, {
+    onError() {},
+    children: { file: { tasks: { send: async () => ({}) as { url: string } } } },
+  })
+  onTestFinished(() => app.stop())
+  await vi.advanceTimersByTimeAsync(0)
+  app.attempt("look")
+  expect(rerun(broken, app)).toEqual({ status: "same", state: "open" })
+  expect(
+    rerun(
+      page(({ url }) => url ?? "none"),
+      app,
+    ),
+  ).toMatchObject({ status: "different", step: 2 })
+})

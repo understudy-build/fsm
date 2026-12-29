@@ -28,17 +28,16 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
   model: Machine<S, E, O, R, T, I, P>,
   recording: Recording,
 ): Reproduction<Simulation<S, E, O, R, P, Tasks<S, E, T>, Watches<S, T>, T>> {
-  const { since, start, steps } = parse(recording)
+  const { since, start, idle, steps } = parse(recording)
   const plans = (model as unknown as RuntimeModel).plans
   const made: Made[] = []
   const births = steps.filter(({ status }) => status === "started")
-  const idle = steps.find(({ in: path, status }) => !path && /^(paus|resum|stopp)ed$/.test(status))
   const runtime = play(model, {
     history: [],
     from: {
       now: since,
       restore: usable(start, model as unknown as ChildModel),
-      cold: idle?.status === "resumed",
+      cold: idle,
       children: seeds(plans, { births, path: [] }),
     },
     onStep({ event, step }, path) {
@@ -47,6 +46,8 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
   })
   const { view, clock } = runtime
   let cursor = 0
+  /** What the machine threw since the last step, after it made one. */
+  let fault: { cause: unknown } | undefined
 
   /** Let time pass as it did. A timer that was a little late then still lets the event go first. */
   function wait(at: number) {
@@ -93,15 +94,23 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
     }
     const threw = status === "cancelled" && step.error !== undefined
     if (!threw && status !== "accepted" && status !== "refused" && status !== "ignored") continue
+    const { type } = step.event!
     let why: string | undefined
-    if (cursor === made.length) {
+    if (cursor === made.length && !fault) {
       try {
         why = drive(step)
-        if (threw) why ??= `"${step.event!.type}" threw ${step.error} then, and does not throw now`
       } catch (cause) {
-        if (threw) continue
-        why = `"${step.event!.type}" throws ${String(cause)}`
+        fault = { cause }
       }
+    }
+    if (cursor === made.length) {
+      // Engines word the same error in their own way, so only the throw itself has to match.
+      if (threw && fault) {
+        fault = undefined
+        continue
+      }
+      if (threw) why ??= `"${type}" threw ${step.error} then, and does not throw now`
+      else if (fault) why = `"${type}" throws ${String(fault.cause)}`
     }
     if (why) return differs(why)
     const now = made[cursor++]
@@ -110,16 +119,17 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
     if (other) return differs(other)
   }
   const extra = made[cursor]
-  if (extra)
+  if (extra || fault)
     return {
       status: "different",
       step: steps.length,
-      why: `"${extra.event.type}" followed`,
+      why: extra ? `"${extra.event.type}" followed` : `${String(fault!.cause)} followed`,
       sim: view as never,
     }
   return { status: "same", sim: view as never }
 }
 
+const lifecycle = ({ in: path, status }: Recorded) => !path && /^(paus|resum|stopp)ed$/.test(status)
 const lives = new Set<Recorded["status"]>([
   "resumed",
   "accepted",
@@ -161,8 +171,14 @@ function usable(node: unknown, model: ChildModel): Node {
 }
 
 /** A recording can come from a file or a log, so check its shape before running it. */
-function parse(input: unknown): Recording {
-  const { version, since = 0, start, steps } = (plain(input) ? input : {}) as Partial<Recording>
+function parse(input: unknown): Required<Recording> {
+  const {
+    version,
+    since = 0,
+    start,
+    idle,
+    steps,
+  } = (plain(input) ? input : {}) as Partial<Recording>
   const whole = (step: Recorded | null) =>
     Number.isFinite(step?.at) &&
     (/^(started|paused|resumed|stopped|failed)$/.test(step!.status) ||
@@ -175,7 +191,15 @@ function parse(input: unknown): Recording {
     !steps.every(whole)
   )
     malformed()
-  return { version, since, start, steps, dropped: 0 }
+  return {
+    version,
+    since,
+    start,
+    // An older recording tells it only when the actor resumes later.
+    idle: idle ?? steps.find(lifecycle)?.status === "resumed",
+    steps,
+    dropped: 0,
+  }
 }
 
 const answer = (step: Transition<Snapshot, Event, unknown, unknown>["step"]): Answer =>

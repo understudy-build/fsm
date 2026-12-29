@@ -259,6 +259,7 @@ export function Toggle({ report }: { report: (json: string) => void }) {
 - **Clock**: `recording.since` holds the time of the actor's clock at the start. A replay starts its virtual clock there, so a `deadline` keeps its timestamp, and `sim.now` tells the original time.
 - **Serialization limits**: JSON keeps `Error` names and messages, but drops `Map`, `Set`, and class prototypes (in-memory recordings preserve them). Outputs are not recorded (read them on `sim.outputs`).
 - **Retention & timing**: `record(app, { limit })` retains at least `limit` steps (default `1000`), dropping older batches from a saved checkpoint (`dropped` counts trimmed steps; timers running at the cut point keep their remaining time). `reproduce` tolerates timers firing up to 100 ms late in busy browsers.
+- **Time without a subscriber**: the clock of a recording starts with the first subscriber. `idle` is true when there was none, and `reproduce` then runs no work until the actor resumes.
 - You can also [open any recording inside the visual inspector](visual.md#open-a-recording).
 
 ## What it costs

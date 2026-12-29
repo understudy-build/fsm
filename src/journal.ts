@@ -79,7 +79,13 @@ export type Scope = {
   /** Why no work runs: nobody has subscribed yet, the last subscriber left, or the actor stopped. */
   over?: "wait" | "pause" | "stop" | undefined
 }
-type Segment = { readonly start: Node; readonly at: number; readonly entries: Entry[] }
+type Segment = {
+  readonly start: Node
+  readonly at: number
+  /** Whether the actor had no work running at the start, for lack of a subscriber. */
+  readonly idle: boolean
+  readonly entries: Entry[]
+}
 /** The history of an actor and everything below it, oldest first. */
 export type Log = {
   /** The last segment is being written. The one before it keeps the recent past. */
@@ -217,7 +223,7 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
   if (scope.above) {
     scope.above.below.add(scope)
     if (!source.live) teller(scope.above).last?.starts.push(title(scope.above, label(scope)))
-  } else log.segments.push({ start: log.capture(), at, entries: [] })
+  } else log.segments.push({ start: log.capture(), at, idle: !source.live, entries: [] })
   if (source.origin) {
     roots.add(new WeakRef(scope))
     // A page can create actors for hours before anyone asks for them.
@@ -243,11 +249,15 @@ export function placed(handles: object) {
 export function resumed(handles: object) {
   const scope = scopes.get(handles)
   if (!scope?.over) return
-  // An actor that starts before its first event has nothing to tell.
   const fresh = scope.over === "wait" && scope.last?.kind === "start"
   scope.over = undefined
   scope.visit.until = undefined
   if (!fresh) write(scope, { kind: "resume" })
+  // Nothing happened before the first subscriber, so the timers of a recording count from here.
+  else if (!scope.above) {
+    const { segments } = scope.log
+    segments[0] = { ...segments[0]!, at: scope.now(), idle: false }
+  }
 }
 
 /** Follow a region. Its moves are part of the parent's steps. */
@@ -337,7 +347,12 @@ function write(
     log.turning = true
     queueMicrotask(() => {
       log.turning = false
-      log.segments.push({ start: log.capture(), at: scope.now(), entries: [] })
+      log.segments.push({
+        start: log.capture(),
+        at: scope.now(),
+        idle: !!log.root.over,
+        entries: [],
+      })
       if (log.segments.length > 2) log.dropped += log.segments.shift()!.entries.length
     })
   }
