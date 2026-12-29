@@ -3,7 +3,6 @@ import {
   request,
   select,
   takeTask,
-  type Bindings,
   type Choice,
   type Field,
   type Provider,
@@ -11,8 +10,9 @@ import {
   type TaskPlan,
 } from "./activity.js"
 import { stay, to } from "./edge.js"
+import { idOf } from "./id.js"
 import { invalid, message } from "./model.js"
-import type { Launcher } from "./work.js"
+import type { Host, Launcher } from "./work.js"
 
 type Id = string | number
 type IdField<S> = { [K in Field<S>]: S[K] extends readonly Id[] ? K : never }[Field<S>]
@@ -66,12 +66,16 @@ export function batch(
   }
   const read = typeof ids === "string" ? (data: unknown) => select(data, ids) : ids
   const fixed = typeof read === "function" ? undefined : distinct(read)
-  const key = typeof read === "function" ? (data: unknown) => distinct(read(data)) : undefined
-  function bind(this: TaskPlan, { services, control }: Bindings): Launcher {
+  // Equal lists of strings and integers have equal text, so they name the same run.
+  const key =
+    typeof read === "function" ? (data: unknown) => JSON.stringify(distinct(read(data))) : undefined
+  function bind(this: TaskPlan, host: Host): Launcher {
+    const { control, report } = host
     const { name, done, fail } = this
-    const service = control ? undefined : takeTask(services, this)
-    return (_, { signal, send, parent, key, runId }) => {
-      const items = fixed ?? (key as Id[])
+    const service = control ? undefined : takeTask(host, this)
+    return (_, { run, signal, send }) => {
+      const items = fixed ?? (JSON.parse(run.key as string) as Id[])
+      const runId = idOf(run)
       const results: Item<Id, unknown>[] = []
       let remaining = items.length
       const group = new AbortController()
@@ -96,17 +100,11 @@ export function batch(
         if (control) control.task({ name, item: id, input: id, signal: current, resolve, reject })
         else
           void invoke(() => service!(id, { id, signal: current, runId }), resolve, reject).catch(
-            parent.report,
+            report,
           )
       }
     }
   }
-  const same = (a: unknown, b: unknown) =>
-    a === b ||
-    (Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((id, i) => id === b[i]))
   const routes = typeof options === "function" ? options({ to, stay }) : options
-  return request({ ...routes, key }, { bind, same })
+  return request({ ...routes, key }, { bind })
 }

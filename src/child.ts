@@ -380,7 +380,6 @@ function declare(build: (name: string) => Shape) {
         })),
         ...home(context),
         items: keys ? perKey(keys) : each,
-        from,
         replies: Object.freeze(Object.keys(targets)),
         finish,
       }),

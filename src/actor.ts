@@ -29,7 +29,7 @@ import {
 } from "./model.js"
 import { expose, observers, receipt, sent } from "./ref.js"
 import type { Cursor, Inbox, Moment, Sent, Turn, Waiter } from "./send.js"
-import { jobs, tree } from "./tree.js"
+import { tree } from "./tree.js"
 import type { Handles, Position } from "./tree.js"
 import { render } from "./view.js"
 import type { Clock, ServiceOptions, Control } from "./work.js"
@@ -242,11 +242,6 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     Object.keys({ ...opts.children, ...opts.tasks, ...opts.watch }).length
   )
     invalid("Unknown binding")
-  const hooks = new Set<() => void>()
-  if (work) {
-    if (entry && opts?.restore?.work) work.adopt(entry, opts.restore.work)
-    Object.defineProperty(handles, jobs, { value: { read: work.jobs, hooks } })
-  }
   if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") placed(handles)
 
   /** Actors and regions follow the same delivery order, including dropped messages. */
@@ -441,7 +436,6 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     if (!lifetime) return () => {}
     // Each subscription to the same callback has an independent lifetime.
     const entry = (state: S) => listener?.(state)
-    const first = !listeners.size
     listeners.add(entry)
     if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") resumed(handles)
     function remove() {
@@ -452,7 +446,6 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     }
     try {
       drain()
-      if (first) for (const tell of hooks) tell()
     } catch (error) {
       if (listener) remove()
       else release()?.()

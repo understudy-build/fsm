@@ -14,6 +14,7 @@ import {
   type Reasons,
 } from "./edge.js"
 import { expand, choices, type Target } from "./graph.js"
+import { idOf } from "./id.js"
 import { manage } from "./lifetime.js"
 import {
   bind,
@@ -40,7 +41,7 @@ import type { History } from "./scope.js"
 import { install } from "./send.js"
 import type { Node } from "./tree.js"
 import type { Stream, KeyedWatchKeys } from "./watch.js"
-import { schedule, type Launcher, type Launch, type Control, type Task } from "./work.js"
+import { dueOf, now, schedule, type Launcher, type Host, type Task } from "./work.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
@@ -470,19 +471,18 @@ export type Select<Row, E, Fallback> = E extends {
     : Fallback
 
 /** Where work runs, and how often. A group keeps it for as long as the machine stays inside. */
-type Home = {
+export type Home = {
   readonly from: ReadonlySet<string>
-  readonly keeps: (state: string) => boolean
-  /** One run for each of these keys. */
-  readonly items: (data: unknown) => Iterable<unknown>
-  /** Whether two keys name the same run. Defaults to identity. */
-  readonly same?: ((a: unknown, b: unknown) => boolean) | undefined
+  /** All of these states share it. Otherwise it belongs to one visit of one state. */
+  readonly group: boolean
+  /** One run for each of these. Without it a single run has the key of the plan. */
+  readonly items?: ((data: unknown) => Iterable<unknown>) | undefined
   /** An event from a caller starts it again. */
   readonly debounce?: true
 }
 type Job = Home & {
   readonly [runtime]: typeof manage
-  readonly [bind]: (options: Bindings) => Launcher
+  readonly [bind]: (host: Host) => Launcher
   readonly name: string
   readonly key: ((data: unknown) => unknown) | undefined
   readonly when?: ((data: unknown) => boolean) | undefined
@@ -520,6 +520,7 @@ export type ChildPlan = Home & {
   }[]
   readonly when?: ((data: unknown) => boolean) | undefined
   readonly keys?: ((data: unknown) => Iterable<Key>) | undefined
+  readonly key?: never
   readonly kind: "child"
   readonly replies: readonly string[]
   readonly finish: (results: Record<string, Node>, key?: Key) => Event
@@ -568,15 +569,10 @@ export type Context = {
   resolve?: (name: string) => string
 }
 
-const nowhere = () => false
-function once(this: Pick<Job, "key">, data: unknown) {
-  return [this.key?.(data)]
-}
 export function home({ scope, state }: Pick<Context, "scope" | "state">): Home {
   return {
     from: scope ?? new Set([state]),
-    keeps: scope ? (state) => scope.has(state) : nowhere,
-    items: once,
+    group: !!scope,
   }
 }
 
@@ -755,7 +751,6 @@ export function request(
     release?: true
     service?: Pick<TaskPlan, typeof implementation>
     unbound?: boolean
-    same?: TaskPlan["same"]
   },
 ) {
   const has = Object.hasOwn
@@ -810,7 +805,6 @@ export function request(
           input,
           when,
           key,
-          same: options.same,
           done,
           fail,
           each,
@@ -852,10 +846,14 @@ export function after(
 }
 
 type Delay = Pick<TimerPlan, "key" | "when" | "debounce"> & { ms: number }
-function bindTimer(this: TimerPlan): Launcher {
-  const { event } = this
-  return (_, { signal, parent, send, delay }) =>
-    void schedule(delay, { signal, clock: parent.clock, fire: () => send(message(event)) })
+function bindTimer(this: TimerPlan, { opts }: Host): Launcher {
+  const { event, ms } = this
+  return (_, { run, signal, send }) => {
+    const clock = opts?.clock
+    // A restored timer has part of its delay behind it. A clock that moved back never adds any.
+    const left = Math.max(0, dueOf(run, clock) - now(clock))
+    schedule(Math.min(ms!, left), { signal, clock, fire: () => send(message(event)) })
+  }
 }
 
 export function delay(next: Outcome, spec: Delay) {
@@ -900,28 +898,22 @@ export type Services = {
   readonly onError?: unknown
   readonly children?: Readonly<Record<string, Services | undefined>> | undefined
 }
-export type Bindings = {
-  parent: Launch["parent"]
-  services: Map<string, unknown>
-  watches: Map<string, unknown>
-  control: Control | undefined
-}
-
+/** Read a task from the options, or the one that its declaration carries. */
 export function takeTask(
-  services: Map<string, unknown>,
+  { opts }: Pick<Host, "opts">,
   plan: Pick<TaskPlan, "name" | typeof implementation>,
 ) {
   const { name } = plan
-  const service = services.has(name) ? services.get(name) : plan[implementation]
+  const tasks = opts?.tasks as Record<string, unknown> | undefined
+  const service = tasks && Object.hasOwn(tasks, name) ? tasks[name] : plan[implementation]
   if (typeof service !== "function") invalid(`Missing task for "${name}"`)
-  services.delete(name)
   return service
 }
 
-export function takeWatch(watches: Map<string, unknown>, name: string) {
-  const fn = watches.get(name)
+export function takeWatch({ opts }: Pick<Host, "opts">, name: string) {
+  const watches = opts?.watch as Record<string, unknown> | undefined
+  const fn = watches && Object.hasOwn(watches, name) ? watches[name] : undefined
   if (typeof fn !== "function") invalid(`Missing watch for "${name}"`)
-  watches.delete(name)
   return fn as (input: unknown, channel: object) => unknown
 }
 
@@ -939,11 +931,11 @@ export async function invoke(
   resolve(value)
 }
 
-function bindTask(this: TaskPlan, { services, control }: Bindings): Launcher {
+function bindTask(this: TaskPlan, host: Host): Launcher {
+  const { control, report } = host
   const { name, input, done, fail, each } = this
-  const service = control ? undefined : takeTask(services, this)
-  return (data, launch) => {
-    const { signal, send, parent } = launch
+  const service = control ? undefined : takeTask(host, this)
+  return (data, { signal, send, run }) => {
     const read = () => (input === undefined ? data : select(data, input))
     const resolve = (value: unknown) => send(message(done, value))
     const reject = (error: unknown) => send(message(fail, error))
@@ -952,7 +944,7 @@ function bindTask(this: TaskPlan, { services, control }: Bindings): Launcher {
     const scope = {
       signal,
       get runId() {
-        return launch.runId
+        return idOf(run)
       },
       ...(push && { push }),
     }
@@ -961,6 +953,6 @@ function bindTask(this: TaskPlan, { services, control }: Bindings): Launcher {
       () => (service as Task<unknown, unknown, unknown>)(read(), scope as never),
       resolve,
       reject,
-    ).catch(parent.report)
+    ).catch(report)
   }
 }

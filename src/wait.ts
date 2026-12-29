@@ -59,7 +59,7 @@ export function waitFor(
   const names = typeof state === "string" ? [state] : [...state]
   const sent = cursorOf(source)
   if (sent) return trackSend(sent, names)
-  if (!("get" in source)) invalid("Pass waitFor the send itself, not a copy or a proxy of it")
+  if (!("get" in source)) invalid("Pass waitFor the send itself, not a copy of it")
   return observe(source, { names, signal })
 }
 

@@ -68,7 +68,7 @@ checkout.stop()
 
 The resolved object carries `state` and `data`. Every listed state resolves with `status: "done"`, so inspect `result.state` to distinguish success (`"paid"`) from cancellation (`"idle"`).
 
-- Pass the original step to `waitFor` immediately, before the first `await`. A clone, a Vue `ref` proxy or a step from a previous turn throws synchronously.
+- Pass the original step to `waitFor` immediately, before the first `await`. A clone or a step from a previous turn throws synchronously. A Vue `ref` proxy of the step works.
 - Once registered, the promise never rejects. A refused, ignored or stale send resolves with that status. A queued send can still reach any of its declared outcomes, including a [typed refusal](work.md#refused-and-stale-sends).
 - After an accepted send, TypeScript narrows the possible statuses to `"done"`, `"stopped"` and `"cancelled"`. A later send cancels the wait if it enters a state outside your list that starts a task or has its own `waitFor`.
 - On a `run: "observed"` actor, a wait started before any subscriber arrives stays pending until a subscriber starts the work, and resolves as `"cancelled"` if the last subscriber leaves.

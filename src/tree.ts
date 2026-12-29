@@ -1,6 +1,8 @@
 import type { Key } from "./actor.js"
-import { snapshot, type Snapshot } from "./model.js"
+import type { Run } from "./lifetime.js"
+import { snapshot, type Path, type Snapshot } from "./model.js"
 import type { views } from "./view.js"
+import type { Clock } from "./work.js"
 
 /** What a saved run needs to carry on. Resources and watches start again, so they save nothing. */
 export type Saved = {
@@ -27,8 +29,16 @@ export type Position<S extends Snapshot, T> = Node & S & { readonly [rows]: T }
 // The session owns positions across worker restarts. Keep them out of public child lookups.
 export const tree = Symbol("tree")
 export const jobs = Symbol("jobs")
-/** The work of a session, for its owner to save. The hooks run when work starts without a step. */
-export type Working = { readonly read: () => Jobs; readonly hooks: Set<() => void> }
+/** The work of a session, for a save to read. The scheduler knows nothing of how it is written. */
+export type Working = {
+  readonly clock: Clock | undefined
+  /** These run when work starts without a step. */
+  readonly hooks: Set<() => void>
+  /** Visit the runs. The prefix is the region of a run, followed by a dot. */
+  readonly each: (visit: (run: Run, prefix?: string) => void) => void
+  /** Carry on from a save, before anything starts. */
+  readonly adopt: (entry: Path & Snapshot, saved: Jobs) => void
+}
 export type SlotView<A = unknown> = {
   readonly member: { readonly name: string }
   readonly id?: Key | undefined
@@ -85,20 +95,19 @@ export function captureBranches<A>(
   return result
 }
 
-// Snapshot before aborting any child or awaiting any validator.
-export function capture(
-  target: SnapshotTarget,
-  /** Leave out the work, so that all of it starts again. */
-  { rest }: { readonly rest?: true | undefined } = {},
-): Node {
+/**
+ * Snapshot before aborting any child or awaiting any validator. Without `read`, the work of a live
+ * actor stays out, so that all of it starts again.
+ */
+export function capture(target: SnapshotTarget, read?: (working: Working) => Jobs): Node {
   const live = "get" in target ? target : undefined
   const { [tree]: branch, [jobs]: working } = live?.children ?? {}
-  const work = live ? working?.read() : (target as Placed)[jobs]
+  const work = live ? working && read?.(working) : (target as Placed)[jobs]
   return {
     ...(live ? live.get() : snapshot(target as Placed)),
-    ...(!rest && work && Object.keys(work).length > 0 && { work }),
+    ...(work && Object.keys(work).length > 0 && { work }),
     children: live
-      ? captureBranches(branch?.branches(), ({ ref }) => capture(ref, { rest }))
+      ? captureBranches(branch?.branches(), ({ ref }) => capture(ref, read))
       : captureBranches((target as Placed)[tree], (child) => capture(child)),
   }
 }

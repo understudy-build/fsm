@@ -17,6 +17,8 @@ export interface Cursor {
   /** A queued send receives its position only when it runs. */
   index?: number
   waited?: true
+  /** Every outcome of the send, once someone asked for it. */
+  settled?: Promise<Record<string, unknown>>
 }
 export interface Moment {
   /** A stop, a pause and the step limit have no event. */

@@ -1,4 +1,4 @@
-import type { Plan } from "./activity.js"
+import type { Home, Plan } from "./activity.js"
 import type { Key } from "./actor.js"
 import { invalid, trail, type Path, type Snapshot } from "./model.js"
 
@@ -29,44 +29,42 @@ export function perKey(keys: (data: unknown) => Iterable<Key>) {
 export type Runs<P, T> = Map<P, Map<unknown, T>>
 
 type Change<P, T> = {
+  /** A saved position enters nothing, unless an automatic rule leaves it at once. */
   readonly step: Path & Snapshot & { readonly kind?: string }
   readonly previous?: Runs<P, T> | undefined
-  /** The step starts at a saved visit, so only an automatic rule can have left it. */
-  readonly restored?: boolean | undefined
   /** A caller sent the event, which restarts a debounce. */
   readonly input?: boolean | undefined
   /** A child reached its exit. It keeps what a group still shares and starts nothing. */
   readonly closing?: boolean | undefined
 }
 
+/** Whether a group owns the plan and has this state too. */
+export function keeps({ group, from }: Home, state: string) {
+  return group && from.has(state)
+}
+
 /** Decide what stays and what starts, before anything stops. Guards and keys can throw here. */
-export function select<P extends Exclude<Plan, { kind: "parallel" }>, T extends { key: unknown }>(
+export function select<P extends Exclude<Plan, { kind: "parallel" }>, T>(
   plans: readonly P[],
-  { step, previous, restored, input, closing }: Change<P, T>,
+  { step, previous, input, closing }: Change<P, T>,
   /** `kept` tells whether the visit that owns the plan survived the step. */
   open: (plan: P, key: unknown, kept: boolean) => T,
 ): Runs<P, T> {
   const { state, data } = step
   const path = step[trail]?.path
-  const stay = restored ? !path?.some(({ kind }) => kind === "enter") : step.kind === "stay"
   const next: Runs<P, T> = new Map()
   for (const plan of plans) {
     if (!plan.from.has(state)) continue
     // Only a group visited throughout an automatic path can keep its work across an entry.
-    const inside = plan.keeps(state) && !path?.some(({ from }) => !plan.keeps(from))
-    const kept = (stay || inside) && !(input && plan.debounce)
+    const inside = plan.group && !path?.some(({ from }) => !plan.from.has(from))
+    const kept = (step.kind !== "enter" || inside) && !(input && plan.debounce)
     const prior = kept ? previous?.get(plan) : undefined
     if (closing) {
       if (prior && inside) next.set(plan, prior)
     } else if (!plan.when || plan.when(data)) {
       const runs = new Map<unknown, T>()
-      for (const key of plan.items(data)) {
-        const run =
-          prior?.get(key) ??
-          (plan.same && [...(prior?.values() ?? [])].find((run) => plan.same!(run.key, key))) ??
-          open(plan, key, kept)
-        runs.set(run.key, run)
-      }
+      for (const key of plan.items?.(data) ?? [plan.key?.(data)])
+        runs.set(key, prior?.get(key) ?? open(plan, key, kept))
       next.set(plan, runs)
     }
   }

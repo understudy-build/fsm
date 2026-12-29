@@ -537,7 +537,7 @@ function branch(
   /** The operations that can still be answered, and the answers that running work still holds. */
   function open(): unknown {
     const waits = (name: string) =>
-      runs.some(({ plan, over, status }) => plan.name === name && !over && status !== "spent")
+      runs.some(({ plan, over, done }) => plan.name === name && !over && !done)
     const nodes = [
       ...[...children].map(([name, { node }]) => ({ name, item: undefined, node })),
       ...[...keyedChildren].flatMap(([name, map]) =>
@@ -706,18 +706,18 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
      * every later command alike. `known` numbers the objects that outlive one simulation.
      */
     situation: (known: ReadonlyMap<unknown, number>) => ({
-      ...capture(app as unknown as Live, { rest: true }),
+      ...capture(app as unknown as Live),
       open: root.open(),
       // Timers that are due together fire in the order in which they started.
       runs: started
         .filter(({ run }) => !run.over)
-        .map(({ run: { plan, key, status, due }, path }) => {
+        .map(({ run: { plan, key, done, due }, path }) => {
           const at = due ?? (plan.kind === "timer" ? (key as number) : undefined)
           return {
             path,
             name: plan.name,
             key: known.get(key),
-            left: status === "spent" || at === undefined ? undefined : at - clock.now,
+            left: done || at === undefined ? undefined : at - clock.now,
           }
         }),
       subscribed: !!leave,

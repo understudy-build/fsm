@@ -7,10 +7,13 @@ import type {
   Provider,
   ProviderOf,
   Service,
+  Services,
+  TimerPlan,
 } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { Bindings, ChildNames, Member, RawChildNames } from "./child.js"
 import type { CheckFields, Known, StartFault, Stores } from "./direct.js"
+import type { Run } from "./lifetime.js"
 import type { Machine } from "./machine.js"
 import type {
   CheckNames,
@@ -240,23 +243,20 @@ export type ServiceOptions<
           ? { readonly children?: never }
           : Bindings<T, S, RawChildNames<T>>)
 
-export interface ParentHost {
+/** What a job may use of the session that runs it. */
+export interface Host {
   readonly get: () => Snapshot
-  readonly clock: Clock | undefined
+  readonly opts: (Services & { readonly clock?: Clock | undefined }) | undefined
+  readonly control: Control | undefined
   readonly report: (cause: unknown) => void
   readonly notify: Notify
 }
 
 export interface Launch {
-  readonly key: unknown
+  readonly run: Run
   readonly signal: AbortSignal
-  /** Milliseconds until a timer fires. A restored one has part of its delay behind it. */
-  readonly delay: number
-  readonly runId: string
   /** A stream can reply many times. Any other reply spends the run. */
   readonly send: (event: Event, stream?: true) => void
-  readonly current: () => boolean
-  readonly parent: ParentHost
 }
 /** Start one run of a job. */
 export type Launcher = (data: unknown, launch: Launch) => void
@@ -273,7 +273,7 @@ export interface Control {
   onStep(step: Transition<Snapshot, Event, unknown, unknown>): void
   onOutput(output: unknown): void
   /** A run started. The object keeps telling how far it is. */
-  began(run: import("./lifetime.js").Run): void
+  began(run: Run): void
   task(operation: {
     name: string
     input: unknown
@@ -300,6 +300,14 @@ export interface Clock {
   readonly schedule: (ms: number, fire: () => void) => () => void
 }
 
+export function now(clock: Clock | undefined) {
+  return clock?.now ?? Date.now()
+}
+/** When a timer fires. Its start or an earlier save decides it. */
+export function dueOf(run: Run, clock: Clock | undefined): number {
+  const { ms } = run.plan as TimerPlan
+  return (run.due ??= ms === undefined ? (run.key as number) : now(clock) + ms)
+}
 const system: Clock = {
   schedule(ms, fire) {
     const timer = setTimeout(fire, ms)

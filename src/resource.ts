@@ -3,15 +3,15 @@ import {
   request,
   takeTask,
   select,
-  type Bindings,
   type Choice,
   type Provider,
   type Request,
   type Spec,
   type TaskPlan,
 } from "./activity.js"
+import { idOf } from "./id.js"
 import { message } from "./model.js"
-import type { Launcher } from "./work.js"
+import type { Host, Launcher } from "./work.js"
 
 type Settings<S, R> = {
   readonly input?: keyof S & string
@@ -40,11 +40,13 @@ export class ReleaseFailed extends Error {
 /** Bind acquisition as tasks[name] and compensation as tasks[name + ".release"]. */
 export function resource<R>(): Declare<R>
 export function resource(): unknown {
-  function bind(this: TaskPlan, { services, control }: Bindings): Launcher {
+  function bind(this: TaskPlan, host: Host): Launcher {
+    const { control, report } = host
     const { name, done, fail, release, input } = this
-    const acquire = control ? undefined : takeTask(services, this)
-    const refund = control ? undefined : takeTask(services, { name: release! })
-    return (data, { signal, send, parent, runId }) => {
+    const acquire = control ? undefined : takeTask(host, this)
+    const refund = control ? undefined : takeTask(host, { name: release! })
+    return (data, { run, signal, send }) => {
+      const runId = idOf(run)
       const read = () => (input === undefined ? data : select(data, input))
       function acquired(receipt: unknown) {
         function releaseReceipt() {
@@ -52,7 +54,7 @@ export function resource(): unknown {
           let failed = false
           function reject(cause: unknown) {
             failed = true
-            parent.report(
+            report(
               new ReleaseFailed(name, {
                 receipt,
                 cause,
@@ -95,7 +97,7 @@ export function resource(): unknown {
           reject,
           detached: true,
         })
-      void invoke(() => acquire!(read(), { signal, runId }), acquired, reject).catch(parent.report)
+      void invoke(() => acquire!(read(), { signal, runId }), acquired, reject).catch(report)
     }
   }
   return (spec: object) => request(spec, { bind, release: true })

@@ -497,14 +497,16 @@ it("rejects a wait that starts too late to know what the send went through", asy
   app.stop()
 })
 
-it("settles behind a proxy, and says why a wait cannot start from one", async () => {
+it("settles and starts a wait behind a proxy, while a copy says why it cannot", async () => {
   const { app, draft } = open()
   const step = draft.send.submit({ title: "" })
   const held = reactive({ step })
+  const landed = waitFor(step, "saved")
+  const same = waitFor(held.step as typeof step, "saved")
   expect(await held.step.settled).toEqual(await step.settled)
   expect(held.step.settled).toBe(held.step.settled)
-  for (const copy of [held.step as typeof step, { ...step }])
-    expect(() => waitFor(copy, "saved")).toThrow("Pass waitFor the send itself")
+  expect(await same).toEqual(await landed)
+  expect(() => waitFor({ ...step }, "saved")).toThrow("Pass waitFor the send itself")
   app.stop()
 })
 

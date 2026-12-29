@@ -17,11 +17,11 @@ import {
   type Variant,
 } from "./model.js"
 import type { TreeOf } from "./position.js"
+import { save } from "./saved.js"
 import type { Issue, Schema } from "./schema.js"
-import { validKey } from "./select.js"
+import { keeps, validKey } from "./select.js"
 import type { Waiter } from "./send.js"
 import {
-  capture,
   encodeKey,
   jobs,
   tree as treeSymbol,
@@ -429,7 +429,7 @@ function left(plan: ChildPlan, node: Node) {
   return (
     node.completion !== "refused" &&
     Object.hasOwn(done, node.state) &&
-    done[node.state]!.every(({ to }) => to !== null && !plan.keeps(to))
+    done[node.state]!.every(({ to }) => to !== null && !keeps(plan, to))
   )
 }
 
@@ -671,7 +671,7 @@ export function tree(model: RuntimeModel, options?: TreeNodeConfig & Options<Nod
   }
   const store = codec(schema, { ...options, ...(encode && { encode }) })
   const result = {
-    save: (target: SnapshotTarget) => store.save(capture(target)),
+    save: (target: SnapshotTarget) => store.save(save(target)),
     restore: store.restore,
   }
   Object.defineProperty(result, treeCodec, { value: true })

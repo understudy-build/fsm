@@ -1,4 +1,4 @@
-import type { Plan } from "./activity.js"
+import type { Home, Plan } from "./activity.js"
 import type { Key } from "./actor.js"
 import { decision, skip } from "./edge.js"
 import type { Targets } from "./graph.js"
@@ -25,6 +25,7 @@ import {
   type Path,
   type Snapshot,
 } from "./model.js"
+import { keeps } from "./select.js"
 import { near, show, showAs, span } from "./show.js"
 import type { Graph, WorkKind } from "./visual/graph.js"
 
@@ -318,10 +319,6 @@ export function takes(scope: Scope): string[] {
 /** Whether a state runs this work. */
 export const belongs = (plan: Exclude<Plan, { members: unknown }>, state: string) =>
   plan.from.has(state)
-
-/** Whether a group owns this work, so that it outlasts a visit to one state. */
-export const shared = ({ from, keeps }: Exclude<Plan, { members: unknown }>) =>
-  [...from].some(keeps)
 
 /** A guard or a key as its author wrote it. */
 export function code(test: (data: never) => unknown) {
@@ -652,13 +649,13 @@ function ownEffects(scope: Scope, { step, to, event }: Commit): Effects {
   const stops: string[] = []
   const from = scope.read()
   const path = step[trail]?.path ?? []
-  const left = (keep: (state: string) => boolean) =>
-    !keep(to.state) || path.some((edge) => !keep(edge.from))
+  const left = (plan: Home) =>
+    !keeps(plan, to.state) || path.some((edge) => !keeps(plan, edge.from))
   const jobs = [...scope.running.values()]
   for (const plan of model!.plans) {
     if (plan.kind === "parallel") continue
     if (plan.kind === "child") {
-      const leaving = step.kind === "enter" && left(plan.keeps)
+      const leaving = step.kind === "enter" && left(plan)
       const live = [...scope.below].filter(
         (child) => !child.region && plan.members.some(({ name }) => name === child.name),
       )
@@ -682,11 +679,11 @@ function ownEffects(scope: Scope, { step, to, event }: Commit): Effects {
     const leaving =
       job &&
       (!stay ||
-        (step.kind === "enter" && left(plan.keeps)) ||
+        (step.kind === "enter" && left(plan)) ||
         (plan.kind === "timer" &&
           plan.debounce &&
           !(model!.internal as readonly string[]).includes(event.type)) ||
-        !(plan.same ?? Object.is)(plan.key?.(from.data), plan.key?.(to.data)))
+        !Object.is(plan.key?.(from.data), plan.key?.(to.data)))
     if (leaving && !job.settled) stops.push(plan.name)
     if (stay && !over && (!job || leaving)) starts.push(plan.name)
   }
@@ -770,7 +767,7 @@ export function rewind(root: Scope, entry: Entry): Scope {
           running.set(plan, live ?? { plan, since: log.segments[0]!.at })
       } else if (began >= ended) {
         const settled = mine.slice(began + 1).some(replied)
-        if (settled && !shared(plan) && began < visit) continue
+        if (settled && !plan.group && began < visit) continue
         running.set(plan, { plan, since: mine[began]!.at, ...(settled && { settled }) })
       }
       function touches(item: Entry, name: string) {

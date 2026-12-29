@@ -3,7 +3,6 @@ import {
   reply,
   select,
   takeWatch,
-  type Bindings,
   type Choice,
   type Context,
   type Field,
@@ -19,7 +18,7 @@ import { expand } from "./graph.js"
 import { manage } from "./lifetime.js"
 import { bind, runtime, invalid, message, type IsVoid } from "./model.js"
 import { perKey } from "./select.js"
-import { schedule, type Launch, type Launcher } from "./work.js"
+import { schedule, type Host, type Launch, type Launcher } from "./work.js"
 
 type KeyField<S> = {
   [K in Field<S>]: S[K] extends Iterable<Key> ? K : never
@@ -166,32 +165,35 @@ function readVisit(signal: AbortSignal, current: () => boolean, get: () => unkno
 function startWatch(
   fn: (input: unknown, channel: object) => unknown,
   input: unknown,
-  launch: Pick<Launch, "signal" | "parent" | "current">,
   options: {
+    host: Host
+    launch: Launch
     id?: Key | undefined
     push?: ((value?: unknown) => void) | undefined
     reject?: ((error: unknown) => void) | undefined
   },
 ) {
-  const { signal, parent, current } = launch
-  const { id, push, reject } = options
+  const { host, launch, id, push, reject } = options
+  const { signal, run } = launch
+  const { opts, get, report, notify } = host
+  const current = () => !run.over
   const channel: Record<string, unknown> = {
     ...(id !== undefined && { id }),
     signal,
-    get: readVisit(signal, current, () => parent.get().data),
+    get: readVisit(signal, current, () => get().data),
   }
   if (push) {
     channel.push = push
     channel.after = (ms: number, value?: unknown) =>
-      schedule(ms, { signal, clock: parent.clock, fire: () => push(value) })
+      schedule(ms, { signal, clock: opts?.clock, fire: () => push(value) })
   }
   if (reject) channel.fail = reject
-  const onError = reject ?? parent.report
+  const onError = reject ?? report
   try {
     attachCleanup(fn(input, channel), {
       signal,
-      report: parent.report,
-      notify: parent.notify,
+      report,
+      notify,
       current,
       onError,
     })
@@ -200,22 +202,23 @@ function startWatch(
   }
 }
 
-function bindWatch(this: WatchPlan, { watches, control }: Bindings): Launcher {
+function bindWatch(this: WatchPlan, host: Host): Launcher {
+  const { control } = host
   const { name, input, keys, each, fail } = this
-  const fn = control ? undefined : takeWatch(watches, name)
+  const fn = control ? undefined : takeWatch(host, name)
   return (data, launch) => {
-    const { signal, send, current } = launch
+    const { signal, send, run } = launch
     // A keyed watch runs once per key, and tags its replies with it.
-    const id = keys && (launch.key as Key)
+    const id = keys && (run.key as Key)
     const arg = keys ? id : input === undefined ? data : select(data, input)
     const push = each
       ? (value?: unknown) => {
-          if (current()) send(message(each, keys ? { id, value } : value), true)
+          if (!run.over) send(message(each, keys ? { id, value } : value), true)
         }
       : undefined
     const reject = fail
       ? (cause: unknown) => {
-          if (current()) send(message(fail, keys ? { id, cause } : cause), true)
+          if (!run.over) send(message(fail, keys ? { id, cause } : cause), true)
         }
       : undefined
     if (control)
@@ -227,7 +230,7 @@ function bindWatch(this: WatchPlan, { watches, control }: Bindings): Launcher {
         push,
         fail: reject,
       })
-    startWatch(fn!, arg, launch, { id, push, reject })
+    startWatch(fn!, arg, { host, launch, id, push, reject })
   }
 }
 

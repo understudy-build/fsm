@@ -1,6 +1,6 @@
 import { timer, delay, type TimerPlan, type Timer, type Choice, type Outcome } from "./activity.js"
 import { bind, message } from "./model.js"
-import { schedule, type Launcher } from "./work.js"
+import { now, schedule, type Host, type Launcher } from "./work.js"
 
 /** Restart on every accepted public input. Private replies leave the delay alone. */
 export function debounce<S, const C extends Choice<S, void>>(ms: number, next: C): Timer<C, S>
@@ -19,17 +19,17 @@ export function deadline(at: (data: unknown) => number, next: Outcome): unknown 
     if (!Number.isFinite(time) || time < 0) throw new RangeError("Invalid deadline")
     return time
   }
-  function bindDeadline(this: TimerPlan): Launcher {
+  function bindDeadline(this: TimerPlan, { opts }: Host): Launcher {
     const { event } = this
-    return (_, { parent: { clock }, signal, send, key }) => {
-      const target = key as number
-      const now = () => clock?.now ?? Date.now()
+    return (_, { run, signal, send }) => {
+      const clock = opts?.clock
+      const target = run.key as number
       function arm() {
-        schedule(Math.max(0, target - now()), {
+        schedule(Math.max(0, target - now(clock)), {
           clock,
           signal,
           fire() {
-            if (now() < target) arm()
+            if (now(clock) < target) arm()
             else send(message(event))
           },
         })

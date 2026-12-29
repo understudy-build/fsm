@@ -16,7 +16,7 @@ import {
 import type { Data, Member, Move, Moves, Site } from "./parallel.js"
 import { expose, observers, sent } from "./ref.js"
 import type { Call, Moment, Waiter } from "./send.js"
-import { tree, type Handles, type Jobs } from "./tree.js"
+import { jobs, tree, type Handles, type Jobs, type Working } from "./tree.js"
 import { render, views } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -283,8 +283,9 @@ function region(
         if (tell) mail.tells!.push(tell)
       }
     },
-    jobs: () => work?.jobs() ?? {},
-    adopt: (saved: Jobs) => work?.adopt(current!.app.get(), saved),
+    each: (visit: Parameters<Working["each"]>[0]) =>
+      handles[jobs]?.each((run, prefix = "") => visit(run, name + "." + prefix)),
+    adopt: (saved: Jobs) => handles[jobs]?.adopt(current!.app.get(), saved),
     prime: () => work?.prime?.(current!.app.get()),
     start: () => work?.start(current!.app.get()),
     interrupt: () => work?.interrupt(),
@@ -346,30 +347,17 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
     // An observed start selects the work of every region before any service starts. A commit
     // prepares all of it first, so a failed sibling leaves no changes.
     const prime = () => active.forEach((item) => item.prime())
-    const result: Regional = {
-      open,
-      prime,
-      start(state) {
-        resume()
-        if (host.entry && status === "cold") {
-          prime()
-          status = "live"
-        }
-        work?.start(state)
-        for (const item of active) item.start()
-      },
-      interrupt() {
-        work?.interrupt()
-        for (const item of active) item.interrupt()
-      },
-      jobs() {
-        const saved = { ...work?.jobs() }
-        for (const { name, jobs } of active)
-          for (const [job, state] of Object.entries(jobs())) saved[name + "." + job] = state
-        return saved
+    const own = handles[jobs]
+    const working: Working = {
+      clock: opts?.clock,
+      hooks: new Set(),
+      each(visit) {
+        own?.each(visit)
+        for (const item of active) item.each(visit)
       },
       adopt(entry, saved) {
-        work?.adopt(entry, saved)
+        // The work of an actor adopts its own save. Only that of a region waits for this call.
+        if (!host.entry) own?.adopt(entry, saved)
         // An automatic rule moved on from the saved position, so the regions start their work.
         if (entry[trail]?.path.length) return
         for (const { name, adopt } of active)
@@ -380,6 +368,27 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
               ),
             ),
           )
+      },
+    }
+    Object.defineProperty(handles, jobs, { value: working })
+    if (host.entry && opts?.restore?.work) working.adopt(host.entry, opts.restore.work)
+    const result: Regional = {
+      open,
+      prime,
+      start(state) {
+        resume()
+        const first = host.entry && status === "cold"
+        if (first) {
+          prime()
+          status = "live"
+        }
+        work?.start(state)
+        for (const item of active) item.start()
+        if (first) for (const tell of working.hooks) tell()
+      },
+      interrupt() {
+        work?.interrupt()
+        for (const item of active) item.interrupt()
       },
       prepare(step, options) {
         const outer: Mail & { settle?: () => void } = options ?? {}

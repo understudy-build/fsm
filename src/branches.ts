@@ -28,28 +28,24 @@ export function choose<T>(
   },
 ): Branches<T> {
   const { step, previous, restore } = options
-  return select<ChildPlan, Slot<T>>(
-    plans,
-    { step, previous, restored: !!restore },
-    (plan, item, kept) => {
-      const key = item as Member | Key
-      const member = typeof key === "object" ? key : plan.members[0]!
-      const id = typeof key === "object" ? undefined : key
-      const saved =
-        kept && restore && Object.hasOwn(restore, member.name) ? restore[member.name] : undefined
-      return {
-        key,
-        member,
-        id,
-        child: {
-          saved:
-            id === undefined
-              ? (saved as Node | undefined)
-              : (saved as Record<string, Node> | undefined)?.[encodeKey(id)],
-        },
-      }
-    },
-  )
+  return select<ChildPlan, Slot<T>>(plans, { step, previous }, (plan, item, kept) => {
+    const key = item as Member | Key
+    const member = typeof key === "object" ? key : plan.members[0]!
+    const id = typeof key === "object" ? undefined : key
+    const saved =
+      kept && restore && Object.hasOwn(restore, member.name) ? restore[member.name] : undefined
+    return {
+      key,
+      member,
+      id,
+      child: {
+        saved:
+          id === undefined
+            ? (saved as Node | undefined)
+            : (saved as Record<string, Node> | undefined)?.[encodeKey(id)],
+      },
+    }
+  })
 }
 
 export function terminal(member: Member, { state }: Snapshot) {

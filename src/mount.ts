@@ -12,6 +12,7 @@ import { adopt } from "./journal.js"
 import type { Host, Job, Owner, Work } from "./lifetime.js"
 import type { Machine } from "./machine.js"
 import { fault, invalid, runtime, rawBrowser, type Event, type Snapshot } from "./model.js"
+import { checkNames } from "./names.js"
 import { expose } from "./ref.js"
 import { capture, tree } from "./tree.js"
 import { render, views, descendants } from "./view.js"
@@ -22,27 +23,28 @@ type RuntimeModel = Machine<Snapshot, Event, unknown, unknown, {}, unknown, neve
 type RuntimeRef = ChildRef<Snapshot, Event, {}, unknown, unknown>
 
 // Fail before any parent work starts, including for currently inactive descendants.
-function validate(plans: readonly Plan[], services: Bound | undefined) {
-  const tasks = new Map<string, unknown>(Object.entries(services?.tasks ?? {}))
-  const watches = new Map<string, unknown>(Object.entries(services?.watch ?? {}))
-  const children = new Map(Object.entries(services?.children ?? {}))
+function validate(plans: readonly Plan[], host: Pick<Host, "opts">) {
+  const children: Record<string, Bound | undefined> = Object.assign(
+    Object.create(null),
+    host.opts?.children,
+  )
   for (const plan of plans) {
     if (plan.kind === "task") {
-      takeTask(tasks, plan)
-      if (plan.release) takeTask(tasks, { name: plan.release })
+      takeTask(host, plan)
+      if (plan.release) takeTask(host, { name: plan.release })
     } else if (plan.kind === "watch") {
-      takeWatch(watches, plan.name)
+      takeWatch(host, plan.name)
     } else if ("members" in plan) {
       for (const { model, name } of plan.members) {
-        validate(model.plans, children.get(name))
-        children.delete(name)
+        validate(model.plans, { opts: children[name] })
+        delete children[name]
       }
     }
   }
-  if ((rawBrowser ? "production" : process.env.NODE_ENV) === "production") return
-  if (tasks.size) invalid("Unknown task binding")
-  if (watches.size) invalid("Unknown watch binding")
-  if (children.size) invalid("Unknown child binding")
+  if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") {
+    checkNames(host.opts, plans)
+    if (Object.keys(children).length) invalid("Unknown child binding")
+  }
 }
 
 type Handle = {
@@ -60,11 +62,11 @@ export function mount(plans: readonly Plan[], host: Host): Work {
   // Regions take their own plans off this list.
   const jobs = plans.filter((plan) => plan.kind !== "child") as Job[]
   const work = jobs[0]?.[runtime](jobs, { ...host, opts: { ...opts, children: undefined } })
-  if (!control) validate(plans, opts)
+  if (!control) validate(plans, host)
   const store = views()
   const restore = opts?.restore
   let branches: Branches<Handle> | undefined =
-    restore && !host.owner?.terminal(host.entry)
+    restore && host.entry && !host.owner?.terminal(host.entry)
       ? choose(children, { step: host.entry, restore: restore.children })
       : undefined
   // Read handles and snapshots in selection order, including retained visits.
@@ -212,8 +214,6 @@ export function mount(plans: readonly Plan[], host: Host): Work {
     interrupt() {
       work?.interrupt()
     },
-    jobs: () => work?.jobs() ?? {},
-    adopt: (entry, saved) => work?.adopt(entry, saved),
     prepare(step, mail) {
       const { kind } = step
       const previous = branches
@@ -232,7 +232,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
             const { active } = slot.child
             if (!active || (kind !== "pause" && next?.get(plan)?.get(key) === slot)) continue
             slot.child = {
-              saved: kind === "pause" ? capture(active.ref, { rest: true }) : undefined,
+              saved: kind === "pause" ? capture(active.ref) : undefined,
             }
             const cleanup = active.detach()
             if (cleanup) after.push(cleanup)

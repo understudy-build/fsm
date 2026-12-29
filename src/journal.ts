@@ -2,8 +2,9 @@ import type { Plan } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { Machine } from "./machine.js"
 import { stopped, trail, type Edge, type Event, type Path, type Snapshot } from "./model.js"
+import { save } from "./saved.js"
 import type { Cursor, Moment, Waiter } from "./send.js"
-import { capture, tree, type Handles, type Node } from "./tree.js"
+import { tree, type Handles, type Node } from "./tree.js"
 
 // The runtime calls this module in development only, so a production bundle holds none of it.
 // `record` calls it too, which gives a production actor the same memory from that moment on.
@@ -198,7 +199,7 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
   const log: Log = place?.above?.log ?? {
     segments: [],
     root: scope,
-    capture: () => capture({ get, children: handles }),
+    capture: () => save({ get, children: handles }),
     // The engine formats a stack when it is read, so an actor that nobody asks about stays cheap.
     origin: source.origin ? new Error().stack : undefined,
     limit,
@@ -414,19 +415,25 @@ export function title(scope: Scope, name: string): string {
 
 export function began(
   handles: object,
-  plan: Work,
-  activation: { readonly due?: number | undefined },
+  run: { readonly plan: Work; readonly due?: number | undefined },
 ) {
   const scope = scopes.get(handles)
   if (!scope) return
-  scope.running.set(activation, { plan, since: scope.now(), due: activation.due })
-  teller(scope).last?.starts.push(title(scope, plan.name))
+  // The timer itself decides when it is due, once it starts.
+  scope.running.set(run, {
+    plan: run.plan,
+    since: scope.now(),
+    get due() {
+      return run.due
+    },
+  })
+  teller(scope).last?.starts.push(title(scope, run.plan.name))
 }
 
 /** A restored run had replied before the save, so it never starts here. */
-export function spent(handles: object, plan: Work, activation: object) {
+export function spent(handles: object, run: { readonly plan: Work }) {
   const scope = scopes.get(handles)
-  scope?.running.set(activation, { plan, since: scope.now(), settled: true })
+  scope?.running.set(run, { plan: run.plan, since: scope.now(), settled: true })
 }
 
 export function ended(

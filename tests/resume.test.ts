@@ -1,7 +1,7 @@
 import { expect, test } from "vitest"
 import * as z from "zod"
 
-import { batch, debounce, resource } from "../src/activities.js"
+import { batch, deadline, debounce, resource } from "../src/activities.js"
 import { child, group, parallel, position } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { explain, record } from "../src/inspect.js"
@@ -90,6 +90,29 @@ test("the timer that was due first fires first after a long absence", () => {
   const next = f.actor(model, { clock, restore })
   clock.advance(0)
   expect(next.get().state).toBe("warned")
+  next.stop()
+})
+
+test("an overdue deadline takes its turn among the overdue timers", () => {
+  const model = f.machine(
+    { state: "open", data: { closesAt: 10 } },
+    {
+      open: f.on(f.schema(z.strictObject({ closesAt: z.number() })), {
+        idle: f.after(60, "warned"),
+        closing: deadline(({ closesAt }) => closesAt, "closed"),
+      }),
+      warned: {},
+      closed: {},
+    },
+  )
+  const codec = persist.tree(model)
+  const app = f.actor(model, { clock: clockAt(0) })
+  const restore = ok(codec.restore(ok(codec.save(app))))
+  app.stop()
+  const clock = clockAt(500)
+  const next = f.actor(model, { clock, restore })
+  clock.advance(0)
+  expect(next.get().state).toBe("closed")
   next.stop()
 })
 
@@ -418,6 +441,38 @@ test("an attached store names a run before its service starts, and records a ref
   await expect
     .poll(() => JSON.parse(entries.get("k")!).value.work)
     .toEqual({ send: { done: true } })
+  app.stop()
+})
+
+test("an attached store learns of work that starts with the first subscriber", () => {
+  const paired = f.machine("both", { both: parallel({ left: upload, right: upload }) })
+  const entries = new Map<string, string>()
+  const storage: persist.SyncStorage = {
+    getItem: (key) => entries.get(key) ?? null,
+    setItem: (key, value) => void entries.set(key, value),
+  }
+  const saved = () => JSON.parse(entries.get("k")!).value.work
+  const clock = clockAt(0)
+
+  const { calls, run: save } = service<void>()
+  const children = { left: { tasks: { save } }, right: { tasks: { save } } }
+  const both = f.actor(paired, { run: "observed", clock, children })
+  persist.persister(storage, persist.tree(paired)).attach(both, "k")
+  both.subscribe(() => {})
+  expect(saved()).toMatchObject({
+    "left.save": { id: calls[0]!.runId },
+    "right.save": { id: calls[1]!.runId },
+  })
+  both.stop()
+  entries.clear()
+
+  // The send selects the work, while nothing starts before someone subscribes.
+  const app = f.actor(checkout, { run: "observed", tasks: { charge: save } })
+  app.attempt("pay", { cents: 5 })
+  persist.persister(storage, persist.tree(checkout)).bind("k").attach(app, { moved: false })
+  expect(entries.size).toBe(0)
+  app.subscribe(() => {})
+  expect(saved()).toEqual({ charge: { id: calls[2]!.runId } })
   app.stop()
 })
 

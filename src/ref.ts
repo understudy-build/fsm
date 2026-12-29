@@ -8,52 +8,37 @@ import type { Moment, Cursor } from "./send.js"
 
 export const observers = Symbol()
 
-// Every send makes these three properties. Sharing the descriptors halves what one costs.
+// A function passes through a reactive proxy as it is. An object would come back wrapped.
+const cursorKey = Symbol()
+type Receipt = { readonly tasks: object; readonly [cursorKey]: () => Cursor }
+
+// Every send makes these properties. Sharing the descriptors halves what one costs.
 const define = Object.defineProperty
 const matcher = { value: match }
 const noTasks = { value: Object.freeze({}) }
-let none: Promise<Record<string, unknown>> | undefined
-const noOutcomes = { get: () => (none ??= Promise.resolve({})) }
+const settled = {
+  // Only allocate the aggregate promise if requested. Cache it for React's use().
+  get(this: Receipt) {
+    return (this[cursorKey]().settled ??= Promise.all(
+      Object.entries(this.tasks).map(async ([name, task]) => [name, await task]),
+    ).then(Object.fromEntries))
+  },
+}
 
 // Leave raw steps, shared stop signals and user data untouched.
 export function receipt<T extends object>(step: T) {
   return define({ ...step }, "match", matcher)
 }
 
-// Only the original send can start a wait, so a clone must not carry its cursor. A constructor that
-// returns an object lets a subclass add a private field to it, which is faster than a WeakMap.
-const Plain = function (object: object) {
-  return object
-} as unknown as new (object: object) => object
-class Marked extends Plain {
-  #cursor: Cursor
-  constructor(object: object, cursor: Cursor) {
-    super(object)
-    this.#cursor = cursor
-  }
-  static read(object: object) {
-    return #cursor in object ? object.#cursor : undefined
-  }
+/** Only the original send can start a wait. A copy leaves its hidden cursor behind. */
+export function cursorOf(step: object): Cursor | undefined {
+  return (step as Partial<Receipt>)[cursorKey]?.()
 }
-export const cursorOf = Marked.read
 
 type Send = Moment & { cursor: Cursor }
 export function sent(step: object, { cursor, request }: Send) {
-  // Only allocate the aggregate promise if requested. Cache it for React's use().
-  let settled: Promise<Record<string, unknown>> | undefined
-  const result = define(
-    define(receipt(step), "tasks", request ? { value: request.tasks } : noTasks),
-    "settled",
-    request
-      ? {
-          get: () =>
-            (settled ??= Promise.all(
-              Object.entries(request.tasks).map(async ([name, task]) => [name, await task]),
-            ).then(Object.fromEntries)),
-        }
-      : noOutcomes,
-  )
-  return new Marked(result, cursor) as unknown as typeof result
+  const result = define(receipt(step), "tasks", request ? { value: request.tasks } : noTasks)
+  return define(define(result, "settled", settled), cursorKey, { value: () => cursor })
 }
 
 /** The handle of an actor or a child. Its session refuses every call once it closes. */

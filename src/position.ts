@@ -465,7 +465,7 @@ function create(
     internal: new Set<string>(model.internal),
   }
   const entry = model[startup](restore ?? initial) as Snapshot & { outputs?: readonly unknown[] }
-  const step: Step = { outputs: [], ...entry, status: "accepted", kind: "enter" }
+  const step: Step = { outputs: [], kind: "stay", ...entry, status: "accepted" }
   return settle(ctx, { step, restore, work: restore?.work })
 }
 
@@ -481,7 +481,7 @@ function carry(
   })
   type Held = ReturnType<typeof open>
   const previous = from && select<Job, Held>(plans, { step: { ...from, kind: "stay" } }, open)
-  const runs = select<Job, Held>(plans, { step, previous, restored: !from, input }, (...run) =>
+  const runs = select<Job, Held>(plans, { step, previous, input }, (...run) =>
     from ? { key: run[1], saved: undefined } : open(...run),
   )
   const kept: Record<string, Saved> = {}
@@ -525,7 +525,7 @@ function settle(ctx: RuntimeContext, change: Change): TreeStep {
   let { work } = change
   let branches = change.previous ?? empty
   let state: Snapshot
-  let kind: Step["kind"] = "stay"
+  let kind: Step["kind"] = "step" in change && !change.from ? "enter" : "stay"
   let event: Event | undefined
   let completing: Slot<RuntimeNode> | undefined
   const outputs: unknown[] = []
