@@ -227,7 +227,7 @@ it("sends an interrupted save and its queued edit again after a reload", async (
   first.reply(new HttpResponse(null, { status: 204 }))
   const second = await saves.call(2)
   second.reply(new HttpResponse(null, { status: 204 }))
-  await waitFor(after.app, "idle")
+  await waitFor(after.app, "saved")
   expect(saves.calls.map(({ text }) => text)).toEqual(["A", "A", "B"])
   after.app.stop()
 })
