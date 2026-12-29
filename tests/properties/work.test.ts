@@ -3,10 +3,11 @@ import { expect, it } from "vitest"
 
 import { simulate } from "../../src/verify.js"
 import { limit, runs } from "./budget.js"
-import { command, members, Rig, settled, shape, type Handles } from "./rig.js"
+import { commands, members, Rig, settled, shape, type Handles } from "./rig.js"
+import { swarm } from "./swarm.js"
 import { build, specs, World, type Tree } from "./work.js"
 
-const history = fc.array(command, { maxLength: 30, size: "max" })
+const history = swarm(commands, (command) => fc.array(command, { maxLength: 30, size: "max" }))
 
 it(
   "an actor runs, keeps and cancels the work of any machine as documented",
