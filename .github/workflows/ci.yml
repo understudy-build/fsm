@@ -56,14 +56,25 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm test:peers
 
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      - run: pnpm test:browser
+
   # The one check for branch protection to require.
   passed:
     if: always()
-    needs: [check, package, peers]
+    needs: [check, package, peers, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: test "$RESULTS" = "success success success"
+      - run: test "$RESULTS" = "success success success success"
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
 

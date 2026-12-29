@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render } from "@testing-library/react"
+import { HttpResponse } from "msw/http"
 import { StrictMode } from "react"
 import { afterEach, expect, it, vi } from "vitest"
 
@@ -9,25 +10,31 @@ import { drafts } from "../examples/auto-save.js"
 import { Editor, useRecovery } from "../examples/editor-react.js"
 import { actor } from "../src/index.js"
 import { useMachine } from "../src/react.js"
+import { endpoint, network, type Call } from "./network/server.js"
+
+network()
 
 afterEach(() => {
   cleanup()
-  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
 function server() {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-  const writes: { request: Request; reply: (status: number) => void }[] = []
-  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
-    const request = new Request(new URL(url, "https://example.test"), init)
-    return new Promise<Response>((resolve, reject) => {
-      request.signal.throwIfAborted()
-      request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true })
-      writes.push({ request, reply: (status) => resolve(new Response(null, { status })) })
-    })
-  })
-  return writes
+  return endpoint("put", "/api/documents/:id/draft")
+}
+
+// happy-dom's `fetch` throws an uncaught error after a 204, so a save answers 200 here.
+const reply = (call: Call, status: 200 | 503) => call.reply(new HttpResponse(null, { status }))
+
+/** Testing Library's own `waitFor` hangs on the faked `setTimeout`. */
+async function until(check: () => void) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false)
+  try {
+    await vi.waitFor(check)
+  } finally {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  }
 }
 
 function editor() {
@@ -78,11 +85,12 @@ it("runs a recovered draft as a child of useMachine and closes after it saves", 
   fireEvent.click(view.getByRole("button", { name: "Preview" }))
   expect(view.getByRole("status").textContent).toBe("preview")
   await advance(500)
-  expect(writes).toHaveLength(1)
-  expect(await writes[0]!.request.text()).toBe("Recovered text")
   expect(view.getByText("saving")).toBeDefined()
-  await act(async () => writes[0]!.reply(204))
-  expect(view.getByRole("status").textContent).toBe("closed")
+  const write = await writes.call(0)
+  expect(write.text).toBe("Recovered text")
+  reply(write, 200)
+  await until(() => expect(view.getByRole("status").textContent).toBe("closed"))
+  expect(writes.calls).toHaveLength(1)
   expect(view.queryByText("saving")).toBeNull()
 })
 
@@ -95,30 +103,33 @@ it("keeps the draft across preview and aborts pending saves on close and unmount
   )
   const click = (name: string) => fireEvent.click(view.getByRole("button", { name }))
   const draft = () => view.getByRole("textbox", { name: "Draft" })
+  const status = () => view.getByRole("status").textContent
   fireEvent.change(draft(), { target: { value: "Field notes" } })
   await advance(1000)
   click("Preview")
   expect(view.getByRole("article", { name: "Preview" }).textContent).toBe("Field notes")
   await advance(499)
-  expect(writes).toHaveLength(0)
+  expect(status()).toBe("editing")
   await advance(1)
-  expect(writes).toHaveLength(1)
-  expect(await writes[0]!.request.text()).toBe("Field notes")
+  expect(status()).toBe("saving")
+  const first = await writes.call(0)
+  expect(first.text).toBe("Field notes")
   click("Resume writing")
   expect(draft()).toHaveProperty("value", "Field notes")
-  expect(writes[0]!.request.signal.aborted).toBe(false)
+  expect(first.signal.aborted).toBe(false)
   click("Preview")
   click("Close")
-  expect(writes[0]!.request.signal.aborted).toBe(true)
+  await until(() => expect(first.signal.aborted).toBe(true))
   click("Reopen")
   expect(draft()).toHaveProperty("value", "Original")
-  expect(view.getByRole("status").textContent).toBe("idle")
+  expect(status()).toBe("idle")
   fireEvent.change(draft(), { target: { value: "New visit" } })
   await advance(1500)
-  expect(await writes[1]!.request.text()).toBe("New visit")
-  expect(writes[1]!.request.signal.aborted).toBe(false)
+  const second = await writes.call(1)
+  expect(second.text).toBe("New visit")
+  expect(second.signal.aborted).toBe(false)
   view.unmount()
-  expect(writes[1]!.request.signal.aborted).toBe(true)
+  await until(() => expect(second.signal.aborted).toBe(true))
 })
 
 it("debounces a PUT, queues the latest edit, and keeps text visible after saving", async () => {
@@ -126,22 +137,22 @@ it("debounces a PUT, queues the latest edit, and keeps text visible after saving
   edit("A")
   expect(status()).toBe("Unsaved changes")
   await advance(1499)
-  expect(writes).toHaveLength(0)
+  expect(status()).toBe("Unsaved changes")
   await advance(1)
   expect(status()).toBe("Saving…")
-  const first = writes[0]!
-  expect(first.request.method).toBe("PUT")
-  expect(first.request.url).toBe("https://example.test/api/documents/a%2Fb/draft")
-  expect(await first.request.text()).toBe("A")
+  const first = await writes.call(0)
+  expect(first.url.pathname).toBe("/api/documents/a%2Fb/draft")
+  expect(first.text).toBe("A")
   edit("B")
   edit("C")
   expect(status()).toBe("Saving… New edit queued")
-  expect(first.request.signal.aborted).toBe(false)
-  expect(writes).toHaveLength(1)
-  await act(async () => first.reply(204))
-  expect(await writes[1]!.request.text()).toBe("C")
-  await act(async () => writes[1]!.reply(204))
-  expect(status()).toBe("Saved")
+  expect(first.signal.aborted).toBe(false)
+  expect(writes.calls).toHaveLength(1)
+  reply(first, 200)
+  const second = await writes.call(1)
+  expect(second.text).toBe("C")
+  reply(second, 200)
+  await until(() => expect(status()).toBe("Saved"))
   expect(text()).toHaveProperty("value", "C")
 })
 
@@ -150,29 +161,33 @@ it("offers retry for an HTTP error and preserves an empty queued draft", async (
   edit("A")
   await advance(1500)
   edit("")
-  await act(async () => writes[0]!.reply(503))
-  expect(status()).toBe("Save failed")
+  reply(await writes.call(0), 503)
+  await until(() => expect(status()).toBe("Save failed"))
   retry()
-  expect(await writes[1]!.request.text()).toBe("")
-  await act(async () => writes[1]!.reply(204))
-  expect(status()).toBe("Saved")
+  const second = await writes.call(1)
+  expect(second.text).toBe("")
+  reply(second, 200)
+  await until(() => expect(status()).toBe("Saved"))
 })
 
 it("aborts the fetch on a document switch or unmount and discards queued edits", async () => {
   const { edit, writes, status, text, switchTo, close } = editor()
   edit("A")
   await advance(1500)
+  const first = await writes.call(0)
   edit("B")
   switchTo("other")
-  expect(writes[0]!.request.signal.aborted).toBe(true)
+  await until(() => expect(first.signal.aborted).toBe(true))
   expect(text()).toHaveProperty("value", "other")
   expect(status()).toBe("Saved")
   edit("C")
   await advance(1500)
-  expect(writes).toHaveLength(2)
-  expect(writes[1]!.request.url).toBe("https://example.test/api/documents/other/draft")
+  const second = await writes.call(1)
+  expect(second.url.pathname).toBe("/api/documents/other/draft")
+  expect(second.text).toBe("C")
   close()
-  expect(writes[1]!.request.signal.aborted).toBe(true)
+  await until(() => expect(second.signal.aborted).toBe(true))
+  expect(writes.calls).toHaveLength(2)
 })
 
 it("a rerender updates the next save handler without restarting the debounce", async () => {
@@ -223,20 +238,24 @@ it.each(["pause", "continue"] as const)(
       fireEvent.change(first.getByRole("textbox"), { target: { value } })
     edit("A")
     await advance(1500)
+    const write = await writes.call(0)
     edit("B")
     first.unmount()
-    expect(writes[0]!.request.signal.aborted).toBe(false)
-    await act(async () => writes[0]!.reply(204))
-    expect(writes).toHaveLength(policy === "continue" ? 2 : 1)
+    expect(write.signal.aborted).toBe(false)
+    reply(write, 200)
+    await until(() => expect(session.get()).toEqual({ state: "saving", data: { current: "B" } }))
+    if (policy === "continue") await writes.call(1)
+    else expect(writes.calls).toHaveLength(1)
 
     const reopened = open()
     expect(reopened.getByRole("textbox")).toHaveProperty("value", "B")
     expect(reopened.getByRole("status").textContent).toBe("Saving…")
-    expect(writes).toHaveLength(2)
-    expect(await writes[1]!.request.text()).toBe("B")
+    const next = await writes.call(1)
+    expect(next.text).toBe("B")
     reopened.unmount()
     session.stop()
-    expect(writes[1]!.request.signal.aborted).toBe(true)
+    await until(() => expect(next.signal.aborted).toBe(true))
+    expect(writes.calls).toHaveLength(2)
   },
 )
 
@@ -248,15 +267,18 @@ it("runs a document's debounce after the view closes and restores a failed draft
   fireEvent.change(first.getByRole("textbox"), { target: { value: "offline" } })
   first.unmount()
   await advance(1500)
-  expect(await writes[0]!.request.text()).toBe("offline")
-  await act(async () => writes[0]!.reply(503))
+  const write = await writes.call(0)
+  expect(write.text).toBe("offline")
+  reply(write, 503)
+  await until(() => expect(session.get().state).toBe("failed"))
 
   const reopened = open()
   expect(reopened.getByRole("textbox")).toHaveProperty("value", "offline")
   fireEvent.click(reopened.getByRole("button", { name: "Retry" }))
-  expect(await writes[1]!.request.text()).toBe("offline")
-  await act(async () => writes[1]!.reply(204))
-  expect(reopened.getByRole("status").textContent).toBe("Saved")
+  const retried = await writes.call(1)
+  expect(retried.text).toBe("offline")
+  reply(retried, 200)
+  await until(() => expect(reopened.getByRole("status").textContent).toBe("Saved"))
   reopened.unmount()
   session.stop()
 })

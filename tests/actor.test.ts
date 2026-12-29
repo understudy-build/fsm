@@ -1,3 +1,5 @@
+import { getEventListeners } from "node:events"
+
 import { afterEach, expect, expectTypeOf, test, vi } from "vitest"
 
 import { search, searchBox, type Lookup } from "../examples/search.js"
@@ -298,6 +300,21 @@ test("waiters see intermediate states, resolve immediately or reject without bec
   expect(await waitFor(app, "reading")).toEqual({ state: "reading" })
   await expect(waitFor(app, "off")).rejects.toBeInstanceOf(Stopped)
 })
+
+test.each(["reached", "stopped"])(
+  "a wait leaves nothing on the signal of its caller: %s",
+  async (end) => {
+    const app = actor(machine("off", { off: { toggle: "on" }, on: {} }))
+    const { signal } = new AbortController()
+    const waiting = waitFor(app, { state: "on", signal })
+    expect(getEventListeners(signal, "abort")).toHaveLength(1)
+    if (end === "reached") app.attempt("toggle")
+    else app.stop()
+    await Promise.allSettled([waiting])
+    expect(getEventListeners(signal, "abort")).toHaveLength(0)
+    app.stop()
+  },
+)
 
 test("long timers are chunked, Infinity is disabled and bad work reports a defect once", () => {
   vi.useFakeTimers()

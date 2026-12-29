@@ -295,6 +295,50 @@ it("renders an initial task without running it on the server and revokes its sen
   expect(cancel?.().status).toBe("stale")
 })
 
+it("hydrates the server's markup, then starts the initial task once", async () => {
+  const starts: string[] = []
+  const report = machine("loading", {
+    loading: { load: task(data<string>, { done: to("ready", (_, text) => text), fail: "failed" }) },
+    ready: on(data<string>, { reload: "loading" }),
+    failed: {},
+  })
+  const reply = Promise.withResolvers<string>()
+  function Report() {
+    const view = useMachine(report, {
+      tasks: {
+        load() {
+          starts.push("load")
+          return reply.promise
+        },
+      },
+    })
+    return <output>{view.state === "ready" ? view.data : view.state}</output>
+  }
+  const page = (
+    <StrictMode>
+      <Report />
+    </StrictMode>
+  )
+  const container = document.createElement("div")
+  container.innerHTML = renderToString(page)
+  const markup = container.querySelector("output")
+  expect(markup?.textContent).toBe("loading")
+  expect(starts).toEqual([])
+
+  const mismatches: unknown[] = []
+  const screen = render(page, {
+    container,
+    hydrate: true,
+    onRecoverableError: (error) => mismatches.push(error),
+  })
+  expect(container.querySelector("output")).toBe(markup)
+  expect(starts).toEqual(["load"])
+  await act(async () => reply.resolve("12 sales"))
+  expect(markup?.textContent).toBe("12 sales")
+  expect(mismatches).toEqual([])
+  screen.unmount()
+})
+
 it("reports a changed machine key requirement when a later render removes a task", async () => {
   const load = machine("idle", {
     idle: { start: "busy" },

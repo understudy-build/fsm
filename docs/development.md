@@ -9,7 +9,8 @@ Use Node 24.11 or later and pnpm 12. Run `pnpm install --frozen-lockfile` from t
 | `pnpm run check`        | Checks formatting, lint, dead code and types, then runs tests, `test:package`, `bench:size` and `bench:types`.                                          |
 | `pnpm run fallow`       | Reports unused files, exports and dependencies, import cycles, and imports that cross the [module boundaries](#work-on-the-inspector).                  |
 | `pnpm run test:package` | Checks the installed package, its CLI, guides, examples and declaration emit on TypeScript 5.9, 6.0 and 7.1.                                            |
-| `pnpm run test:peers`   | Runs the tests on the oldest React, Vue, Solid and Svelte that `peerDependencies` accepts, in a temporary copy.                                         |
+| `pnpm run test:peers`   | Runs the tests on the oldest React, Vue, Solid and Svelte that `peerDependencies` accepts, then the React tests on React 19.0, in a temporary copy.     |
+| `pnpm run test:browser` | Runs the framework tests in Chromium. Run `pnpm exec playwright install --only-shell chromium` once first.                                              |
 | `pnpm run bench:size`   | Measures [bundle sizes](design.md#bundle-costs) against their budgets, checks tree-shaking in esbuild and Vite, and runs the minified consumer bundles. |
 | `pnpm run bench:types`  | Counts [type instantiations](design.md#type-checking-cost) against their budgets on each compiler.                                                      |
 | `pnpm exec changeset`   | Records a changeset. Add one to any pull request that changes what the package publishes.                                                               |
@@ -19,6 +20,15 @@ Use Node 24.11 or later and pnpm 12. Run `pnpm install --frozen-lockfile` from t
 The [inference tests](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/tests/inference-contracts.ts) check the same calls against the machine definitions and the declarations they emit. When changing inference, cover the exact type a caller gets and a call TypeScript must reject. Keep inferred types in comments near the relevant expression in the guides.
 
 The package check verifies local links and headings, typechecks every `ts` and `tsx` block and the scripts in Vue and Svelte components, and runs each `ts` block. It compares what each `console.log` prints with the comment beside it, the comment lines below it, or the `text` block after the snippet. It ignores durations, paths and quote style. A comment can explain a value after a comma or in parentheses, as in `// true, a draft accepts submit`.
+
+### Choose where a test goes
+
+- `tests/network/` answers requests with [MSW](https://mswjs.io), below `fetch`. `endpoint` holds each request until the test replies, so a test decides the order of replies, failures and aborts. A request without a handler fails the test. `checkCatalog` runs the same screen and user on every framework: add a behavior there when all adapters should share it.
+- `tests/properties/` generates machines, events and reply orders with [fast-check](https://fast-check.dev), and compares the library with a small interpreter that shares none of its code. A failure prints a seed and the shortest case it found. Pass that `seed` and `path` to `fc.assert` to replay it, then add the case as an ordinary test.
+- `tests/react-19.test.tsx` covers form actions, optimistic state, transitions, `use` and effect events. It skips itself on React 18.
+- `pnpm test` also runs the React tests with their components compiled by React Compiler. To run them alone, use `pnpm exec vitest run --mode compiler`.
+
+The service worker that intercepts requests in Chromium does not report aborts, so `test:browser` skips those assertions. The same tests check them in Node.
 
 ### Compare speed
 
