@@ -30,6 +30,4 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: pnpm exec vitest run tests/properties
-        env:
-          FSM_SCALE: 100
+      - run: pnpm exec vitest run --config vitest.nightly.config.ts

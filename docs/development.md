@@ -36,7 +36,7 @@ The service worker that intercepts requests in Chromium does not report aborts, 
 
 A failed property prints a seed and the shortest case it found. Pass that `seed` and `path` to `fc.assert` to replay it, then add the case as an ordinary test before you fix the bug.
 
-Each property runs for a second or two on a pull request. `FSM_SCALE=100 pnpm exec vitest run tests/properties` tries 100 times as many cases. The nightly workflow does that on eight machines, each with its own seeds.
+Each property runs for a second or two on a pull request. `pnpm exec vitest run --config vitest.nightly.config.ts` tries 100 times as many cases, in four parts that keep every core busy. The nightly workflow does that on eight machines. Every part has its own seeds. Set `FSM_SCALE` to change how many cases a run tries.
 
 ### Compare speed
 
