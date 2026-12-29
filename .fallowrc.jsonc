@@ -7,6 +7,8 @@
     "benchmarks/*.{ts,mjs}",
     "tests/package/batch.mjs",
     "tests/unread.ts",
+    // vitest.browser.config.ts names it for Chromium only.
+    "tests/browser/leaks.tsx",
     // The browser tests load it in place of intercept.ts.
     "tests/network/intercept.browser.ts",
     // Checked by the compiler and copied into the package check, never imported here.
