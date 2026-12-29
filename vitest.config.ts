@@ -1,7 +1,7 @@
 import { resolve } from "node:path"
 
-import { transformAsync } from "@babel/core"
 import { svelte } from "@sveltejs/vite-plugin-svelte"
+import react from "@vitejs/plugin-react"
 import { defineConfig, type Plugin } from "vitest/config"
 
 /** `--mode dist` runs a test on the built files, whose private property names are shortened. */
@@ -15,23 +15,7 @@ const built: Plugin = {
 }
 
 /** `--mode compiler` runs the React tests with their components compiled, as an application does. */
-const compiler: Plugin = {
-  name: "compiler",
-  enforce: "pre",
-  async transform(code, filename) {
-    if (!/\/(tests|examples)\/.*\.tsx$/.test(filename)) return
-    const output = await transformAsync(code, {
-      filename,
-      babelrc: false,
-      configFile: false,
-      sourceMaps: true,
-      parserOpts: { plugins: ["jsx", "typescript"] },
-      plugins: ["babel-plugin-react-compiler"],
-    })
-    if (!output?.code) throw new Error(`Babel returned nothing for ${filename}`)
-    return { code: output.code, map: output.map as never }
-  },
-}
+const compiler = react({ include: /\/(tests|examples)\/.*\.tsx$/, compiler: true })
 
 export default defineConfig(({ mode }) => ({
   plugins: [
