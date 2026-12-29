@@ -79,8 +79,15 @@ jobs:
         with:
           publish-plan-artifact-id: ${{ needs.select-mode.outputs.publish-plan-artifact-id }}
 
+  apps:
+    if: needs.select-mode.outputs.mode == 'publish'
+    needs: select-mode
+    permissions:
+      contents: read
+    uses: ./.github/workflows/apps.yml
+
   publish:
-    needs: pack
+    needs: [pack, apps]
     runs-on: ubuntu-latest
     environment: prod
     permissions:

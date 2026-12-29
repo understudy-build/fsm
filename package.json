@@ -93,6 +93,7 @@
     "test:compiler": "vitest run --mode compiler",
     "test:model": "tla tests/model/scheduler.tla.ts -workers 4",
     "test:browser": "vitest run --config vitest.browser.config.ts",
+    "test:apps": "pnpm build && node tests/apps/check.mjs",
     "test:package": "pnpm build && node tests/package/check.mjs",
     "test:peers": "node tests/peers.mjs",
     "format": "oxfmt",

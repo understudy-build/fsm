@@ -1,0 +1,21 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && tsc --noEmit",
+    "start": "vite preview --port $PORT --strictPort",
+    "dev": "vite dev --port $PORT --strictPort"
+  },
+  "dependencies": {
+    "@solidjs/web": "2.0.6",
+    "@tanstack/solid-router": "2.0.0-rc.12",
+    "@tanstack/solid-start": "2.0.0-rc.12",
+    "solid-js": "2.0.6"
+  },
+  "devDependencies": {
+    "@solidjs/vite-plugin": "3.0.1",
+    "@types/node": "26.6.12",
+    "typescript": "5.9.3",
+    "vite": "8.4.6"
+  }
+}
