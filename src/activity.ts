@@ -3,15 +3,15 @@ import type { Shape, State, DataType } from "./author.js"
 import type { Rule, Flow } from "./automatic.js"
 import type { Child, Exit, Join, Completions, Parallel, RegionReplies, Results } from "./child.js"
 import type { Capture } from "./direct.js"
-import {
-  type shape,
-  type Direct,
-  type ChoiceOk,
-  type Keys as UnionKeys,
-  type One,
-  type Route,
-  type Quiet,
-  type Reasons,
+import type {
+  shape,
+  Direct,
+  ChoiceOk,
+  Keys as UnionKeys,
+  One,
+  Route,
+  Quiet,
+  Reasons,
 } from "./edge.js"
 import { expand, choices, type Target } from "./graph.js"
 import { idOf } from "./id.js"

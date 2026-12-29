@@ -29,6 +29,8 @@ export function useActor<V, S extends Snapshot, A>(...args: ActorArgs<V, S, A>) 
     const [app, select] = args
     const project = projection(select)
     return { subscribe: app.subscribe, get: () => project(app.get()) }
+    // `args` is a new array on every render, but the actor and the selector in it are not.
+    // oxlint-disable-next-line react/exhaustive-deps
   }, [args[0], args[1]])
   return useSyncExternalStore<V | A>(source.subscribe, source.get, source.get)
 }
@@ -99,6 +101,8 @@ export function useMachine<S extends Snapshot, E extends Event, O, R, T, I, P ex
         }
       },
     }
+    // Later options reach the owner through `publish`. Only another key replaces it.
+    // oxlint-disable-next-line react/exhaustive-deps
   }, [model, options?.key, options?.persist?.key])
 
   // Publish committed callbacks here. Run user cleanup only on passive unsubscribe.

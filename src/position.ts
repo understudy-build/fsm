@@ -10,18 +10,18 @@ import {
   type Member as Owner,
   type Slot,
 } from "./branches.js"
-import {
-  type Child,
-  type ChildConditional,
-  type Completions,
-  type ChildKey,
-  type ChildKeyed,
-  type DeclarationOf,
-  type TreeNames as ChildNames,
-  type Join,
-  type Member,
-  type RowsOf,
-  type RowTreeNames as DirectRowChildNames,
+import type {
+  Child,
+  ChildConditional,
+  Completions,
+  ChildKey,
+  ChildKeyed,
+  DeclarationOf,
+  TreeNames as ChildNames,
+  Join,
+  Member,
+  RowsOf,
+  RowTreeNames as DirectRowChildNames,
 } from "./child.js"
 import type { Send } from "./direct.js"
 import type { Destinations } from "./edge.js"

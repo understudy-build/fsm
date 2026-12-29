@@ -1,0 +1,38 @@
+{
+  "$schema": "./node_modules/fallow/schema.json",
+  "supportEntry": [
+    // Shipped for readers to copy, so an unused export is part of the example.
+    "examples/*.{ts,tsx}",
+    // Run by hand, or read as text by the size, authoring and package checks.
+    "benchmarks/*.{ts,mjs}",
+    "tests/package/batch.mjs",
+    "tests/unread.ts",
+    // Checked by the compiler and copied into the package check, never imported here.
+    "tests/*contracts.ts",
+    "tests/compatibility.ts",
+  ],
+  "ignoreDependencies": [
+    // The package check runs these compilers by path.
+    "ts5",
+    "ts6",
+    // The build bundles it into dist/visual/index.js, so apps do not install it.
+    "@understudy-build/figure",
+  ],
+  "rules": {
+    // Modules name their own Branch, Entry or Scope. TypeScript rejects ambiguous re-exports.
+    "duplicate-export": "off",
+  },
+  "boundaries": {
+    "zones": [
+      { "name": "source", "patterns": ["src/visual/source/**"] },
+      { "name": "panel", "patterns": ["src/visual/*.ts"] },
+      { "name": "library", "patterns": ["src/*.ts"] },
+    ],
+    "rules": [
+      { "from": "library", "allow": [], "allowTypeOnly": ["panel"] },
+      { "from": "panel", "allow": ["library"] },
+      // fsm-visual runs in Node. The panel runs in the page and reaches it over HTTP.
+      { "from": "source", "allow": [], "allowTypeOnly": ["panel"] },
+    ],
+  },
+}

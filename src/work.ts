@@ -29,8 +29,6 @@ import type {
 import type { Live } from "./tree.js"
 import type { WatchRunner } from "./watch.js"
 
-// Keep ownership and inherited services private to the session and its children.
-export const host = Symbol("host")
 export type Notify = <A>(listener: (value: A) => void, value: A) => void
 export type TaskScope<P = never> = {
   readonly signal: AbortSignal

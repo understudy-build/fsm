@@ -2,7 +2,7 @@ import * as f from "@understudy-build/fsm"
 import { batch, type BatchFailure, type Item } from "@understudy-build/fsm/activities"
 import { Stopped, waitFor } from "@understudy-build/fsm/workflow"
 
-export const build = f.machine("idle", {
+const build = f.machine("idle", {
   idle: { start: "testing" },
   testing: {
     check: batch<number>()(["unit", "api"], {
@@ -22,7 +22,7 @@ export async function run() {
     throw Error("Batch result out of order")
   const stopped = waitFor(app, "idle").then(
     () => false,
-    (e) => e instanceof Stopped,
+    (e: unknown) => e instanceof Stopped,
   )
   app.stop()
   if (!(await stopped)) throw Error("Missing stop notification")

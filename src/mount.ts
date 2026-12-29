@@ -15,7 +15,7 @@ import { fault, invalid, runtime, rawBrowser, type Event, type Snapshot } from "
 import { checkNames } from "./names.js"
 import { expose } from "./ref.js"
 import { capture, tree } from "./tree.js"
-import { render, views, descendants } from "./view.js"
+import { views, descendants, type render } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 

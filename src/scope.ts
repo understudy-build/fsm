@@ -74,7 +74,7 @@ function locals(rows: Layout): string[] {
   )
 }
 
-export function hierarchy(definition: Definition): ReturnType<typeof compile> {
+function hierarchy(definition: Definition): ReturnType<typeof compile> {
   const states: Record<string, Row> = Object.create(null)
   const groups: Record<string, ReturnType<typeof membership>> = Object.create(null)
   const entries = new Map<string, string>()

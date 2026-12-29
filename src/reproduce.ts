@@ -271,7 +271,7 @@ function owner(node: Branch, plans: readonly Plan[], type: string): Branch {
   return node
 }
 
-export function descend(view: Branch, path: Path): Branch | undefined {
+function descend(view: Branch, path: Path): Branch | undefined {
   let node: Branch | undefined = view
   for (const [name, key] of path) {
     const child: Branch | ReadonlyMap<unknown, Branch> | undefined = node?.children[name]
