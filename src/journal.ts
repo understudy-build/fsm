@@ -5,8 +5,8 @@ import type { Owner } from "./lifetime.js"
 import type { RuntimeModel } from "./machine.js"
 import { stopped, trail, type Edge, type Event, type Path, type Snapshot } from "./model.js"
 import { save } from "./saved.js"
-import type { Cursor, Moment, Waiter, Waiters } from "./send.js"
-import { jobs, terminal, tree, type Handles, type Live, type Node } from "./tree.js"
+import type { Cursor, Moment, Throw, Waiter, Waiters } from "./send.js"
+import { encodeKey, jobs, terminal, tree, type Handles, type Live, type Node } from "./tree.js"
 
 // The runtime calls this module in development only, so a production bundle holds none of it.
 // `record` calls it too, which gives a production actor the same memory from that moment on.
@@ -48,7 +48,7 @@ export type Entry = {
   readonly reason?: unknown
   /** The visit that a stale send was read in. */
   readonly read?: Visit | undefined
-  cause?: unknown
+  readonly cause?: unknown
   readonly starts: string[]
   readonly stops: string[]
 }
@@ -62,6 +62,8 @@ export type Scope = {
   readonly model?: RuntimeModel | undefined
   readonly read: () => Snapshot
   readonly now: () => number
+  /** Whether the work of its state has begun, and so far as it could. */
+  readonly begun: () => boolean
   readonly log: Log
   readonly running: Map<object, Running>
   /** The children that the state holds, finished ones included. */
@@ -81,31 +83,31 @@ export type Scope = {
   /** How a production recording lets go of it. The runtime drops everything else by itself. */
   readonly undo?: (() => void)[] | undefined
 }
-/**
- * What an actor was doing at some moment: still `waiting` for its first subscriber, `starting` because
- * that one just came, `running`, or `paused` with the children and tasks that outlive a subscriber.
- */
-export type Phase = "waiting" | "starting" | "running" | "paused"
-type Segment = {
+/** A child, from the root down. A keyed child adds its encoded key. */
+export type Place = readonly (readonly [name: string, key?: string])[]
+/** An actor that is alive, and whether the work of its state has begun. */
+export type Member = { readonly in?: Place; readonly begun: boolean }
+/** Where an actor stands between two steps. */
+type Position = {
   readonly start: Node
-  readonly at: number
-  readonly phase: Phase
-  readonly entries: Entry[]
+  readonly subscribed: boolean
+  readonly actors: readonly Member[]
 }
+type Segment = Position & { readonly at: number; readonly entries: Entry[] }
 /** The history of an actor and everything below it, oldest first. */
 export type Log = {
   /** The last segment is being written. The one before it keeps the recent past. */
   readonly segments: Segment[]
   readonly root: Scope
-  readonly capture: () => Node
+  readonly position: () => Position
   readonly origin: string | undefined
   limit: number
   dropped: number
   turning?: boolean
   /** The recorders that still follow a production actor. */
   readers?: number
-  /** The last step limit that was hit, which is thrown on after it is told. */
-  loop?: unknown
+  /** What was thrown last, while the caller that it went on to can still report it. */
+  escaped?: Throw | undefined
 }
 
 const scopes = /* @__PURE__ */ new WeakMap<object, Scope>()
@@ -184,16 +186,16 @@ type Source = {
   readonly owner?: Partial<Owner> | undefined
   readonly origin?: boolean
   readonly limit?: number
-  /** What the session does already when `record` finds it. */
-  readonly phase?: Phase
+  /** `record` found the session, which may have run for long. */
+  readonly found?: boolean
 }
 
 /** Follow a session from its creation, or from now on when `record` calls. */
-export function follow(handles: Handles, source: Source & { phase: Phase }): Scope
+export function follow(handles: Handles, source: Source & { found: boolean }): Scope
 export function follow(handles: Handles, source: Source): Scope | undefined
 export function follow(handles: Handles, source: Source): Scope | undefined {
   if (muted) return undefined
-  const { model, get, owner, waiters, limit = 100, phase = "waiting" } = source
+  const { model, get, owner, waiters, limit = 100, found } = source
   const clock = source.clock ?? (handles[jobs] ?? handles[tree])?.clock
   const place = owner && owners.get(owner)
   const now = place?.above?.now ?? (() => clock?.now ?? Date.now())
@@ -204,6 +206,12 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
     model: model as RuntimeModel | undefined,
     read: get,
     now,
+    begun() {
+      const { begun, running } = waiters ?? {}
+      const work = handles[tree]?.phase()
+      // Inside a step the children of the new state still have to start.
+      return !!begun && (!running?.() || !work || work === "settled")
+    },
     get log() {
       return log
     },
@@ -215,13 +223,17 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
     state,
     ending: [],
     closing: [],
-    over: phase === "waiting" ? "wait" : phase === "paused" ? "pause" : undefined,
-    undo: source.phase && [],
+    over: found && waiters?.running?.() ? undefined : "wait",
+    undo: found === undefined ? undefined : [],
   }
   const log: Log = place?.above?.log ?? {
     segments: [],
     root: scope,
-    capture: () => save({ get, children: handles }),
+    position: () => ({
+      start: save({ get, children: handles }),
+      subscribed: !!waiters?.running?.(),
+      actors: members(scope),
+    }),
     // The engine formats a stack when it is read, so an actor that nobody asks about stays cheap.
     origin: source.origin ? new Error().stack : undefined,
     limit,
@@ -230,18 +242,21 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
   scopes.set(handles, scope)
   if (scope.above) {
     scope.above.below.add(scope)
-    if (scope.over === "wait")
-      teller(scope.above).last?.starts.push(title(scope.above, label(scope)))
-  } else log.segments.push({ start: log.capture(), at, phase, entries: [] })
+    if (!found) teller(scope.above).last?.starts.push(title(scope.above, label(scope)))
+  } else log.segments.push({ ...log.position(), at, entries: [] })
   if (source.origin) {
     roots.add(new WeakRef(scope))
     // A page can create actors for hours before anyone asks for them.
     if (roots.size % 100 === 0) running()
   }
-  if (scope.over === "wait") write(scope, { kind: "start" })
+  // A child that is there already has no first state to tell.
+  if (!scope.above ? scope.over : !found) write(scope, { kind: "start" })
   if (waiters) {
     const team = teamOf(waiters).add(scope)
-    const visit: Waiter = (step, moment) => note(scope, step, moment)
+    const visit: Waiter = (step, moment) => {
+      // The step limit has no event either, and the actor goes on after it.
+      if (step === stopped || moment.event || !waiters.running!()) note(scope, step, moment)
+    }
     waiters.add(visit)
     scope.undo?.push(() => {
       waiters.delete(visit)
@@ -265,9 +280,14 @@ function teamOf(waiters: Waiters) {
     // A child of a paused parent stays paused, whoever subscribes to it.
     if (waiters.running!()) for (const scope of team) resumed(scope)
   }
-  waiters.failed = (cause, last) => {
-    for (const scope of team) failed(scope, { cause, last })
-    return team.size ? "told" : undefined
+  waiters.failed = (cause, thrown = { cause, escapes: true }) => {
+    for (const scope of team) {
+      const { log } = scope
+      const back = log.escaped && Object.is(log.escaped.cause, cause)
+      if (back || thrown.logs?.has(log)) continue
+      write(scope, { kind: "error", cause })
+      keep(log, thrown)
+    }
   }
   return team
 }
@@ -286,21 +306,22 @@ export function forget(scope: Scope) {
 export function placed(handles: object) {
   const scope = scopes.get(handles)
   if (!scope || scope.above) return
-  const { segments, capture } = scope.log
-  segments[0] = { ...segments[0]!, start: capture() }
+  const { segments, position } = scope.log
+  segments[0] = { ...segments[0]!, ...position() }
 }
 
 /** The first subscriber arrived. A component can also subscribe again after it stopped. */
 function resumed(scope: Scope) {
   if (!scope.over) return
   const { segments } = scope.log
-  const fresh = scope.over === "wait" && scope.last?.kind === "start"
+  const last = segments.at(-1)!.entries.at(-1)
+  const fresh = scope.over === "wait" && last?.kind === "start" && last.source === scope
   scope.over = undefined
   scope.visit.until = undefined
   if (!fresh) write(scope, { kind: "resume" })
   // Nothing happened before the first subscriber, so the timers of a recording count from here.
   else if (!scope.above) {
-    segments[0] = { ...segments[0]!, at: scope.now(), phase: "starting" }
+    segments[0] = { ...segments[0]!, at: scope.now(), subscribed: true, actors: members(scope) }
   }
 }
 
@@ -316,6 +337,7 @@ export function region(handles: object, { parent, name, model, get }: RegionSour
     model: model as RuntimeModel,
     read: get,
     now,
+    begun: above.begun,
     log,
     running: new Map(),
     // A region has no children of its own.
@@ -385,33 +407,43 @@ function write(
   const { entries } = log.segments.at(-1)!
   entries.push(entry)
   scope.last = entry
+  // Code of the caller runs again, so the same error is another throw.
+  if (/^(accepted|refused|ignored)$/.test(entry.status ?? "") || entry.kind === "resume")
+    log.escaped = undefined
   for (const watch of watchers) watch()
   // Start a segment between two runs, when the tree is at rest and its position can be restored.
   if (entries.length >= log.limit && !log.turning) {
     log.turning = true
     queueMicrotask(() => {
       log.turning = false
-      log.segments.push({
-        start: log.capture(),
-        at: scope.now(),
-        phase: phaseOf(log.root),
-        entries: [],
-      })
+      log.segments.push({ ...log.position(), at: scope.now(), entries: [] })
       if (log.segments.length > 2) log.dropped += log.segments.shift()!.entries.length
     })
   }
   return entry
 }
 
-/** What an actor does between two steps. One that stopped starts from nothing, if it ever does again. */
-const phaseOf = ({ over }: Scope): Phase =>
-  over === "pause" ? "paused" : over ? "waiting" : "running"
+/** Where a scope sits, from the root down. */
+export function placeOf({ above, name, id }: Scope): Place {
+  if (!above) return []
+  return [...placeOf(above), id === undefined ? [name!] : [name!, encodeKey(id)]]
+}
+
+/** This actor and those below it. */
+function members(scope: Scope): Member[] {
+  if (scope.region) return []
+  const place = placeOf(scope)
+  return [
+    { ...(place.length && { in: place }), begun: scope.begun() },
+    ...[...scope.below].flatMap(members),
+  ]
+}
 
 function note(scope: Scope, step: NonNullable<Moment["step"]>, moment: Moment) {
   const event = moment.event as Event | undefined
   if (!event) {
     const kind = step === stopped ? "stop" : "pause"
-    if (scope.over === kind) return
+    if (scope.over === kind || (scope.over && kind === "pause")) return
     scope.over = kind
     scope.visit.until = scope.now()
     // A child closes with the step of its parent, which lists it.
@@ -425,7 +457,7 @@ function note(scope: Scope, step: NonNullable<Moment["step"]>, moment: Moment) {
     } else write(scope, { kind })
     return
   }
-  const { actions } = moment as { actions?: object }
+  const { actions, cursor, thrown } = moment as Moment & { actions?: object }
   const accepted = "state" in step
   const to = accepted ? scope.read() : undefined
   const chain = (step as Path)[trail]
@@ -441,8 +473,10 @@ function note(scope: Scope, step: NonNullable<Moment["step"]>, moment: Moment) {
     reason: step.status === "refused" ? (step as { reason?: unknown }).reason : undefined,
     read: step.status === "stale" && actions ? reads.get(actions)?.visit : undefined,
     stops,
+    ...(thrown && { cause: thrown.cause }),
   })
-  if (moment.cursor) told.set(moment.cursor, entry)
+  if (thrown) keep(scope.log, thrown)
+  if (cursor) told.set(cursor, entry)
   // A send from the view of a region arrives in an envelope of its own.
   const inner = moment.origin?.moment.cursor
   if (inner) told.set(inner, entry)
@@ -458,22 +492,10 @@ export function bound(handles: object, send: object) {
   if (scope) reads.set(send, { scope, visit: scope.visit })
 }
 
-/** Something was thrown. It ended the `last` delivery, or it is an error that no route handles. */
-function failed(scope: Scope, { cause, last }: { cause: unknown; last?: true | undefined }) {
-  const { log } = scope
-  if (!last) {
-    if (!log.loop || log.loop !== cause) write(scope, { kind: "error", cause })
-    return
-  }
-  const entry = scope.last
-  // The step limit interrupts the work, and looks like the last subscriber leaving.
-  if (entry?.kind === "pause") {
-    log.loop = cause
-    Object.assign(entry, { kind: "error" })
-    scope.over = undefined
-    scope.visit.until = undefined
-  } else if (entry?.status !== "cancelled") return
-  entry.cause = cause
+/** Remember that a journal has a throw, so that no owner or caller tells it again. */
+function keep(log: Log, thrown: Throw) {
+  ;(thrown.logs ??= new Set()).add(log)
+  if (thrown.escapes) log.escaped = thrown
 }
 
 export function label({ name, id }: Pick<Scope, "name" | "id">) {
@@ -568,8 +590,7 @@ export function descend(handles: Handles, scope: Scope, waitersOf: (child: objec
           get: live.get,
           owner,
           waiters: waitersOf(live),
-          // A child that starts later has a first state to tell.
-          phase: found ? "running" : "waiting",
+          found,
         })
         next.over = scope.over && "pause"
         descend(live.children, next, waitersOf)

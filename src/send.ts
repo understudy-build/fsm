@@ -30,6 +30,8 @@ export interface Moment {
   readonly accept?: unknown
   readonly origin?: Origin
   step?: (Result & Path) | Status
+  /** What cancelled the event. */
+  thrown?: Throw
 }
 /** The region whose view sent an event. The whole machine takes it, and that region answers. */
 type Origin = {
@@ -52,15 +54,25 @@ export type Waiter = (step: NonNullable<Moment["step"]>, moment: Moment) => void
 /** Who follows the deliveries of an actor. The journal hears the rest too, in production once `record` asks. */
 export interface Waiters extends Set<Waiter> {
   running?: () => boolean
-  /** Whether a subscriber ever came. The children and tasks of a paused actor can outlive it. */
-  ran?: true
+  /** Whether the work of the current visit has begun. Some of it can outlive the last subscriber. */
+  begun?: true | undefined
   /** Called when a subscriber arrives or a parent resumes, which can start work. */
   resumed?: () => void
   /**
-   * Called with everything that was thrown. `last` when it ended the delivery just traced. Answers
-   * "told" when a journal keeps it, so that no owner above tells it again.
+   * Called with everything that was thrown outside a delivery, by each owner that hears of it. Without a
+   * `thrown` it goes on to the caller.
    */
-  failed?: (cause: unknown, last?: true) => "told" | undefined
+  failed?: (cause: unknown, thrown?: Throw) => void
+}
+/** One throw, on its way through the owners of an actor. */
+export type Throw = {
+  readonly cause?: unknown
+  /** The machine handled it, even if it refused the reply. A missing listener is safe. */
+  readonly routed?: true
+  /** It goes on to the caller, who can report it in turn. */
+  readonly escapes?: boolean
+  /** The journals that keep it already. */
+  logs?: Set<object>
 }
 
 export type Inbox = readonly [

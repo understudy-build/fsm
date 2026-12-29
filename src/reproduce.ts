@@ -1,5 +1,6 @@
 import type { ChildModel, Plan, Services } from "./activity.js"
 import type { Recorded, Recording } from "./inspect.js"
+import type { Member, Place } from "./journal.js"
 import type { Machine, RuntimeModel } from "./machine.js"
 import { plain, snapshot, type Event, type Snapshot, type Transition } from "./model.js"
 import { resumable } from "./saved.js"
@@ -29,63 +30,67 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
   model: Machine<S, E, O, R, T, I, P>,
   recording: Recording,
 ): Reproduction<Simulation<S, E, O, R, P, Tasks<S, E, T>, Watches<S, T>, T>> {
-  const { since, start, phase, steps } = parse(recording)
+  const { since, start, subscribed, actors, steps } = parse(recording)
   const restore = usable(start, model as unknown as ChildModel)
   const plans = (model as unknown as RuntimeModel).plans
   const made: Made[] = []
-  const births = steps.filter(({ status }) => status === "started")
-  const first = steps.findIndex(({ status }) => status !== "started")
-  /** The step that started the child which starts now. */
-  let birth: Recorded | undefined
-  // Whether the actor ran before the recording. A child that the start lacks then failed or was not
-  // reached, unless it was born before anything else happened.
-  let ran = phase === "running" || phase === "paused"
-  // First `wake` what a paused actor kept, which threw before the recording if it does. The simulation
-  // is `free` once it is returned, and then throws like any other.
-  let mode: "wake" | "replay" | "free" = "wake"
-  let moved = false
-  const begin = () =>
-    play(model, {
-      history: [],
-      from: {
-        now: since,
-        restore,
-        children: seeds(plans, () => {
-          if (ran && !birth) throw unborn
-          return (
-            birth && { state: birth.state, ...(birth.data !== undefined && { data: birth.data }) }
-          )
-        }),
-      },
-      onBirth(path) {
-        const index = births.findIndex(({ in: at }) => same(at, path))
-        const due = index >= 0 && (!ran || first < 0 || steps.indexOf(births[index]!) < first)
-        birth = due ? births.splice(index, 1)[0] : undefined
-      },
-      onStep({ event, step }, path) {
-        if (mode === "wake") moved = true
-        if (mode === "replay" && !regional(plans, path))
-          made.push({ ...answer(step), event, in: path })
-      },
-      onError(fault, path) {
-        if (mode === "free") throw fault.cause
-        if (fault.cause !== unborn) fail(fault, path)
-      },
-    })
-  let runtime = begin()
-  if (phase === "paused") {
-    act(runtime.subscribe)
-    runtime.pause()
-    // Its work never ran in this state, or it would not have stayed there.
-    if (moved) runtime = begin()
-    ran = false
+  /** Where each child started that the recording has not used yet, by its index in `steps`. */
+  const births = new Map([...steps.entries()].filter(([, { status }]) => status === "started"))
+  const replies = steps.flatMap((step, index) => (answered(step) ? [index] : []))
+  /** The child that starts now, and the step that told of it. */
+  let child: { readonly path: Path; readonly birth?: Recorded | undefined } | undefined
+  // First `wake` what a paused actor kept, which threw before the recording if it does. Then `join`
+  // the actor where it ran. The simulation is `free` once it is returned, and throws like any other.
+  let mode: "wake" | "join" | "replay" | "free" = "wake"
+  const works = (path: Path) => actors.some(({ in: at, begun }) => begun && same(at, path))
+  /** Use the first birth of a child, if it comes before the step at some index. */
+  function take(path: Path, before = Infinity) {
+    for (const [index, birth] of births) {
+      if (index >= before) return
+      if (same(birth.in, path) && births.delete(index)) return birth
+    }
+    return
   }
+  const { view, clock, subscribe, pause, unmount } = play(model, {
+    history: [],
+    from: {
+      now: since,
+      restore,
+      children: seeds(plans, () => {
+        const { path } = child!
+        // The owner of this child had begun its work without it, so it had failed to start.
+        if (mode === "wake" || (mode === "join" && works(path.slice(0, -1)))) throw unborn
+        const birth = child!.birth ?? take(path)
+        return (
+          birth && { state: birth.state, ...(birth.data !== undefined && { data: birth.data }) }
+        )
+      }),
+    },
+    idle: (path) => mode === "wake" && !works(path),
+    onBirth(path) {
+      // A child that the start holds has no birth, or one that comes before the next answer.
+      const next = replies[made.filter(({ status }) => status !== "failed").length]
+      child = { path, birth: mode === "wake" ? undefined : take(path, next) }
+    },
+    onStep({ event, step }, path) {
+      if (mode !== "wake" && !regional(plans, path)) made.push({ ...answer(step), event, in: path })
+    },
+    onError(fault, path) {
+      if (mode === "free") throw fault.cause
+      if (fault.cause !== unborn) fail(fault, path)
+    },
+  })
+  if (!subscribed && (works([]) || actors.length > 1)) {
+    act(subscribe)
+    pause()
+  }
+  mode = "join"
+  if (subscribed) act(subscribe)
   mode = "replay"
-  const { view, clock } = runtime
   let cursor = 0
 
   function fail({ cause, event }: Fault, path: Path = []) {
-    if (mode === "replay")
+    if (mode !== "wake")
       made.push({ status: event ? "cancelled" : "failed", cause, event, in: path })
   }
   /** A live actor goes on after a throw, so the replay does too. */
@@ -126,14 +131,14 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
 
   function run() {
     for (const [index, step] of steps.entries()) {
-      const why = take(step, index)
+      const why = check(step, index)
       if (why) return { step: index, why }
     }
     const extra = made[cursor]
     return extra && { step: steps.length, why: `${named(extra)} followed` }
   }
   /** How the machine differs at one step, if it does. */
-  function take(step: Recorded, index: number): string | undefined {
+  function check(step: Recorded, index: number): string | undefined {
     const { status, in: path, at } = step
     if (status === "paused" || status === "resumed" || status === "stopped") {
       // A child stops and starts with its parent. A send to a stopped actor has an event.
@@ -143,26 +148,21 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
         if (status === "paused") view.pause()
         else if (status === "resumed") view.resume()
         // A component that unmounted still takes a send, and can mount again. A stopped actor does not.
-        else if (steps.slice(index).some((later) => lives.has(later.status))) runtime.unmount()
+        else if (steps.slice(index).some((later) => lives.has(later.status))) unmount()
         else view.stop()
       })
       return
     }
     const next = made[cursor]
-    // An observer or a service can fail too. An event without an error was dropped before its turn.
-    if (status === "failed" || (status === "cancelled" && step.error === undefined)) {
-      if (next && !compare(step, next)) cursor++
-      return
-    }
-    if (!answers.has(status)) return
+    // An observer or a service can fail too.
+    if (status === "failed" && next && !compare(step, next)) cursor++
+    if (!answered(step)) return
     const why = next ? undefined : act(() => drive(step))
     if (why) return why
     const now = made[cursor++]
     return now ? compare(step, now) : `${named(step)} did nothing`
   }
 
-  if (phase === "running" || phase === "starting") act(runtime.subscribe)
-  ran = false
   const difference = run()
   mode = "free"
   const sim = view as never
@@ -172,6 +172,9 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
 const lifecycle = ({ in: path, status }: Recorded) => !path && /^(paus|resum|stopp)ed$/.test(status)
 const answers = new Set<Recorded["status"]>(["accepted", "refused", "ignored", "cancelled"])
 const lives = new Set<Recorded["status"]>(["resumed", ...answers])
+/** Whether the machine decided on an event. One that was cancelled without an error never had its turn. */
+const answered = ({ status, error }: Recorded) =>
+  answers.has(status) && (status !== "cancelled" || error !== undefined)
 /** Keeps a child from starting that was not there. */
 const unborn = new Error("Not started yet")
 // A browser can deliver a timer late, and an event that came before it was first all the same.
@@ -213,31 +216,56 @@ function parse(input: unknown): Required<Recording> {
     version,
     since = 0,
     start,
-    phase,
+    subscribed,
+    actors,
     steps,
   } = (plain(input) ? input : {}) as Partial<Recording>
+  const placed = (at: unknown) =>
+    at === undefined ||
+    (Array.isArray(at) &&
+      at.every((part) => Array.isArray(part) && part.every((name) => typeof name === "string")))
   const whole = (step: Recorded | null) =>
     Number.isFinite(step?.at) &&
+    placed(step!.in) &&
     (/^(started|paused|resumed|stopped|failed)$/.test(step!.status) ||
       typeof step!.event?.type === "string")
   if (
     version !== 1 ||
     !(since >= 0 && since < Infinity) ||
     !start ||
-    (phase !== undefined && !/^(waiting|starting|running|paused)$/.test(phase)) ||
+    ![undefined, true, false].includes(subscribed) ||
+    (actors !== undefined &&
+      !(
+        Array.isArray(actors) &&
+        actors.every((at) => typeof at?.begun === "boolean" && placed(at.in))
+      )) ||
     !Array.isArray(steps) ||
     !steps.every(whole)
   )
     malformed()
+  const waits = steps.find(lifecycle)?.status === "resumed"
   return {
     version,
     since,
     start,
-    // An older recording tells it only when the actor resumes later.
-    phase: phase ?? (steps.find(lifecycle)?.status === "resumed" ? "paused" : "starting"),
+    // An older recording tells it only when the actor resumes later, and then tells nothing of its work.
+    subscribed: subscribed ?? !waits,
+    actors: actors ?? (waits ? seated(start) : []),
     steps,
     dropped: 0,
   }
+}
+
+/** Every actor of a tree, as if all of them had begun their work. */
+function seated({ children }: Node, place: Place = []): Member[] {
+  const below = Object.entries(children ?? {}).flatMap(([name, child]) =>
+    typeof child.state === "string"
+      ? seated(child as Node, [...place, [name]])
+      : Object.entries(child).flatMap(([key, node]) =>
+          seated(node as Node, [...place, [name, key]]),
+        ),
+  )
+  return [{ in: place, begun: true }, ...below]
 }
 
 const answer = (step: Transition<Snapshot, Event, unknown, unknown>["step"]): Answer =>

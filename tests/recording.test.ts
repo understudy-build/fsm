@@ -3,11 +3,12 @@ import { runInNewContext } from "node:vm"
 
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest"
 
-import { batch } from "../src/activities.js"
-import { child } from "../src/compose.js"
+import { batch, watch } from "../src/activities.js"
+import { child, group } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { record } from "../src/inspect.js"
 import { reproduce, virtualClock } from "../src/verify.js"
+import { emit } from "../src/workflow.js"
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => {
@@ -163,9 +164,40 @@ test("a child that fails to start is a difference only when it did not fail then
   expect(rerun(bad, app)).toMatchObject({ status: "different", step: 0 })
 })
 
-test("reproduce refuses a recording whose phase is unknown", () => {
-  const recording = { version: 1, start: { state: "idle" }, steps: [], dropped: 0, phase: "idle" }
+test.each([
+  { subscribed: ["true"] },
+  { actors: [{ begun: "yes" }] },
+  { actors: [{ in: "row", begun: true }] },
+  { steps: [{ at: 0, status: "paused", in: ["row"] }] },
+])("reproduce refuses a recording with %o", (fields) => {
+  const recording = { version: 1, start: { state: "idle" }, steps: [], dropped: 0, ...fields }
   expect(() => reproduce(opening, recording as never)).toThrow("Expected a recording")
+})
+
+test("a recording of version 0.1.2 gives a child that starts again its own data", () => {
+  const row = f.machine(
+    { state: "on", data: 0 },
+    { on: f.on(f.data<number>, { inc: f.stay((n) => n + 1) }) },
+  )
+  const model = f.machine("list", {
+    list: { row: child(row), leave: "away" },
+    away: { back: "list" },
+  })
+  const [at, status, place] = [0, "accepted", [["row"]]] as const
+  const saved = JSON.stringify({
+    version: 1,
+    start: { state: "list", children: { row: { state: "on", data: 7, children: {} } } },
+    steps: [
+      { at, status, event: { type: "leave" }, state: "away" },
+      { at, status, event: { type: "back" }, state: "list" },
+      { at, in: place, status: "started", state: "on", data: 99 },
+      { at, in: place, status, event: { type: "inc" }, state: "on", data: 100 },
+    ],
+    dropped: 0,
+  })
+  const { sim, ...rest } = reproduce(model, JSON.parse(saved))
+  expect(rest).toEqual({ status: "same" })
+  expect(sim.children.row!.get().data).toBe(100)
 })
 
 const lamp = f.machine("off", {
@@ -392,6 +424,125 @@ for (const build of builds) {
     expect(rebuilt(build, model, tell)).toEqual({ status: "same", state: "on" })
   })
 
+  test.each(["timer", "child", "listener"])(
+    `a throw in a %s is one throw, in ${build}`,
+    (source) => {
+      vi.stubEnv("NODE_ENV", build)
+      const fail = (): never => {
+        throw new Error("bad mapper")
+      }
+      const door = f.machine("shut", { shut: { open: "open" }, open: {} })
+      const model = f.machine("on", {
+        on: {
+          nudge: f.stay(),
+          go: f.to("off", fail),
+          tick: f.after(5, f.to("off", fail)),
+          door: child(door, { done: { open: f.to("off", fail) } }),
+        },
+        off: {},
+      })
+      const app = f.actor(model, { onError() {} })
+      onTestFinished(() => app.stop())
+      const tape = record(app)
+      if (source === "timer") vi.advanceTimersByTime(5)
+      if (source === "child") app.children.door!.attempt("open")
+      if (source === "listener") {
+        onTestFinished(app.subscribe(() => void app.attempt("go")))
+        app.attempt("nudge")
+      }
+      expect(tape.steps.flatMap(({ error, status }) => (error ? [status] : []))).toEqual([
+        "cancelled",
+      ])
+    },
+  )
+
+  test(`a step limit that is thrown again later is another throw, in ${build}`, () => {
+    vi.stubEnv("NODE_ENV", build)
+    const model = f.machine("on", { on: { nudge: f.stay() } })
+    const app = f.actor(model, { maxSteps: 1, onError() {} })
+    onTestFinished(() => app.stop())
+    const tape = record(app)
+    let limit: unknown
+    app.subscribe(() => {
+      if (limit) throw limit
+      app.attempt("nudge")
+    })
+    try {
+      app.attempt("nudge")
+    } catch (cause) {
+      limit = cause
+    }
+    app.attempt("nudge")
+    expect(tape.steps.map(({ status }) => status)).toEqual([
+      "accepted",
+      "failed",
+      "cancelled",
+      "accepted",
+      "failed",
+    ])
+  })
+
+  test(`a paused actor records its step limit, in ${build}`, () => {
+    vi.stubEnv("NODE_ENV", build)
+    const model = f.machine("on", { on: { ping: f.stay(() => emit(undefined, "again")) } })
+    const app: f.ActorOf<typeof model> = f.actor(model, {
+      run: "observed",
+      maxSteps: 2,
+      onOutput: () => void app.attempt("ping"),
+    })
+    app.subscribe(() => {})()
+    const tape = record(app)
+    expect(() => app.attempt("ping")).toThrow(f.FeedbackLoop)
+    app.subscribe(() => {})
+    const seen = tape.steps.map(({ status }) => status)
+    expect(seen.slice(seen.indexOf("accepted"))).toEqual([
+      "accepted",
+      "accepted",
+      "failed",
+      "cancelled",
+      "resumed",
+    ])
+  })
+
+  test(`a recording can begin in a listener, in ${build}`, () => {
+    const done = f.machine("done", { done: {} })
+    const model = f.machine("off", {
+      off: { go: "on" },
+      on: { first: child(done, { done: { done: "end" } }) },
+      end: {},
+    })
+    const tell = () => {
+      const app = f.actor(model)
+      onTestFinished(() => app.stop())
+      let tape: ReturnType<typeof record>
+      app.subscribe(() => (tape ??= record(app)))
+      app.attempt("go")
+      return tape!
+    }
+    expect(rebuilt(build, model, tell)).toEqual({ status: "same", state: "end" })
+  })
+
+  test(`a state that was entered in a pause has no work yet, in ${build}`, () => {
+    vi.stubEnv("NODE_ENV", build)
+    const load = f.task({ done: "done", fail: "done", onUnsubscribe: "finish" })
+    const door = f.machine("off", { off: { go: "busy" }, busy: { load }, done: {} })
+    const model = f.machine("one", {
+      open: group({ one: { go: "two" }, two: { load } }, { door: child(door), leave: "done" }),
+      done: {},
+    })
+    const tasks = { load: () => new Promise<never>(() => {}) }
+    const app = f.actor(model, { run: "observed", tasks, children: { door: { tasks } } })
+    app.subscribe(() => {})()
+    app.attempt("go")
+    app.children.door!.attempt("go")
+    const tape = record(app)
+    const { sim, status } = reproduce(model, tape)
+    const pending = () => [sim.pending.length, sim.children.door!.pending.length]
+    expect([status, ...pending()]).toEqual(["same", 0, 0])
+    sim.resume()
+    expect(pending()).toEqual([1, 1])
+  })
+
   test(`a direct send that throws starts no work again, in ${build}`, () => {
     const fail = (): never => {
       throw new Error("bad mapper")
@@ -439,7 +590,7 @@ for (const build of builds) {
     })
     const tape = record(app)
     app.attempt("nudge")
-    expect(tape.phase).toBe("waiting")
+    expect([tape.subscribed, tape.actors]).toEqual([false, [{ begun: false }]])
     const { status, sim } = reproduce(model, tape)
     expect([status, sim.children.door, sim.pending]).toEqual(["same", undefined, []])
     onTestFinished(app.subscribe(() => {}))
@@ -545,6 +696,20 @@ test("recorders of a production actor come and go without a trace in each other"
   expect(seen(twin)).toEqual(["open"])
   expect(seen(all)).toEqual(["open", "close", "paused", "paused", "resumed", "resumed", "nudge"])
   app.stop()
+})
+
+test("the recorder of a child does not hide its last error from that of the parent", () => {
+  vi.stubEnv("NODE_ENV", "production")
+  const kid = f.machine("on", { on: { feed: watch({ each: f.stay() }) } })
+  const model = f.machine("on", { on: { kid: child(kid), leave: "off" }, off: {} })
+  const feed = () => () => {
+    throw new Error("bad cleanup")
+  }
+  const app = f.actor(model, { onError() {}, children: { kid: { watch: { feed } } } })
+  const tapes = [record(app.children.kid!), record(app)]
+  app.attempt("leave")
+  for (const { steps } of tapes)
+    expect(steps.filter(({ error }) => error)).toMatchObject([{ status: "failed" }])
 })
 
 test("a child starts where it did then, also after one of the same name was restored", () => {

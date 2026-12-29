@@ -263,6 +263,8 @@ export interface Launch {
 export type Launcher = (data: unknown, launch: Launch) => void
 
 export interface Control {
+  /** Keep the actor from beginning any work of its own. */
+  readonly idle?: boolean
   child(
     name: string,
     source: {

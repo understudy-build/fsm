@@ -28,10 +28,12 @@ import {
   entryOf,
   follow,
   forget,
+  placed,
   running,
   teller,
   type Entry,
-  type Phase,
+  type Member,
+  type Place,
   type Scope,
 } from "./journal.js"
 import type { RuntimeModel } from "./machine.js"
@@ -228,7 +230,7 @@ export type Recorded = {
   /** Milliseconds since the start of the recording. */
   readonly at: number
   /** The child that did it, from the root down. A keyed child adds its encoded key. */
-  readonly in?: readonly (readonly [name: string, key?: string])[]
+  readonly in?: Place
   readonly status:
     | "started"
     | "accepted"
@@ -256,8 +258,13 @@ export type Recording = {
   readonly since: number
   /** The position before the first step, as `restore` takes it. */
   readonly start: Node
-  /** What the actor was doing then. Work starts only with a subscriber. */
-  readonly phase?: Phase
+  /** Whether the actor had a subscriber then. Work starts only with one. */
+  readonly subscribed?: boolean
+  /**
+   * The actor and the children that were alive then, and whether the work of their state had begun. It
+   * had not for one that an event moved during a pause.
+   */
+  readonly actors?: readonly Member[]
   readonly steps: readonly Recorded[]
   /** Older steps that the limit pushed out. */
   readonly dropped: number
@@ -288,10 +295,9 @@ export function record(
     if (!get || !children || !(observers in target))
       invalid("Pass record an actor. Production builds cannot find it from a view")
     const waiters = waitersOf(target)
-    const live = waiters.running?.() ?? true
-    const phase = live ? "running" : waiters.ran ? "paused" : "waiting"
-    scope = follow(children, { get, waiters, limit, phase })
+    scope = follow(children, { get, waiters, limit, found: true })
     descend(children, scope, waitersOf)
+    placed(children)
   }
   const { log } = scope
   log.readers = (log.readers ?? 0) + 1
@@ -308,8 +314,11 @@ export function record(
     get start() {
       return read().start
     },
-    get phase() {
-      return read().phase
+    get subscribed() {
+      return read().subscribed
+    },
+    get actors() {
+      return read().actors
     },
     get steps() {
       return read().steps

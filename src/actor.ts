@@ -28,7 +28,7 @@ import {
   type VetoOf,
 } from "./model.js"
 import { expose, observers, receipt, sent } from "./ref.js"
-import type { Cursor, Inbox, Mail, Moment, Sent, Turn, Waiters } from "./send.js"
+import type { Cursor, Inbox, Mail, Moment, Sent, Throw, Turn, Waiters } from "./send.js"
 import { tree } from "./tree.js"
 import type { Handles, Position } from "./tree.js"
 import { render } from "./view.js"
@@ -289,12 +289,13 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     return current
   }
 
-  function report(cause: unknown, heard?: "routed" | "told") {
-    if (control && !heard) return control.onError(cause)
-    heard ??= waiters.failed?.(cause)
+  function report(cause: unknown, thrown: Throw = {}) {
+    const { routed } = thrown
+    if (control && !routed) return control.onError(cause)
+    if (!routed) waiters.failed?.(cause, thrown)
     try {
       if (opts?.onError) return opts.onError(cause)
-      if (owner || heard === "routed") return owner?.report(cause, heard)
+      if (owner || routed) return owner?.report(cause, thrown)
     } catch (error) {
       cause = error
     }
@@ -337,7 +338,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     mail.commit?.(step)
     place(step, mail)
     if (accepted) {
-      if (step.kind === "enter") actions = undefined
+      if (step.kind === "enter") waiters.begun = actions = undefined
       view = undefined
       state = snapshot<S>(step)
       flush(commit)()
@@ -381,7 +382,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
             work?.interrupt()
             trace(cancelled)
             const cause = new FeedbackLoop(maxSteps)
-            waiters.failed?.(cause, true)
+            waiters.failed?.(cause)
             throw cause
           }
           queue.delete(mail)
@@ -389,19 +390,22 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
             const step = dispatch(mail)
             if (mail === message) first = step
           } catch (cause) {
-            trace(cancelled, mail)
-            waiters.failed?.(cause, true)
-            mail.commit?.(cancelled)
             // Only a direct caller can catch a reducer error. A nested sender already got "queued".
-            const direct = mail === message && (mail.origin || !mail.accept)
+            const escapes = mail === message && (!!mail.origin || !mail.accept)
+            mail.thrown = { cause, escapes }
+            trace(cancelled, mail)
+            mail.commit?.(cancelled)
             if (control) {
               control.onError(cause, mail.event)
-              if (direct) return first
-            } else if (direct) throw cause
-            else report(cause)
+              if (escapes) return first
+            } else if (escapes) throw cause
+            else report(cause, mail.thrown)
           }
         }
-        if (running()) work?.start(state)
+        if (running()) {
+          waiters.begun = true
+          work?.start(state)
+        }
       } while (queue.size)
       // The queue is empty now. A send without a step was dropped by a stop or by the end of its visit.
       return first
@@ -417,7 +421,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   function release(next?: object) {
     if (!lifetime) return
     lifetime = next
-    view = actions = undefined
+    waiters.begun = view = actions = undefined
     discard(stopped)
     listeners.clear()
     trace(stopped)
@@ -443,7 +447,6 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
 
   function resume() {
     waiters.resumed?.()
-    waiters.ran = true
     drain()
   }
 

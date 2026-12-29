@@ -273,6 +273,7 @@ function branch(
     /** Someone looks at how the simulation came here, not only at where it is. */
     recall: () => void
     birth: (path: Path) => void
+    idle: (path?: Path) => boolean
   },
 ) {
   const pending = new Map<number, RuntimeOp>()
@@ -287,6 +288,9 @@ function branch(
   let runs: Run[] = []
   const answers: { name: string; item: unknown; value: unknown; signal: AbortSignal }[] = []
   const control: Control = {
+    get idle() {
+      return session.idle()
+    },
     began(run) {
       runs = [...runs.filter(({ over }) => !over), run]
     },
@@ -322,6 +326,7 @@ function branch(
           step: (step, path) => session.step(step, below(path)),
           fail: (fault, path) => session.fail(fault, below(path)),
           birth: (path) => session.birth(below(path)),
+          idle: (path) => session.idle(below(path)),
         },
       )
       family.set(item, { id, node })
@@ -592,6 +597,7 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
     history,
     until,
     from,
+    idle,
     onBirth,
     onStep,
     recall = () => {},
@@ -606,6 +612,8 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
     until?: (view: Runtime, cut: Advance) => boolean
     /** A position to start at, without a subscriber. */
     from?: Pick<Services, "children"> & { readonly restore: Node; readonly now: number }
+    /** Whether an actor begins no work of its own for now. */
+    idle?: (path: Path) => boolean
     /** Called before a child reads its `initial`. */
     onBirth?: (path: Path) => void
     onStep?: (step: Transition<Snapshot, Event, unknown, unknown>, path: Path) => void
@@ -630,6 +638,7 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
       },
       fail: (fault, path = []) => onError(fault, path),
       birth: (path) => onBirth?.(path),
+      idle: (path = []) => !!idle?.(path),
       record: (action) => trace.push(action),
       recall: () => recall("history"),
     },
