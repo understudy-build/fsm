@@ -387,16 +387,16 @@ app.stop()
 
 Read `result.status` or use [`result.match`](reference/matching.md) on a single task result or any entry in `await step.settled`. TypeScript includes `skipped` for guarded tasks and conditional branches, and `refused` when a transition can refuse the event.
 
-| `status`    | Meaning                                                                                         |
-| ----------- | ----------------------------------------------------------------------------------------------- |
-| `done`      | Task resolved. `value` is the raw return value before any `done` transform or schema runs.      |
-| `failed`    | Task threw or rejected. `error` is typed as `unknown`.                                          |
-| `cancelled` | Actor aborted the task on state exit, re-entry, pause, or child completion.                     |
-| `stale`     | Send came from an older `view` whose visit had already ended.                                   |
-| `stopped`   | `actor.stop()` was called, or the owning UI component unmounted.                                |
-| `skipped`   | The task's `when` guard was false, or the event branched to a state that does not run the task. |
-| `refused`   | A mapper, schema or sibling region refused the event. Includes `reason`.                        |
-| `ignored`   | No parallel region could handle the event in its current state.                                 |
+| `status`    | Meaning                                                                                                                                        |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `done`      | Task resolved. `value` is the raw return value before any `done` transform or schema runs.                                                     |
+| `failed`    | Task threw or rejected. `error` is typed as `unknown`.                                                                                         |
+| `cancelled` | Actor aborted the task on state exit, re-entry, pause, or child completion.                                                                    |
+| `stale`     | Send came from an older `view` whose visit had already ended.                                                                                  |
+| `stopped`   | `actor.stop()` was called, the owning UI component unmounted, or a parent closed the child that ran the task, by leaving its state or pausing. |
+| `skipped`   | The task's `when` guard was false, or the event branched to a state that does not run the task.                                                |
+| `refused`   | A mapper, schema or sibling region refused the event. Includes `reason`.                                                                       |
+| `ignored`   | No parallel region could handle the event in its current state.                                                                                |
 
 - A task promise waits for the task to actually start. On a `run: "observed"` actor with no subscribers (or a [send made before a React component subscribes](frameworks.md#adapter-lifecycle-notes)), the promise stays pending until a subscriber attaches, another event leaves the state, or `stop()` is called. Without a subscriber, read `step.status` and `actor.get()` instead of awaiting.
 - `done` reports what the task function returned — the next transition can still be refused by a mapper or schema. Use [`waitFor`](workflows.md#follow-a-payment-through-confirmation) when you need the state the machine reaches afterward.

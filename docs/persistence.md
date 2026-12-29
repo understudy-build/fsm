@@ -439,6 +439,7 @@ second.app.stop()
 | Work of children and regions            | Follows the same rules                                                                            |
 
 - The task itself starts from the beginning, so a write can reach the server twice. `runId` lets the server recognize it: the ID stays the same for one run and differs for a retry that enters the state again. Every item of a `batch` gets the ID of the batch, so combine it with `id`.
+- A save does not hold what a task returned. After `restore`, a step that keeps a finished task resolves `step.tasks.<name>` with `cancelled`. Keep a result that you need in the state data.
 - A task that runs again reads the current data, and not what it was called with before. If the data can change while a write runs, name every field that the write sends in its `input` or `key`. With `key: () => 0`, a charge of 4 could run again as a charge of 7 under the same `runId`, and the server would refuse it or answer for the first one.
 - An attached sync store writes the ID in the same tick in which the service starts. `asyncPersister` writes it a moment later, so a crash in between can repeat a run under a new ID. For such a write, store your own key in the state data before you enter the state that sends it.
 - Several timers can be overdue. They fire in the order in which they were due, also across children and regions. Timers of one machine that share a due time fire in the order in which they started.

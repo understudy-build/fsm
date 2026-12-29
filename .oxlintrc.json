@@ -107,6 +107,12 @@
         "vitest/require-mock-type-parameters": "off",
         "vitest/require-to-throw-message": "off"
       }
+    },
+    {
+      "files": ["tests/properties/rig.ts"],
+      "rules": {
+        "vitest/no-standalone-expect": "off"
+      }
     }
   ]
 }
