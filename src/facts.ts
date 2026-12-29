@@ -668,9 +668,6 @@ function ownEffects(scope: Scope, { step, event }: Commit): Effects {
     closing: finishing,
     open,
   })
-  for (const [plan, family] of before ?? [])
-    for (const [key, run] of family)
-      if (after.get(plan)?.get(key) !== run && !running.get(plan)!.settled) stops.push(plan.name)
 
   const children = model!.plans.filter((plan) => plan.kind === "child")
   const previous = scope.branches()
@@ -678,6 +675,9 @@ function ownEffects(scope: Scope, { step, event }: Commit): Effects {
   for (const [plan, family] of previous ?? [])
     for (const [key, slot] of family)
       if (slot.child.active && next.get(plan)?.get(key) !== slot) stops.push(nameOf(slot))
+  for (const [plan, family] of before ?? [])
+    for (const [key, run] of family)
+      if (after.get(plan)?.get(key) !== run && !running.get(plan)!.settled) stops.push(plan.name)
   if (!teller(scope).over) {
     start(next, {
       plans: model!.plans.filter((plan) => plan.kind !== "parallel"),
@@ -806,12 +806,21 @@ export function rewind(root: Scope, entry: Entry): Scope {
         event !== undefined && jobOf(event.type) === name && !event.type.startsWith(name + ".each")
       const began = mine.map(({ starts }) => starts.includes(name)).lastIndexOf(true)
       const ended = mine.map(({ stops }) => stops.includes(name)).lastIndexOf(true)
+      // Work with items runs once for each, so some can go on when others end.
+      const count = (list: readonly string[]) => list.filter((item) => item === name).length
+      let left = 0
+      if ("items" in plan && plan.items)
+        for (const item of mine) {
+          left = Math.max(0, left - count(item.stops)) + count(item.starts)
+          // One reply ends a whole batch, but only one source of a watch.
+          if (replied(item)) left = plan.kind === "watch" ? left - 1 : 0
+        }
       if (began < 0 && ended < 0) {
         const first = next.find((item) => item.starts.includes(name) || touches(item, name))
         const live = [...scope.running.values()].find((job) => job.plan === plan)
         if (first ? touches(first, name) : live)
           running.set(plan, live ?? { plan, since: log.segments[0]!.at })
-      } else if (began >= ended) {
+      } else if (began >= ended || left > 0) {
         const settled = mine.slice(began + 1).some(replied)
         if (settled && !plan.group && began < visit) continue
         running.set(plan, { plan, since: mine[began]!.at, ...(settled && { settled }) })

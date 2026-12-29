@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest"
 import { autoSave } from "../examples/auto-save.js"
 import { checkout, openCheckout } from "../examples/checkout.js"
 import { player } from "../examples/overlay.js"
+import { watch } from "../src/activities.js"
 import { child, group, join as all, parallel } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { record, type Recording } from "../src/inspect.js"
@@ -748,6 +749,28 @@ test("looking at a past step does not read the keys of a list that was off", () 
   open(app)
   fireEvent.click(steps()[0]!)
   expect(active()).toBe("State page, active")
+})
+
+test("a watch that lost one of its items still runs after a past step", () => {
+  const files = f.machine(
+    { state: "on", data: { ids: ["a"] } },
+    {
+      on: f.on(f.data<{ ids: readonly string[] }>, {
+        more: f.stay(({ ids }) => ({ ids: [...ids, "b"] })),
+        less: f.stay(({ ids }) => ({ ids: ids.slice(1) })),
+        close: "off",
+        progress: watch<number>()("ids", { each: f.stay((files) => files) }),
+      }),
+      off: {},
+    },
+  )
+  const app = f.actor(files, { watch: { progress: () => {} } })
+  onTestFinished(() => app.stop())
+  app.attempt("more")
+  app.attempt("less")
+  app.attempt("close")
+  open(app)
+  expect(after("less", "close")).toMatch(/, stops progress\.$/)
 })
 
 test("a step from before the regions ran can be looked at", () => {
