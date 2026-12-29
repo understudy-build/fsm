@@ -338,9 +338,11 @@ it("detaches the persister of a component whose machine fails to start", () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {})
   onTestFinished(() => errors.mockRestore())
   // Report a throwing listener on the window as a browser does. React 18 relies on it in
-  // development, and Vitest turns it off.
+  // development. Vitest turns it off with a deprecated setting, and no other turns it on again.
   const { settings } = (window as unknown as Window & { happyDOM: DetachedWindowAPI }).happyDOM
+  // oxlint-disable-next-line typescript/no-deprecated
   settings.disableErrorCapturing = false
+  // oxlint-disable-next-line typescript/no-deprecated
   onTestFinished(() => void (settings.disableErrorCapturing = true))
   const screen = render(
     <Boundary>
