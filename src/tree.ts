@@ -60,8 +60,8 @@ export const jobs = Symbol("jobs")
 /** The work of a session, for a save to read. The scheduler knows nothing of how it is written. */
 export type Working = {
   readonly clock: Clock | undefined
-  /** These run when work starts without a step. */
-  readonly hooks: Set<() => void>
+  /** These run when work starts without a step. Few actors are saved, so the first hook makes the set. */
+  hooks?: Set<() => void>
   /** Whether anyone observes the actor. Its selected work starts within the same turn. */
   readonly active: () => boolean
   readonly each: (visit: (run: Run) => void) => void
@@ -88,7 +88,7 @@ export type Branch = {
    * a child that is missing failed.
    */
   readonly phase: () => "starting" | "waiting" | "settled"
-  readonly hooks: Set<() => void>
+  hooks?: Set<() => void>
 }
 export type Handles = { readonly [tree]?: Branch; readonly [jobs]?: Working } & Record<
   string,
@@ -98,6 +98,10 @@ export type Live = { get: () => Snapshot; children: Handles }
 /** A pure position, which has no session. */
 type Placed = Snapshot & { readonly [tree]?: BranchMap<Placed>; readonly [jobs]?: Held }
 export type SnapshotTarget = Live | Placed
+
+export function hook(source: Pick<Branch, "hooks">, tell: () => void) {
+  ;(source.hooks ??= new Set()).add(tell)
+}
 
 /** Whether a child finishes in this state, so that its parent takes the result. */
 export function terminal(member: { readonly done: object }, { state }: Snapshot) {

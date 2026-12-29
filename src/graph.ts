@@ -3,6 +3,7 @@ import type { Flow } from "./automatic.js"
 import { decision, shape, skip } from "./edge.js"
 import { born } from "./journal.js"
 import {
+  bare,
   bind,
   rawBrowser,
   invalid,
@@ -23,8 +24,6 @@ declare const process: { env: { NODE_ENV?: string } }
 const freeze = Object.freeze
 const ignored = freeze({ status: "ignored" } as const)
 const noOutputs = freeze([])
-// An object whose prototype is null itself is slow to fill. One below it is not, and inherits as little.
-const bare = /* @__PURE__ */ freeze(/* @__PURE__ */ Object.create(null))
 
 export type Result = Step<Snapshot, unknown, unknown>
 type Dispatch = (state: Snapshot, payload?: unknown) => Result

@@ -748,7 +748,7 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
           left: done || due === undefined ? undefined : due - clock.now,
         })),
       subscribed: !!leave,
-      stopped: !session[observers],
+      stopped: !session[observers].lifetime,
     }),
     /** The same as `resume` and `pause` of the view, without a command in the trace. */
     subscribe,

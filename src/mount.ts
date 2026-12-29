@@ -58,7 +58,7 @@ type Handle = {
 // Only the live adapter owns handles. The selection, join results and order
 // of activation come from the same slots as an immutable position.
 export function mount(plans: readonly Plan[], host: Host): Work {
-  const { opts, control, handles, queue, running } = host
+  const { opts, control, handles, waiting, running } = host
   const children = plans.filter((plan) => plan.kind === "child")
   const services = new Map(Object.entries(opts?.children ?? {}))
   // Regions take their own plans off this list.
@@ -91,19 +91,14 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       })
     }
   let phase: ReturnType<Branch["phase"]> = "waiting"
-  const hooks = new Set<() => void>()
-  const ping = () => {
-    for (const fn of hooks) fn()
+  const branch: Branch = {
+    clock: opts?.clock,
+    views: store,
+    branches: () => branches,
+    phase: () => phase,
   }
-  Object.defineProperty(handles, tree, {
-    value: {
-      clock: opts?.clock,
-      views: store,
-      branches: () => branches,
-      phase: () => phase,
-      hooks,
-    } satisfies Branch,
-  })
+  const ping = () => branch.hooks?.forEach((tell) => tell())
+  Object.defineProperty(handles, tree, { value: branch })
 
   function launch(slot: Slot<Handle>, plan: ChildPlan) {
     const {
@@ -129,13 +124,6 @@ export function mount(plans: readonly Plan[], host: Host): Work {
           ? initial(id ?? host.get().data)
           : initial,
       clock: opts?.clock,
-      // Component bindings publish callback changes after the render commits.
-      get onOutput() {
-        return childControl?.onOutput ?? service?.onOutput
-      },
-      get onError() {
-        return service?.onError
-      },
     } as Options<Snapshot, Event, unknown, {}>
     const retained = () => branches?.get(plan)?.get(id ?? member) === slot
     const current = () => slot.child.active?.ref === ref
@@ -174,11 +162,20 @@ export function mount(plans: readonly Plan[], host: Host): Work {
     }
     if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
       adopt(owner, { handles: host.handles, name, id })
-    const session = host.session(model, { opts: settings, control: childControl, owner })
+    const session = host.session(model, {
+      opts: settings,
+      control: childControl,
+      owner,
+      handlers: (childControl ? { onOutput: childControl.onOutput } : service) as
+        | Pick<Options<Snapshot, Event, unknown, {}>, "onError">
+        | undefined,
+    })
     const ref = expose(model, session)
+    // Every child keeps the functions below, so they must not hold the session object.
+    const { view, close, pause, resume } = session
     const nested = descendants(ref)
     function show(visible: boolean, notify = true) {
-      handle.view = visible ? session.view() : undefined
+      handle.view = visible ? view() : undefined
       store.publish(
         { name, notify: notify ? host.notify : undefined },
         id === undefined ? handle.view : () => keyed(plan, "view"),
@@ -190,11 +187,10 @@ export function mount(plans: readonly Plan[], host: Host): Work {
     })
     function detach(notify = false) {
       unlisten?.()
-      const cleanup = session.close()
+      const cleanup = close()
       show(false, notify)
       return cleanup
     }
-    const { pause, resume } = session
     const handle: Handle = { ref, detach, pause, resume, paused: false, view: undefined }
     slot.child = { active: handle }
     try {
@@ -220,7 +216,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
       try {
         start(branches!, {
           plans,
-          ready: () => running() && !queue.size,
+          ready: () => running() && !waiting(),
           work: (index) => work!.start(state, index),
           launch(slot, plan) {
             const { active } = slot.child
@@ -236,9 +232,9 @@ export function mount(plans: readonly Plan[], host: Host): Work {
           },
         })
       } finally {
-        phase = queue.size || !running() ? "waiting" : "settled"
+        phase = waiting() || !running() ? "waiting" : "settled"
       }
-      if (!queue.size) ping()
+      if (!waiting()) ping()
     },
     interrupt() {
       work?.interrupt()

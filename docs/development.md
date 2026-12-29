@@ -53,6 +53,11 @@ Build a checkout of the revision to compare with, then run `node benchmarks/disp
 
 After a build, `node benchmarks/memory.mjs` prints the bytes that a machine, an actor, a running task or a child keeps on the heap in production. It holds 2,000 of each in a new Node process and divides. Pass another built checkout to weigh that one. Nothing fails on the result: read it in the report below.
 
+Two things in the code of a session weigh the most:
+
+- A function that closes over the session takes about 70 bytes in every actor. Put one that reads none of its variables outside, or on the shared prototype of `Inbox`.
+- An object literal with a getter gets a new function each time, so V8 stores its properties in a hash table of 450 to 850 bytes. Define the getter from one shared descriptor, as `expose` does for `view`. `Object.create(null)` makes a hash table too, and `Object.create(bare)` does not.
+
 ### Read the report on a pull request
 
 CI comments on each pull request with the bundle sizes, type instantiations, memory and speed of the base branch and of the change. The last section runs the fsm solutions of eight [hard problems](https://github.com/understudy-build/fsm/tree/main/benchmarks/problems) on both. It says whether each one still compiles and follows its rules, and how many deliberate mistakes the compiler catches. The report never blocks a merge. The size and type budgets do, in the checks above. For a pull request from a fork, read the summary of the `report` job.
