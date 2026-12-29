@@ -94,7 +94,7 @@ const out = ({ y, port, into }: Node, side: Side) => y + port + (into.has(side) 
  * Columns go by the number of events from the start. A wire leaves on the side it goes to, runs
  * between the cards, and turns only between columns, so a reader can follow it.
  */
-export function layout(graph: Graph, list: readonly Card[]): Layout {
+function layout(graph: Graph, list: readonly Card[]): Layout {
   const layers = layersOf(graph)
   const layerOf = (id: string) =>
     2 * (layers.get(id) ?? Math.min(...graph.groups[id]!.map((state) => layers.get(state)!)))

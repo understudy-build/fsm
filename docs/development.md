@@ -6,7 +6,8 @@ Use Node 24.11 or later and pnpm 12. Run `pnpm install --frozen-lockfile` from t
 
 | Command                 | What it does                                                                                                                                                            |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm run check`        | Checks formatting, lint and types, then runs tests, `test:package` and `bench:size`.                                                                                    |
+| `pnpm run check`        | Checks formatting, lint, dead code and types, then runs tests, `test:package` and `bench:size`.                                                                         |
+| `pnpm run fallow`       | Reports unused files, exports and dependencies, import cycles, and imports that cross the [module boundaries](#work-on-the-inspector).                                  |
 | `pnpm run test:package` | Checks the installed package, its CLI, guides, examples, declaration emit and [type instantiation budget](design.md#type-checking-cost) on TypeScript 5.9, 6.0 and 7.1. |
 | `pnpm run bench:size`   | Measures [bundle sizes](design.md#bundle-costs) against their budgets, checks tree-shaking in esbuild and Vite, and runs the minified consumer bundles.                 |
 | `pnpm exec changeset`   | Records a changeset. Add one to any pull request that changes what the package publishes.                                                                               |
@@ -21,7 +22,7 @@ Build both revisions with the same compiler, then run `node benchmarks/dispatch.
 
 ### Work on the inspector
 
-`src/visual/` is the panel, which runs in the page. `src/visual/source/` is `fsm-visual`, which runs in Node and is the only code that reads or writes TypeScript. The panel and `explain` both read `src/facts.ts`. A simulation in the panel is `reproduce` on the recording of the actor, cut at the step on screen.
+`src/visual/` is the panel, which runs in the page. `src/visual/source/` is `fsm-visual`, which runs in Node and is the only code that reads or writes TypeScript. The library imports neither at runtime, and the two share only types. `.fallowrc.jsonc` states these boundaries. The panel and `explain` both read `src/facts.ts`. A simulation in the panel is `reproduce` on the recording of the actor, cut at the step on screen.
 
 `pnpm test` runs the tests of both twice: from `src`, then from `dist`, where the build has bundled the panel and shortened private names. To run them on the last build alone, use `pnpm exec vitest run --mode dist tests/visual.test.ts tests/visual-source.test.ts`.
 

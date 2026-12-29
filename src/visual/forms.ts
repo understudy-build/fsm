@@ -1,4 +1,4 @@
-import { type Desk } from "./desk.js"
+import type { Desk } from "./desk.js"
 import { spotId, type Spot } from "./diagram.js"
 import { h, type Drawn } from "./dom.js"
 import type { Draft, Edit, Fault } from "./graph.js"

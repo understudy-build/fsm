@@ -84,18 +84,13 @@ export type Live = { get: () => Snapshot; children: Handles }
 type Placed = Snapshot & { readonly [tree]?: BranchMap<Placed>; readonly [jobs]?: Held }
 export type SnapshotTarget = Live | Placed
 
-/** A name holds one child, or a record of children by key. */
-export function isNode(child: Node["children"][string]): child is Node {
-  return typeof child.state === "string"
-}
-
 export function encodeKey(id: Key): string {
   if (typeof id === "string") return "s:" + id
   if (typeof id === "bigint") return "b:" + String(id)
   return "n:" + (Object.is(id, -0) ? "0" : String(id))
 }
 
-export function captureBranches<A>(
+function captureBranches<A>(
   branches: BranchMap<A> | undefined,
   read: (active: A) => Node,
 ): Node["children"] {

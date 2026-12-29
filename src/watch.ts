@@ -147,7 +147,7 @@ function attachCleanup(
     typeof result.then === "function"
   ) {
     void Promise.resolve(result)
-      .then(settle, (cause) => {
+      .then(settle, (cause: unknown) => {
         if (current()) onError(cause)
       })
       .catch(report)

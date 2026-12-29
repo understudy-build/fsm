@@ -39,7 +39,7 @@ let instants = /* @__PURE__ */ new WeakMap<object, number>()
 export function begin() {
   instants = new WeakMap()
 }
-export function nowOf({ log, now }: Scope) {
+function nowOf({ log, now }: Scope) {
   const known = instants.get(log)
   if (known !== undefined) return known
   const at = now()

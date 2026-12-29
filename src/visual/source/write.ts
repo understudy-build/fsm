@@ -541,7 +541,7 @@ function guard({ source, call }: Found, { via, literal }: Mention) {
   }
 }
 
-export function splice(text: string, splices: readonly Splice[]) {
+function splice(text: string, splices: readonly Splice[]) {
   let result = text
   for (const { start, end, text: part } of splices.toSorted(
     (a, b) => b.start - a.start || b.end - a.end,

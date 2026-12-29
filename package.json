@@ -92,7 +92,8 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "lint": "oxlint --deny-warnings",
-    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm test:package && pnpm bench:size",
+    "fallow": "fallow --only-analyses dead-code,architecture --fail-on-findings",
+    "check": "pnpm format:check && pnpm lint && pnpm fallow && pnpm typecheck && pnpm test && pnpm test:package && pnpm bench:size",
     "bench:size": "pnpm build && node benchmarks/size.mjs && node benchmarks/authoring.mjs"
   },
   "devDependencies": {
@@ -107,6 +108,7 @@
     "@types/react-dom": "19.3.0",
     "@understudy-build/figure": "0.8.0",
     "esbuild": "0.28.2",
+    "fallow": "4.1.0",
     "happy-dom": "21.0.4",
     "oxfmt": "0.84.0",
     "oxlint": "1.99.0",

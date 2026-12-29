@@ -16,6 +16,8 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - vite@8.4.6
 permissions:
+  fallow:
+    skills: false
   "@solidjs/web":
     skills: false
   solid-js:
