@@ -7,6 +7,11 @@ export default defineConfig({
   plugins: [svelte({ configFile: false })],
   // Finding these late would load a second React in the middle of a run.
   optimizeDeps: { include: ["react-dom/client", "react-dom/server", "vue/server-renderer"] },
+  define: {
+    __VUE_OPTIONS_API__: true,
+    __VUE_PROD_DEVTOOLS__: false,
+    __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: false,
+  },
   publicDir: "node_modules/msw/lib",
   resolve: {
     tsconfigPaths: true,
@@ -24,7 +29,12 @@ export default defineConfig({
       headless: true,
       screenshotFailures: false,
       provider: playwright(),
-      instances: [{ browser: "chromium" }],
+      // Only Chromium lets a test collect garbage.
+      instances: [
+        { browser: "chromium", include: ["tests/browser/leaks.tsx"] },
+        { browser: "firefox" },
+        { browser: "webkit" },
+      ],
     },
   },
 })
