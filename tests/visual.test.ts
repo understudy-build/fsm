@@ -698,6 +698,35 @@ test("a past step does not start again the children that it started", () => {
   expect(after("enter", "look")).toBe('"look" would be accepted: stays in page.')
 })
 
+test("a child that failed to start does not run after a past step", () => {
+  const leaf = f.machine({ state: "on" }, { on: {} })
+  const model = f.machine("shut", {
+    shut: { enter: "page" },
+    page: { leaf: child(leaf), look: f.stay(), leave: "shut" },
+  })
+  let ready = false
+  const app = f.actor(model, {
+    onError() {},
+    children: {
+      leaf: {
+        initial: () => {
+          if (!ready) throw new Error("not ready")
+          return { state: "on" }
+        },
+      },
+    },
+  } as never)
+  onTestFinished(() => app.stop())
+  app.attempt("enter")
+  ready = true
+  app.attempt("look")
+  app.attempt("leave")
+  open(app)
+  expect(after("enter", "leave")).toBe('"leave" would be accepted: page → shut.')
+  expect(after("enter", "look")).toMatch(/, starts leaf\.$/)
+  expect(after("look", "leave")).toMatch(/, stops leaf\.$/)
+})
+
 test("looking at a past step does not read the keys of a list that was off", () => {
   const leaf = f.machine("on", { on: {} })
   const model = f.machine("page", {

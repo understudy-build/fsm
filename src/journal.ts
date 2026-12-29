@@ -78,6 +78,8 @@ export type Scope = {
   closing: Visit[]
   /** Why no work runs: nobody has subscribed yet, the last subscriber left, or the actor stopped. */
   over?: "wait" | "pause" | "stop" | undefined
+  /** What to undo when a production recording stops. */
+  readonly undo: (() => void)[]
 }
 type Segment = {
   readonly start: Node
@@ -96,8 +98,6 @@ export type Log = {
   limit: number
   dropped: number
   turning?: boolean
-  /** A production recording that was stopped. */
-  closed?: boolean
 }
 
 const scopes = /* @__PURE__ */ new WeakMap<object, Scope>()
@@ -110,10 +110,7 @@ const roots = /* @__PURE__ */ new Set<WeakRef<Scope>>()
 /** Called after each entry, while the step that wrote it may still start work. */
 export const watchers = /* @__PURE__ */ new Set<() => void>()
 
-export function scopeOf(handles: object) {
-  const scope = scopes.get(handles)
-  return scope?.log.closed ? undefined : scope
-}
+export const scopeOf = (handles: object) => scopes.get(handles)
 export const readOf = (send: object) => reads.get(send)
 export const entryOf = (cursor: Cursor) => told.get(cursor)
 
@@ -209,6 +206,7 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
     ending: [],
     closing: [],
     over: source.live ? undefined : "wait",
+    undo: [() => scopes.delete(handles)],
   }
   const log: Log = place?.above?.log ?? {
     segments: [],
@@ -235,12 +233,22 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
     waiters.resumed = () => {
       if (waiters.running!()) resumed(scope)
     }
-    waiters.add(function visit(step, moment) {
-      if (log.closed) waiters.delete(visit)
-      else note(scope, step, moment)
+    waiters.failed = (cause, last) => failed(scope, { cause, last })
+    const visit: Waiter = (step, moment) => note(scope, step, moment)
+    waiters.add(visit)
+    scope.undo.push(() => {
+      waiters.delete(visit)
+      delete waiters.resumed
+      delete waiters.failed
     })
   }
   return scope
+}
+
+/** Let go of an actor and everything below it, so that its past can leave memory before it does. */
+export function forget({ undo, below }: Scope) {
+  for (const step of undo) step()
+  for (const child of below) forget(child)
 }
 
 /** A session that restores children knows their position once its work exists. */
@@ -253,14 +261,17 @@ export function placed(handles: object) {
 
 /** The first subscriber arrived. A component can also subscribe again after it stopped. */
 function resumed(scope: Scope) {
-  if (!scope.over || scope.log.closed) return
-  const fresh = scope.over === "wait" && scope.last?.kind === "start"
+  if (!scope.over) return
+  const { segments } = scope.log
+  // The children of a paused actor can have taken events, which only the log tells.
+  const { over, last } = scope
+  const fresh =
+    over === "wait" && last?.kind === "start" && segments.at(-1)!.entries.at(-1) === last
   scope.over = undefined
   scope.visit.until = undefined
   if (!fresh) write(scope, { kind: "resume" })
   // Nothing happened before the first subscriber, so the timers of a recording count from here.
   else if (!scope.above) {
-    const { segments } = scope.log
     segments[0] = { ...segments[0]!, at: scope.now(), idle: false }
   }
 }
@@ -287,6 +298,7 @@ export function region(handles: object, { parent, name, model, get }: RegionSour
     over: "wait",
     ending: [],
     closing: [],
+    undo: [],
   }
   above.below.add(scope)
   scopes.set(handles, scope)
@@ -413,28 +425,23 @@ export function bound(handles: object, send: object) {
   if (scope) reads.set(send, { scope, visit: scope.visit })
 }
 
-/** A mapper, schema, guard or key threw, so the event changed nothing. */
-export function threw(handles: object, cause: unknown) {
-  const entry = scopes.get(handles)?.last
-  if (entry?.status === "cancelled") entry.cause = cause
-}
-
-/** The step limit interrupts the work, and looks like the last subscriber leaving. */
-export function looped(handles: object, cause: unknown) {
-  const scope = scopes.get(handles)
-  const entry = scope?.last
-  if (!scope || entry?.kind !== "pause") return
-  Object.assign(entry, { kind: "error", cause })
-  scope.over = undefined
-  scope.visit.until = undefined
-}
-
-/** An error that no route handles. */
-export function failed(handles: object, cause: unknown) {
-  const scope = scopes.get(handles)
-  // The same error can pass through several owners.
-  if (scope && scope.log.segments.at(-1)!.entries.at(-1)?.cause !== cause)
-    write(scope, { kind: "error", cause })
+/** Something was thrown. It ended the `last` delivery, or it is an error that no route handles. */
+function failed(scope: Scope, { cause, last }: { cause: unknown; last?: true | undefined }) {
+  if (!last) {
+    const before = scope.log.segments.at(-1)!.entries.at(-1)
+    // The same error can pass through several owners.
+    if (!before || !("cause" in before) || !Object.is(before.cause, cause))
+      write(scope, { kind: "error", cause })
+    return
+  }
+  const entry = scope.last
+  // The step limit interrupts the work, and looks like the last subscriber leaving.
+  if (entry?.kind === "pause") {
+    Object.assign(entry, { kind: "error" })
+    scope.over = undefined
+    scope.visit.until = undefined
+  } else if (entry?.status !== "cancelled") return
+  entry.cause = cause
 }
 
 export function label({ name, id }: Pick<Scope, "name" | "id">) {
@@ -516,7 +523,6 @@ export function descend(handles: Handles, scope: Scope, waitersOf: (child: objec
   const hooks = handles[tree]?.hooks
   let found = true
   function visit() {
-    if (scope.log.closed) return void hooks?.delete(visit)
     // Regions are not here: they move in the steps of their parent.
     for (const family of scope.branches()?.values() ?? [])
       for (const { member, id, child } of family.values()) {
@@ -536,6 +542,7 @@ export function descend(handles: Handles, scope: Scope, waitersOf: (child: objec
       }
   }
   hooks?.add(visit)
+  scope.undo.push(() => hooks?.delete(visit))
   visit()
   found = false
 }

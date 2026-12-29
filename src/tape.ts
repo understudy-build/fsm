@@ -25,7 +25,7 @@ function recorded(entry: Entry, since: number): Recorded {
     state: to.state,
     ...(to.data !== undefined && { data: to.data }),
     ...(reason !== undefined && { reason }),
-    ...(cause !== undefined && {
+    ...("cause" in entry && {
       error: typeof cause === "string" ? cause : show(cause),
     }),
   }

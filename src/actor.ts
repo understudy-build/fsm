@@ -2,7 +2,7 @@ import type { MachineView } from "./binding.js"
 import type { ChildRef, Children, Checked, Omitted } from "./child.js"
 import type { Deliver, Send, Ways } from "./direct.js"
 import { deliver, type Batch, type Delivery } from "./edge.js"
-import { bound, failed, follow, looped, placed, threw } from "./journal.js"
+import { bound, follow, placed } from "./journal.js"
 import type { Commit, Owner, Reply } from "./lifetime.js"
 import type { Machine, RequiredEvents, Strict } from "./machine.js"
 import {
@@ -291,9 +291,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
 
   function report(cause: unknown, routed?: true) {
     if (control && !routed) return control.onError(cause)
-    if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") {
-      if (!routed) failed(handles, cause)
-    }
+    if (!routed) waiters.failed?.(cause)
     try {
       if (opts?.onError) return opts.onError(cause)
       if (owner || routed) return owner?.report(cause, routed)
@@ -382,8 +380,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
             work?.interrupt()
             trace(cancelled)
             const cause = new FeedbackLoop(maxSteps)
-            if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
-              looped(handles, cause)
+            waiters.failed?.(cause, true)
             throw cause
           }
           queue.delete(mail)
@@ -392,13 +389,12 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
             if (mail === message) first = step
           } catch (cause) {
             trace(cancelled, mail)
-            if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
-              threw(handles, cause)
+            waiters.failed?.(cause, true)
             mail.commit?.(cancelled)
-            control?.onError(cause, mail.event)
+            if (control) control.onError(cause, mail.event)
             // Only a direct caller can catch a reducer error. A nested sender already got "queued".
-            if (mail === message && (mail.origin || !mail.accept)) throw cause
-            report(cause)
+            else if (mail === message && (mail.origin || !mail.accept)) throw cause
+            else report(cause)
           }
         }
         if (running()) work?.start(state)
@@ -440,7 +436,6 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     return end("pause")
   }
 
-  // A recording in production hears this too.
   function resume() {
     waiters.resumed?.()
     drain()
@@ -458,8 +453,10 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     try {
       resume()
     } catch (error) {
-      if (listener) remove()
-      else release()?.()
+      if (listener) {
+        waiters.failed?.(error)
+        remove()
+      } else release()?.()
       throw error
     }
     return remove

@@ -52,7 +52,7 @@ function nowOf({ log, now }: Scope) {
 export function locate(target: object): { scope?: Scope | undefined; visit?: Visit | undefined } {
   const { children, send } = target as { children?: object; send?: object }
   const read = readOf(target) ?? (send && readOf(send))
-  if (read && !read.scope.log.closed) return read
+  if (read) return read
   const scope = scopeOf(target) ?? (children && scopeOf(children))
   const inner = scope ? undefined : unwrap(target)
   return inner ? locate(inner) : { scope }
@@ -869,12 +869,24 @@ export function rewind(root: Scope, entry: Entry): Scope {
         slot.child = { active: below }
       }
     }
-    // The log can forget a child, and a step can be looked at before its children wrote anything.
+    // The log can forget a child that it started with, and a step comes before the children that it
+    // starts. A child without either never started, because its `initial` threw.
+    const next = later.findIndex(
+      ({ source, kind }) => source === scope && !/^(error|late)$/.test(kind),
+    )
+    const starting = new Set(
+      later
+        .slice(0, next < 0 ? undefined : next)
+        .flatMap(({ source, kind }) =>
+          kind === "start" && source.above === scope ? [slotOf(branches, source)] : [],
+        ),
+    )
     for (const family of branches?.values() ?? [])
       for (const slot of family.values()) {
         const { active, saved } = slot.child
-        if (active || waiting.has(slot) || (saved && terminal(slot.member, saved))) continue
-        slot.child = { active: true }
+        if (active || waiting.has(slot)) continue
+        if (saved ? !terminal(slot.member, saved) : starting.has(slot))
+          slot.child = { active: true }
       }
     return made
   }

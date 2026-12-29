@@ -23,7 +23,16 @@ import {
   type Line,
   wrote,
 } from "./facts.js"
-import { descend, entryOf, follow, running, teller, type Entry, type Scope } from "./journal.js"
+import {
+  descend,
+  entryOf,
+  follow,
+  forget,
+  running,
+  teller,
+  type Entry,
+  type Scope,
+} from "./journal.js"
 import type { RuntimeModel } from "./machine.js"
 import { invalid, runtime, toEvent, type Event, type Snapshot } from "./model.js"
 import { observers, cursorOf } from "./ref.js"
@@ -314,7 +323,7 @@ export function record(
       ) as Recording,
     stop() {
       frozen ??= read()
-      if (own) log.closed = true
+      if (own) forget(scope)
     },
   }
 }

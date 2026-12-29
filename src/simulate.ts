@@ -600,11 +600,8 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
     /** Called when anyone reads the time, or how the simulation came here. */
     recall?: (what: "time" | "history") => void
     until?: (view: Runtime, cut: Advance) => boolean
-    from?: Pick<Services, "children"> & {
-      readonly restore: Node
-      readonly cold: boolean
-      readonly now: number
-    }
+    /** A position to start at, without a subscriber. */
+    from?: Pick<Services, "children"> & { readonly restore: Node; readonly now: number }
     onStep?: (step: Transition<Snapshot, Event, unknown, unknown>, path: Path) => void
     onError?: (fault: Fault, path: Path) => void
   },
@@ -642,7 +639,15 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
   const app = expose(model, session)
   if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
     alias(root.view, session.children)
-  let leave = from?.cold ? undefined : app.subscribe(() => {})
+  let leave: (() => void) | undefined
+  function subscribe() {
+    leave ??= app.subscribe(() => {})
+  }
+  function pause() {
+    leave?.()
+    leave = undefined
+  }
+  if (!from) subscribe()
   function run(action: StepCommand, inspect?: (cut: Advance) => boolean) {
     if (action.kind === "advance") {
       const { through } = action
@@ -678,14 +683,11 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
     )
       return root.run(action)
     trace.push(action)
-    if (action.kind === "resume") leave ??= app.subscribe(() => {})
+    if (action.kind === "resume") subscribe()
     else if (action.kind === "stop") {
       session.close()?.()
       leave = undefined
-    } else if (action.kind === "pause") {
-      leave?.()
-      leave = undefined
-    }
+    } else if (action.kind === "pause") pause()
   }
   const sendKind = (kind: Lifecycle) => () => run({ kind })
   const view = Object.assign(root.view, {
@@ -732,6 +734,9 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
       subscribed: !!leave,
       stopped: !session[observers],
     }),
+    /** The same as `resume` and `pause` of the view, without a command in the trace. */
+    subscribe,
+    pause,
     /** What a component does when it unmounts. It can subscribe again. */
     unmount() {
       session.detach()?.()

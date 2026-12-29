@@ -157,7 +157,7 @@ The actor checks work guards and restart keys once before committing a transitio
 - `explain` replaces a step callback such as `onStep`. A callback has to be there before the bug, and it reports events only: a timer that its `when` disables, a click on an old view and a reply that came too late send none.
 - Development builds follow each session in `journal.ts`, behind the same `NODE_ENV` checks as the other diagnostics. `explain` reads that memory and asks the model the rest. Its forecast of the work that a commit stops and starts calls the functions of the scheduler (`select.ts`, `branches.ts`), so it holds no second copy of the rules of a machine.
 - The memory keeps two segments. Each one opens with a position that `restore` accepts, which includes what each timer has left, so a recording that dropped its oldest steps can still run again. `explore` skips the memory, since it throws thousands of actors away.
-- `record` attaches the same memory to a production actor from the outside, so the runtime carries no code for it.
+- `record` attaches the same memory to a production actor from the outside, so the runtime carries only the hooks that it listens to.
 - `reproduce` compares statuses, states, data and refusals after each step. [`tests/reproduce.test.ts`](https://github.com/understudy-build/fsm/blob/main/tests/reproduce.test.ts) runs randomized live sessions across representative machines and requires each recording to take the same steps in a simulation.
 
 ## Verification and simulation limits

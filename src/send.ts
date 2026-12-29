@@ -49,11 +49,13 @@ export interface Mail<E = Event> extends Moment {
   readonly commit?: Reply["commit"]
 }
 export type Waiter = (step: NonNullable<Moment["step"]>, moment: Moment) => void
-/** Who follows the deliveries of an actor. A recorder also asks whether its work runs. */
+/** Who follows the deliveries of an actor. The journal hears the rest too, in production once `record` asks. */
 export interface Waiters extends Set<Waiter> {
   running?: () => boolean
   /** Called when a subscriber arrives or a parent resumes, which can start work. */
   resumed?: () => void
+  /** Called with everything that was thrown. `last` when it ended the delivery just traced. */
+  failed?: (cause: unknown, last?: true) => void
 }
 
 export type Inbox = readonly [

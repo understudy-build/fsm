@@ -1,3 +1,6 @@
+import { setFlagsFromString } from "node:v8"
+import { runInNewContext } from "node:vm"
+
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest"
 
 import { resource, watch } from "../src/activities.js"
@@ -859,4 +862,225 @@ test("a production recording of an actor without subscribers runs no work", asyn
     return tape
   })
   expect(same).toEqual({ status: "same", state: "on" })
+})
+
+/** The same machine, whose mapper, guard or timer throws the given value. */
+const thrower = (cause: unknown) => {
+  const fail = (): never => {
+    throw cause
+  }
+  return f.machine("on", {
+    on: {
+      go: f.to("off", fail),
+      nudge: f.stay(),
+      open: "guarded",
+      tick: f.after(5, f.to("off", fail)),
+      job: f.task({ done: f.to("off", fail), fail: "off" }),
+    },
+    guarded: { nudge: f.stay(), wait: f.after(100, { when: fail, next: "off" }) },
+    off: {},
+  })
+}
+const builds = ["development", "production"] as const
+/** What reproduce makes of a recording from either build, after a trip through JSON. */
+function rebuilt(build: (typeof builds)[number], model: object, tell: () => object) {
+  vi.stubEnv("NODE_ENV", build)
+  const tape = JSON.parse(JSON.stringify(tell()))
+  vi.stubEnv("NODE_ENV", "test")
+  const { sim, ...rest } = reproduce(model as typeof lamp, tape)
+  return { ...rest, state: sim.get().state }
+}
+
+test("the simulation that reproduce returns throws what its machine throws", () => {
+  const model = thrower(new Error("bad mapper"))
+  const app = f.actor(model, {
+    tasks: { job: async () => {} },
+    clock: virtualClock(),
+    onError() {},
+  })
+  onTestFinished(() => app.stop())
+  expect(() => app.attempt("go")).toThrow("bad mapper")
+  const next = () => reproduce(model, JSON.parse(JSON.stringify(record(app)))).sim
+  expect(() => next().advance(5)).toThrow("bad mapper")
+  expect(() => next().job("job").resolve(undefined)).toThrow("bad mapper")
+  expect(() => next().send({ type: "go" } as never)).toThrow("bad mapper")
+  const other = f.machine("on", {
+    on: {
+      go: "off",
+      nudge: f.stay(),
+      open: "off",
+      tick: f.after(
+        5,
+        f.to("off", (): never => {
+          throw new Error("other mapper")
+        }),
+      ),
+      job: f.task({ done: "off", fail: "off" }),
+    },
+    off: {},
+  })
+  const { sim, status } = reproduce(other as never as typeof lamp, record(app))
+  expect(status).toBe("different")
+  expect(sim.get().state).toBe("off")
+})
+
+for (const build of builds) {
+  test.each([NaN, undefined, new Error("bad mapper")])(
+    `an event that threw %s throws again without a difference, in ${build}`,
+    (cause) => {
+      const model = thrower(cause)
+      const app = f.actor(model, { tasks: { job: async () => {} }, onError() {} })
+      onTestFinished(() => app.stop())
+      const tell = () => {
+        const tape = record(app)
+        try {
+          app.attempt("go")
+        } catch {
+          // The recording holds the throw.
+        }
+        vi.advanceTimersByTime(5)
+        return tape
+      }
+      expect(rebuilt(build, model, tell)).toEqual({ status: "same", state: "on" })
+    },
+  )
+
+  test(`an event that threw is a difference for a machine that takes it, in ${build}`, () => {
+    const tell = () => {
+      const app = f.actor(thrower(new Error("bad")), {
+        tasks: { job: async () => {} },
+        onError() {},
+      })
+      onTestFinished(() => app.stop())
+      const tape = record(app)
+      expect(() => app.attempt("go")).toThrow("bad")
+      return tape
+    }
+    const mended = f.machine("on", { on: { go: "off" }, off: {} })
+    expect(rebuilt(build, mended, tell)).toEqual({
+      status: "different",
+      step: 0,
+      why: '"go" threw Error: bad then, and does not throw now',
+      state: "off",
+    })
+  })
+
+  test(`a guard that threw when a subscriber came throws again without a difference, in ${build}`, () => {
+    const model = f.machine("on", {
+      on: {
+        wait: f.after(100, {
+          when: () => {
+            throw new Error("bad guard")
+          },
+          next: "off",
+        }),
+      },
+      off: { nudge: f.stay() },
+    })
+    const first = () => {
+      const app = f.actor(model, { run: "observed" })
+      const tape = record(app)
+      expect(() => app.subscribe(() => {})).toThrow("bad guard")
+      app.attempt("nudge")
+      return tape
+    }
+    const later = () => {
+      const app = f.actor(model, { run: "observed" })
+      const tape = record(app)
+      app.attempt("nudge")
+      expect(() => app.subscribe(() => {})).toThrow("bad guard")
+      app.attempt("nudge")
+      return tape
+    }
+    expect(rebuilt(build, model, first)).toEqual({ status: "same", state: "on" })
+    expect(rebuilt(build, model, later)).toEqual({ status: "same", state: "on" })
+    const fixed = f.machine("on", {
+      on: { wait: f.after(100, "off") },
+      off: { nudge: f.stay() },
+    })
+    const late = () => {
+      const app = f.actor(fixed, { run: "observed" })
+      const tape = record(app)
+      app.attempt("nudge")
+      onTestFinished(app.subscribe(() => {}))
+      return tape
+    }
+    expect(rebuilt(build, model, late)).toMatchObject({
+      status: "different",
+      why: "Error: bad guard followed",
+    })
+  })
+
+  test(`a recording that starts in a pause still has the children, in ${build}`, () => {
+    const door = f.machine("shut", {
+      shut: { open: "open" },
+      open: { close: "shut", swing: f.after(5, "shut") },
+    })
+    const model = f.machine("here", {
+      here: {
+        door: child(door),
+        rows: child(door).each(() => [1, "1"]),
+        load: f.task({ done: "gone", fail: "gone" }),
+      },
+      gone: {},
+    })
+    const tell = () => {
+      const app = f.actor(model, {
+        run: "observed",
+        tasks: { load: async () => {} },
+      })
+      const leave = app.subscribe(() => {})
+      app.children.door!.attempt("open")
+      leave()
+      const tape = record(app, { limit: 1 })
+      app.children.door!.attempt("close")
+      app.children.rows!.get("1")!.attempt("open")
+      app.children.door!.attempt("open")
+      onTestFinished(app.subscribe(() => {}))
+      vi.advanceTimersByTime(5)
+      return tape
+    }
+    expect(rebuilt(build, model, tell)).toEqual({ status: "same", state: "here" })
+  })
+}
+
+test("reproduce tells the keys 1 and '1' apart", () => {
+  const row = f.machine("on", { on: { tick: f.after(5, "off") }, off: {} })
+  const list = (ids: readonly (string | number)[]) =>
+    f.machine("on", { on: { rows: child(row).each(() => ids) } })
+  const clock = virtualClock()
+  const app = f.actor(list([1, "1"]), { clock })
+  onTestFinished(() => app.stop())
+  clock.advance(5)
+  expect(rerun(list([1, "1"]), app)).toEqual({ status: "same", state: "on" })
+  expect(rerun(list(["1", 1]), app)).toMatchObject({
+    status: "different",
+    why: '"tick.after" in rows[1] came next then, and "tick.after" in rows["1"] comes next now',
+  })
+})
+
+test("a stopped production recording leaves nothing in the actor", async () => {
+  setFlagsFromString("--expose-gc")
+  const collect = runInNewContext("gc") as () => void
+  vi.stubEnv("NODE_ENV", "production")
+  const note = f.machine("on", { on: { write: f.stay((_data, _note: { text: string }) => {}) } })
+  const model = f.machine("on", {
+    on: { ping: f.stay((_data, _ping: { n: number }) => {}), note: child(note) },
+  })
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  const refs = (() => {
+    const tape = record(app)
+    const [ping, write] = [{ n: 1 }, { text: "a" }]
+    app.attempt("ping", ping)
+    app.children.note!.attempt("write", write)
+    tape.stop()
+    return [new WeakRef(ping), new WeakRef(write)]
+  })()
+  // The next turn of the event loop lets go of weak references that were just read.
+  vi.useRealTimers()
+  await new Promise((done) => setTimeout(done))
+  collect()
+  expect(refs.map((ref) => ref.deref())).toEqual([undefined, undefined])
+  expect(app.children.note!.get()).toEqual({ state: "on" })
 })

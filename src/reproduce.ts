@@ -30,29 +30,33 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
   recording: Recording,
 ): Reproduction<Simulation<S, E, O, R, P, Tasks<S, E, T>, Watches<S, T>, T>> {
   const { since, start, idle, steps } = parse(recording)
+  const restore = usable(start, model as unknown as ChildModel)
   const plans = (model as unknown as RuntimeModel).plans
   const made: Made[] = []
   const births = steps.filter(({ status }) => status === "started")
+  // First `wake` the children that a paused actor kept. The simulation is `free` once it is returned,
+  // and then throws like any other.
+  let phase: "wake" | "replay" | "free" = "wake"
   const runtime = play(model, {
     history: [],
     from: {
       now: since,
-      restore: usable(start, model as unknown as ChildModel),
-      cold: idle,
-      children: seeds(plans, { births, path: [] }),
+      restore,
+      children: seeds(plans, { births, path: [], held: () => phase === "wake" }),
     },
     onStep({ event, step }, path) {
-      if (!regional(plans, path)) made.push({ ...answer(step), event, in: path })
+      if (phase === "replay" && !regional(plans, path))
+        made.push({ ...answer(step), event, in: path })
     },
-    onError: fail,
+    onError(fault, path) {
+      if (phase === "free") throw fault.cause
+      if (phase === "replay") fail(fault, path)
+    },
   })
   const { view, clock } = runtime
   let cursor = 0
 
-  /** The throw that cancelled an event is also reported, as a live actor does. */
   function fail({ cause, event }: Fault, path: Path = []) {
-    const last = made.at(-1)
-    if (!event && last && "cause" in last && last.cause === cause) return
     made.push({ status: event ? "cancelled" : "failed", cause, event, in: path })
   }
   /** A live actor goes on after a throw, so the replay does too. */
@@ -91,13 +95,20 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
     return reply(owner(node, model, type), { plan, type, data })
   }
 
-  for (const [index, step] of steps.entries()) {
+  function run() {
+    for (const [index, step] of steps.entries()) {
+      const why = take(step, index)
+      if (why) return { step: index, why }
+    }
+    const extra = made[cursor]
+    return extra && { step: steps.length, why: `${named(extra)} followed` }
+  }
+  /** How the machine differs at one step, if it does. */
+  function take(step: Recorded, index: number): string | undefined {
     const { status, in: path, at } = step
-    const differs = (why: string) =>
-      ({ status: "different", step: index, why, sim: view as never }) as const
     if (status === "paused" || status === "resumed" || status === "stopped") {
       // A child stops and starts with its parent. A send to a stopped actor has an event.
-      if (path || step.event) continue
+      if (path || step.event) return
       act(() => {
         wait(at)
         if (status === "paused") view.pause()
@@ -106,31 +117,34 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
         else if (steps.slice(index).some((later) => lives.has(later.status))) runtime.unmount()
         else view.stop()
       })
-      continue
+      return
     }
     const next = made[cursor]
-    // An observer or a service can fail too, and a production recording does not know what threw.
+    // An observer or a service can fail too. An event without an error was dropped before its turn.
     if (status === "failed" || (status === "cancelled" && step.error === undefined)) {
       if (next && !compare(step, next)) cursor++
-      continue
+      return
     }
-    if (!answers.has(status)) continue
+    if (!answers.has(status)) return
     const why = next ? undefined : act(() => drive(step))
-    if (why) return differs(why)
+    if (why) return why
     const now = made[cursor++]
-    if (!now) return differs(`${named(step)} did nothing`)
-    const other = compare(step, now)
-    if (other) return differs(other)
+    return now ? compare(step, now) : `${named(step)} did nothing`
   }
-  const extra = made[cursor]
-  if (extra)
-    return {
-      status: "different",
-      step: steps.length,
-      why: `${named(extra)} followed`,
-      sim: view as never,
+
+  if (idle && Object.keys(restore.children).length)
+    try {
+      runtime.subscribe()
+      runtime.pause()
+    } catch {
+      // They stay unstarted until the actor resumes, which tells what threw.
     }
-  return { status: "same", sim: view as never }
+  phase = "replay"
+  if (!idle) act(runtime.subscribe)
+  const difference = run()
+  phase = "free"
+  const sim = view as never
+  return difference ? { status: "different", ...difference, sim } : { status: "same", sim }
 }
 
 const lifecycle = ({ in: path, status }: Recorded) => !path && /^(paus|resum|stopp)ed$/.test(status)
@@ -226,12 +240,22 @@ function regional(plans: readonly Plan[], path: Path) {
 /** Start each child where it started then, since the recording lacks the `initial` options. */
 function seeds(
   plans: readonly Plan[],
-  { births, path }: { births: Recorded[]; path: readonly string[] },
+  {
+    births,
+    path,
+    held,
+  }: {
+    births: Recorded[]
+    path: readonly string[]
+    /** Whether only the children that already ran can start. */
+    held: () => boolean
+  },
 ): NonNullable<Services["children"]> {
   return Object.fromEntries(
     members(plans, "child").map(({ name, model }) => {
       const own = [...path, name]
       function initial(id: unknown) {
+        if (held()) throw new Error("Not started yet")
         const index = births.findIndex(
           ({ in: at = [] }) =>
             at.length === own.length &&
@@ -243,7 +267,7 @@ function seeds(
           found && { state: found.state, ...(found.data !== undefined && { data: found.data }) }
         )
       }
-      return [name, { initial, children: seeds(model.plans, { births, path: own }) }]
+      return [name, { initial, children: seeds(model.plans, { births, path: own, held }) }]
     }),
   )
 }
@@ -306,7 +330,9 @@ function descend(view: Branch, path: Path): Branch | undefined {
   return node
 }
 const titled = (path: Path) =>
-  path.map(([name, key]) => (key ? `${name}[${key.slice(2)}]` : name)).join(" › ")
+  path.map(([name, key]) => (key ? `${name}[${keyed(key)}]` : name)).join(" › ")
+/** A key as its declaration has it, with quotes only where a string looks like a number. */
+const keyed = (key: string) => (/^s:-?\d/.test(key) ? `"${key.slice(2)}"` : key.slice(2))
 
 export function reply(node: Branch, { plan, type, data }: Site): string | undefined {
   const { name } = plan
@@ -350,9 +376,11 @@ const named = ({
 
 function compare(then: Recorded, now: Made): string | undefined {
   const event = named(then)
-  const place = titled(now.in)
-  if (then.event?.type !== now.event?.type || titled(then.in ?? []) !== place)
-    return `${event} came next then, and ${named(now)}${place && ` in ${place}`} comes next now`
+  const [was, is] = [then.in ?? [], now.in]
+  if (then.event?.type !== now.event?.type || JSON.stringify(was) !== JSON.stringify(is)) {
+    const place = (path: Path) => (path.length ? ` in ${titled(path)}` : "")
+    return `${event}${place(was)} came next then, and ${named(now)}${place(is)} comes next now`
+  }
   if (then.status !== now.status) {
     if (now.status === "cancelled") return `${event} throws ${String(now.cause)}`
     if (then.status === "cancelled")
