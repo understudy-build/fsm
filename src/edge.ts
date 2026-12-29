@@ -238,9 +238,9 @@ type BranchOk<Map, F extends string, From, Event, O, R, C, Pass, Delivery = "val
       ? false
       : (K extends null ? F : K) extends infer Dest
         ? Dest extends keyof Map
-          ? Proved<C, Map[Dest] extends Entry<unknown, "inferred"> ? Ready<Res> : true> extends true
-            ? DecisionOk<C, Expected<Map[Dest]>, O, R, Pass, Res>
-            : false
+          ? Waits<C, Map[Dest] extends Entry<unknown, "inferred"> ? Ready<Res> : true> extends true
+            ? false
+            : DecisionOk<C, Expected<Map[Dest]>, O, R, Pass, Res>
           : false
         : false
     : false
@@ -306,6 +306,9 @@ export type Reasons<C> =
           : never
       : never
     : never
+/** Whether a mapper returns a promise. An open T might, so it is not refused for it. */
+type Waits<Site, A> =
+  Proved<Site, A> extends true ? false : Fits<Site, false, A> extends true ? true : false
 /**
  * Whether result D is never a promise, which a mapper cannot wait for. An inferred state would take its
  * type from it, so only a state that declares a promise stores one.

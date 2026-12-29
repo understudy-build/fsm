@@ -51,6 +51,20 @@ export const waitsOpenly = f.machine("idle", {
 // Data with a method of that name is no promise.
 declare const plan: () => { then: (step: string) => string }
 export const planned = f.machine("idle", { idle: { go: f.to("full", plan) }, full: {} })
+// Data of an open type can be anything, also under that name.
+export const timeline = <T extends number>(read: () => { then: T }) =>
+  f.machine("idle", { idle: { go: f.to("full", read) }, full: {} })
+export const edited = <T>(edit: () => T) =>
+  f.machine("idle", {
+    idle: { go: f.to("full", (): unknown => 1) },
+    full: { edit: f.stay(edit) },
+  })
+export const waitsForAny = <T>(value: T) =>
+  f.machine("idle", {
+    // @ts-expect-error a promise of an open type is still a promise
+    idle: { go: f.to("full", async () => value) },
+    full: {},
+  })
 // A contract that declares a promise, or unknown data, stores one.
 export const declared = f.machine<{
   state: { idle: void; full: Promise<number>; any: unknown }
