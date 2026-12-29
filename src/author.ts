@@ -185,8 +185,8 @@ export type Validations<T> = [Schemas<T>] extends [never]
 // A trusted row accepts its stored value. A parsed row accepts the schema
 // input. Rows marked discard never store data.
 type EntryOf<R, D = void> = R extends { readonly [shape]: { data: infer S; input: infer I } }
-  ? R extends InferredRow<unknown>
-    ? Entry<S, "inferred">
+  ? R extends InferredRow<unknown, infer Mode>
+    ? Entry<S, Mode>
     : IsNever<R, I> extends true
       ? Entry<S, "trusted">
       : Entry<I, "parsed">
@@ -238,8 +238,11 @@ type Delivered<A, K extends string> =
   A extends Arrival<infer E, infer Branch, string, infer D>
     ? Into<Branch, K, D extends "value" ? [E] : never>
     : never
-export interface InferredRow<D> extends StateRow<D> {
-  readonly [shape]: { data: D; input: never; inferred: true }
+export interface InferredRow<
+  D,
+  Mode extends "inferred" | "supplied" = "inferred" | "supplied",
+> extends StateRow<D> {
+  readonly [shape]: { data: D; input: never; mode: Mode }
 }
 // A state must supply every bound service. Infer from their parameter types
 // together to intersect the inputs without splitting a single service's union.
@@ -257,14 +260,14 @@ type InferRow<
   K extends string,
   S extends Snapshot,
   D extends [unknown] = IsNever<R, A[0]> extends true ? Requirements<R, A> : A,
-> = [D] extends [never] ? R : R & InferredRow<InputData<D[0], K, S>>
-type InputData<V, K extends string, S extends Snapshot> = [S] extends [never]
-  ? IsAny<K, V> extends true
-    ? unknown
-    : IsNever<K, V> extends true
-      ? void
-      : V
-  : Variant<S, K>["data"]
+> = [D] extends [never]
+  ? R
+  : R &
+      ([S] extends [never]
+        ? InferredRow<InputData<D[0], K>, "inferred">
+        : InferredRow<Variant<S, K>["data"], "supplied">)
+type InputData<V, K extends string> =
+  IsAny<K, V> extends true ? unknown : IsNever<K, V> extends true ? void : V
 // Skip inference unless a plain row could receive a value or own a bound service.
 type Plain<T> = { [K in keyof T]: typeof shape extends keyof T[K] ? never : K }[keyof T]
 type Producers<C> = C extends string ? never : C extends Bound ? string : Branches<C, true>

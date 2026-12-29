@@ -41,12 +41,34 @@ export const waitsBeside = f.machine("idle", {
   idle: { go: f.to("full", async () => f.refuse("no")), other: f.to("full", () => ({})) },
   full: {},
 })
-// A schema takes unknown input, so a promise reaches it, and it refuses the promise.
-const coerced = f.machine("idle", {
+export const waitsOpenly = f.machine("idle", {
+  idle: {
+    // @ts-expect-error a value with an open `then` does not hide the promise beside it
+    go: f.to("full", (): Promise<number> | { then: (step: any) => void } => Promise.resolve(1)),
+  },
+  full: {},
+})
+// Data with a method of that name is no promise.
+declare const plan: () => { then: (step: string) => string }
+export const planned = f.machine("idle", { idle: { go: f.to("full", plan) }, full: {} })
+// A contract that declares a promise, or unknown data, stores one.
+export const declared = f.machine<{
+  state: { idle: void; full: Promise<number>; any: unknown }
+  event: { go: void; keep: void }
+}>()({
+  initial: "idle",
+  states: {
+    idle: { go: f.to("full", async () => 1), keep: f.to("any", async () => 1) },
+    full: {},
+    any: {},
+  },
+})
+// A schema takes unknown input, so a promise reaches it, and it can refuse what it gets.
+const checked = f.machine("idle", {
   idle: { go: f.to("full", async () => 1) },
   full: f.schema(pipe(unknown(), transform(Number))),
 })
-export const refused = coerced.next.go().status === "refused"
+export const refused = checked.next.go().status === "refused"
 
 // @ts-expect-error the machine emits
 f.actor(inbox)
