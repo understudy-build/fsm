@@ -136,18 +136,27 @@ export function render(
 
 // One commit can publish many children. Copy on the first write after a
 // reader, so even a cold render keeps its snapshot and a broadcast copies once.
-export function views() {
+export function views(handles: object) {
   let children: Record<string, unknown> = Object.create(null)
   let shared = false
+  /** Whether a name came or went since the last read. */
+  let reshaped = true
+  /** Whether an absent child would read as a member of every object, such as "constructor". */
+  let odd = true
+  /** The names whose value is still a function that builds it. */
+  const late = new Set<string>()
   const listeners = new Set<() => void>()
   /** A function builds its value at the next read, so that a thousand starts build one collection. */
   function publish({ name, notify }: { name: string; notify?: Notify | undefined }, next: unknown) {
     if (shared) {
-      children = { __proto__: null, ...children }
+      children = odd ? { __proto__: null, ...children } : { ...children }
       shared = false
     }
+    late.delete(name)
+    reshaped ||= next === undefined || !Object.hasOwn(children, name)
     if (next === undefined) delete children[name]
     else children[name] = next
+    if (typeof next === "function") late.add(name)
     if (notify && listeners.size) {
       const current = [...listeners]
       for (const listener of current) if (listeners.has(listener)) notify(listener, undefined)
@@ -156,11 +165,20 @@ export function views() {
   return {
     publish,
     get() {
-      if (!shared)
-        for (const name in children) {
-          const next = children[name]
-          if (typeof next === "function" && !(children[name] = next())) delete children[name]
-        }
+      for (const name of late) {
+        children[name] = (children[name] as () => unknown)()
+        if (children[name]) continue
+        delete children[name]
+        reshaped = true
+      }
+      late.clear()
+      if (reshaped) {
+        odd = Object.keys(handles).some((name) => name in Object.prototype)
+        // V8 copies a plain object made in one go 100 times as fast as one without a prototype, one
+        // that lost a key, or one that grew past 128 keys.
+        if (!odd) children = Object.fromEntries(Object.entries(children))
+        reshaped = false
+      }
       shared = true
       return children
     },

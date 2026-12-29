@@ -557,3 +557,56 @@ test("keyed child done passes { id, value } to trusted destinations and restrict
   >()
   srApp.stop()
 })
+
+test("a child named like a member of every object is absent until it starts", () => {
+  const lamp = machine("off", { off: { flip: "on" }, on: { flip: "off" } })
+  const app = actor(
+    machine("closed", {
+      closed: { open: "open" },
+      open: { constructor: child(lamp), valueOf: child(lamp), close: "closed" },
+    }),
+  )
+  const read = () => {
+    const { children } = app.view as { children: Record<string, unknown> }
+    return [children.constructor, children.valueOf, children.toString].map((view) => typeof view)
+  }
+  expect(read()).toEqual(["undefined", "undefined", "undefined"])
+  app.attempt("open")
+  expect(read()).toEqual(["object", "object", "undefined"])
+  app.attempt("close")
+  expect(read()).toEqual(["undefined", "undefined", "undefined"])
+  app.stop()
+})
+
+test("a step that keeps every key keeps the collection of views, and any other step replaces it", () => {
+  const lamp = machine("off", { off: { flip: "on" }, on: { flip: "off" } })
+  type List = { ids: readonly number[]; title: string }
+  const app = actor(
+    machine(
+      { state: "open", data: { ids: [1, 2, 3], title: "" } },
+      {
+        open: on(data<List>, {
+          lamps: child(lamp).each("ids", {}),
+          rename: stay((list: List, title: string) => ({ ids: [...list.ids], title })),
+          pick: stay((list: List, ids: readonly number[]) => ({ ...list, ids })),
+        }),
+      },
+    ),
+  )
+  const lamps = () => app.view.children.lamps!
+  const before = lamps()
+  app.view.send.rename("mine")
+  expect(lamps()).toBe(before)
+
+  app.view.send.pick([3, 1, 2])
+  expect([...lamps().keys()]).toEqual([3, 1, 2])
+  expect(lamps().get(1)).toBe(before.get(1))
+  app.view.send.pick([3, 4])
+  expect([...lamps().keys()]).toEqual([3, 4])
+
+  const dark = lamps()
+  lamps().get(4)!.send.flip()
+  app.view.send.rename("yours")
+  expect([dark.get(4)!.state, lamps().get(4)!.state]).toEqual(["off", "on"])
+  app.stop()
+})

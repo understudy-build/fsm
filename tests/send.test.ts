@@ -1,3 +1,5 @@
+import assert from "node:assert/strict"
+
 import { expect, expectTypeOf, it } from "vitest"
 import { reactive } from "vue"
 
@@ -586,4 +588,26 @@ it("gives one promise for all outcomes, however often it is read", async () => {
   const step = app.view.send.again!()
   expect(step.settled).toBe(step.settled)
   expect(await step.settled).toEqual({ read: { status: "done" } })
+})
+
+it("the results of a send and of its tasks are strictly equal to plain records", async () => {
+  const model = f.machine("idle", {
+    idle: { load: "busy" },
+    busy: { read: f.task({ done: "idle", fail: "idle" }) },
+  })
+  const app = f.actor(model, { tasks: { read: async () => {} } })
+  const { send } = app.view
+  const step = "load" in send ? send.load() : undefined
+  const outcome = await step!.tasks.read
+  const late = "load" in send ? send.load() : undefined
+  for (const equal of [
+    (actual: unknown, expected: unknown) => expect(actual).toStrictEqual(expected),
+    assert.deepStrictEqual,
+  ]) {
+    equal(step, { status: "accepted", kind: "enter", state: "busy", outputs: [] })
+    equal(outcome, { status: "done", value: undefined })
+    equal(late, { status: "stale" })
+  }
+  expect(Object.keys(step!)).toEqual(["status", "kind", "state", "outputs"])
+  app.stop()
 })

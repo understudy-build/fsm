@@ -65,7 +65,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
   const jobs = plans.filter((plan) => plan.kind !== "child") as Job[]
   const work = jobs[0]?.[runtime](jobs, { ...host, opts: { ...opts, children: undefined } })
   if (!control) validate(plans, host)
-  const store = views()
+  const store = views(handles)
   const restore = opts?.restore
   let branches: Branches<Handle> | undefined =
     restore && host.entry && !host.owner?.terminal(host.entry)
@@ -264,6 +264,8 @@ export function mount(plans: readonly Plan[], host: Host): Work {
         phase = "waiting"
         if (kind === "stop") store.clear()
         for (const [plan, family] of previous ?? []) {
+          // The same map means the same children, so their collection stands too.
+          if (kind !== "pause" && next?.get(plan) === family) continue
           for (const [key, slot] of family) {
             const { active } = slot.child
             if (!active) continue

@@ -178,49 +178,49 @@ Each row measures a separate production bundle. The optional helper rows include
 | Import or workload                                                          |  Minified |     Gzip |   Brotli |
 | --------------------------------------------------------------------------- | --------: | -------: | -------: |
 | `machine`                                                                   |   2,639 B |  1,341 B |  1,221 B |
-| `machine`, `actor`                                                          |   7,078 B |  3,359 B |  3,060 B |
-| `machine`, `actor`, `data`, `on`                                            |   7,329 B |  3,480 B |  3,188 B |
-| `machine`, `actor`, `schema` (validator excluded)                           |   8,886 B |  4,075 B |  3,713 B |
-| `machine`, `actor`, `task`                                                  |  12,300 B |  5,752 B |  5,242 B |
-| `machine`, `actor`, `task`, `after`                                         |  13,991 B |  6,443 B |  5,901 B |
-| `machine`, `actor`, `waitFor` from `@understudy-build/fsm/workflow`         |   8,529 B |  3,986 B |  3,616 B |
-| `machine`, `actor`, `emit` from `@understudy-build/fsm/workflow`            |   7,333 B |  3,458 B |  3,156 B |
-| `machine`, `actor`, `task`, `waitFor` from `@understudy-build/fsm/workflow` |  13,736 B |  6,348 B |  5,786 B |
-| `machine`, `actor`, `watch` from `@understudy-build/fsm/activities`         |  13,335 B |  6,164 B |  5,604 B |
-| `machine`, `actor`, `batch` from `@understudy-build/fsm/activities`         |  12,996 B |  6,051 B |  5,502 B |
+| `machine`, `actor`                                                          |   7,239 B |  3,391 B |  3,079 B |
+| `machine`, `actor`, `data`, `on`                                            |   7,496 B |  3,509 B |  3,194 B |
+| `machine`, `actor`, `schema` (validator excluded)                           |   9,047 B |  4,107 B |  3,733 B |
+| `machine`, `actor`, `task`                                                  |  12,578 B |  5,824 B |  5,308 B |
+| `machine`, `actor`, `task`, `after`                                         |  14,304 B |  6,551 B |  5,989 B |
+| `machine`, `actor`, `waitFor` from `@understudy-build/fsm/workflow`         |   8,694 B |  4,017 B |  3,641 B |
+| `machine`, `actor`, `emit` from `@understudy-build/fsm/workflow`            |   7,500 B |  3,485 B |  3,169 B |
+| `machine`, `actor`, `task`, `waitFor` from `@understudy-build/fsm/workflow` |  14,016 B |  6,425 B |  5,875 B |
+| `machine`, `actor`, `watch` from `@understudy-build/fsm/activities`         |  13,613 B |  6,233 B |  5,693 B |
+| `machine`, `actor`, `batch` from `@understudy-build/fsm/activities`         |  13,276 B |  6,123 B |  5,593 B |
 | Toggle                                                                      |   2,738 B |  1,389 B |  1,269 B |
-| Toggle with actor                                                           |   7,182 B |  3,417 B |  3,118 B |
-| `benchmarks/request.ts`                                                     |  12,580 B |  5,872 B |  5,347 B |
-| Lookup via `run` with an inferred result                                    |  12,476 B |  5,839 B |  5,344 B |
-| Flat player with `group`                                                    |   9,168 B |  4,301 B |  3,934 B |
-| Nested player with `nest`                                                   |  10,914 B |  5,016 B |  4,562 B |
-| Review child via `position`                                                 |  14,831 B |  6,326 B |  5,799 B |
-| Review child via `actor`                                                    |  14,833 B |  6,588 B |  6,044 B |
-| Review child via both APIs                                                  |  18,969 B |  8,117 B |  7,432 B |
-| `machine` with `parallel` from `@understudy-build/fsm/compose`              |  12,704 B |  5,624 B |  5,119 B |
-| Two regions with a timer via `actor`                                        |  20,605 B |  9,158 B |  8,346 B |
-| React `useActor`                                                            |     522 B |    325 B |    284 B |
+| Toggle with actor                                                           |   7,343 B |  3,447 B |  3,146 B |
+| `benchmarks/request.ts`                                                     |  12,858 B |  5,943 B |  5,439 B |
+| Lookup via `run` with an inferred result                                    |  12,754 B |  5,914 B |  5,411 B |
+| Flat player with `group`                                                    |   9,318 B |  4,378 B |  4,011 B |
+| Nested player with `nest`                                                   |  11,062 B |  5,094 B |  4,683 B |
+| Review child via `position`                                                 |  15,346 B |  6,555 B |  5,996 B |
+| Review child via `actor`                                                    |  15,342 B |  6,740 B |  6,173 B |
+| Review child via both APIs                                                  |  19,653 B |  8,368 B |  7,643 B |
+| `machine` with `parallel` from `@understudy-build/fsm/compose`              |  13,307 B |  5,881 B |  5,352 B |
+| Two regions with a timer via `actor`                                        |  21,397 B |  9,479 B |  8,610 B |
+| React `useActor`                                                            |     522 B |    326 B |    284 B |
 | Solid `useActor`                                                            |     527 B |    324 B |    298 B |
 | Svelte `useActor`                                                           |     686 B |    389 B |    346 B |
-| Vue `useActor`                                                              |     659 B |    397 B |    345 B |
-| Solid `machine` + `useMachine`                                              |   7,414 B |  3,507 B |  3,212 B |
-| Svelte `machine` + `useMachine`                                             |   7,480 B |  3,529 B |  3,229 B |
-| Vue `machine` + `useMachine`                                                |   7,549 B |  3,570 B |  3,261 B |
-| React `machine` + `useMachine`                                              |   8,439 B |  3,925 B |  3,592 B |
-| `examples/auto-save.ts` (incl. Valibot)                                     |  19,259 B |  8,367 B |  7,641 B |
-| `examples/payment.ts` (incl. Valibot)                                       |  19,626 B |  8,536 B |  7,780 B |
-| React autosave editor (incl. Valibot)                                       |  21,520 B |  9,339 B |  8,485 B |
-| React editor with child (incl. Valibot)                                     |  29,615 B | 12,408 B | 11,287 B |
-| All `@understudy-build/fsm` exports                                         |  16,435 B |  7,344 B |  6,685 B |
-| All `@understudy-build/fsm/compose` exports                                 |  27,309 B | 11,141 B | 10,158 B |
-| All `@understudy-build/fsm/activities` exports                              |  11,703 B |  5,274 B |  4,743 B |
-| All `@understudy-build/fsm/workflow` exports                                |   4,071 B |  1,919 B |  1,734 B |
-| All `@understudy-build/fsm/verify` exports                                  |  30,677 B | 12,358 B | 11,295 B |
-| All `@understudy-build/fsm/inspect` exports                                 |  33,130 B | 13,513 B | 12,377 B |
-| All `@understudy-build/fsm/visual` exports (incl. `inspect` and `verify`)   | 123,394 B | 48,157 B | 43,080 B |
+| Vue `useActor`                                                              |     659 B |    397 B |    346 B |
+| Solid `machine` + `useMachine`                                              |   7,579 B |  3,532 B |  3,239 B |
+| Svelte `machine` + `useMachine`                                             |   7,645 B |  3,555 B |  3,261 B |
+| Vue `machine` + `useMachine`                                                |   7,714 B |  3,598 B |  3,293 B |
+| React `machine` + `useMachine`                                              |   8,600 B |  3,955 B |  3,634 B |
+| `examples/auto-save.ts` (incl. Valibot)                                     |  19,570 B |  8,465 B |  7,714 B |
+| `examples/payment.ts` (incl. Valibot)                                       |  19,937 B |  8,629 B |  7,869 B |
+| React autosave editor (incl. Valibot)                                       |  21,831 B |  9,432 B |  8,588 B |
+| React editor with child (incl. Valibot)                                     |  30,157 B | 12,579 B | 11,429 B |
+| All `@understudy-build/fsm` exports                                         |  16,746 B |  7,438 B |  6,807 B |
+| All `@understudy-build/fsm/compose` exports                                 |  28,059 B | 11,429 B | 10,422 B |
+| All `@understudy-build/fsm/activities` exports                              |  11,853 B |  5,331 B |  4,799 B |
+| All `@understudy-build/fsm/workflow` exports                                |   4,059 B |  1,913 B |  1,718 B |
+| All `@understudy-build/fsm/verify` exports                                  |  30,838 B | 12,384 B | 11,342 B |
+| All `@understudy-build/fsm/inspect` exports                                 |  33,416 B | 13,645 B | 12,510 B |
+| All `@understudy-build/fsm/visual` exports (incl. `inspect` and `verify`)   | 123,853 B | 48,313 B | 43,144 B |
 | `@understudy-build/fsm/persist` `snapshot`                                  |   5,014 B |  2,087 B |  1,891 B |
-| `@understudy-build/fsm/persist` `snapshot` + `persister`                    |   7,718 B |  3,147 B |  2,857 B |
-| All `@understudy-build/fsm/persist` exports                                 |  15,509 B |  5,787 B |  5,266 B |
+| `@understudy-build/fsm/persist` `snapshot` + `persister`                    |   7,710 B |  3,143 B |  2,862 B |
+| All `@understudy-build/fsm/persist` exports                                 |  15,501 B |  5,780 B |  5,258 B |
 
 The [review child fixture](https://github.com/understudy-build/fsm/blob/main/benchmarks/size.mjs) finishes one child and reads the resulting parent state. `benchmarks/size.mjs` enforces gzip budgets for each entry point, child API combination, and consumer workload.
 
