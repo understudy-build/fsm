@@ -45,9 +45,11 @@ function mounted<V>(source: Source<V>): ComputedRef<V> {
       }),
     )
   }
+  const scope = getCurrentScope()
   // Standalone scopes have no mount phase. Component setup must stay cold during SSR.
-  if (!getCurrentInstance() && getCurrentScope()) start()
-  else onMounted(start)
+  if (!getCurrentInstance() && scope) start()
+  // A composable can run in a scope that outlives the component, or that stops before it mounts.
+  else onMounted(() => scope?.active && scope.run(start))
   return computed(() => current.value)
 }
 
