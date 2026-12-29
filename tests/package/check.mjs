@@ -73,6 +73,10 @@ const mistakes = {
     ["The mapper at busy.load returns other data than 'full' stores"],
   'f.machine("idle", { idle: { go: f.to("busy", (_, id: string) => ({ id })) }, busy: f.discard })':
     ["The mapper at idle.go returns data, and 'busy' stores none. Declare it with data<Data>"],
+  'f.machine("idle", { idle: { go: f.to("full", async (_, id: string) => ({ id })) }, full: {} })':
+    [
+      "The mapper at idle.go returns a promise, and a mapper cannot wait. Await it in work such as run(service, { ... })",
+    ],
   'f.machine("idle", { idle: { go: "busy" }, busy: { load: f.task({ done: (ok: boolean) => (ok ? "idle" : "busy"), fail: "idle" }) } })':
     [
       "done and fail at busy.load take a state, to(state, (data, result) => ...) or a list of them. To read the result, declare it: task(data<Result>, { ... })",

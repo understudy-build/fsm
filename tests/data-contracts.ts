@@ -20,6 +20,23 @@ const inbox = f.machine("idle", {
 export const reason: f.ReasonOf<typeof inbox> = "busy"
 export const output: OutputOf<typeof inbox> = "rang"
 f.actor(inbox, { onOutput: (item) => item satisfies "rang" })
+// A mapper decides at once. A promise would be stored as the data, and a refusal in it would not count.
+export const waits = f.machine("idle", {
+  // @ts-expect-error a mapper cannot wait for its data
+  idle: { go: f.to("full", async (_, id: string) => ({ id })) },
+  full: {},
+})
+export const refusesLate = f.machine("idle", {
+  // @ts-expect-error a mapper cannot wait for a refusal
+  idle: { go: f.to("full", async () => f.refuse("no")) },
+  full: {},
+})
+export const mayWait = f.machine("idle", {
+  // @ts-expect-error a mapper cannot wait in some cases only
+  idle: { go: f.to("full", (_, id: string) => (id ? { id } : Promise.resolve({ id }))) },
+  full: {},
+})
+
 // @ts-expect-error the machine emits
 f.actor(inbox)
 
