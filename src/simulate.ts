@@ -272,6 +272,7 @@ function branch(
     fail: (fault: Fault, path?: Path) => void
     /** Someone looks at how the simulation came here, not only at where it is. */
     recall: () => void
+    birth: (path: Path) => void
   },
 ) {
   const pending = new Map<number, RuntimeOp>()
@@ -303,6 +304,7 @@ function branch(
         item === undefined ? [name] : [name, encodeKey(item)],
         ...path,
       ]
+      session.birth(below())
       const family = families.get(name) ?? new Map()
       families.set(name, family)
       const node = branch(
@@ -319,6 +321,7 @@ function branch(
             }),
           step: (step, path) => session.step(step, below(path)),
           fail: (fault, path) => session.fail(fault, below(path)),
+          birth: (path) => session.birth(below(path)),
         },
       )
       family.set(item, { id, node })
@@ -589,6 +592,7 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
     history,
     until,
     from,
+    onBirth,
     onStep,
     recall = () => {},
     // A command throws what its machine threw, unless the caller wants to go on like a live actor.
@@ -602,6 +606,8 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
     until?: (view: Runtime, cut: Advance) => boolean
     /** A position to start at, without a subscriber. */
     from?: Pick<Services, "children"> & { readonly restore: Node; readonly now: number }
+    /** Called before a child reads its `initial`. */
+    onBirth?: (path: Path) => void
     onStep?: (step: Transition<Snapshot, Event, unknown, unknown>, path: Path) => void
     onError?: (fault: Fault, path: Path) => void
   },
@@ -623,6 +629,7 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
         onStep?.(step, path)
       },
       fail: (fault, path = []) => onError(fault, path),
+      birth: (path) => onBirth?.(path),
       record: (action) => trace.push(action),
       recall: () => recall("history"),
     },

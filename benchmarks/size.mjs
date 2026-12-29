@@ -16,13 +16,13 @@ import { checkTable } from "./docs.mjs"
 const budgets = new Map(
   Object.entries({
     machine: 1522,
-    actor: 2330,
-    "machine,actor": 3375,
+    actor: 2350,
+    "machine,actor": 3400,
     "machine,after": 3790,
     "machine,task": 3990,
     "machine,task,after": 4720,
-    "machine,actor,after": 5735,
-    "machine,actor,task": 5790,
+    "machine,actor,after": 5760,
+    "machine,actor,task": 5815,
     "machine,after,task,actor": 6630,
     "machine,actor,child": 7041,
     "machine,actor,group,child": 7246,
@@ -40,7 +40,7 @@ const budgets = new Map(
     inspect: 12790,
     visual: 49572,
     "toggle consumer": 1576,
-    "actor consumer": 3440,
+    "actor consumer": 3470,
     "request consumer": 5930,
   }),
 )

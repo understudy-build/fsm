@@ -31,6 +31,7 @@ import {
   running,
   teller,
   type Entry,
+  type Phase,
   type Scope,
 } from "./journal.js"
 import type { RuntimeModel } from "./machine.js"
@@ -255,8 +256,8 @@ export type Recording = {
   readonly since: number
   /** The position before the first step, as `restore` takes it. */
   readonly start: Node
-  /** Whether the actor had no subscriber then, so that no work ran. */
-  readonly idle?: boolean
+  /** What the actor was doing then. Work starts only with a subscriber. */
+  readonly phase?: Phase
   readonly steps: readonly Recorded[]
   /** Older steps that the limit pushed out. */
   readonly dropped: number
@@ -279,7 +280,6 @@ export function record(
   const { limit = 1000 } = options
   if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError(`Invalid limit: ${limit}`)
   let scope = actorOf(target)?.log.root
-  const own = !scope
   if (scope) scope.log.limit = Math.max(scope.log.limit, limit)
   else {
     const waitersOf = (live: object): Waiters =>
@@ -288,10 +288,13 @@ export function record(
     if (!get || !children || !(observers in target))
       invalid("Pass record an actor. Production builds cannot find it from a view")
     const waiters = waitersOf(target)
-    scope = follow(children, { get, waiters, limit, live: waiters.running?.() ?? true })
+    const live = waiters.running?.() ?? true
+    const phase = live ? "running" : waiters.ran ? "paused" : "waiting"
+    scope = follow(children, { get, waiters, limit, phase })
     descend(children, scope, waitersOf)
   }
   const { log } = scope
+  log.readers = (log.readers ?? 0) + 1
   let frozen: Required<Recording> | undefined
   function read(): Required<Recording> {
     if (frozen) return frozen
@@ -305,8 +308,8 @@ export function record(
     get start() {
       return read().start
     },
-    get idle() {
-      return read().idle
+    get phase() {
+      return read().phase
     },
     get steps() {
       return read().steps
@@ -322,8 +325,9 @@ export function record(
         ),
       ) as Recording,
     stop() {
-      frozen ??= read()
-      if (own) forget(scope)
+      if (frozen) return
+      frozen = read()
+      if (!--log.readers!) forget(log.root)
     },
   }
 }

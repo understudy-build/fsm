@@ -52,10 +52,15 @@ export type Waiter = (step: NonNullable<Moment["step"]>, moment: Moment) => void
 /** Who follows the deliveries of an actor. The journal hears the rest too, in production once `record` asks. */
 export interface Waiters extends Set<Waiter> {
   running?: () => boolean
+  /** Whether a subscriber ever came. The children and tasks of a paused actor can outlive it. */
+  ran?: true
   /** Called when a subscriber arrives or a parent resumes, which can start work. */
   resumed?: () => void
-  /** Called with everything that was thrown. `last` when it ended the delivery just traced. */
-  failed?: (cause: unknown, last?: true) => void
+  /**
+   * Called with everything that was thrown. `last` when it ended the delivery just traced. Answers
+   * "told" when a journal keeps it, so that no owner above tells it again.
+   */
+  failed?: (cause: unknown, last?: true) => "told" | undefined
 }
 
 export type Inbox = readonly [

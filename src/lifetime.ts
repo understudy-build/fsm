@@ -59,8 +59,11 @@ export type Owner = {
   commit: (state: Snapshot) => void
   report: Report
 }
-/** The machine handled a routed cause, even if it refused the reply. A missing listener is safe. */
-export type Report = (cause: unknown, routed?: true) => void
+/**
+ * The machine handled a `routed` cause, even if it refused the reply. A missing listener is safe. A child
+ * passes on a cause that its journal has `told`.
+ */
+export type Report = (cause: unknown, heard?: "routed" | "told") => void
 export type Host = {
   owner: Owner | undefined
   entry: Entry<Snapshot> | undefined
@@ -166,7 +169,7 @@ export function manage(plans: readonly Job[], host: Host): Work {
                   )
                 }
                 // Every failure ends in the private reply that its declaration reserves.
-                if (event.type.endsWith(".fail")) report(event.data, true)
+                if (event.type.endsWith(".fail")) report(event.data, "routed")
                 return true
               },
             })

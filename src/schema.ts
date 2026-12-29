@@ -98,7 +98,7 @@ export function schema(validator: Schema<unknown>): unknown {
         const { issues } = result
         const reason: Invalid = { type: "invalid", state: step.state, issues }
         return Object.defineProperty({ status: "refused" as const, reason }, fault, {
-          value: (report: Report) => report(new ValidationError(issues), true),
+          value: (report: Report) => report(new ValidationError(issues), "routed"),
         })
       }
       const value = share(result.value, {

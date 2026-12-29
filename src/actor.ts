@@ -289,12 +289,12 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     return current
   }
 
-  function report(cause: unknown, routed?: true) {
-    if (control && !routed) return control.onError(cause)
-    if (!routed) waiters.failed?.(cause)
+  function report(cause: unknown, heard?: "routed" | "told") {
+    if (control && !heard) return control.onError(cause)
+    heard ??= waiters.failed?.(cause)
     try {
       if (opts?.onError) return opts.onError(cause)
-      if (owner || routed) return owner?.report(cause, routed)
+      if (owner || heard === "routed") return owner?.report(cause, heard)
     } catch (error) {
       cause = error
     }
@@ -392,9 +392,12 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
             trace(cancelled, mail)
             waiters.failed?.(cause, true)
             mail.commit?.(cancelled)
-            if (control) control.onError(cause, mail.event)
             // Only a direct caller can catch a reducer error. A nested sender already got "queued".
-            else if (mail === message && (mail.origin || !mail.accept)) throw cause
+            const direct = mail === message && (mail.origin || !mail.accept)
+            if (control) {
+              control.onError(cause, mail.event)
+              if (direct) return first
+            } else if (direct) throw cause
             else report(cause)
           }
         }
@@ -439,6 +442,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
 
   function resume() {
     waiters.resumed?.()
+    waiters.ran = true
     drain()
   }
 

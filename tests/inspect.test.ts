@@ -3,7 +3,7 @@ import { runInNewContext } from "node:vm"
 
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest"
 
-import { resource, watch } from "../src/activities.js"
+import { batch, resource, watch } from "../src/activities.js"
 import { child, group, join, parallel } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { explain, record } from "../src/inspect.js"
@@ -801,8 +801,8 @@ test("a child that fails to start is a difference only when it did not fail then
   expect(rerun(bad, app)).toMatchObject({ status: "different", step: 0 })
 })
 
-test("reproduce refuses a recording whose idle is not a boolean", () => {
-  const recording = { version: 1, start: { state: "idle" }, steps: [], dropped: 0, idle: "false" }
+test("reproduce refuses a recording whose phase is unknown", () => {
+  const recording = { version: 1, start: { state: "idle" }, steps: [], dropped: 0, phase: "idle" }
   expect(() => reproduce(opening, recording as never)).toThrow("Expected a recording")
 })
 
@@ -1011,6 +1011,101 @@ for (const build of builds) {
     })
   })
 
+  test(`two guards that throw the same error are two throws, in ${build}`, () => {
+    const shared = new Error("bad guard")
+    const when = (): never => {
+      throw shared
+    }
+    const kid = f.machine("on", { on: { tick: f.after(5, { when, next: "off" }) }, off: {} })
+    const model = f.machine("on", {
+      on: { left: child(kid), right: child(kid) },
+    })
+    const tell = () => {
+      const app = f.actor(model, { run: "observed", onError() {} })
+      const tape = record(app)
+      app.subscribe(() => {})
+      expect(tape.steps.filter(({ status }) => status === "failed")).toHaveLength(2)
+      return tape
+    }
+    expect(rebuilt(build, model, tell)).toEqual({ status: "same", state: "on" })
+  })
+
+  test(`a direct send that throws starts no work again, in ${build}`, () => {
+    const fail = (): never => {
+      throw new Error("bad mapper")
+    }
+    const kid = f.machine("on", {
+      on: { tick: f.after(5, { when: fail, next: "off" }) },
+      off: {},
+    })
+    const model = f.machine("on", { on: { go: f.to("off", fail), kid: child(kid) }, off: {} })
+    const tell = () => {
+      const app = f.actor(model, { onError() {} })
+      onTestFinished(() => app.stop())
+      const tape = record(app)
+      expect(() => app.attempt("go")).toThrow("bad mapper")
+      return tape
+    }
+    expect(rebuilt(build, model, tell)).toEqual({ status: "same", state: "on" })
+  })
+
+  test(`a step limit that a subscriber hits is recorded once, in ${build}`, () => {
+    vi.stubEnv("NODE_ENV", build)
+    const done = f.machine("done", { done: {} })
+    const model = f.machine("on", { on: { kid: child(done, { done: { done: f.to("on") } }) } })
+    const app = f.actor(model, { run: "observed" })
+    const tape = record(app)
+    expect(() => app.subscribe(() => {})).toThrow(f.FeedbackLoop)
+    expect(tape.steps.filter(({ status }) => status === "failed")).toHaveLength(1)
+  })
+
+  test(`an actor that was restored and never ran has no children or work, in ${build}`, () => {
+    const model = f.machine("here", {
+      here: {
+        nudge: f.stay(),
+        door: child(lamp),
+        load: f.task({ done: "gone", fail: "gone", onUnsubscribe: "finish" }),
+      },
+      gone: {},
+    })
+    const restore = { state: "here", children: { door: { state: "on", children: {} } } }
+    vi.stubEnv("NODE_ENV", build)
+    const app = f.actor(model, {
+      run: "observed",
+      restore: restore as never,
+      tasks: { load: () => new Promise<never>(() => {}) },
+    })
+    const tape = record(app)
+    app.attempt("nudge")
+    expect(tape.phase).toBe("waiting")
+    const { status, sim } = reproduce(model, tape)
+    expect([status, sim.children.door, sim.pending]).toEqual(["same", undefined, []])
+    onTestFinished(app.subscribe(() => {}))
+    vi.advanceTimersByTime(5)
+    const later = reproduce(model, tape)
+    expect([later.status, later.sim.children.door!.get().state]).toEqual(["same", "off"])
+  })
+
+  test(`work of a state that a paused actor entered waits for a subscriber, in ${build}`, () => {
+    const model = f.machine("off", {
+      off: { go: "calls" },
+      calls: {
+        nudge: f.stay(),
+        all: batch<number>()(() => [] as string[], { done: "done", fail: "off" }),
+      },
+      done: {},
+    })
+    const tell = () => {
+      const app = f.actor(model, { run: "observed", tasks: { all: async () => 1 } })
+      app.subscribe(() => {})()
+      app.attempt("go")
+      const tape = record(app, { limit: 1 })
+      app.attempt("nudge")
+      return tape
+    }
+    expect(rebuilt(build, model, tell).status).toBe("same")
+  })
+
   test(`a recording that starts in a pause still has the children, in ${build}`, () => {
     const door = f.machine("shut", {
       shut: { open: "open" },
@@ -1044,19 +1139,69 @@ for (const build of builds) {
   })
 }
 
-test("reproduce tells the keys 1 and '1' apart", () => {
+test("reproduce tells the keys 1, '1' and 1n apart", () => {
   const row = f.machine("on", { on: { tick: f.after(5, "off") }, off: {} })
-  const list = (ids: readonly (string | number)[]) =>
+  const list = (ids: readonly (string | number | bigint)[]) =>
     f.machine("on", { on: { rows: child(row).each(() => ids) } })
   const clock = virtualClock()
   const app = f.actor(list([1, "1"]), { clock })
   onTestFinished(() => app.stop())
   clock.advance(5)
   expect(rerun(list([1, "1"]), app)).toEqual({ status: "same", state: "on" })
-  expect(rerun(list(["1", 1]), app)).toMatchObject({
-    status: "different",
-    why: '"tick.after" in rows[1] came next then, and "tick.after" in rows["1"] comes next now',
+  for (const [other, name] of [
+    ["1", '"1"'],
+    [1n, "1n"],
+  ] as const)
+    expect(rerun(list([other, 1]), app)).toMatchObject({
+      status: "different",
+      why: `"tick.after" in rows[1] came next then, and "tick.after" in rows[${name}] comes next now`,
+    })
+})
+
+test("recorders of a production actor come and go without a trace in each other", () => {
+  vi.stubEnv("NODE_ENV", "production")
+  const door = f.machine("shut", { shut: { open: "open" }, open: { close: "shut" } })
+  const model = f.machine("on", { on: { nudge: f.stay(), door: child(door) } })
+  const app = f.actor(model, { run: "observed" })
+  const leave = app.subscribe(() => {})
+  const seen = ({ steps }: ReturnType<typeof record>) =>
+    steps.map(({ status, event }) => event?.type ?? status)
+  const old = record(app)
+  old.stop()
+  const kid = record(app.children.door!)
+  const [all, twin] = [record(app), record(app)]
+  app.children.door!.attempt("open")
+  old.stop()
+  kid.stop()
+  twin.stop()
+  app.children.door!.attempt("close")
+  leave()
+  app.subscribe(() => {})
+  app.attempt("nudge")
+  expect(seen(old)).toEqual([])
+  expect(seen(kid)).toEqual(["open"])
+  expect(seen(twin)).toEqual(["open"])
+  expect(seen(all)).toEqual(["open", "close", "paused", "paused", "resumed", "resumed", "nudge"])
+  app.stop()
+})
+
+test("a child starts where it did then, also after one of the same name was restored", () => {
+  const row = f.machine({ state: "on", data: 0 }, { on: f.data<number> })
+  const model = f.machine("list", {
+    list: { row: child(row), leave: "away" },
+    away: { back: "list" },
   })
+  const restore = {
+    state: "list",
+    children: { row: { state: "on", data: 7, children: {} } },
+  }
+  const app = f.actor(model, { restore: restore as never })
+  onTestFinished(() => app.stop())
+  app.attempt("leave")
+  app.attempt("back")
+  const { sim } = reproduce(model, record(app))
+  expect(app.children.row!.get().data).toBe(0)
+  expect(sim.children.row!.get().data).toBe(0)
 })
 
 test("a stopped production recording leaves nothing in the actor", async () => {
@@ -1083,4 +1228,30 @@ test("a stopped production recording leaves nothing in the actor", async () => {
   collect()
   expect(refs.map((ref) => ref.deref())).toEqual([undefined, undefined])
   expect(app.children.note!.get()).toEqual({ state: "on" })
+})
+
+test("a closed child does not keep a stopped production recording, nor show it", async () => {
+  setFlagsFromString("--expose-gc")
+  const collect = runInNewContext("gc") as () => void
+  vi.stubEnv("NODE_ENV", "production")
+  const model = f.machine("on", {
+    on: { ping: f.stay((_data, _ping: { n: number }) => {}), lamp: child(lamp), leave: "off" },
+    off: {},
+  })
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  const closed = app.children.lamp!
+  const ref = (() => {
+    const tape = record(app)
+    const ping = { n: 1 }
+    app.attempt("ping", ping)
+    app.attempt("leave")
+    tape.stop()
+    return new WeakRef(ping)
+  })()
+  expect(record(closed).steps).toEqual([])
+  vi.useRealTimers()
+  await new Promise((done) => setTimeout(done))
+  collect()
+  expect(ref.deref()).toBeUndefined()
 })

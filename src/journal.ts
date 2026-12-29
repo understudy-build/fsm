@@ -78,14 +78,18 @@ export type Scope = {
   closing: Visit[]
   /** Why no work runs: nobody has subscribed yet, the last subscriber left, or the actor stopped. */
   over?: "wait" | "pause" | "stop" | undefined
-  /** What to undo when a production recording stops. */
-  readonly undo: (() => void)[]
+  /** How a production recording lets go of it. The runtime drops everything else by itself. */
+  readonly undo?: (() => void)[] | undefined
 }
+/**
+ * What an actor was doing at some moment: still `waiting` for its first subscriber, `starting` because
+ * that one just came, `running`, or `paused` with the children and tasks that outlive a subscriber.
+ */
+export type Phase = "waiting" | "starting" | "running" | "paused"
 type Segment = {
   readonly start: Node
   readonly at: number
-  /** Whether the actor had no work running at the start, for lack of a subscriber. */
-  readonly idle: boolean
+  readonly phase: Phase
   readonly entries: Entry[]
 }
 /** The history of an actor and everything below it, oldest first. */
@@ -98,12 +102,18 @@ export type Log = {
   limit: number
   dropped: number
   turning?: boolean
+  /** The recorders that still follow a production actor. */
+  readers?: number
+  /** The last step limit that was hit, which is thrown on after it is told. */
+  loop?: unknown
 }
 
 const scopes = /* @__PURE__ */ new WeakMap<object, Scope>()
 const reads = /* @__PURE__ */ new WeakMap<object, { scope: Scope; visit: Visit }>()
 const told = /* @__PURE__ */ new WeakMap<Cursor, Entry>()
 const owners = /* @__PURE__ */ new WeakMap<object, Pick<Scope, "name" | "id" | "above">>()
+/** The scopes that follow one actor. A child can be in a recording of its own and in one of its parent. */
+const followers = /* @__PURE__ */ new WeakMap<Waiters, Set<Scope>>()
 /** Actors that run now, for `explain()` without arguments. */
 const roots = /* @__PURE__ */ new Set<WeakRef<Scope>>()
 
@@ -174,16 +184,16 @@ type Source = {
   readonly owner?: Partial<Owner> | undefined
   readonly origin?: boolean
   readonly limit?: number
-  /** Whether the session already runs, as when `record` finds it. */
-  readonly live?: boolean
+  /** What the session does already when `record` finds it. */
+  readonly phase?: Phase
 }
 
 /** Follow a session from its creation, or from now on when `record` calls. */
-export function follow(handles: Handles, source: Source & { live: boolean }): Scope
+export function follow(handles: Handles, source: Source & { phase: Phase }): Scope
 export function follow(handles: Handles, source: Source): Scope | undefined
 export function follow(handles: Handles, source: Source): Scope | undefined {
   if (muted) return undefined
-  const { model, get, owner, waiters, limit = 100 } = source
+  const { model, get, owner, waiters, limit = 100, phase = "waiting" } = source
   const clock = source.clock ?? (handles[jobs] ?? handles[tree])?.clock
   const place = owner && owners.get(owner)
   const now = place?.above?.now ?? (() => clock?.now ?? Date.now())
@@ -205,8 +215,8 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
     state,
     ending: [],
     closing: [],
-    over: source.live ? undefined : "wait",
-    undo: [() => scopes.delete(handles)],
+    over: phase === "waiting" ? "wait" : phase === "paused" ? "pause" : undefined,
+    undo: source.phase && [],
   }
   const log: Log = place?.above?.log ?? {
     segments: [],
@@ -220,35 +230,56 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
   scopes.set(handles, scope)
   if (scope.above) {
     scope.above.below.add(scope)
-    if (!source.live) teller(scope.above).last?.starts.push(title(scope.above, label(scope)))
-  } else log.segments.push({ start: log.capture(), at, idle: !source.live, entries: [] })
+    if (scope.over === "wait")
+      teller(scope.above).last?.starts.push(title(scope.above, label(scope)))
+  } else log.segments.push({ start: log.capture(), at, phase, entries: [] })
   if (source.origin) {
     roots.add(new WeakRef(scope))
     // A page can create actors for hours before anyone asks for them.
     if (roots.size % 100 === 0) running()
   }
-  if (!source.live) write(scope, { kind: "start" })
+  if (scope.over === "wait") write(scope, { kind: "start" })
   if (waiters) {
-    // A child of a paused parent stays paused, whoever subscribes to it.
-    waiters.resumed = () => {
-      if (waiters.running!()) resumed(scope)
-    }
-    waiters.failed = (cause, last) => failed(scope, { cause, last })
+    const team = teamOf(waiters).add(scope)
     const visit: Waiter = (step, moment) => note(scope, step, moment)
     waiters.add(visit)
-    scope.undo.push(() => {
+    scope.undo?.push(() => {
       waiters.delete(visit)
-      delete waiters.resumed
-      delete waiters.failed
+      team.delete(scope)
     })
   }
+  scope.undo?.push(() => {
+    // A recording that began later can have taken its place.
+    if (scopes.get(handles) === scope) scopes.delete(handles)
+  })
   return scope
 }
 
-/** Let go of an actor and everything below it, so that its past can leave memory before it does. */
-export function forget({ undo, below }: Scope) {
-  for (const step of undo) step()
-  for (const child of below) forget(child)
+/** The scopes that hear everything an actor does. The hooks outlive them, so they must not hold one. */
+function teamOf(waiters: Waiters) {
+  const found = followers.get(waiters)
+  if (found) return found
+  const team = new Set<Scope>()
+  followers.set(waiters, team)
+  waiters.resumed = () => {
+    // A child of a paused parent stays paused, whoever subscribes to it.
+    if (waiters.running!()) for (const scope of team) resumed(scope)
+  }
+  waiters.failed = (cause, last) => {
+    for (const scope of team) failed(scope, { cause, last })
+    return team.size ? "told" : undefined
+  }
+  return team
+}
+
+/** Let go of an actor, so that its past can leave memory before it does. */
+function leave({ undo }: Scope) {
+  for (const step of undo?.splice(0) ?? []) step()
+}
+/** Let go of an actor and everything below it. */
+export function forget(scope: Scope) {
+  leave(scope)
+  for (const child of scope.below) forget(child)
 }
 
 /** A session that restores children knows their position once its work exists. */
@@ -263,16 +294,13 @@ export function placed(handles: object) {
 function resumed(scope: Scope) {
   if (!scope.over) return
   const { segments } = scope.log
-  // The children of a paused actor can have taken events, which only the log tells.
-  const { over, last } = scope
-  const fresh =
-    over === "wait" && last?.kind === "start" && segments.at(-1)!.entries.at(-1) === last
+  const fresh = scope.over === "wait" && scope.last?.kind === "start"
   scope.over = undefined
   scope.visit.until = undefined
   if (!fresh) write(scope, { kind: "resume" })
   // Nothing happened before the first subscriber, so the timers of a recording count from here.
   else if (!scope.above) {
-    segments[0] = { ...segments[0]!, at: scope.now(), idle: false }
+    segments[0] = { ...segments[0]!, at: scope.now(), phase: "starting" }
   }
 }
 
@@ -298,7 +326,6 @@ export function region(handles: object, { parent, name, model, get }: RegionSour
     over: "wait",
     ending: [],
     closing: [],
-    undo: [],
   }
   above.below.add(scope)
   scopes.set(handles, scope)
@@ -367,7 +394,7 @@ function write(
       log.segments.push({
         start: log.capture(),
         at: scope.now(),
-        idle: !!log.root.over,
+        phase: phaseOf(log.root),
         entries: [],
       })
       if (log.segments.length > 2) log.dropped += log.segments.shift()!.entries.length
@@ -375,6 +402,10 @@ function write(
   }
   return entry
 }
+
+/** What an actor does between two steps. One that stopped starts from nothing, if it ever does again. */
+const phaseOf = ({ over }: Scope): Phase =>
+  over === "pause" ? "paused" : over ? "waiting" : "running"
 
 function note(scope: Scope, step: NonNullable<Moment["step"]>, moment: Moment) {
   const event = moment.event as Event | undefined
@@ -389,6 +420,8 @@ function note(scope: Scope, step: NonNullable<Moment["step"]>, moment: Moment) {
       const during = teller(scope.above).over === "stop" ? "stop" : undefined
       // A child that finished ended by itself, like a task that replied.
       if (!finished(scope, scope.state)) stop(scope.above, { name: label(scope), during })
+      // A handle to it can live on. What its cleanup throws is told by the parent.
+      leave(scope)
     } else write(scope, { kind })
     return
   }
@@ -427,16 +460,15 @@ export function bound(handles: object, send: object) {
 
 /** Something was thrown. It ended the `last` delivery, or it is an error that no route handles. */
 function failed(scope: Scope, { cause, last }: { cause: unknown; last?: true | undefined }) {
+  const { log } = scope
   if (!last) {
-    const before = scope.log.segments.at(-1)!.entries.at(-1)
-    // The same error can pass through several owners.
-    if (!before || !("cause" in before) || !Object.is(before.cause, cause))
-      write(scope, { kind: "error", cause })
+    if (!log.loop || log.loop !== cause) write(scope, { kind: "error", cause })
     return
   }
   const entry = scope.last
   // The step limit interrupts the work, and looks like the last subscriber leaving.
   if (entry?.kind === "pause") {
+    log.loop = cause
     Object.assign(entry, { kind: "error" })
     scope.over = undefined
     scope.visit.until = undefined
@@ -521,13 +553,15 @@ export function late(handles: object, event: Event) {
 /** Follow the children that a production actor has and will start, since no session announces them there. */
 export function descend(handles: Handles, scope: Scope, waitersOf: (child: object) => Waiters) {
   const hooks = handles[tree]?.hooks
+  const known = new WeakSet<Live>()
   let found = true
   function visit() {
     // Regions are not here: they move in the steps of their parent.
     for (const family of scope.branches()?.values() ?? [])
       for (const { member, id, child } of family.values()) {
         const live = (child.active as { ref: Live } | undefined)?.ref
-        if (!live || scopes.get(live.children)?.log === scope.log) continue
+        if (!live || known.has(live)) continue
+        known.add(live)
         const owner = { terminal: (state: Snapshot) => terminal(member, state) }
         owners.set(owner, { name: member.name, id, above: scope })
         const next = follow(live.children, {
@@ -535,14 +569,14 @@ export function descend(handles: Handles, scope: Scope, waitersOf: (child: objec
           owner,
           waiters: waitersOf(live),
           // A child that starts later has a first state to tell.
-          live: found,
+          phase: found ? "running" : "waiting",
         })
         next.over = scope.over && "pause"
         descend(live.children, next, waitersOf)
       }
   }
   hooks?.add(visit)
-  scope.undo.push(() => hooks?.delete(visit))
+  scope.undo?.push(() => hooks?.delete(visit))
   visit()
   found = false
 }
