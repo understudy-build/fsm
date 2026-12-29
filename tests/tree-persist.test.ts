@@ -966,3 +966,49 @@ test("persister and asyncPersister attach to tree actors on child commits, joins
   expect(resumedPanel.children.form).toBeUndefined()
   resumedPanel.stop()
 })
+
+test.each(["running", "paused"])(
+  "a child result that its %s parent throws on is reported, and the last good tree stays",
+  (phase) => {
+    const leaf = f.machine("open", { open: { finish: "done" }, done: {} })
+    const page = f.machine("on", {
+      on: {
+        nudge: f.stay(),
+        leaf: child(leaf, {
+          done: {
+            done: f.to("end", () => {
+              throw new Error("bad result")
+            }),
+          },
+        }),
+      },
+      end: {},
+    })
+    const saved = new Map<string, string>()
+    const errors: string[] = []
+    const app = f.actor(page, { run: "observed", onError() {} })
+    const leave = app.subscribe(() => {})
+    const stop = persist
+      .persister(
+        {
+          getItem: (key) => saved.get(key) ?? null,
+          setItem: (key, value) => void saved.set(key, value),
+        },
+        persist.tree(page),
+        { onError: ({ status }) => errors.push(status) },
+      )
+      .attach(app, "page")
+    app.attempt("nudge")
+    const before = saved.get("page")
+    if (phase === "paused") leave()
+    app.children.leaf!.attempt("finish")
+    expect(errors).not.toEqual([])
+    errors.length = 0
+    app.attempt("nudge")
+    expect(errors).not.toEqual([])
+    expect(new Set(errors)).toEqual(new Set(["invalid"]))
+    expect(saved.get("page")).toBe(before)
+    stop()
+    app.stop()
+  },
+)

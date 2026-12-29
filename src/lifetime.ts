@@ -49,6 +49,7 @@ export type Reply = {
   outcome?: Run["outcome"]
   event: Event
   accept: () => boolean
+  /** Hears the step before anyone else, or `cancelled` when a mapper or a guard threw on the event. */
   commit?: (step: { readonly status: string; readonly [fault]?: (report: Report) => void }) => void
 }
 export type Owner = {

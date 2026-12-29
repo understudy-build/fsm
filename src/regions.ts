@@ -204,7 +204,7 @@ function region(
           if (control) for (const output of step.outputs) control.onOutput(output)
         }
       },
-      cancel: () => void trace(cancelled),
+      cancel: (): undefined => void trace(cancelled),
       close() {
         app.view()
         if (nested) refs = { ...handles }
@@ -264,9 +264,10 @@ function region(
     leave(kind: "leave" | "pause" | "stop", mail: Part): Commit {
       const commit = work?.prepare({ kind, ...current!.app.get() }, { tells: mail.tells } as Part)
       return (after) => {
-        const tell = kind === "pause" ? current!.cancel : current!.close()
+        // A cleanup can start the work again, so end the waits before any of them runs.
+        const tell = kind === "pause" ? current!.cancel() : current!.close()
         commit?.(after)
-        mail.tells!.push(tell)
+        if (tell) mail.tells!.push(tell)
       }
     },
     working: () => handles[jobs],

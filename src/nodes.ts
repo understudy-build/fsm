@@ -147,7 +147,8 @@ function parser(
     const fail = (message: string, field: string[] = []) => reject([...path, ...field], message)
     if (!record(input) || !record(input.children)) return fail("Expected a state and its children")
     const { children: nodes, completion, work, regions, ...own } = input
-    if (completion === "pending") return fail("Parent did not accept child completion")
+    if (completion === "pending" || completion === "failed")
+      return fail("Parent did not accept child completion")
     const refused = completion === "refused"
     if (completion !== undefined && !refused) return fail("Unexpected completion", ["completion"])
     const checked = validateSync(stateSchema, own)

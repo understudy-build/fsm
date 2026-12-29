@@ -37,7 +37,8 @@ export function hold({ work, regions }: Required<Held>): Held {
 
 export type Node = Snapshot &
   Held & {
-    readonly completion?: "pending" | "refused"
+    /** Why the parent has not taken the result of a finished child. One that threw on it `failed`. */
+    readonly completion?: "pending" | "refused" | "failed"
     readonly children: Readonly<Record<string, Node | Readonly<Record<string, Node>>>>
   }
 

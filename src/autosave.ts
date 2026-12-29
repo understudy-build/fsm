@@ -1,10 +1,10 @@
 import { observers, type Observable } from "./actor.js"
 import { stopped, type Snapshot } from "./model.js"
-import type { Waiter } from "./send.js"
+import type { Waiter, Waiters } from "./send.js"
 import { jobs, tree, type Live } from "./tree.js"
 
 /** Whether a child will still start or hand over its result, so that a later save can hold it. */
-function unsettled(app: Live): boolean {
+function unsettled(app: Child): boolean {
   const branch = app.children[tree]
   if (!branch) return false
   if (branch.phase() === "starting") return true
@@ -18,13 +18,19 @@ function unsettled(app: Live): boolean {
       if (active) {
         if (unsettled(active.ref)) return true
         // A child that failed stays missing. Let the codec reject the tree, so that `onError` hears it.
-      } else if ((!saved || saved.completion === "pending") && branch.phase() !== "settled")
-        return true
+      } else if (branch.phase() !== "settled") {
+        // A parent that threw on a result starts its work again only while it runs.
+        const waits =
+          saved?.completion === "failed"
+            ? app[observers]?.running?.()
+            : saved?.completion === "pending"
+        if (!saved || waits) return true
+      }
     }
   return false
 }
 
-type Child = Live & { readonly [observers]?: Set<Waiter> }
+type Child = Live & { readonly [observers]?: Waiters | undefined }
 /** Every live child below an actor. */
 function descendants(app: Live, found = new Set<Child>()): Set<Child> {
   for (const family of app.children[tree]?.branches()?.values() ?? [])

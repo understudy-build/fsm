@@ -783,3 +783,26 @@ it("rejects regions it cannot run", () => {
   })
   expect(() => f.machine("on", { on: parallel({ eager }) })).toThrow("cannot emit")
 })
+
+it("does not cancel a wait of a region that starts while its actor pauses", async () => {
+  const job = f.machine("idle", { idle: { start: "busy" }, busy: { finish: "done" }, done: {} })
+  const model = f.machine("on", { on: parallel({ job })({ listen: watch({}) }) })
+  let again = true
+  let outcome: Promise<unknown> | undefined
+  const app = f.actor(model, {
+    run: "observed",
+    watch: {
+      listen: () => () => {
+        if (!again) return
+        again = false
+        app.subscribe(() => {})
+        outcome = waitFor(app.children.job!.view.send.start!(), "done")
+      },
+    },
+  })
+  const leave = app.subscribe(() => {})
+  leave()
+  app.children.job!.attempt("finish")
+  expect(await outcome).toEqual({ status: "done", state: "done" })
+  app.stop()
+})

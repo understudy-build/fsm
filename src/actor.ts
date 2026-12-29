@@ -394,6 +394,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
             trace(cancelled, mail)
             if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
               threw(handles, cause)
+            mail.commit?.(cancelled)
             control?.onError(cause, mail.event)
             // Only a direct caller can catch a reducer error. A nested sender already got "queued".
             if (mail === message && (mail.origin || !mail.accept)) throw cause

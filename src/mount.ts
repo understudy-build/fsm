@@ -160,9 +160,11 @@ export function mount(plans: readonly Plan[], host: Host): Work {
             event,
             accept: retained,
             commit: (step) => {
-              const accepted = step.status === "accepted"
+              const { status } = step
+              const accepted = status === "accepted"
+              const completion = status === "cancelled" ? "failed" : "refused"
               step[fault]?.(host.report)
-              slot.child = { saved: accepted ? result : { ...result, completion: "refused" } }
+              slot.child = { saved: accepted ? result : { ...result, completion } }
               if (!accepted) ping()
             },
           })
