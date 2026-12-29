@@ -1,7 +1,8 @@
 import { observers, type Observable } from "./actor.js"
+import { listen, type Inbox } from "./inbox.js"
 import { stopped, type Snapshot } from "./model.js"
-import type { Waiter, Waiters } from "./send.js"
-import { jobs, tree, type Live } from "./tree.js"
+import type { Waiter } from "./send.js"
+import { hook, jobs, tree, type Live } from "./tree.js"
 
 /** Whether a child will still start or hand over its result, so that a later save can hold it. */
 function unsettled(app: Child): boolean {
@@ -30,7 +31,7 @@ function unsettled(app: Child): boolean {
   return false
 }
 
-type Child = Live & { readonly [observers]?: Waiters | undefined }
+type Child = Live & { readonly [observers]?: Inbox }
 /** Every live child below an actor. */
 function descendants(app: Live, found = new Set<Child>()): Set<Child> {
   for (const family of app.children[tree]?.branches()?.values() ?? [])
@@ -51,8 +52,8 @@ export function watchActor(
   app: Observable<Snapshot> & Partial<Live>,
   { isTree, moved, onCommit }: Following,
 ): () => void {
-  const waiters = app[observers]
-  if (!waiters) return () => {}
+  const inbox = app[observers]
+  if (!inbox.lifetime) return () => {}
   let unlisten: (() => void) | undefined
   let active = true
   // A step came while part of the tree was still starting.
@@ -60,7 +61,7 @@ export function watchActor(
   function detach() {
     if (!active) return
     active = false
-    waiters!.delete(onState)
+    inbox.waiters?.delete(onState)
     unlisten?.()
     unlisten = undefined
   }
@@ -86,14 +87,14 @@ export function watchActor(
     for (const [child, leave] of heard) if (!live.has(child)) leave()
     for (const child of live) {
       if (heard.has(child)) continue
-      const replies = child[observers]
-      const starts = child.children[tree]?.hooks
-      replies?.add(onReply)
-      starts?.add(onStart)
+      const replies = child[observers]!
+      const branch = child.children[tree]
+      listen(replies, onReply)
+      if (branch) hook(branch, onStart)
       heard.set(child, () => {
         heard.delete(child)
-        replies?.delete(onReply)
-        starts?.delete(onStart)
+        replies.waiters?.delete(onReply)
+        branch?.hooks?.delete(onStart)
       })
     }
   }
@@ -103,13 +104,13 @@ export function watchActor(
   const onTree = () => {
     if (active) save()
   }
-  waiters.add(onState)
+  listen(inbox, onState)
   if (isTree) {
     hear(descendants(app as Live))
     const sources = [app.children?.[tree], app.children?.[jobs]]
-    for (const source of sources) source?.hooks.add(onTree)
+    for (const source of sources) if (source) hook(source, onTree)
     unlisten = () => {
-      for (const source of sources) source?.hooks.delete(onTree)
+      for (const source of sources) source?.hooks?.delete(onTree)
       hear(new Set())
     }
   }

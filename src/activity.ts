@@ -15,7 +15,7 @@ import type {
 } from "./edge.js"
 import { expand, choices, type Target } from "./graph.js"
 import { idOf } from "./id.js"
-import { manage } from "./lifetime.js"
+import { manage, type Run } from "./lifetime.js"
 import {
   bind,
   runtime,
@@ -930,6 +930,16 @@ export async function invoke(
   resolve(value)
 }
 
+const activation = Symbol()
+const define = Object.defineProperty
+// Every scope shares one getter, which keeps the object small.
+const runId = {
+  configurable: true,
+  enumerable: true,
+  get(this: { readonly [activation]: Run }) {
+    return idOf(this[activation])
+  },
+}
 function bindTask(this: TaskPlan, host: Host): Launcher {
   const { control, report } = host
   const { name, input, done, fail, each } = this
@@ -940,13 +950,8 @@ function bindTask(this: TaskPlan, host: Host): Launcher {
     const reject = (error: unknown) => send(message(fail, error))
     const push = each ? (value?: unknown) => send(message(each, value), true) : undefined
     if (control) return control.task({ name, input: read(), signal, push, resolve, reject })
-    const scope = {
-      signal,
-      get runId() {
-        return idOf(run)
-      },
-      ...(push && { push }),
-    }
+    const scope = define({ signal, ...(push && { push }) }, activation, { value: run })
+    define(scope, "runId", runId)
     // A getter can throw. The transition has already committed, so it fails like the service would.
     void invoke(
       () => (service as Task<unknown, unknown, unknown>)(read(), scope as never),

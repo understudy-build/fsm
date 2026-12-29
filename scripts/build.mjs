@@ -61,6 +61,11 @@ const internal = [
   "hooks",
   "choice",
   "unbound",
+  "lifetime",
+  "handlers",
+  "listener",
+  "Inbox",
+  "waiting",
 ]
 
 rmSync("dist", { recursive: true, force: true })

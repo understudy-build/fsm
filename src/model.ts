@@ -14,6 +14,10 @@ export const rawBrowser = /* @__PURE__ */ (() => {
 export const cancelled = /* @__PURE__ */ Object.freeze({ status: "cancelled" })
 export const stopped = /* @__PURE__ */ Object.freeze({ status: "stopped" })
 
+// An object whose prototype is null itself takes more memory and is slow to fill. One below it does not,
+// and inherits as little.
+export const bare = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.create(null))
+
 /** A reply that fails validation has no direct caller to handle its refusal. */
 export const fault = Symbol()
 export type Status = { readonly status: string }
@@ -230,7 +234,7 @@ export type Bind = (
   state: Snapshot,
   options: {
     send: (event: Event, routes?: readonly import("./graph.js").Target[]) => unknown
-    internal?: Set<string>
+    internal?: ReadonlySet<string>
   },
 ) => object
 
@@ -251,6 +255,14 @@ declare const accepts: unique symbol
 /** An actor's methods take each event apart, so its type keeps the whole union here for EventOf. */
 export interface Receiver<in E> {
   readonly [accepts]?: (event: E) => void
+}
+
+/** The events that only the machine sends. Its first actor makes the set, and the others share it. */
+export function internals(model: {
+  readonly internal: readonly string[]
+  readonly [runtime]: { internal?: ReadonlySet<string> }
+}) {
+  return (model[runtime].internal ??= new Set(model.internal))
 }
 
 /** Undefined data stays absent, so a state without data compares equal to its bare record. */

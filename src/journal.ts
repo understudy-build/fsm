@@ -1,12 +1,22 @@
 import type { Plan } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { Branches } from "./branches.js"
+import { listen, type Inbox } from "./inbox.js"
 import type { Owner } from "./lifetime.js"
 import type { RuntimeModel } from "./machine.js"
 import { stopped, trail, type Edge, type Event, type Path, type Snapshot } from "./model.js"
 import { save } from "./saved.js"
-import type { Cursor, Moment, Throw, Waiter, Waiters } from "./send.js"
-import { encodeKey, jobs, terminal, tree, type Handles, type Live, type Node } from "./tree.js"
+import type { Cursor, Moment, Throw, Waiter } from "./send.js"
+import {
+  encodeKey,
+  hook,
+  jobs,
+  terminal,
+  tree,
+  type Handles,
+  type Live,
+  type Node,
+} from "./tree.js"
 
 // The runtime calls this module in development only, so a production bundle holds none of it.
 // `record` calls it too, which gives a production actor the same memory from that moment on.
@@ -115,7 +125,7 @@ const reads = /* @__PURE__ */ new WeakMap<object, { scope: Scope; visit: Visit }
 const told = /* @__PURE__ */ new WeakMap<Cursor, Entry>()
 const owners = /* @__PURE__ */ new WeakMap<object, Pick<Scope, "name" | "id" | "above">>()
 /** The scopes that follow one actor. A child can be in a recording of its own and in one of its parent. */
-const followers = /* @__PURE__ */ new WeakMap<Waiters, Set<Scope>>()
+const followers = /* @__PURE__ */ new WeakMap<Inbox, Set<Scope>>()
 /** Actors that run now, for `explain()` without arguments. */
 const roots = /* @__PURE__ */ new Set<WeakRef<Scope>>()
 
@@ -182,7 +192,7 @@ type Source = {
   readonly model?: unknown
   readonly get: () => Snapshot
   readonly clock?: { readonly now?: number } | undefined
-  readonly waiters?: Waiters | undefined
+  readonly inbox?: Inbox | undefined
   readonly owner?: Partial<Owner> | undefined
   readonly origin?: boolean
   readonly limit?: number
@@ -195,7 +205,7 @@ export function follow(handles: Handles, source: Source & { found: boolean }): S
 export function follow(handles: Handles, source: Source): Scope | undefined
 export function follow(handles: Handles, source: Source): Scope | undefined {
   if (muted) return undefined
-  const { model, get, owner, waiters, limit = 100, found } = source
+  const { model, get, owner, inbox, limit = 100, found } = source
   const clock = source.clock ?? (handles[jobs] ?? handles[tree])?.clock
   const place = owner && owners.get(owner)
   const now = place?.above?.now ?? (() => clock?.now ?? Date.now())
@@ -207,7 +217,7 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
     read: get,
     now,
     begun() {
-      const { begun, running } = waiters ?? {}
+      const { begun, running } = inbox ?? {}
       const work = handles[tree]?.phase()
       // Inside a step the children of the new state still have to start.
       return !!begun && (!running?.() || !work || work === "settled")
@@ -223,7 +233,7 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
     state,
     ending: [],
     closing: [],
-    over: found && waiters?.running?.() ? undefined : "wait",
+    over: found && inbox?.running?.() ? undefined : "wait",
     undo: found === undefined ? undefined : [],
   }
   const log: Log = place?.above?.log ?? {
@@ -231,7 +241,7 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
     root: scope,
     position: () => ({
       start: save({ get, children: handles }),
-      subscribed: !!waiters?.running?.(),
+      subscribed: !!inbox?.running?.(),
       actors: members(scope),
     }),
     // The engine formats a stack when it is read, so an actor that nobody asks about stays cheap.
@@ -251,15 +261,15 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
   }
   // A child that is there already has no first state to tell.
   if (!scope.above ? scope.over : !found) write(scope, { kind: "start" })
-  if (waiters) {
-    const team = teamOf(waiters).add(scope)
+  if (inbox) {
+    const team = teamOf(inbox).add(scope)
     const visit: Waiter = (step, moment) => {
       // The step limit has no event either, and the actor goes on after it.
-      if (step === stopped || moment.event || !waiters.running!()) note(scope, step, moment)
+      if (step === stopped || moment.event || !inbox.running!()) note(scope, step, moment)
     }
-    waiters.add(visit)
+    listen(inbox, visit)
     scope.undo?.push(() => {
-      waiters.delete(visit)
+      inbox.waiters?.delete(visit)
       team.delete(scope)
     })
   }
@@ -271,16 +281,16 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
 }
 
 /** The scopes that hear everything an actor does. The hooks outlive them, so they must not hold one. */
-function teamOf(waiters: Waiters) {
-  const found = followers.get(waiters)
+function teamOf(inbox: Inbox) {
+  const found = followers.get(inbox)
   if (found) return found
   const team = new Set<Scope>()
-  followers.set(waiters, team)
-  waiters.resumed = () => {
+  followers.set(inbox, team)
+  inbox.resumed = () => {
     // A child of a paused parent stays paused, whoever subscribes to it.
-    if (waiters.running!()) for (const scope of team) resumed(scope)
+    if (inbox.running!()) for (const scope of team) resumed(scope)
   }
-  waiters.failed = (cause, thrown = { cause, escapes: true }) => {
+  inbox.failed = (cause, thrown = { cause, escapes: true }) => {
     for (const scope of team) {
       const { log } = scope
       const back = log.escaped && Object.is(log.escaped.cause, cause)
@@ -370,10 +380,10 @@ export function moved(handles: object, state: Snapshot, kind: "open" | "enter" |
 }
 
 /** A send that a region dropped never reaches its parent. */
-export function heed(handles: object, waiters: Set<Waiter>) {
+export function heed(handles: object, inbox: Inbox) {
   const scope = scopes.get(handles)
   if (!scope) return
-  waiters.add((step, moment) => {
+  listen(inbox, (step, moment) => {
     if (step.status === "stale" && moment.event) note(scope, step, moment)
   })
 }
@@ -573,8 +583,8 @@ export function late(handles: object, event: Event) {
 }
 
 /** Follow the children that a production actor has and will start, since no session announces them there. */
-export function descend(handles: Handles, scope: Scope, waitersOf: (child: object) => Waiters) {
-  const hooks = handles[tree]?.hooks
+export function descend(handles: Handles, scope: Scope, inboxOf: (child: object) => Inbox) {
+  const branch = handles[tree]
   const known = new WeakSet<Live>()
   let found = true
   function visit() {
@@ -589,15 +599,15 @@ export function descend(handles: Handles, scope: Scope, waitersOf: (child: objec
         const next = follow(live.children, {
           get: live.get,
           owner,
-          waiters: waitersOf(live),
+          inbox: inboxOf(live),
           found,
         })
         next.over = scope.over && "pause"
-        descend(live.children, next, waitersOf)
+        descend(live.children, next, inboxOf)
       }
   }
-  hooks?.add(visit)
-  scope.undo?.push(() => hooks?.delete(visit))
+  if (branch) hook(branch, visit)
+  scope.undo?.push(() => branch?.hooks?.delete(visit))
   visit()
   found = false
 }

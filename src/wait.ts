@@ -1,4 +1,5 @@
 import { observers, type Observable } from "./actor.js"
+import { listen } from "./inbox.js"
 import {
   cancelled,
   invalid,
@@ -67,8 +68,9 @@ export function waitFor(
 const follows = new WeakMap<Waiter, Cursor>()
 
 function trackSend(sent: Cursor, names: readonly string[]) {
-  const { waiters, deliveries } = sent.turn
-  if (!waiters) invalid("Call waitFor right after its send")
+  const { inbox, deliveries } = sent.turn
+  if (!inbox) invalid("Call waitFor right after its send")
+  const waiters = (inbox.waiters ??= new Set())
   sent.waited = true
   return new Promise<unknown>((resolve) => {
     const settle = (result: unknown) => {
@@ -112,7 +114,7 @@ function observe(
   return new Promise<Snapshot>((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason)
     const clear = () => {
-      waiters?.delete(visit)
+      inbox.waiters?.delete(visit)
       signal?.removeEventListener("abort", abort)
     }
     function abort() {
@@ -130,9 +132,9 @@ function observe(
     }
     const now = view.get()
     if (names.includes(now.state)) return resolve(now)
-    const waiters = view[observers]
-    if (!waiters) return reject(new Stopped())
+    const inbox = view[observers]
+    if (!inbox.lifetime) return reject(new Stopped())
     signal?.addEventListener("abort", abort, { once: true })
-    waiters.add(visit)
+    listen(inbox, visit)
   })
 }

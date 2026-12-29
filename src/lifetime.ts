@@ -67,7 +67,8 @@ export type Host = {
   opts: Settings | undefined
   handles: Handles
   session: typeof import("./actor.js").session
-  inbox: () => import("./send.js").Inbox
+  Inbox: typeof import("./inbox.js").Inbox
+  cursor: (inbox: import("./inbox.js").Inbox) => import("./send.js").Cursor
   receipt: Receipt
   control: Control | undefined
   report: Report
@@ -75,7 +76,8 @@ export type Host = {
   get: () => Snapshot
   send: (reply: Reply) => void
   internal: ReadonlySet<string>
-  queue: ReadonlySet<unknown>
+  /** Whether messages wait for their turn, which comes before any work starts. */
+  waiting: () => boolean
   running: () => boolean
 }
 /** A region leaves with the state that runs it. Its own machine does not move. */
@@ -111,10 +113,10 @@ let turns = 0
 // A task, timer or watch installs the scheduler. Child-only trees need none of it.
 export function manage(plans: readonly Job[], host: Host): Work {
   const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
-  const { opts, control, report, get, internal, running, queue, handles } = host
+  const { opts, control, report, get, internal, running, waiting, handles } = host
   if (!production && opts?.children && Object.keys(opts.children).length)
     invalid("Unknown child binding")
-  const launchers = new Map(plans.map((plan) => [plan, plan[bind](host)]))
+  const launchers = plans.map((plan) => plan[bind](host))
   if (!production) checkNames(opts, plans)
 
   let runs: Runs<Job, Run> = new Map()
@@ -124,7 +126,7 @@ export function manage(plans: readonly Job[], host: Host): Work {
   let cold = true
   // The timers of a save, in the order in which they started then.
   const resumed: Run[] = []
-  const ready = () => running() && !queue.size && !control?.idle
+  const ready = () => running() && !waiting() && !control?.idle
   function each(visit: (run: Run) => void) {
     for (const family of runs.values()) for (const run of family.values()) visit(run)
   }
@@ -140,7 +142,7 @@ export function manage(plans: readonly Job[], host: Host): Work {
     // Mail can wait behind a key change or cancellation. Only one delivery
     // consumes a task or timer, while streams and progress can send many times.
     try {
-      launchers.get(plan)!(get().data, {
+      launchers[plans.indexOf(plan)]!(get().data, {
         run,
         signal,
         send(event, stream) {
@@ -242,7 +244,6 @@ export function manage(plans: readonly Job[], host: Host): Work {
 
   const working: Working = {
     clock: opts?.clock,
-    hooks: new Set(),
     active: running,
     each,
     adopt({ work = [], ...at }, step) {
@@ -279,7 +280,7 @@ export function manage(plans: readonly Job[], host: Host): Work {
       prime(state)
       if (ready()) resumed.splice(0).forEach(begin)
       for (const plan of index == null ? plans : [plans[index]!]) runs.get(plan)?.forEach(begin)
-      if (cold) for (const tell of working.hooks) tell()
+      if (cold) working.hooks?.forEach((tell) => tell())
       cold = false
     },
     interrupt() {
