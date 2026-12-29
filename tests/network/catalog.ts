@@ -46,7 +46,7 @@ const tasks: f.TasksOf<typeof catalog> = {
   },
 }
 
-export function session() {
+function session() {
   const clock = virtualClock()
   return { clock, app: f.actor(catalog, { clock, tasks }) }
 }

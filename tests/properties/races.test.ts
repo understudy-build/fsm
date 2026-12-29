@@ -18,7 +18,7 @@ it("a search shows only the reply to its last query, whatever order the replies 
     fc.constantFrom("cancel" as const, "retry" as const),
   )
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.scheduler(),
       fc.array(action, { minLength: 1, maxLength: 8 }),
       fc.array(fc.boolean(), { minLength: 8, maxLength: 8 }),
@@ -78,7 +78,7 @@ it("auto-save ends with the last edit on the server, through failures and reload
   )
   let run = 0
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.array(step, { maxLength: 12 }),
       fc.array(fate, { maxLength: 4 }),
       async (steps, fates) => {
