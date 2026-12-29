@@ -81,13 +81,18 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium, firefox, webkit]
+    # The image holds the browsers and their system packages, which apt can take minutes to fetch. Keep
+    # its version equal to the one of playwright in package.json.
+    container: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: pnpm exec playwright install --with-deps --only-shell ${{ matrix.browser }}
       - run: pnpm test:browser --project ${{ matrix.browser }}
+        env:
+          # Firefox refuses a home directory that belongs to another user.
+          HOME: /root
 
   # The one check for branch protection to require.
   passed:
