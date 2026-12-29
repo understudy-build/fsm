@@ -1,4 +1,14 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { request } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -356,6 +366,46 @@ test("removing a state takes the comment above it, and nothing around it", async
   )
 })
 
+const noted = `import * as f from "../src/index.js"
+
+export const m = f.machine("a", {
+  a: { go: "b", end: "d" }, /* The next
+     * one waits. */
+  /*
+    Where it waits.
+  */
+  // It is short.
+  b: { next: "c" },
+  /*
+    Kept: the work.
+  */
+  c: { next: "d" },
+
+  /* Kept: the end. */
+
+  d: {},
+})
+`
+
+test("removing a state takes whole block comments, and leaves its neighbours", async () => {
+  const shop = await workshop({ "m.ts": noted })
+  const graph = await shop.load("m.ts", "m")
+  const edits: Edit[] = [
+    { kind: "remove event", from: "a", event: "go" },
+    { kind: "remove state", state: "b" },
+    { kind: "remove state", state: "d" },
+  ]
+  const draft = await save(shop, { graph, edits })
+
+  expect(draft.graph.states).toEqual(["a", "c"])
+  expect(shop.read("m.ts")).toBe(
+    noted
+      .replace('go: "b", ', "")
+      .replace(/ {2}\/\*\n {4}Where[\s\S]*?"c" },\n/, "")
+      .replace("  d: {},\n", ""),
+  )
+})
+
 const shared = `import * as f from "../src/index.js"
 
 const common = { stop: "idle" } as const
@@ -414,6 +464,57 @@ test("a file that changed after the review is not overwritten", async () => {
 
   expect(opened(await shop.ask({ graph, edits, write: late.version })).written).toBe(true)
   expect(shop.read("checkout.ts")).toContain("// written by hand")
+})
+
+test("a change on disk during the type check is not overwritten", async () => {
+  let meanwhile = () => {}
+  const shop = await workshop(["checkout.ts"], { onCheck: () => meanwhile() })
+  const graph = await shop.load("checkout.ts", "checkout")
+  const edits: Edit[] = [{ kind: "add event", from: "paid", event: "refund", to: "closed" }]
+  const { version } = opened(await shop.ask({ graph, edits }))
+  const mine = shop.read("checkout.ts") + "// written by hand\n"
+  meanwhile = () => shop.write("checkout.ts", mine)
+
+  const late = opened(await shop.ask({ graph, edits, write: version }))
+  expect(late.written).toBe(false)
+  expect(shop.read("checkout.ts")).toBe(mine)
+
+  // The answer already shows the edit on top of the change, so it can be saved as it is.
+  meanwhile = () => {}
+  expect(opened(await shop.ask({ graph, edits, write: late.version })).written).toBe(true)
+  expect(shop.read("checkout.ts")).toContain("// written by hand")
+  expect(shop.read("checkout.ts")).toContain("refund")
+})
+
+test("a save replaces the file at once and keeps its permissions", async () => {
+  const shop = await workshop(["checkout.ts"])
+  const file = join(shop.root, "examples/checkout.ts")
+  const graph = await shop.load("checkout.ts", "checkout")
+  const edits: Edit[] = [{ kind: "add event", from: "paid", event: "refund", to: "closed" }]
+  chmodSync(file, 0o640)
+  await save(shop, { graph, edits })
+
+  expect(statSync(file).mode & 0o777).toBe(0o640)
+  expect(readdirSync(join(shop.root, "examples"))).toEqual(["checkout.ts"])
+})
+
+test("a file in another encoding is left alone", async () => {
+  const shop = await workshop({
+    "m.ts":
+      'import * as f from "../src/index.js"\nexport const m = f.machine("a", { a: { go: "b" }, b: {} })\n',
+  })
+  const graph = await shop.load("m.ts", "m")
+  const file = join(shop.root, "examples/m.ts")
+  const latin = Buffer.concat([readFileSync(file), Buffer.from("// caf\xe9\n", "latin1")])
+  writeFileSync(file, latin)
+
+  expect(
+    await shop.ask({ graph, edits: [{ kind: "rename state", state: "b", name: "c" }] }),
+  ).toEqual({
+    status: "failed",
+    why: "examples/m.ts is not UTF-8 text, and saving it would damage it. Convert the file first.",
+  })
+  expect(readFileSync(file).equals(latin)).toBe(true)
 })
 
 test("machines that look the same are told apart by the developer", async () => {

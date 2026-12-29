@@ -1,6 +1,18 @@
+import { isUtf8 } from "node:buffer"
 import { createHash } from "node:crypto"
-import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
-import { join, relative, sep } from "node:path"
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
+import { basename, dirname, join, relative, sep } from "node:path"
 
 import type { Draft, Fault, Graph, Request, Response } from "../graph.js"
 import type { Compiler, Complaint } from "./compiler.js"
@@ -114,7 +126,8 @@ export function project(compiler: Compiler, { root: given, editor }: Options) {
     })
   }
 
-  return function respond({ graph, pick, edits, write }: Request): Response {
+  return function respond({ write, ...review }: Request): Response {
+    const { graph, pick, edits } = review
     const matches = candidates(graph, refresh()).filter(
       ({ id }) => pick === undefined || id === pick,
     )
@@ -129,6 +142,11 @@ export function project(compiler: Compiler, { root: given, editor }: Options) {
         choices: matches.map(({ id, found }) => ({ id, name: found.name })),
       }
     const [{ file, found: first, id }] = matches as [Candidate]
+    const path = relative(root, file)
+    if (!isUtf8(readFileSync(file)))
+      throw new Error(
+        `${path} is not UTF-8 text, and saving it would damage it. Convert the file first.`,
+      )
     const { text: before, mark } = load(file)
     const index = read(compiler, first.source).findIndex(({ call }) => call.pos === first.call.pos)
     let state = { text: before, found: first, graph }
@@ -146,7 +164,6 @@ export function project(compiler: Compiler, { root: given, editor }: Options) {
     const { text, found } = state
     const version = createHash("sha256").update(before).update("\0").update(text).digest("hex")
     const written = write !== undefined && write === version && !refused && text !== before
-    const path = relative(root, file)
     const draft: Draft = {
       status: "open",
       id,
@@ -162,8 +179,11 @@ export function project(compiler: Compiler, { root: given, editor }: Options) {
       ...(refused && { refused }),
     }
     if (written) {
-      if (own(file) === undefined) throw new Error(`${path} leads out of the project.`)
-      writeFileSync(file, mark + text)
+      const real = own(file)
+      if (real === undefined) throw new Error(`${path} leads out of the project.`)
+      // The type check takes a while. Someone who saved meanwhile sees the edits on their version.
+      if (load(real).text !== before) return respond(review)
+      replace(real, mark + text)
     }
     return draft
   }
@@ -177,4 +197,19 @@ const problemOf = (message: string) =>
 function load(file: string) {
   const raw = readFileSync(file, "utf8")
   return raw.startsWith("\ufeff") ? { mark: "\ufeff", text: raw.slice(1) } : { mark: "", text: raw }
+}
+
+/** Write a file whole or not at all, so that a full disk cannot cut it short. */
+function replace(file: string, text: string) {
+  // Renaming over a file needs no right to write it.
+  accessSync(file, constants.W_OK)
+  const fresh = join(dirname(file), `.${basename(file)}.${process.pid}.tmp`)
+  try {
+    writeFileSync(fresh, text)
+    chmodSync(fresh, statSync(file).mode)
+    renameSync(fresh, file)
+  } catch (cause) {
+    rmSync(fresh, { force: true })
+    throw cause
+  }
 }

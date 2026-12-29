@@ -251,7 +251,11 @@ export function change({ found, graph, edit, parse }: ChangeInput): {
     const keys = new Set(b.map(plain))
     return a.length === b.length && a.every((edge) => keys.has(plain(edge)))
   }
-  if (!same(before, after) || !reached(found, edit, result))
+  const states = new Set(known.states)
+  if (edit.kind === "remove state") states.delete(edit.state)
+  if (edit.kind === "add state") states.add(rowOf(found, edit.from).scope.prefix + edit.state)
+  const kept = states.size === result.states.length && result.states.every((s) => states.has(s))
+  if (!kept || !same(before, after) || !reached(found, edit, result))
     refuse(
       "The edit would change more than it should, so nothing changed. Edit the source instead.",
     )
@@ -617,10 +621,10 @@ function remove(source: SourceFile, object: ObjectLiteral, property: Property): 
   if (!text.slice(line, start).trim() && tail !== undefined) {
     start = line
     const floor = before ? before.end : object.getStart(source) + 1
-    for (;;) {
-      const above = lineStart(text, start - 1)
-      const content = text.slice(above, start).trim()
-      if (above < floor || !comment(content)) break
+    for (const note of comments(text, { from: floor, to: line }).toReversed()) {
+      const above = lineStart(text, note.start)
+      const alone = above >= floor && !text.slice(above, note.start).trim()
+      if (!alone || !/^[^\S\n]*\n$/.test(text.slice(note.end, start))) break
       start = above
     }
     const stop = Math.min(tail + 1, text.length)
@@ -642,8 +646,12 @@ function remove(source: SourceFile, object: ObjectLiteral, property: Property): 
   const gap = /^[^\S\n]*/.exec(text.slice(end))![0].length
   return [{ start, end: end + gap, text: "" }]
 }
-/** A whole line of comment, or one line of a block. */
-const comment = (line: string) => /^(\/\/|\/\*|\*)/.test(line)
+/** The comments between two properties, where nothing else but a comma can stand. */
+const comments = (text: string, { from, to }: { from: number; to: number }) =>
+  Array.from(text.slice(from, to).matchAll(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g), (note) => ({
+    start: from + note.index,
+    end: from + note.index + note[0].length,
+  }))
 
 /** The state and event around a position, for a message of the compiler. */
 export function locate(found: Found, at: number): { state?: string; event?: string } {
