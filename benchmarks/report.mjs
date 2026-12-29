@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs"
 
 import { bundle } from "./bundle.mjs"
 import { compare } from "./dispatch.mjs"
+import { memory } from "./memory.mjs"
 import { compilers, instantiations } from "./types.mjs"
 
 // Print the cost of this checkout next to a reference checkout, as Markdown for a pull request.
@@ -117,6 +118,20 @@ async function types() {
   return section("Type instantiations", { head, rows, note: "Work the compiler does per file." })
 }
 
+async function heap() {
+  const [before, after] = [await memory(reference), await memory()]
+  const rows = Object.entries(after).map(([name, bytes]) => {
+    const [old, now] = [before[name], bytes].map(Math.round)
+    // Two runs of one build differ by less than half of this.
+    const moved = Math.abs(now / old - 1) > 0.01
+    return { moved, cells: [name, count(old), count(now), change(old, now)] }
+  })
+  const head = ["Kept in memory", label, "This PR", "Change"]
+  const note =
+    "Bytes that each one keeps on the heap of a production build. It counts as changed past 1%."
+  return section("Memory", { head, rows, note })
+}
+
 async function speed() {
   const rows = (await compare(reference)).map(({ name, before, after, change, low, high }) => ({
     moved: low > 0.03 || high < -0.03,
@@ -135,7 +150,7 @@ async function speed() {
 }
 
 // Speed comes last and alone, so that no other work disturbs it.
-const report = [await sizes(), await types(), await speed()]
+const report = [await sizes(), await types(), await heap(), await speed()]
 console.log(
   ["## Cost of this change", `Compared with ${label} at ${revision}.`, ...report].join("\n\n"),
 )
