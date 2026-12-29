@@ -409,3 +409,27 @@ it("detaches the persister of a component whose machine fails to start", () => {
   expect(attached).toBe(0)
   screen.unmount()
 })
+
+it("a component that starts elsewhere saves through a binding that met an unreadable entry", () => {
+  const door = machine("shut", { shut: { open: "opened" }, opened: { close: "shut" } })
+  const { data, storage } = memory()
+  data.set("door", "from another app")
+  const stored = persist.persister(storage, persist.snapshot(door), { onError() {} })
+  const binding = stored.bind("door")
+  function Door({ fresh }: { fresh?: boolean }) {
+    const { state, send } = useMachine(door, {
+      persist: binding,
+      ...(fresh && { initial: "shut" as const }),
+    })
+    return <button onClick={() => send.open?.()}>{state}</button>
+  }
+  const first = render(<Door />)
+  fireEvent.click(first.getByRole("button"))
+  expect(data.get("door")).toBe("from another app")
+  first.unmount()
+
+  const second = render(<Door fresh />)
+  fireEvent.click(second.getByRole("button", { name: "shut" }))
+  expect(stored.load("door")).toEqual({ status: "ok", value: { state: "opened" } })
+  second.unmount()
+})

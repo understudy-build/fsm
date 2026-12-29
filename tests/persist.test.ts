@@ -3,6 +3,7 @@ import { describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest"
 import { z } from "zod"
 
 import { watch } from "../src/activities.js"
+import { own } from "../src/binding.js"
 import * as compose from "../src/compose.js"
 import * as f from "../src/index.js"
 import {
@@ -11,6 +12,8 @@ import {
   persister,
   snapshot,
   type AsyncStorage,
+  type Loaded,
+  type PersistFailure,
   type Restored,
   type Saved,
   type SyncStorage,
@@ -845,4 +848,70 @@ it("an async persister keeps writing after its onError throws", async () => {
   app.attempt("open")
   await binding.flush()
   expect(map.get("door")).toBe(file({ state: "opened" }))
+})
+
+it("a persister whose first save throws follows nothing", () => {
+  const { map, storage } = memorySyncStorage()
+  let saves = 0
+  const store = persister(storage, {
+    save(): Saved {
+      if (!saves++) throw new Error("Cannot encode")
+      return { status: "ok", value: "saved" }
+    },
+    restore: (): Restored<State> => ({ status: "invalidJSON", cause: undefined }),
+  } as never)
+  const app = f.actor(f.machine("shut", { shut: { open: "opened" }, opened: {} }))
+  onTestFinished(() => app.stop())
+  expect(() => store.attach(app as never, "door")).toThrow("Cannot encode")
+  app.attempt("open")
+  expect(map.size).toBe(0)
+})
+
+it("a storage that denies access to removeItem gives a storage error", async () => {
+  const denied = new Error("Access denied")
+  const light = f.machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
+  const { map, storage } = memorySyncStorage()
+  const locked: SyncStorage = {
+    getItem: storage.getItem,
+    setItem: storage.setItem,
+    get removeItem(): never {
+      throw denied
+    },
+  }
+  const failure = { status: "storageError", cause: denied }
+  expect(persister(locked, snapshot(light)).remove("light")).toEqual(failure)
+
+  // The write that waits still goes out, since nothing removed the entry.
+  const store = asyncPersister(locked, snapshot(light))
+  const app = f.actor(light)
+  onTestFinished(() => app.stop())
+  const binding = store.attach(app, "light")
+  app.attempt("toggle")
+  expect(await store.remove("light")).toEqual(failure)
+  await binding.flush()
+  expect(map.get("light")).toBe(file({ state: "on" }))
+})
+
+it("an unreadable failure tells every way a read can fail, and no other", () => {
+  type Failure = Extract<PersistFailure, { status: "unreadable" }>["loaded"]
+  expectTypeOf<Failure["status"]>().toEqualTypeOf<
+    Exclude<Loaded<State>["status"], "ok" | "missing">
+  >()
+})
+
+it("reads an unreadable entry once, however many states it keeps out", () => {
+  const { map, storage } = memorySyncStorage()
+  map.set("light", "from another app")
+  const light = f.machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
+  const codec = snapshot(light)
+  const restore = vi.fn(codec.restore)
+  const store = persister(storage, { ...codec, restore }, { onError() {} })
+  const app = own(light, { persist: store.bind("light") })
+  onTestFinished(app.subscribe(() => {}))
+  for (let i = 0; i < 5; i++) app.get().send.toggle()
+  expect(restore).toHaveBeenCalledTimes(1)
+  expect(map.get("light")).toBe("from another app")
+  store.remove("light")
+  app.get().send.toggle()
+  expect(map.get("light")).toBe(file({ state: "off" }))
 })

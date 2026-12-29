@@ -17,7 +17,7 @@ export type Removed = { readonly status: "ok" } | StorageError
 export type Unreadable = {
   readonly status: "unreadable"
   readonly key: string
-  readonly loaded: Exclude<Loaded<never>, Missing>
+  readonly loaded: Exclude<Loaded<never>, Missing | { readonly status: "ok" }>
 }
 export type PersistFailure = Exclude<Stored, { readonly status: "ok" }> | Unreadable
 
@@ -87,15 +87,19 @@ export function persister(
 ): SyncPersister<any, any, any, any, any> {
   const isTree = Boolean((codec as unknown as Record<PropertyKey, unknown>)[treeCodec])
   const report = reporter(options)
-  function load(key: string): Loaded<unknown> {
-    let raw: string | null
+  function read(
+    key: string,
+  ): { readonly status: "ok"; readonly raw: string } | Missing | StorageError {
     try {
-      raw = storage.getItem(key)
+      const raw = storage.getItem(key)
+      return raw === null || raw === undefined ? { status: "missing" } : { status: "ok", raw }
     } catch (cause) {
       return { status: "storageError", cause }
     }
-    if (raw === null || raw === undefined) return { status: "missing" }
-    return codec.restore(raw)
+  }
+  function load(key: string): Loaded<unknown> {
+    const entry = read(key)
+    return entry.status === "ok" ? codec.restore(entry.raw) : entry
   }
   function save(key: string, target: unknown): Stored {
     const saved = (codec.save as (value: unknown) => Saved)(target)
@@ -124,9 +128,8 @@ export function persister(
     load,
     save,
     remove(key) {
-      if (!storage.removeItem) return unremovable()
       try {
-        storage.removeItem(key)
+        remover(storage)(key)
         return { status: "ok" }
       } catch (cause) {
         return { status: "storageError", cause }
@@ -134,30 +137,31 @@ export function persister(
     },
     attach: (app, key) => follow(app, { moved: true, write: (target) => save(key, target) }),
     bind(key) {
-      let unreadable: Unreadable | undefined
       return {
         key,
         load() {
           const loaded = load(key)
-          unreadable = undefined
+          if (loaded.status === "missing") return undefined
           if (loaded.status === "ok")
             return isTree
               ? { restore: loaded.value as Position<Snapshot, unknown> }
               : { initial: loaded.value as Snapshot }
-          if (loaded.status !== "missing") unreadable = { status: "unreadable", key, loaded }
-          return undefined
+          let unreadable: Unreadable | undefined = { status: "unreadable", key, loaded }
+          return {
+            attach: (app, { moved }) =>
+              follow(app, {
+                // An entry that stays unsaved is news even before the state changes.
+                moved: moved || !!unreadable,
+                write(target) {
+                  // The component started without this entry, so even one that reads now is not its own.
+                  if (unreadable && read(key).status !== "missing") return unreadable
+                  unreadable = undefined
+                  return save(key, target)
+                },
+              }),
+          }
         },
-        attach: (app, { moved }) =>
-          follow(app, {
-            // An entry that stays unsaved is news even before the state changes.
-            moved: moved || !!unreadable,
-            write(target) {
-              // The component started without this entry, so even one that reads now is not its own.
-              if (unreadable && load(key).status !== "missing") return unreadable
-              unreadable = undefined
-              return save(key, target)
-            },
-          }),
+        attach: (app, { moved }) => follow(app, { moved, write: (target) => save(key, target) }),
       }
     },
   }
@@ -245,10 +249,15 @@ export function asyncPersister(
     },
     async remove(key) {
       // The change that waits in the lane would give way to a removal that cannot happen.
-      if (!storage.removeItem) return unremovable()
+      let removeItem: (key: string) => Promise<void> | void
+      try {
+        removeItem = remover(storage)
+      } catch (cause) {
+        return { status: "storageError", cause }
+      }
       return laneOf(key).run(async () => {
         try {
-          await storage.removeItem!(key)
+          await removeItem(key)
           return { status: "ok" }
         } catch (cause) {
           return { status: "storageError", cause }
@@ -271,10 +280,12 @@ export function asyncPersister(
   }
 }
 
-const unremovable = (): StorageError => ({
-  status: "storageError",
-  cause: new TypeError("This storage has no removeItem"),
-})
+/** Throws when the storage has no `removeItem`, or denies access to it. */
+function remover<R>(storage: { readonly removeItem?: (key: string) => R }) {
+  const { removeItem } = storage
+  if (!removeItem) throw new TypeError("This storage has no removeItem")
+  return (key: string) => removeItem.call(storage, key)
+}
 
 /** A handler that throws must not cut short the commit or the write that it hears about. */
 function reporter(options: PersisterOptions | undefined) {

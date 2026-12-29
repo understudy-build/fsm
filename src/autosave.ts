@@ -107,6 +107,12 @@ export function watchActor(
       hear(new Set())
     }
   }
-  if (moved) save()
+  try {
+    if (moved) save()
+  } catch (cause) {
+    // The caller gets no handle to detach with.
+    detach()
+    throw cause
+  }
   return detach
 }
