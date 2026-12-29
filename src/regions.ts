@@ -3,20 +3,12 @@ import type { Flow } from "./automatic.js"
 import type { Result } from "./graph.js"
 import { alias, bound as remember, heed, moved, region as follow } from "./journal.js"
 import type { Commit, Host, Reply, Work } from "./lifetime.js"
-import {
-  bind,
-  invalid,
-  rawBrowser,
-  runtime,
-  stopped,
-  trail,
-  type Event,
-  type Snapshot,
-} from "./model.js"
+import { bind, invalid, rawBrowser, runtime, stopped, type Event, type Snapshot } from "./model.js"
 import type { Data, Member, Move, Moves, Site } from "./parallel.js"
 import { expose, observers, sent } from "./ref.js"
+import { origins } from "./select.js"
 import type { Call, Moment, Waiter } from "./send.js"
-import { jobs, tree, type Handles, type Held, type Working } from "./tree.js"
+import { jobs, tree, type Handles, type Working } from "./tree.js"
 import { render, views } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -284,7 +276,7 @@ function region(
       }
     },
     working: () => handles[jobs],
-    adopt: (saved: Held) => handles[jobs]?.adopt(current!.app.get(), saved),
+    adopt: (...args: Parameters<Working["adopt"]>) => handles[jobs]?.adopt(...args),
     prime: () => work?.prime?.(current!.app.get()),
     start: () => work?.start(current!.app.get()),
     interrupt: () => work?.interrupt(),
@@ -366,18 +358,21 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
           const below = working()
           return below ? [[name, below] as const] : []
         }),
-      adopt(entry, saved) {
+      adopt(saved, step) {
         // The work of an actor adopts its own save. Only that of a region waits for this call.
-        if (!host.entry) own?.adopt(entry, saved)
-        // An automatic rule moved on from the saved position, so the regions start their work.
-        if (entry[trail]?.path.length) return
+        if (!host.entry) own?.adopt(saved, step)
         const { regions = {} } = saved
-        for (const { name, adopt } of active)
-          if (Object.hasOwn(regions, name)) adopt(regions[name]!)
+        for (const { name, adopt, get } of active) {
+          const at = (saved.data as Data | undefined)?.[name]
+          const origin = origins.get(get())
+          // A rule can replace a region, or enter this state again. That makes other snapshots.
+          if (at && origin?.from === at && Object.hasOwn(regions, name))
+            adopt({ ...regions[name], ...at }, origin.step)
+        }
       },
     }
     Object.defineProperty(handles, jobs, { value: working })
-    if (host.entry && opts?.restore) working.adopt(host.entry, opts.restore)
+    if (host.entry && opts?.restore) working.adopt(opts.restore, host.entry)
     const result: Regional = {
       open,
       prime,

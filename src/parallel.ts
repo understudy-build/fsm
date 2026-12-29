@@ -27,6 +27,7 @@ import {
 } from "./model.js"
 import { decided, regions as mount } from "./regions.js"
 import type { Issue } from "./schema.js"
+import { origins } from "./select.js"
 
 type RuntimeModel = Machine<Snapshot, Event, unknown, unknown, {}, unknown, never>
 export type Member = { readonly name: string; readonly model: RuntimeModel }
@@ -63,7 +64,9 @@ function decide(members: readonly Member[], type: string): Decide {
       const step = model.attempt(data[name]!, event) as Result
       if (step.status === "refused") return step
       if (step.status !== "accepted") continue
-      moves.set(name, { step, state: snapshot(step), event })
+      const state = snapshot(step)
+      origins.set(state, { from: data[name], step })
+      moves.set(name, { step, state, event })
       outputs.push(...step.outputs)
       send ??= (step as Accepted)[deliver]
     }
@@ -93,7 +96,9 @@ function begin({ name, model }: Member, seed: Input<Snapshot> | undefined): Snap
   const entry = model[startup](seed) as Entry<Snapshot> & { outputs?: readonly unknown[] }
   // The step that enters the regions was already decided, so nothing could deliver these.
   if (entry.outputs?.length) invalid(`Region "${name}" cannot emit from an automatic rule on entry`)
-  return snapshot(entry)
+  const state = snapshot(entry)
+  origins.set(state, { from: seed, step: entry })
+  return state
 }
 
 // Persistence brings the check of one machine, so its bundle holds nothing about regions.

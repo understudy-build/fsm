@@ -302,12 +302,15 @@ test("a group keeps its work through a pure step, and a step that leaves it drop
   const app = f.actor(model, { clock: clockAt(0) })
   const restore = ok(codec.restore(ok(codec.save(app))))
   app.stop()
-  expect(restore.work).toEqual({ expiry: { due: 100 }, tip: { due: 10 } })
+  expect(restore.work).toEqual([
+    { name: "expiry", due: 100 },
+    { name: "tip", due: 10 },
+  ])
   const moved = position(model, { restore }).next as Record<string, () => unknown>
   const step = moved.next!() as { position: Parameters<typeof codec.save>[0] }
   const stored = ok(codec.restore(ok(codec.save(step.position))))
-  expect(stored).toMatchObject({ state: "review", work: { expiry: { due: 100 } } })
-  expect(stored.work).not.toHaveProperty("tip")
+  expect(stored.state).toBe("review")
+  expect(stored.work).toEqual([{ name: "expiry", due: 100 }])
   const clock = clockAt(99)
   const next = f.actor(model, { clock, restore: stored })
   clock.advance(1)
@@ -329,7 +332,7 @@ test("a pure update keeps a region that it did not touch, and restarts the one i
   const step = position(model, { restore }).next.turn()
   if (step.status !== "accepted") throw new Error(step.status)
   expect(ok(codec.restore(ok(codec.save(step.position)))).regions).toEqual({
-    right: { work: { limit: { due: 50 } } },
+    right: { work: [{ name: "limit", due: 50 }] },
   })
 })
 
@@ -411,10 +414,12 @@ test("a save without work still loads and starts its work, and malformed work is
   expect(app.get().state).toBe("expired")
   app.stop()
   // A release that renames its work must not lose what people saved.
-  const renamed = file({ state: "active", work: { timeout: { due: 1 } }, children: {} })
+  const renamed = file({ state: "active", work: [{ name: "timeout", due: 1 }], children: {} })
   expect(codec.restore(renamed).status).toBe("ok")
-  const broken = [null, [], 1, { a: null }, { a: {} }, { a: { due: "1" } }, { a: { id: "" } }]
-  for (const work of [...broken, { a: { done: false } }, { a: { due: 1, id: "x" } }])
+  const name = "a"
+  const broken = [null, {}, name, { name }, { name, due: "1" }, { name, id: "" }, { due: 1 }]
+  const entries = [...broken, { name, done: false }, { name, due: 1, id: "x" }, { name: 1, due: 1 }]
+  for (const work of [null, {}, 1, ...entries.map((entry) => [entry])])
     expect(codec.restore(file({ state: "active", work, children: {} }))).toMatchObject({
       status: "invalid",
       issues: [{ path: ["work"] }],
@@ -435,7 +440,7 @@ test("an attached store names a run before its service starts, and records a ref
   const app = f.actor(model, {
     tasks: {
       send(_, { runId }) {
-        seen.push(saved(), { send: { id: runId } })
+        seen.push(saved(), [{ name: "send", id: runId }])
         return new Promise<number>((resolve) => (answer = resolve))
       },
     },
@@ -445,7 +450,7 @@ test("an attached store names a run before its service starts, and records a ref
   expect(seen).toHaveLength(2)
   expect(seen[0]).toEqual(seen[1])
   answer(1)
-  await expect.poll(saved).toEqual({ send: { done: true } })
+  await expect.poll(saved).toEqual([{ name: "send", done: true }])
   app.stop()
 })
 
@@ -460,8 +465,8 @@ test("an attached store learns of work that starts with the first subscriber", (
   persist.persister(storage, persist.tree(paired)).attach(both, "k")
   both.subscribe(() => {})
   expect(node().regions).toMatchObject({
-    left: { work: { save: { id: calls[0]!.runId } } },
-    right: { work: { save: { id: calls[1]!.runId } } },
+    left: { work: expect.arrayContaining([{ name: "save", id: calls[0]!.runId }]) },
+    right: { work: expect.arrayContaining([{ name: "save", id: calls[1]!.runId }]) },
   })
   both.stop()
   entries.clear()
@@ -472,7 +477,7 @@ test("an attached store learns of work that starts with the first subscriber", (
   persist.persister(storage, persist.tree(checkout)).bind("k").attach(app, { moved: false })
   expect(entries.size).toBe(0)
   app.subscribe(() => {})
-  expect(saved()).toEqual({ charge: { id: calls[2]!.runId } })
+  expect(saved()).toEqual([{ name: "charge", id: calls[2]!.runId }])
   app.stop()
 })
 
@@ -521,10 +526,10 @@ test("an attached store records a refused reply of a child and of its own child"
   const detach = persist.persister(storage, codec).attach(app, "k")
   clock.advance(5)
   expect(entries.get("k")).toBe(ok(codec.save(app)))
-  expect(entries.get("k")).toContain('"tip":{"done":true}')
+  expect(entries.get("k")).toContain('{"name":"tip","done":true}')
   clock.advance(2)
   expect(entries.get("k")).toBe(ok(codec.save(app)))
-  expect(entries.get("k")).toContain('"hint":{"done":true}')
+  expect(entries.get("k")).toContain('{"name":"hint","done":true}')
   detach()
   const last = entries.get("k")
   app.children.branch!.children.leaf!.attempt("ping")
@@ -667,7 +672,7 @@ test("a clock that moved back is saved as it is now", () => {
   const clock = clockAt(0)
   const next = f.actor(session, { clock, restore })
   clock.advance(50)
-  expect(ok(codec.restore(ok(codec.save(next)))).work).toEqual({ expiry: { due: 100 } })
+  expect(ok(codec.restore(ok(codec.save(next)))).work).toEqual([{ name: "expiry", due: 100 }])
   next.stop()
 })
 
@@ -681,7 +686,11 @@ test("a save cannot stop work that never finishes, or name what every object has
     off: {},
   } as never) as unknown as typeof session
   const codec = persist.tree(model)
-  const work = { feed: { done: true }, hold: { done: true }, gone: { due: 1 } }
+  const work = [
+    { name: "feed", done: true },
+    { name: "hold", done: true },
+    { name: "gone", due: 1 },
+  ]
   const text = file({ state: "on", work, children: {} })
   const started: string[] = []
   const app = f.actor(model, {
@@ -692,7 +701,7 @@ test("a save cannot stop work that never finishes, or name what every object has
   } as never)
   expect(started.sort()).toEqual(["feed", "hold"])
   expect(ok(codec.save(app))).toBe(
-    file({ state: "on", work: { constructor: { due: 10 } }, children: {} }),
+    file({ state: "on", work: [{ name: "constructor", due: 10 }], children: {} }),
   )
   app.stop()
   const placed = position(model, { restore: ok(codec.restore(text)) })
@@ -701,7 +710,8 @@ test("a save cannot stop work that never finishes, or name what every object has
 
 test("whatever a codec restores, it can save again", () => {
   const codec = persist.tree(session)
-  const text = '{"version":1,"value":{"state":"active","work":{"expiry":{"due":-0}},"children":{}}}'
+  const text =
+    '{"version":1,"value":{"state":"active","work":[{"name":"expiry","due":-0}],"children":{}}}'
   const placed = position(session, { restore: ok(codec.restore(text)) })
   expect(ok(codec.save(placed))).toBe(text.replace("-0", "0"))
 })
@@ -713,11 +723,15 @@ test("a save drops the work of a region that its state does not run", () => {
     both: parallel({ r: side }),
   })
   const codec = persist.tree(model)
-  const stale = file({ state: "rest", regions: { r: { work: { t: { due: 1 } } } }, children: {} })
+  const stale = file({
+    state: "rest",
+    regions: { r: { work: [{ name: "t", due: 1 }] } },
+    children: {},
+  })
   const restored = ok(codec.restore(stale))
   expect(restored).not.toHaveProperty("regions")
   // The same work, given to the pure tree without a codec.
-  const restore = { ...restored, regions: { r: { work: { t: { due: 1 } } } } }
+  const restore = { ...restored, regions: { r: { work: [{ name: "t", due: 1 }] } } }
   const placed = position(model, { restore })
   if (!placed.is("rest")) throw new Error(placed.state)
   const step = placed.next.ping()
@@ -758,7 +772,9 @@ test("a recording in production counts from the clock of the actor", () => {
     const tape = record(app)
     clock.advance(5)
     const recording = tape.toJSON()
-    expect(recording.start.children).toMatchObject({ part: { work: { limit: { due: 1_050 } } } })
+    expect(recording.start.children).toMatchObject({
+      part: { work: [{ name: "limit", due: 1_050 }] },
+    })
     expect(recording.steps).toMatchObject([{ at: 5, in: [["part"]], state: "off" }])
     expect(reproduce(model, recording).status).toBe("same")
     app.stop()
@@ -814,7 +830,11 @@ test("an attached store keeps the order and the times of the timers that a step 
   leave()
   const text = entries.get("k")!
   expect(text).toBe(ok(codec.save(app)))
-  expect(Object.keys(ok(codec.restore(text)).work!)).toEqual(["second", "first", "later"])
+  expect(ok(codec.restore(text)).work!.map(({ name }) => name)).toEqual([
+    "second",
+    "first",
+    "later",
+  ])
   clock.advance(5)
   expect(app.get().state).toBe("two")
   app.stop()
@@ -835,7 +855,7 @@ test("a region and the state around it can have work that reads the same with a 
   const app = f.actor(model, { clock, children })
   clock.advance(5)
   const restore = ok(codec.restore(ok(codec.save(app))))
-  expect(restore.work).toEqual({ "r.feed": { done: true } })
+  expect(restore.work).toEqual([{ name: "r.feed", done: true }])
   app.stop()
   f.actor(model, { clock: clockAt(5), children, restore }).stop()
   expect(started).toBe(2)
@@ -868,7 +888,7 @@ test("a deadline of negative zero can be saved", () => {
   const model = f.machine("on", { on: { close: deadline(() => -0, "off") }, off: {} })
   const app = f.actor(model, { clock: clockAt(0) })
   expect(ok(persist.tree(model).save(app))).toBe(
-    file({ state: "on", work: { close: { due: 0 } }, children: {} }),
+    file({ state: "on", work: [{ name: "close", due: 0 }], children: {} }),
   )
   app.stop()
 })
@@ -883,7 +903,7 @@ test("an attached store follows a child that starts a child of its own", () => {
   persist.persister(storage, codec).attach(app, "k")
   app.children.branch!.attempt("open")
   expect(entries.get("k")).toBe(ok(codec.save(app)))
-  expect(entries.get("k")).toContain('"limit":{"due":50}')
+  expect(entries.get("k")).toContain('{"name":"limit","due":50}')
   app.stop()
 })
 
@@ -921,9 +941,18 @@ test("a recording cannot stop a stream, or hold malformed work", () => {
     steps: [],
     dropped: 0,
   })
-  const { sim } = reproduce(root, recorded({ feed: { done: true } }) as never)
+  const { sim } = reproduce(root, recorded([{ name: "feed", done: true }]) as never)
   expect(sim.children.part!.streams).toHaveLength(1)
-  expect(() => reproduce(root, recorded({ feed: 1 }) as never)).toThrow("Expected a recording")
+  const whole = recorded([])
+  const { start } = whole
+  for (const broken of [
+    recorded([{ name: "feed" }]),
+    { ...whole, since: -1 },
+    { ...whole, start: { ...start, children: 1 } },
+    { ...whole, start: { ...start, children: { part: 1 } } },
+    { ...whole, start: { ...start, children: { part: { state: "on", children: null } } } },
+  ])
+    expect(() => reproduce(root, broken as never)).toThrow("Expected a recording")
 })
 
 test("malformed work of a region is rejected, and that of an unknown region is dropped", () => {
@@ -932,10 +961,162 @@ test("malformed work of a region is rejected, and that of an unknown region is d
   const codec = persist.tree(model)
   const saved = (regions: unknown) =>
     file({ state: "page", data: { r: { state: "on" } }, regions, children: {} })
-  for (const regions of [null, [], { r: 1 }, { r: { work: { limit: {} } } }, { r: { regions: 1 } }])
+  for (const regions of [
+    null,
+    [],
+    { r: 1 },
+    { r: { work: [{ name: "limit" }] } },
+    { r: { regions: 1 } },
+    { r: { limit: { due: 9 } } },
+    { r: { work: [{ name: "limit", due: 9 }], extra: 1 } },
+  ])
     expect(codec.restore(saved(regions))).toMatchObject({
       status: "invalid",
       issues: [{ path: ["regions"] }],
     })
-  expect(ok(codec.restore(saved({ gone: { work: {} } })))).not.toHaveProperty("regions")
+  expect(ok(codec.restore(saved({ gone: { work: [] } })))).not.toHaveProperty("regions")
+})
+
+/** Everything here moves on only while the switch is on, as a new release or the time can do. */
+function ruled() {
+  const release = { on: false }
+  const Count = f.schema(z.strictObject({ n: z.number() }))
+  const changed = f.machine(
+    { state: "before", data: { n: 1 } },
+    {
+      open: group(
+        {
+          before: f.on(Count, {
+            moves: when(
+              () => release.on,
+              f.to("after", ({ n }: { n: number }) => ({ n: n + 1 })),
+            ),
+          }),
+          after: f.on(Count, {}),
+        },
+        {
+          charge: f.task(f.data<undefined>, { input: "n", done: "closed", fail: "closed" }),
+          limit: f.after(10, { key: ({ n }) => n, next: "closed" }),
+        },
+      ),
+      closed: f.discard,
+    },
+  )
+  const left = f.machine("before", {
+    open: group(
+      { before: { out: when(() => release.on, "outside") }, after: {} },
+      { charge: f.task({ done: "closed", fail: "closed" }), limit: f.after(10, "closed") },
+    ),
+    outside: { back: when(() => release.on, "after") },
+    closed: {},
+  })
+  return { release, machines: { changed, left } }
+}
+test.each([
+  ["changes the key of the work", "changed"],
+  ["leaves the group and comes back", "left"],
+] as const)("a rule that %s during a restore starts the work again", (_, name) => {
+  const { release, machines } = ruled()
+  const side = machines[name] as typeof machines.left
+  const both = f.machine("page", { page: parallel({ side }) })
+  for (const model of [side, both] as (typeof side)[]) {
+    release.on = false
+    const codec = persist.tree(model)
+    const { calls, run } = service<undefined>()
+    const own = { tasks: { charge: run } }
+    const services = (model === side ? own : { children: { side: own } }) as object
+    const app = f.actor(model, { clock: clockAt(0), ...services } as never)
+    const text = ok(codec.save(app))
+    app.stop()
+    release.on = true
+    const clock = clockAt(8)
+    const next = f.actor(model, {
+      clock,
+      restore: ok(codec.restore(text)),
+      ...services,
+    } as never) as typeof app
+    expect(calls).toHaveLength(2)
+    expect(calls[1]!.runId).not.toBe(calls[0]!.runId)
+    expect(ok(codec.save(next))).toContain('"due":18')
+    // A position carries nothing over, so an actor starts the work.
+    expect(ok(codec.save(position(model, { restore: ok(codec.restore(text)) })))).not.toContain(
+      "due",
+    )
+    next.stop()
+  }
+})
+
+test("timers with the same time keep their order, whatever their names", () => {
+  // An object lists this name before any other.
+  const first = "1"
+  const model = f.machine(
+    { state: "open", data: { n: 0 } },
+    {
+      open: f.on(f.schema(z.strictObject({ n: z.number() })), {
+        bump: f.stay(({ n }) => ({ n: n + 1 })),
+        [first]: f.after(10, { key: ({ n }) => n, next: "one" }),
+        second: f.after(10, "two"),
+      }),
+      one: f.discard,
+      two: f.discard,
+    },
+  )
+  const codec = persist.tree(model)
+  const app = f.actor(model, { clock: clockAt(0) })
+  app.attempt("bump")
+  const clock = clockAt(0)
+  const next = f.actor(model, { clock, restore: ok(codec.restore(ok(codec.save(app)))) })
+  clock.advance(10)
+  expect(next.get().state).toBe("two")
+  next.stop()
+  app.stop()
+})
+
+test("a pure step in a region keeps the work that a group of this region shares", () => {
+  const side = f.machine("one", {
+    pair: group({ one: { turn: "two" }, two: {} }, { limit: f.after(50, "off") }),
+    off: {},
+  })
+  const model = f.machine("page", { page: parallel({ side }) })
+  const codec = persist.tree(model)
+  const app = f.actor(model, { clock: clockAt(0) })
+  const step = position(model, { restore: ok(codec.restore(ok(codec.save(app)))) }).next.turn()
+  if (step.status !== "accepted") throw new Error(step.status)
+  app.attempt("turn")
+  expect(ok(codec.save(step.position))).toBe(ok(codec.save(app)))
+  app.stop()
+})
+
+test("entering a state again starts the work of its regions, whatever data it carries", () => {
+  // One round out and back, since a rule that always holds would never end.
+  let rounds = 0
+  const side = f.machine("on", { on: { limit: f.after(10, "off") }, off: {} })
+  const model = f.machine("page", {
+    page: parallel({ side })({
+      again: f.to("page", (data: object) => data),
+      out: when(
+        () => rounds-- > 0,
+        f.to("away", (data: object) => ({ data })),
+      ),
+    }),
+    away: f.on(f.schema(z.object({ data: z.any() })), {
+      back: when(
+        () => true,
+        f.to("page", ({ data }: { data: object }) => data),
+      ),
+    }),
+  } as never) as never
+  const codec = persist.tree(model)
+  const app = f.actor(model, { clock: clockAt(0) } as never)
+  const restore = ok(codec.restore(ok(codec.save(app as never))))
+  app.stop()
+  rounds = 1
+  const next = f.actor(model, { clock: clockAt(8), restore } as never)
+  expect(ok(codec.save(next as never))).toContain('"due":18')
+  rounds = 1
+  expect(ok(codec.save(position(model, { restore } as never)))).not.toContain("due")
+  type Placed = { next: { again(): { position: never } } }
+  const placed = position(model, { restore } as never) as unknown as Placed
+  expect(ok(codec.save(placed as never))).toContain('"due":10')
+  expect(ok(codec.save(placed.next.again().position))).not.toContain("due")
 })

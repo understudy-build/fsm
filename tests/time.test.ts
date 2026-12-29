@@ -2,7 +2,9 @@ import { expect, test, vi } from "vitest"
 
 import { deadline, debounce, watch } from "../src/activities.js"
 import * as f from "../src/index.js"
+import { persister, tree } from "../src/persist.js"
 import { simulate, virtualClock } from "../src/verify.js"
+import type { Clock } from "../src/work.js"
 import { record } from "./record.js"
 
 const offer = f.machine("idle", {
@@ -282,4 +284,95 @@ test("an overdue deadline waits again when the clock moves back before it fires"
   waits[1]!.fire()
   expect(app.get().state).toBe("closed")
   app.stop()
+})
+
+/** Actors that share a clock, each with one timer, and the order in which the timers fire. */
+function sharing(clock: Clock, fired: string[]) {
+  return (name: string, timer: f.Timer<"off", unknown>) => {
+    const model = f.machine("on", { on: { timer }, off: {} })
+    const app = f.actor(model, { clock, onError: () => fired.push("error " + name) })
+    app.subscribe(() => fired.push(name))
+    return app
+  }
+}
+
+test("a timer without a delay takes its place among the overdue ones, with or without a store", () => {
+  const model = f.machine("idle", {
+    idle: { go: "armed" },
+    armed: { now: f.after(0, "now"), past: deadline(() => 50, "past") },
+    now: {},
+    past: {},
+  })
+  for (const stored of [false, true]) {
+    const clock = virtualClock()
+    clock.advance(100)
+    const app = f.actor(model, { clock })
+    const storage = { getItem: () => null, setItem: () => {} }
+    if (stored) persister(storage, tree(model)).attach(app, "k")
+    app.attempt("go")
+    clock.advance(0)
+    expect(app.get().state).toBe("past")
+    app.stop()
+  }
+  const clock = virtualClock()
+  clock.advance(100)
+  const fired: string[] = []
+  const start = sharing(clock, fired)
+  for (const name of ["50", "50 again"]) {
+    const timer = deadline(() => 50, "off")
+    start(name, timer)
+  }
+  start("100", f.after(0, "off"))
+  const oldest = deadline(() => 20, "off")
+  start("20", oldest)
+  clock.advance(0)
+  expect(fired).toEqual(["20", "50", "50 again", "100"])
+})
+
+test("overdue timers keep their order when the clock fails for one of them", () => {
+  for (let broken = 1; broken <= 6; broken++) {
+    const inner = virtualClock()
+    inner.advance(50)
+    let calls = 0
+    const clock = {
+      get now() {
+        return inner.now
+      },
+      schedule(ms: number, fire: () => void) {
+        if (++calls === broken) throw new Error("no timer left")
+        return inner.schedule(ms, fire)
+      },
+    }
+    const fired: string[] = []
+    const start = sharing(clock, fired)
+    for (const due of [20, 30, 10])
+      start(
+        String(due),
+        deadline(() => due, "off"),
+      )
+    inner.advance(0)
+    const failed = [20, 30, 10][broken - 1]
+    const rest = [10, 20, 30].filter((due) => due !== failed).map(String)
+    expect(fired).toEqual([...(failed ? ["error " + failed] : []), ...rest])
+    expect(inner.pending).toBe(0)
+  }
+})
+
+test("a clock that fires at once gets every overdue timer once", () => {
+  let calls = 0
+  const clock = {
+    now: 100,
+    schedule(_: number, fire: () => void) {
+      calls++
+      fire()
+      return () => {}
+    },
+  }
+  const stays = f.machine("on", { on: { timer: deadline(() => 50, f.stay()) } })
+  f.actor(stays, { clock })
+  sharing(clock, [])(
+    "10",
+    deadline(() => 10, "off"),
+  )
+  expect(calls).toBe(2)
 })

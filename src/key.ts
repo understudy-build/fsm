@@ -72,7 +72,7 @@ export function structuralKey(
       node.push("set")
       collections.push({ node, items: Array.from(value, child) })
     } else if (prototype === RegExp.prototype && value instanceof RegExp && own.length === 1)
-      node.push("regexp", value.source, value.flags)
+      node.push("regexp", value.source, value.flags, ...(identify ? [child(value.lastIndex)] : []))
     else {
       const error = value instanceof Error
       const kind = error
@@ -87,6 +87,13 @@ export function structuralKey(
       // Error.stack is host-specific and may be lazy. The name and message
       // can be inherited, while cause is usually non-enumerable.
       const fields = error ? [...new Set(["name", "message", "cause", ...Object.keys(value)])] : own
+      if (identify) {
+        // A machine can see what these hide from the key.
+        const shown = new Set([...Object.keys(value), ...(error ? [...fields, "stack"] : [])])
+        if (kind === "array") shown.add("length")
+        if (own.some((name) => !shown.has(name))) unsupported()
+        if (error && !Object.hasOwn(prototype, "name")) unsupported()
+      }
       node.push(
         kind,
         (identify ? fields : fields.sort()).map((key) => {

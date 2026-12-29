@@ -5,16 +5,26 @@ import type { views } from "./view.js"
 import type { Clock } from "./work.js"
 
 /** What a saved run needs to carry on. Resources and watches start again, so they save nothing. */
-export type Saved =
-  /** A task that has not replied starts again under this ID. */
-  | { readonly id: string; readonly due?: never; readonly done?: never }
-  /** When a timer fires, on the clock of the actor. */
-  | { readonly due: number; readonly id?: never; readonly done?: never }
-  /** It has replied, so it does not run again during this visit. */
-  | { readonly done: true; readonly id?: never; readonly due?: never }
-/** The running work of one machine, by name, and that of its regions. */
+export type Saved = { readonly name: string } & (
+  | /** A task that has not replied starts again under this ID. */ {
+      readonly id: string
+      readonly due?: never
+      readonly done?: never
+    }
+  | /** When a timer fires, on the clock of the actor. */ {
+      readonly due: number
+      readonly id?: never
+      readonly done?: never
+    }
+  | /** It has replied, so it does not run again during this visit. */ {
+      readonly done: true
+      readonly id?: never
+      readonly due?: never
+    }
+)
+/** The running work of one machine, in the order in which it started, and that of its regions. */
 export type Held = {
-  readonly work?: Readonly<Record<string, Saved>>
+  readonly work?: readonly Saved[]
   readonly regions?: Readonly<Record<string, Held>>
 }
 const any = (held: object) => Object.keys(held).length > 0
@@ -46,8 +56,11 @@ export type Working = {
   readonly each: (visit: (run: Run) => void) => void
   /** The regions that run now, by name. */
   readonly regions?: () => Iterable<readonly [string, Working]>
-  /** Carry on from a save, before anything starts. */
-  readonly adopt: (entry: Path & Snapshot, saved: Held) => void
+  /** Carry on from a save, before anything starts. Automatic rules can move on from it at once. */
+  readonly adopt: (
+    saved: Held & Snapshot,
+    step: Path & Snapshot & { readonly kind?: string },
+  ) => void
 }
 export type SlotView<A = unknown> = {
   readonly member: { readonly name: string }

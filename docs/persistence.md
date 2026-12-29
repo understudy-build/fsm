@@ -444,9 +444,10 @@ second.app.stop()
 - Several timers can be overdue. They fire in the order in which they were due, also across children and regions. Timers of one machine that share a due time fire in the order in which they started.
 - Save a running actor. After `stop()` there is no work left to save. A `run: "observed"` actor that nobody has subscribed to also has none. Once its last subscriber leaves, it keeps what replied and tasks with `onUnsubscribe: "finish"`.
 - A custom `clock` needs a `now` that goes on between processes, as `Date.now()` does.
-- A step of a pure [`position`](composition.md#step-a-child-tree-without-an-actor) keeps the work that the step leaves running. A region that the step moves starts its work again.
+- A step of a pure [`position`](composition.md#step-a-child-tree-without-an-actor) keeps the work that the step leaves running, also in a region that the step moves.
+- If a [`when`](workflows.md#skip-a-state-that-has-nothing-to-do) rule moves on from the saved position at once, its step counts like any other. A task or timer whose key changes starts again, and the task gets a new `runId`.
 - Loading drops saved work that the machine no longer declares for the saved state, and that work starts like any other. A record of the wrong shape makes the save `invalid`.
-- The work of a machine is in the `work` field of its position, and that of its regions in `regions`. An older save has neither. It loads, and its work starts from the beginning. A `migrate` schema receives both fields: pass them on to continue, or drop them to start over, for example because the input of a task changed.
+- The work of a machine is in the `work` field of its position, a list in the order in which it started. That of its regions is in `regions`. An older save has neither. It loads, and its work starts from the beginning. A `migrate` schema receives both fields: pass them on to continue, or drop them to start over, for example because the input of a task changed.
 
 ## Migrate versions and encode non-JSON values
 

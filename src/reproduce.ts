@@ -4,7 +4,7 @@ import type { Machine } from "./machine.js"
 import { plain, snapshot, type Event, type Snapshot, type Transition } from "./model.js"
 import { resumable } from "./saved.js"
 import { play, type Path, type Simulation } from "./simulate.js"
-import { encodeKey, isNode, type Node } from "./tree.js"
+import { encodeKey, type Node } from "./tree.js"
 import type { Tasks, Watches } from "./work.js"
 
 type Answer = { status: string; state: string; data?: unknown; reason?: unknown; error?: string }
@@ -136,18 +136,28 @@ function malformed(): never {
 }
 
 /** Keep the work that this machine can carry on, since it may have changed after the recording. */
-function usable(node: Node, model: ChildModel): Node {
-  const { work, regions, children, ...at } = node
+function usable(node: unknown, model: ChildModel): Node {
+  if (!plain(node)) return malformed()
+  const { work, regions, children = {}, ...rest } = node
+  if (typeof rest.state !== "string" || !plain(children)) return malformed()
+  const at = rest as Snapshot
   const held = resumable({ work, regions }, { model, at })
-  if (typeof held === "string") malformed()
+  if (typeof held === "string") return malformed()
   const below: Record<string, Node["children"][string]> = Object.create(null)
-  for (const { name, model: inner } of members(model.plans, "child")) {
-    const child = children[name]
-    if (!child) continue
-    const items = () =>
-      Object.entries(child).map(([key, item]) => [key, usable(item as Node, inner)] as const)
-    below[name] = isNode(child) ? usable(child, inner) : Object.fromEntries(items())
-  }
+  for (const plan of model.plans)
+    if (plan.kind === "child")
+      for (const { name, model } of plan.members) {
+        const child = children[name]
+        if (child === undefined) continue
+        if (!plan.keys) below[name] = usable(child, model)
+        else if (!plain(child)) malformed()
+        else {
+          const items = Object.entries(child).map(
+            ([key, item]) => [key, usable(item, model)] as const,
+          )
+          below[name] = Object.fromEntries(items)
+        }
+      }
   return { ...at, ...held, children: below }
 }
 
@@ -160,13 +170,13 @@ function parse(input: unknown): Recording {
       typeof step!.event?.type === "string")
   if (
     version !== 1 ||
-    !Number.isFinite(since) ||
-    typeof start?.state !== "string" ||
+    !(since >= 0 && since < Infinity) ||
+    !start ||
     !Array.isArray(steps) ||
     !steps.every(whole)
   )
     malformed()
-  return { version, since, start: { ...start, children: start.children ?? {} }, steps, dropped: 0 }
+  return { version, since, start, steps, dropped: 0 }
 }
 
 const answer = (step: Transition<Snapshot, Event, unknown, unknown>["step"]): Answer =>

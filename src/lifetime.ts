@@ -99,6 +99,8 @@ export type Work = {
   interrupt(): void
 }
 
+type Selected = Parameters<Working["adopt"]>[1]
+
 let turns = 0
 
 // A task, timer or watch installs the scheduler. Child-only trees need none of it.
@@ -231,21 +233,24 @@ export function manage(plans: readonly Job[], host: Host): Work {
     hooks: new Set(),
     active: () => listeners.size > 0,
     each,
-    adopt(entry, { work: saved = {} }) {
-      const names = Object.keys(saved)
-      runs = select<Job, Run>(plans, {
-        step: entry,
-        open({ plan, key, kept }) {
-          const { name } = plan
-          const run: Run = {
-            ...(kept && Object.hasOwn(saved, name) && saved[name]),
-            plan,
-            key,
-          }
-          if (run.due !== undefined) resumed[names.indexOf(name)] = run
-          if (!production && run.done) spent(handles, run)
-          return run
-        },
+    adopt({ work = [], ...at }, step) {
+      const pick = (step: Selected, previous?: typeof runs) =>
+        select<Job, Run>(plans, {
+          step,
+          previous,
+          closing: !!host.owner?.terminal(step),
+          open({ plan, key }) {
+            const saved = previous ? undefined : work.find(({ name }) => name === plan.name)
+            return { ...saved, plan, key }
+          },
+        })
+      // The rules take an ordinary step from the saved position, which decides what goes on.
+      runs = pick(at)
+      if (step[trail]) runs = pick(step, runs)
+      each((run) => {
+        if (run.due !== undefined)
+          resumed[work.findIndex(({ name }) => name === run.plan.name)] = run
+        if (!production && run.done) spent(handles, run)
       })
       resumed.forEach((run) => (run.turn = ++turns))
       selected = true
@@ -253,7 +258,7 @@ export function manage(plans: readonly Job[], host: Host): Work {
   }
   // Regions save their work with that of the state that runs them, so they replace this.
   Object.defineProperty(handles, jobs, { value: working, configurable: true })
-  if (host.entry && opts?.restore?.work) working.adopt(host.entry, opts.restore)
+  if (host.entry && opts?.restore?.work) working.adopt(opts.restore, host.entry)
 
   return {
     prepare,

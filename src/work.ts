@@ -341,36 +341,45 @@ export function now(clock: Clock | undefined) {
   return clock?.now ?? Date.now()
 }
 
-type Overdue = {
-  readonly due: number
-  readonly signal: AbortSignal
-  readonly fire: () => void
-  cancel?: () => void
-}
+/** One turn on a clock. Overdue timers trade their turns, so that the oldest one takes the first. */
+type Turn = { timer?: Overdue | undefined; cancel?: () => void }
+type Overdue = { readonly due: number; readonly fire: () => void; turn: Turn }
 const overdue = new WeakMap<Clock, Set<Overdue>>()
 
 /**
  * Fire a timer whose moment has passed, as after a restart. All that share a clock fire in the
  * order of their moments, whichever machine, region or child they belong to.
  */
-export function catchUp({ fire, ...options }: Omit<Overdue, "cancel">, clock: Clock = system) {
+export function catchUp(
+  { due, signal, fire }: { due: number; signal: AbortSignal; fire: () => void },
+  clock: Clock = system,
+) {
   const waiting = overdue.get(clock) ?? new Set()
   overdue.set(clock, waiting)
-  const timer: Overdue = {
-    ...options,
-    fire() {
-      waiting.delete(timer)
-      fire()
-    },
+  const turn: Turn = {}
+  const timer: Overdue = { due, fire, turn }
+  turn.timer = timer
+  function leave() {
+    if (!waiting.delete(timer)) return
+    timer.turn.timer = undefined
+    timer.turn.cancel?.()
   }
-  // A clock fires equal delays in the order in which it got them, so give it the later ones again.
-  const later = [...waiting].filter(({ due }) => due > timer.due).sort((a, b) => a.due - b.due)
-  for (const each of [timer, ...later]) {
-    const { signal, fire } = each
-    const cancel = schedule(0, { clock, signal, fire })
-    each.cancel?.()
-    each.cancel = cancel
-    waiting.add(each)
+  waiting.add(timer)
+  signal.addEventListener("abort", leave, { once: true })
+  try {
+    turn.cancel = clock.schedule(0, () => {
+      const holder = turn.timer
+      if (!holder) return
+      // Of two with the same moment, the one that came first.
+      const [first = holder] = [...waiting].sort((a, b) => a.due - b.due)
+      holder.turn = first.turn
+      holder.turn.timer = holder
+      turn.timer = undefined
+      waiting.delete(first)
+      first.fire()
+    })
+  } catch (cause) {
+    leave()
+    throw cause
   }
-  timer.signal.addEventListener("abort", () => waiting.delete(timer), { once: true })
 }

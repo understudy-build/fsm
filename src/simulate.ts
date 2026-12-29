@@ -861,7 +861,12 @@ export function explore<S extends Snapshot, E extends Event, O, R, T, I, P exten
   const skipped: Sample[][] = []
   const ends = new Set<string>()
   const cuts = new Set<string>()
-  const queue: Sample[][] = [[]]
+  /** What is left to try, by length. The shortest go first, so a broken rule tells a short way. */
+  const queue: { readonly traces: Sample[][]; at: number }[] = []
+  function put(trace: Sample[]) {
+    ;(queue[trace.length] ??= { traces: [], at: 0 }).traces.push(trace)
+  }
+  put([])
   let schedules = 0
   let limit: "depth" | "maxSchedules" | undefined
   /** Whether the search already went on from here. */
@@ -882,7 +887,10 @@ export function explore<S extends Snapshot, E extends Event, O, R, T, I, P exten
     ;(cut ? cuts : ends).add(key)
     return false
   }
-  for (const trace of queue) {
+  for (;;) {
+    const level = queue.find(({ traces, at }) => at < traces.length)
+    if (!level) break
+    const trace = level.traces[level.at++]!
     if (schedules === maxSchedules) return { status: "limited", reason: "maxSchedules", schedules }
     schedules++
     try {
@@ -908,8 +916,12 @@ export function explore<S extends Snapshot, E extends Event, O, R, T, I, P exten
         }
         function add(action: StepCommand) {
           if (prefix.length === depth) limit ??= "depth"
-          else if (queue.length === maxSchedules) limit = "maxSchedules"
-          else queue.push([...prefix, action] as Sample[])
+          else {
+            const ahead = queue.slice(0, prefix.length + 2)
+            const left = ahead.reduce((sum, { traces, at }) => sum + traces.length - at, 0)
+            if (schedules + left >= maxSchedules) limit = "maxSchedules"
+            else put([...prefix, action] as Sample[])
+          }
         }
         view.choices(options as SamplesTree, add)
         // Continuing the current advance already explores the next timer in order.
@@ -929,7 +941,19 @@ export function explore<S extends Snapshot, E extends Event, O, R, T, I, P exten
       const view =
         (rawBrowser ? "production" : process.env.NODE_ENV) === "production" ? run() : mute(run)
       if (failure === undefined) visit(view)
-      if (failure !== undefined)
+      let shorter = false
+      if (learned() > told) {
+        // What it skipped can turn out to differ, so look at all of that again.
+        told = learned()
+        ends.clear()
+        cuts.clear()
+        for (const prefix of skipped.splice(0)) {
+          put(prefix)
+          shorter ||= prefix.length < trace.length
+        }
+      }
+      if (failure !== undefined && shorter) put(trace)
+      else if (failure !== undefined)
         return {
           status: "broken",
           invariant: failure,
@@ -940,13 +964,6 @@ export function explore<S extends Snapshot, E extends Event, O, R, T, I, P exten
         }
     } catch (cause) {
       return { status: "crashed", cause, trace: trace as readonly Sample[], schedules }
-    }
-    // What it skipped can turn out to differ, so look at all of that again.
-    if (schedules === queue.length && learned() > told) {
-      told = learned()
-      ends.clear()
-      cuts.clear()
-      queue.push(...skipped.splice(0))
     }
   }
   return limit ? { status: "limited", reason: limit, schedules } : { status: "checked", schedules }

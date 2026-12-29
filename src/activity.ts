@@ -854,11 +854,9 @@ function bindTimer(this: TimerPlan, { opts }: Host): Launcher {
     const at = now(clock)
     const fire = () => send(message(event))
     // Part of the delay can be over. A clock that moved back never adds any.
-    const { due = Infinity } = run
-    if (due <= at) return catchUp({ due, signal, fire }, clock)
-    const left = Math.min(ms!, due - at)
-    run.due = at + left
-    schedule(left, { signal, clock, fire })
+    const due = (run.due = Math.min(run.due ?? Infinity, at + ms!))
+    if (due <= at) catchUp({ due, signal, fire }, clock)
+    else schedule(due - at, { signal, clock, fire })
   }
 }
 

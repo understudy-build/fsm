@@ -372,3 +372,53 @@ test("a search never tries more schedules than it may, and tells how many it tri
     expect(starts).toBeLessThanOrEqual(maxSchedules)
   }
 })
+
+const field = (enumerable: boolean) =>
+  Object.defineProperty({}, "n", { value: 1, enumerable, writable: true, configurable: true })
+const from = (index: number) => Object.assign(/x/g, { lastIndex: index })
+class Refusal extends Error {}
+test.each([
+  ["where a pattern goes on", from(0), from(3), (value: RegExp) => value.lastIndex],
+  ["a hidden field", field(true), field(false), (value: object) => Object.keys(value).length],
+  [
+    "a hidden field of an error",
+    new Error("x"),
+    Object.defineProperty(new Error("x"), "code", { value: 1 }),
+    (value: object) => "code" in value,
+  ],
+  [
+    "the class of an error",
+    new Error("x"),
+    new Refusal("x"),
+    (value: object) => value instanceof Refusal,
+  ],
+])("a search tells data apart by %s", (_, one, two, read: (value: never) => unknown) => {
+  const model = f.machine("idle", {
+    idle: { left: f.to("on", () => ({ value: one })), right: f.to("on", () => ({ value: two })) },
+    on: f.on(f.data<{ value: object }>, {
+      look: f.to("seen", ({ value }) => ({ read: read(value as never) })),
+    }),
+    seen: f.on(f.data<{ read: unknown }>, {}),
+  })
+  const { seen } = compare(model, { depth: 3, events: ["left", "right", "look"] })
+  expect(seen.merged).toEqual(seen.every)
+})
+
+test("a search that learns something still finds the shortest way first", () => {
+  const model = f.machine("a", {
+    a: { ping: f.stay(), go: "b" },
+    b: { more: "c" },
+    c: { end: "d" },
+    d: {},
+  })
+  const result = explore(model, {
+    depth: 4,
+    events: ["ping", "go", "more", "end"],
+    tasks: {},
+    invariants: {
+      direct: (view) =>
+        view.get().state === "b" ? view.steps.length < 2 : view.get().state !== "d",
+    },
+  })
+  expect(result).toMatchObject({ status: "broken", trace: [{ kind: "send" }, { kind: "send" }] })
+})

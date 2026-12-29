@@ -28,6 +28,15 @@ export function perKey(keys: (data: unknown) => Iterable<Key>) {
  */
 export type Runs<P, T> = Map<P, Map<unknown, T>>
 
+/**
+ * How a snapshot of a region came to be: the step that made it, and the snapshot before. A restore
+ * and a pure step read it to tell which work of the region goes on.
+ */
+export const origins = new WeakMap<
+  Snapshot,
+  { readonly from: unknown; readonly step: Selection<never, never>["step"] }
+>()
+
 type Selection<P, T> = {
   /** A saved position enters nothing, unless an automatic rule leaves it at once. */
   readonly step: Path & Snapshot & { readonly kind?: string }

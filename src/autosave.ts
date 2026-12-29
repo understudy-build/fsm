@@ -26,12 +26,11 @@ function isTreeBusy(app: Live): boolean {
 
 type Child = Live & { readonly [observers]?: Set<Waiter> }
 /** Every live child below an actor. */
-function descendants({ children }: Live): Child[] {
-  return [...(children[tree]?.branches()?.values() ?? [])].flatMap((family) =>
-    [...family.values()].flatMap(({ child: { active } }) =>
-      active ? [active.ref, ...descendants(active.ref)] : [],
-    ),
-  )
+function descendants(app: Live, found = new Set<Child>()): Set<Child> {
+  for (const family of app.children[tree]?.branches()?.values() ?? [])
+    for (const { child } of family.values())
+      if (child.active) descendants(child.active.ref, found.add(child.active.ref))
+  return found
 }
 
 type Following = {
@@ -61,7 +60,9 @@ export function watchActor(
   }
   function save() {
     missed = isTree && isTreeBusy(app as Live)
-    if (!missed) onCommit(isTree ? app : app.get())
+    if (missed) return
+    if (isTree) hear(descendants(app as Live))
+    onCommit(isTree ? app : app.get())
   }
   function onState(...[step, moment]: Parameters<Waiter>) {
     if (step === stopped) detach()
@@ -72,41 +73,38 @@ export function watchActor(
   function onReply(...[step, { accept }]: Parameters<Waiter>) {
     if (accept !== undefined && !("state" in step) && step.status !== "stale") save()
   }
+  // The tree tells of every step below. Only the child itself tells of a reply that it refused,
+  // and of the end of a start that its own children were still part of.
+  const heard = new Map<Child, () => void>()
+  function hear(live: ReadonlySet<Child>) {
+    for (const [child, leave] of heard) if (!live.has(child)) leave()
+    for (const child of live) {
+      if (heard.has(child)) continue
+      const replies = child[observers]
+      const starts = child.children[tree]?.hooks
+      replies?.add(onReply)
+      starts?.add(onStart)
+      heard.set(child, () => {
+        heard.delete(child)
+        replies?.delete(onReply)
+        starts?.delete(onStart)
+      })
+    }
+  }
+  const onStart = () => {
+    if (missed) save()
+  }
+  const onTree = () => {
+    if (active) save()
+  }
   waiters.add(onState)
   if (isTree) {
-    // The tree tells of every step below. Only the child itself tells of a reply that it refused,
-    // and of the end of a start that its own children were still part of.
-    const heard = new Map<Child, () => void>()
-    function hear(live: readonly Child[]) {
-      for (const [child, leave] of heard) if (!live.includes(child)) leave()
-      for (const child of live) {
-        if (heard.has(child)) continue
-        const replies = child[observers]
-        const starts = child.children[tree]?.hooks
-        replies?.add(onReply)
-        starts?.add(onStart)
-        heard.set(child, () => {
-          heard.delete(child)
-          replies?.delete(onReply)
-          starts?.delete(onStart)
-        })
-      }
-    }
-    const onStart = () => {
-      hear(descendants(app as Live))
-      if (missed) save()
-    }
-    const onTree = () => {
-      if (!active) return
-      hear(descendants(app as Live))
-      save()
-    }
     hear(descendants(app as Live))
     const sources = [app.children?.[tree], app.children?.[jobs]]
     for (const source of sources) source?.hooks.add(onTree)
     unlisten = () => {
       for (const source of sources) source?.hooks.delete(onTree)
-      hear([])
+      hear(new Set())
     }
   }
   // The caller gets no handle when its error handler throws here.
