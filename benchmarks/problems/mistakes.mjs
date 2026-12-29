@@ -85,6 +85,7 @@ const options = {
 }
 const service = ts.createLanguageService({
   ...ts.sys,
+  useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
   getScriptFileNames: () => [file],
   getScriptVersion: (name) => (name === file ? String(version) : "0"),
   getScriptSnapshot(name) {
