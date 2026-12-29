@@ -242,6 +242,52 @@ test.each(pauses.flatMap((pause) => [1, 2].map((depth) => ({ pause, depth }))))(
   },
 )
 
+test.each(["nudge", "fail"] as const)(
+  "a persister reports a child result when %s ends the run early",
+  (type) => {
+    const model = f.machine("on", {
+      on: {
+        nudge: f.stay(),
+        fail: f.stay((): void => {
+          app.children.leaf!.attempt("finish")
+          throw new Error("bad mapper")
+        }),
+        leaf: child(leaf, { done: { done: "off" } }),
+      },
+      off: {},
+    })
+    const app: f.ActorOf<typeof model> = f.actor(model, { maxSteps: 1 })
+    const { errors, stop } = follow(app, model)
+    app.subscribe(() => app.children.leaf?.attempt("finish"))
+    // The listener makes a nudge hit the step limit. The mapper of the other event throws.
+    expect(() => (type === "nudge" ? app.attempt(type) : app.attempt(type))).toThrow()
+    expect(new Set(errors)).toEqual(new Set(["invalid"]))
+    stop()
+    app.stop()
+  },
+)
+
+test("a persister saves a refused child result before a step limit", () => {
+  const model = f.machine("on", {
+    on: {
+      nudge: f.stay(),
+      leaf: child(leaf, { done: { done: f.to("off", () => f.refuse("no")) } }),
+    },
+    off: {},
+  })
+  const app = f.actor(model, { maxSteps: 2 })
+  const { errors, last, stop } = follow(app, model)
+  app.subscribe(() => {
+    app.children.leaf?.attempt("finish")
+    app.attempt("nudge")
+  })
+  expect(() => app.attempt("nudge")).toThrow(f.FeedbackLoop)
+  expect(last().children.leaf).toMatchObject({ state: "done", completion: "refused" })
+  expect(errors).toEqual([])
+  stop()
+  app.stop()
+})
+
 test("a persister saves what a child of a child settles on, without another event", () => {
   const page = f.machine("on", {
     on: { leaf: child(leaf, { done: { done: f.to("off", () => f.refuse("no")) } }), leave: "off" },

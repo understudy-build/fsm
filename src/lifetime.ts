@@ -103,6 +103,8 @@ export type Work = {
   prime?(state: Snapshot): void
   start(state: Snapshot, index?: number): void
   interrupt(): void
+  /** The run ended, maybe before the work of this visit could begin. It then waits for the next event. */
+  rest?(): void
 }
 
 type Selected = Parameters<Working["adopt"]>[1]

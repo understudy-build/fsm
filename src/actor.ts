@@ -408,6 +408,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     } finally {
       if (queue.size) discard()
       steps = 0
+      work?.rest?.()
     }
   }
 
