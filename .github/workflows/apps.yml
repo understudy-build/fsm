@@ -1,0 +1,46 @@
+# The packed library in server-rendered apps. The release runs this before it publishes.
+name: Apps
+
+on:
+  schedule:
+    - cron: "47 3 * * *"
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    paths:
+      - .github/workflows/apps.yml
+      - tests/apps/**
+      - package.json
+      - scripts/build.mjs
+      - src/binding.ts
+      - src/follow.ts
+      - src/react.ts
+      - src/solid.ts
+      - src/svelte.ts
+      - src/vue.ts
+
+permissions:
+  contents: read
+
+concurrency:
+  # A called workflow has the name of its caller, whose own group it must not join.
+  group: apps-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  app:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [next, react-start, nuxt, sveltekit, solid-start]
+    # Keep its version equal to the one of playwright in package.json.
+    container: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm test:apps ${{ matrix.app }}

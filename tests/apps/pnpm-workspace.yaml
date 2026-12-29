@@ -1,0 +1,8 @@
+# The supply-chain rules of the repository, for the apps that check.mjs installs.
+minimumReleaseAge: 1440
+trustPolicy: no-downgrade
+blockExoticSubdeps: true
+strictDepBuilds: true
+allowBuilds:
+  # Its postinstall only checks the platform binary, which pnpm installs as an optional dependency.
+  esbuild: false

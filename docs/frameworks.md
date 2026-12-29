@@ -311,5 +311,6 @@ A commit inside a child re-renders the parent component too. For [parallel regio
 React `useMachine` details:
 
 - **Strict Mode**: double-subscribing in development does not duplicate requests. However, effects still run twice, so a second `send` fired from the same `useEffect` can resolve as `"stale"`.
+- **Hot reload**: saving a file with a component that calls `useMachine` starts its machine again, because React then discards what `useMemo` holds. To keep your place while you edit a screen, [share an actor](#share-an-actor-across-screens) from another file.
 - **Early sends**: a send from `useLayoutEffect` or a child component's `useEffect` runs before `useMachine` finishes subscribing. Its task starts once `useMachine` subscribes, and its promise resolves with the real outcome.
 - **React `<Activity>`**: hiding an `<Activity>` stops work; showing it again restarts work in the parent's last state. A send fired inside a hidden `<Activity>` waits until the tree becomes visible (and never resolves if React discards the hidden tree), so drive loading indicators from `view.state` and use task promises for follow-up actions.

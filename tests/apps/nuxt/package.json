@@ -1,0 +1,13 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "nuxt build",
+    "start": "node .output/server/index.mjs",
+    "dev": "nuxt dev"
+  },
+  "dependencies": {
+    "nuxt": "4.7.1",
+    "vue": "3.5.48"
+  }
+}
