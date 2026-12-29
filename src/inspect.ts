@@ -27,7 +27,7 @@ import { descend, entryOf, follow, running, teller, type Entry, type Scope } fro
 import type { RuntimeModel } from "./machine.js"
 import { invalid, runtime, toEvent, type Event, type Snapshot } from "./model.js"
 import { observers, cursorOf } from "./ref.js"
-import type { Waiter } from "./send.js"
+import type { Waiters } from "./send.js"
 import { show, table } from "./show.js"
 import { tape } from "./tape.js"
 import type { Handles, Live, Node } from "./tree.js"
@@ -273,12 +273,13 @@ export function record(
   const own = !scope
   if (scope) scope.log.limit = Math.max(scope.log.limit, limit)
   else {
-    const waitersOf = (live: object) =>
-      (live as { [observers]?: Set<Waiter> })[observers] ?? new Set()
+    const waitersOf = (live: object): Waiters =>
+      (live as { [observers]?: Waiters })[observers] ?? new Set()
     const { get, children } = target as { get?: () => Snapshot; children?: Handles }
     if (!get || !children || !(observers in target))
       invalid("Pass record an actor. Production builds cannot find it from a view")
-    scope = follow(children, { get, waiters: waitersOf(target), limit, live: true })
+    const waiters = waitersOf(target)
+    scope = follow(children, { get, waiters, limit, live: waiters.running?.() ?? true })
     descend(children, scope, waitersOf)
   }
   const { log } = scope

@@ -269,6 +269,7 @@ function branch(
     record: (action: Action) => void
     serial: () => number
     step: (step: Transition<Snapshot, Event, unknown, unknown>, path?: Path) => void
+    fail: (fault: Fault, path?: Path) => void
     /** Someone looks at how the simulation came here, not only at where it is. */
     recall: () => void
   },
@@ -295,8 +296,13 @@ function branch(
     onOutput(output) {
       outputs.push(output)
     },
+    onError: (cause, event) => session.fail({ cause, event }),
     child(name, child, item) {
       const id = session.serial()
+      const below = (path: Path = []): Path => [
+        item === undefined ? [name] : [name, encodeKey(item)],
+        ...path,
+      ]
       const family = families.get(name) ?? new Map()
       families.set(name, family)
       const node = branch(
@@ -311,8 +317,8 @@ function branch(
               id,
               command,
             }),
-          step: (step, path = []) =>
-            session.step(step, [item === undefined ? [name] : [name, encodeKey(item)], ...path]),
+          step: (step, path) => session.step(step, below(path)),
+          fail: (fault, path) => session.fail(fault, below(path)),
         },
       )
       family.set(item, { id, node })
@@ -574,6 +580,8 @@ export function simulate<S extends Snapshot, E extends Event, O, R, T, I, P exte
 
 /** The child that made a step, from the root down. */
 export type Path = readonly (readonly [name: string, key?: string])[]
+/** What a machine threw. Without an event, work failed outside a step. */
+export type Fault = { readonly cause: unknown; readonly event?: Event | undefined }
 type StepCommand = Action | Advance | { kind: Lifecycle }
 export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends E["type"]>(
   model: Machine<S, E, O, R, T, I, P>,
@@ -583,6 +591,10 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
     from,
     onStep,
     recall = () => {},
+    // A command throws what its machine threw, unless the caller wants to go on like a live actor.
+    onError = ({ cause }) => {
+      throw cause
+    },
   }: {
     history: readonly StepCommand[]
     /** Called when anyone reads the time, or how the simulation came here. */
@@ -594,6 +606,7 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
       readonly now: number
     }
     onStep?: (step: Transition<Snapshot, Event, unknown, unknown>, path: Path) => void
+    onError?: (fault: Fault, path: Path) => void
   },
 ) {
   const trace: StepCommand[] = []
@@ -612,6 +625,7 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
         count++
         onStep?.(step, path)
       },
+      fail: (fault, path = []) => onError(fault, path),
       record: (action) => trace.push(action),
       recall: () => recall("history"),
     },

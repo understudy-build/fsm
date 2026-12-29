@@ -5,7 +5,7 @@ import type { Owner } from "./lifetime.js"
 import type { RuntimeModel } from "./machine.js"
 import { stopped, trail, type Edge, type Event, type Path, type Snapshot } from "./model.js"
 import { save } from "./saved.js"
-import type { Cursor, Moment, Waiter } from "./send.js"
+import type { Cursor, Moment, Waiter, Waiters } from "./send.js"
 import { jobs, terminal, tree, type Handles, type Live, type Node } from "./tree.js"
 
 // The runtime calls this module in development only, so a production bundle holds none of it.
@@ -173,7 +173,7 @@ type Source = {
   readonly model?: unknown
   readonly get: () => Snapshot
   readonly clock?: { readonly now?: number } | undefined
-  readonly waiters?: Set<Waiter> | undefined
+  readonly waiters?: Waiters | undefined
   readonly owner?: Partial<Owner> | undefined
   readonly origin?: boolean
   readonly limit?: number
@@ -230,10 +230,16 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
     if (roots.size % 100 === 0) running()
   }
   if (!source.live) write(scope, { kind: "start" })
-  waiters?.add(function visit(step, moment) {
-    if (log.closed) waiters.delete(visit)
-    else note(scope, step, moment)
-  })
+  if (waiters) {
+    // A child of a paused parent stays paused, whoever subscribes to it.
+    waiters.resumed = () => {
+      if (waiters.running!()) resumed(scope)
+    }
+    waiters.add(function visit(step, moment) {
+      if (log.closed) waiters.delete(visit)
+      else note(scope, step, moment)
+    })
+  }
   return scope
 }
 
@@ -246,9 +252,8 @@ export function placed(handles: object) {
 }
 
 /** The first subscriber arrived. A component can also subscribe again after it stopped. */
-export function resumed(handles: object) {
-  const scope = scopes.get(handles)
-  if (!scope?.over) return
+function resumed(scope: Scope) {
+  if (!scope.over || scope.log.closed) return
   const fresh = scope.over === "wait" && scope.last?.kind === "start"
   scope.over = undefined
   scope.visit.until = undefined
@@ -507,7 +512,7 @@ export function late(handles: object, event: Event) {
 }
 
 /** Follow the children that a production actor has and will start, since no session announces them there. */
-export function descend(handles: Handles, scope: Scope, waitersOf: (child: object) => Set<Waiter>) {
+export function descend(handles: Handles, scope: Scope, waitersOf: (child: object) => Waiters) {
   const hooks = handles[tree]?.hooks
   let found = true
   function visit() {
@@ -526,7 +531,7 @@ export function descend(handles: Handles, scope: Scope, waitersOf: (child: objec
           // A child that starts later has a first state to tell.
           live: found,
         })
-        next.over = undefined
+        next.over = scope.over && "pause"
         descend(live.children, next, waitersOf)
       }
   }

@@ -2,7 +2,7 @@ import type { MachineView } from "./binding.js"
 import type { ChildRef, Children, Checked, Omitted } from "./child.js"
 import type { Deliver, Send, Ways } from "./direct.js"
 import { deliver, type Batch, type Delivery } from "./edge.js"
-import { bound, failed, follow, looped, placed, resumed, threw } from "./journal.js"
+import { bound, failed, follow, looped, placed, threw } from "./journal.js"
 import type { Commit, Owner, Reply } from "./lifetime.js"
 import type { Machine, RequiredEvents, Strict } from "./machine.js"
 import {
@@ -28,7 +28,7 @@ import {
   type VetoOf,
 } from "./model.js"
 import { expose, observers, receipt, sent } from "./ref.js"
-import type { Cursor, Inbox, Mail, Moment, Sent, Turn, Waiter } from "./send.js"
+import type { Cursor, Inbox, Mail, Moment, Sent, Turn, Waiters } from "./send.js"
 import { tree } from "./tree.js"
 import type { Handles, Position } from "./tree.js"
 import { render } from "./view.js"
@@ -107,7 +107,7 @@ export interface ActorRef<out S extends Snapshot, E extends Event, in out T, out
 
 export interface Observable<S> {
   readonly get: () => S
-  readonly [observers]: Set<Waiter> | undefined
+  readonly [observers]: Waiters | undefined
 }
 
 export interface Actor<
@@ -195,6 +195,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   const maxSteps = opts?.maxSteps ?? 10_000
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) throw new RangeError("Invalid maxSteps")
   const [waiters, cursor, trace, place] = inbox()
+  waiters.running = running
   // Detaching renews the lifetime. Closing revokes it for good.
   let lifetime: object | undefined = {}
   let actions: object | undefined
@@ -242,7 +243,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
 
   /** Actors and regions follow the same delivery order, including dropped messages. */
   function inbox(): Inbox {
-    const waiters = new Set<Waiter>()
+    const waiters: Waiters = new Set()
     let turn: Turn | undefined
 
     function cut() {
@@ -289,8 +290,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   }
 
   function report(cause: unknown, routed?: true) {
-    // Simulation catches faults on the command that caused them.
-    if (control && !routed) throw cause
+    if (control && !routed) return control.onError(cause)
     if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") {
       if (!routed) failed(handles, cause)
     }
@@ -394,6 +394,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
             trace(cancelled, mail)
             if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
               threw(handles, cause)
+            control?.onError(cause, mail.event)
             // Only a direct caller can catch a reducer error. A nested sender already got "queued".
             if (mail === message && (mail.origin || !mail.accept)) throw cause
             report(cause)
@@ -438,18 +439,23 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     return end("pause")
   }
 
+  // A recording in production hears this too.
+  function resume() {
+    waiters.resumed?.()
+    drain()
+  }
+
   // The actor itself subscribes at start. Its subscription ends only on close.
   function subscribe(listener?: (state: S) => void) {
     if (!lifetime) return () => {}
     // Each subscription to the same callback has an independent lifetime.
     const entry = (state: S) => listener?.(state)
     listeners.add(entry)
-    if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") resumed(handles)
     function remove() {
       if (listeners.delete(entry) && !listeners.size) pause()()
     }
     try {
-      drain()
+      resume()
     } catch (error) {
       if (listener) remove()
       else release()?.()
@@ -476,10 +482,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     },
     subscribe,
     pause,
-    resume() {
-      if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") resumed(handles)
-      drain()
-    },
+    resume,
     detach: () => release({}),
     close: release,
   }

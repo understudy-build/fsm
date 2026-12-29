@@ -275,6 +275,8 @@ export interface Control {
   onOutput(output: unknown): void
   /** A run started. The object keeps telling how far it is. */
   began(run: Run): void
+  /** What the machine threw, and the event that it cancelled. */
+  onError(cause: unknown, event?: Event): void
   task(operation: {
     name: string
     input: unknown

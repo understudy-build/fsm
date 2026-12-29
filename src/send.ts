@@ -49,9 +49,15 @@ export interface Mail<E = Event> extends Moment {
   readonly commit?: Reply["commit"]
 }
 export type Waiter = (step: NonNullable<Moment["step"]>, moment: Moment) => void
+/** Who follows the deliveries of an actor. A recorder also asks whether its work runs. */
+export interface Waiters extends Set<Waiter> {
+  running?: () => boolean
+  /** Called when a subscriber arrives or a parent resumes, which can start work. */
+  resumed?: () => void
+}
 
 export type Inbox = readonly [
-  waiters: Set<Waiter>,
+  waiters: Waiters,
   cursor: () => Cursor,
   trace: <A extends NonNullable<Moment["step"]>>(step: A, moment?: Moment) => A,
   /** Give a step its position before `trace` tells the waits, so a stop in between comes after it. */

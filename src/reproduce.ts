@@ -3,12 +3,13 @@ import type { Recorded, Recording } from "./inspect.js"
 import type { Machine, RuntimeModel } from "./machine.js"
 import { plain, snapshot, type Event, type Snapshot, type Transition } from "./model.js"
 import { resumable } from "./saved.js"
-import { play, type Path, type Simulation } from "./simulate.js"
+import { play, type Fault, type Path, type Simulation } from "./simulate.js"
 import { encodeKey, type Node } from "./tree.js"
 import type { Tasks, Watches } from "./work.js"
 
-type Answer = { status: string; state: string; data?: unknown; reason?: unknown; error?: string }
-type Made = Answer & { readonly event: Event; readonly in: Path }
+type Answer = { status: string; state?: string; data?: unknown; reason?: unknown }
+/** One thing that the machine did, as `Recorded` tells it. */
+type Made = Answer & Partial<Fault> & { readonly in: Path }
 /** How a recording ran on this machine. `sim` stands where it ended, or where it first differed. */
 export type Reproduction<Sim> = { readonly sim: Sim } & (
   | { readonly status: "same" }
@@ -43,12 +44,25 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
     onStep({ event, step }, path) {
       if (!regional(plans, path)) made.push({ ...answer(step), event, in: path })
     },
+    onError: fail,
   })
   const { view, clock } = runtime
   let cursor = 0
-  /** What the machine threw since the last step, after it made one. */
-  let fault: { cause: unknown } | undefined
 
+  /** The throw that cancelled an event is also reported, as a live actor does. */
+  function fail({ cause, event }: Fault, path: Path = []) {
+    const last = made.at(-1)
+    if (!event && last && "cause" in last && last.cause === cause) return
+    made.push({ status: event ? "cancelled" : "failed", cause, event, in: path })
+  }
+  /** A live actor goes on after a throw, so the replay does too. */
+  function act<A>(command: () => A) {
+    try {
+      return command()
+    } catch (cause) {
+      return void fail({ cause })
+    }
+  }
   /** Let time pass as it did. A timer that was a little late then still lets the event go first. */
   function wait(at: number) {
     const { next, now } = clock
@@ -84,59 +98,44 @@ export function reproduce<S extends Snapshot, E extends Event, O, R, T, I, P ext
     if (status === "paused" || status === "resumed" || status === "stopped") {
       // A child stops and starts with its parent. A send to a stopped actor has an event.
       if (path || step.event) continue
-      wait(at)
-      if (status === "paused") view.pause()
-      else if (status === "resumed") view.resume()
-      // A component that unmounted still takes a send, and can mount again. A stopped actor does not.
-      else if (steps.slice(index).some((later) => lives.has(later.status))) runtime.unmount()
-      else view.stop()
+      act(() => {
+        wait(at)
+        if (status === "paused") view.pause()
+        else if (status === "resumed") view.resume()
+        // A component that unmounted still takes a send, and can mount again. A stopped actor does not.
+        else if (steps.slice(index).some((later) => lives.has(later.status))) runtime.unmount()
+        else view.stop()
+      })
       continue
     }
-    const threw = status === "cancelled" && step.error !== undefined
-    if (!threw && status !== "accepted" && status !== "refused" && status !== "ignored") continue
-    const { type } = step.event!
-    let why: string | undefined
-    if (cursor === made.length && !fault) {
-      try {
-        why = drive(step)
-      } catch (cause) {
-        fault = { cause }
-      }
+    const next = made[cursor]
+    // An observer or a service can fail too, and a production recording does not know what threw.
+    if (status === "failed" || (status === "cancelled" && step.error === undefined)) {
+      if (next && !compare(step, next)) cursor++
+      continue
     }
-    if (cursor === made.length) {
-      // Engines word the same error in their own way, so only the throw itself has to match.
-      if (threw && fault) {
-        fault = undefined
-        continue
-      }
-      if (threw) why ??= `"${type}" threw ${step.error} then, and does not throw now`
-      else if (fault) why = `"${type}" throws ${String(fault.cause)}`
-    }
+    if (!answers.has(status)) continue
+    const why = next ? undefined : act(() => drive(step))
     if (why) return differs(why)
     const now = made[cursor++]
-    if (!now) return differs(`"${step.event!.type}" did nothing`)
+    if (!now) return differs(`${named(step)} did nothing`)
     const other = compare(step, now)
     if (other) return differs(other)
   }
   const extra = made[cursor]
-  if (extra || fault)
+  if (extra)
     return {
       status: "different",
       step: steps.length,
-      why: extra ? `"${extra.event.type}" followed` : `${String(fault!.cause)} followed`,
+      why: `${named(extra)} followed`,
       sim: view as never,
     }
   return { status: "same", sim: view as never }
 }
 
 const lifecycle = ({ in: path, status }: Recorded) => !path && /^(paus|resum|stopp)ed$/.test(status)
-const lives = new Set<Recorded["status"]>([
-  "resumed",
-  "accepted",
-  "refused",
-  "ignored",
-  "cancelled",
-])
+const answers = new Set<Recorded["status"]>(["accepted", "refused", "ignored", "cancelled"])
+const lives = new Set<Recorded["status"]>(["resumed", ...answers])
 // A browser can deliver a timer late, and an event that came before it was first all the same.
 const jitter = 100
 
@@ -187,6 +186,7 @@ function parse(input: unknown): Required<Recording> {
     version !== 1 ||
     !(since >= 0 && since < Infinity) ||
     !start ||
+    !/^(undefined|boolean)$/.test(typeof idle) ||
     !Array.isArray(steps) ||
     !steps.every(whole)
   )
@@ -339,18 +339,32 @@ export function reply(node: Branch, { plan, type, data }: Site): string | undefi
   return undefined
 }
 
+/** The event of a step, or what failed without one. */
+const named = ({
+  event,
+  cause,
+}: {
+  readonly event?: Event | undefined
+  readonly cause?: unknown
+}) => (event ? `"${event.type}"` : String(cause))
+
 function compare(then: Recorded, now: Made): string | undefined {
-  const event = then.event!.type
+  const event = named(then)
   const place = titled(now.in)
-  if (event !== now.event.type || titled(then.in ?? []) !== place)
-    return `"${event}" came next then, and "${now.event.type}"${place && ` in ${place}`} comes next now`
-  if (then.status !== now.status)
-    return `"${event}" was ${then.status} then, and is ${now.status} now`
+  if (then.event?.type !== now.event?.type || titled(then.in ?? []) !== place)
+    return `${event} came next then, and ${named(now)}${place && ` in ${place}`} comes next now`
+  if (then.status !== now.status) {
+    if (now.status === "cancelled") return `${event} throws ${String(now.cause)}`
+    if (then.status === "cancelled")
+      return `${event} threw ${then.error} then, and does not throw now`
+    return `${event} was ${then.status} then, and is ${now.status} now`
+  }
   if (then.status === "accepted" && then.state !== now.state)
-    return `"${event}" led to ${then.state} then, and leads to ${now.state} now`
+    return `${event} led to ${then.state} then, and leads to ${now.state} now`
   const field = then.status === "refused" ? "reason" : "data"
-  const at = then.status === "ignored" ? undefined : differ(then[field], now[field], field)
-  return at && `"${event}" gives another ${at}`
+  // Engines word the same error in their own way, so only the throw itself has to match.
+  const at = /^(accepted|refused)$/.test(then.status) && differ(then[field], now[field], field)
+  return at ? `${event} gives another ${at}` : undefined
 }
 
 /**

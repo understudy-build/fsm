@@ -681,3 +681,165 @@ test("a mapper that threw on the result of a child throws again without a differ
     ),
   ).toMatchObject({ status: "different", step: 2 })
 })
+
+test("explain does not say that a child of a paused parent resumed", () => {
+  const clock = virtualClock()
+  const leaf = f.machine("on", { on: { tick: f.after(50, "on") } })
+  const app = f.actor(f.machine("page", { page: { leaf: child(leaf) } }), {
+    run: "observed",
+    clock,
+  })
+  const pause = app.subscribe(() => {})
+  const kid = app.children.leaf!
+  pause()
+  onTestFinished(kid.subscribe(() => {}))
+  expect(explain(kid)).toMatch("Its work is paused with that of its parent.")
+  expect(explain(kid)).not.toMatch("resumes")
+  onTestFinished(app.subscribe(() => {}))
+  expect(explain(kid)).toMatch(/resumes with its parent, starts tick/)
+})
+
+const seeded = f.machine("open", { open: { finish: "done" }, done: {} })
+
+test("reproduce does not take the throw of one event for that of another", () => {
+  const before = f.machine("a", {
+    a: { go: "b" },
+    b: {
+      bad: f.to("c", () => {
+        throw new Error("bad data")
+      }),
+    },
+    c: {},
+  })
+  const app = f.actor(before)
+  onTestFinished(() => app.stop())
+  app.attempt("go")
+  expect(() => app.attempt("bad")).toThrow("bad data")
+  expect(rerun(before, app)).toEqual({ status: "same", state: "b" })
+
+  const after = f.machine("a", {
+    a: { go: "b" },
+    b: {
+      kid: child(f.machine("done", { done: {} }), {
+        done: {
+          done: f.to("c", () => {
+            throw new Error("bad child")
+          }),
+        },
+      }),
+      bad: "c",
+    },
+    c: {},
+  })
+  expect(rerun(after, app)).toEqual({
+    status: "different",
+    step: 1,
+    why: '"bad" came next then, and "kid.done.done" comes next now',
+    state: "b",
+  })
+  const mended = f.machine("a", { a: { go: "b" }, b: { bad: "c" }, c: {} })
+  expect(rerun(mended, app)).toMatchObject({
+    step: 1,
+    why: '"bad" threw Error: bad data then, and does not throw now',
+  })
+})
+
+test("a mapper that threw when the first subscriber came throws again without a difference", () => {
+  const model = f.machine("idle", {
+    idle: {
+      touch: f.stay(),
+      kid: child(f.machine("done", { done: {} }), {
+        done: {
+          done: f.to("end", () => {
+            throw new Error("bad child")
+          }),
+        },
+      }),
+      go: "end",
+    },
+    end: {},
+  })
+  const app = f.actor(model, { run: "observed", onError() {} })
+  app.attempt("touch")
+  onTestFinished(app.subscribe(() => {}))
+  app.attempt("go")
+  expect(rerun(model, app)).toEqual({ status: "same", state: "end" })
+})
+
+test("a child that fails to start is a difference only when it did not fail then", () => {
+  const page = (kid: object) =>
+    f.machine("shut", {
+      shut: { open: "page" },
+      page: { rows: child(seeded).each(() => kid as string[]), shut: "shut" },
+    })
+  const [good, bad] = [page(["a"]), page([{}])]
+  const app = f.actor(good)
+  onTestFinished(() => app.stop())
+  app.attempt("open")
+  app.attempt("shut")
+  expect(rerun(good, app)).toEqual({ status: "same", state: "shut" })
+  expect(rerun(bad, app)).toMatchObject({ status: "different", step: 0 })
+})
+
+test("reproduce refuses a recording whose idle is not a boolean", () => {
+  const recording = { version: 1, start: { state: "idle" }, steps: [], dropped: 0, idle: "false" }
+  expect(() => reproduce(opening, recording as never)).toThrow("Expected a recording")
+})
+
+const lamp = f.machine("off", {
+  off: { nudge: f.stay(), press: "on", late: f.after(1000, "off") },
+  on: { tick: f.after(5, "off") },
+})
+/** A recording that a production build made, run again in this one. */
+async function shipped(model: typeof lamp, play: () => Promise<object>) {
+  vi.stubEnv("NODE_ENV", "production")
+  const tape = JSON.parse(JSON.stringify(await play()))
+  vi.stubEnv("NODE_ENV", "test")
+  const { sim, ...rest } = reproduce(model, tape)
+  return { ...rest, state: sim.get().state }
+}
+
+test("a production recording hears that its actor resumed", async () => {
+  const same = await shipped(lamp, async () => {
+    const app = f.actor(lamp, { run: "observed" })
+    const pause = app.subscribe(() => {})
+    const tape = record(app)
+    pause()
+    await vi.advanceTimersByTimeAsync(5000)
+    app.subscribe(() => {})
+    app.attempt("press")
+    await vi.advanceTimersByTimeAsync(5)
+    return tape
+  })
+  expect(same).toEqual({ status: "same", state: "off" })
+})
+
+test("a production recording that rolls over after a pause runs again", async () => {
+  const same = await shipped(lamp, async () => {
+    const app = f.actor(lamp, { run: "observed" })
+    const pause = app.subscribe(() => {})
+    const tape = record(app, { limit: 1 })
+    pause()
+    await vi.advanceTimersByTimeAsync(0)
+    app.subscribe(() => {})
+    for (let i = 0; i < 4; i++) app.attempt("nudge")
+    await vi.advanceTimersByTimeAsync(0)
+    app.attempt("press")
+    await vi.advanceTimersByTimeAsync(5)
+    return tape
+  })
+  expect(same).toEqual({ status: "same", state: "off" })
+})
+
+test("a production recording of an actor without subscribers runs no work", async () => {
+  const same = await shipped(lamp, async () => {
+    const app = f.actor(lamp, { run: "observed" })
+    const tape = record(app)
+    await vi.advanceTimersByTimeAsync(200)
+    app.attempt("nudge")
+    await vi.advanceTimersByTimeAsync(5000)
+    app.attempt("press")
+    return tape
+  })
+  expect(same).toEqual({ status: "same", state: "on" })
+})
