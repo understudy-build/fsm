@@ -1,45 +1,64 @@
+import { implementation, type Plan } from "./activity.js"
+import type { RuntimeModel } from "./machine.js"
+
 type Callback = (...args: never[]) => unknown
+type Table = Readonly<Partial<Record<string, Callback>>>
 export type Settings = {
   readonly children?: Readonly<Record<string, Settings | undefined>> | undefined
   readonly initial?: unknown
-  readonly tasks?: Readonly<Partial<Record<string, Callback>>> | undefined
-  readonly watch?: Readonly<Record<string, Callback>> | undefined
+  readonly tasks?: Table | undefined
+  readonly watch?: Table | undefined
   readonly onOutput?: unknown
   readonly onError?: unknown
 }
 
-function invoke(fn?: Callback) {
-  if (!fn) throw new TypeError("Changing work requires a new machine key")
-  return fn
-}
+type Model = Pick<RuntimeModel, "plans">
+const members = (plans: readonly Plan[]): (readonly [name: string, model: Model])[] =>
+  plans.flatMap((plan) =>
+    "members" in plan ? plan.members.map(({ name, model }) => [name, model] as const) : [],
+  )
+/** A job can share its name with a method of every object. */
+const at = <A>(table: Readonly<Record<string, A>> | undefined, name: string) =>
+  table && Object.hasOwn(table, name) ? table[name] : undefined
 
-/** Capture the binding layout once and read callbacks only from committed renders. */
-export function callbacks(read: () => Settings | undefined): Settings {
-  function table<T extends Partial<Record<string, Callback>>>(
-    jobs: T | undefined,
-    current: () => T | undefined,
-  ): T | undefined {
-    if (!jobs) return undefined
+/** Read callbacks only from committed renders. */
+export function callbacks({ plans }: Model, read: () => Settings | undefined): Settings {
+  const children = new Map(members(plans))
+  // A task with a service of its own can gain and lose its override between renders.
+  const defaults = new Map(
+    plans.flatMap((plan) =>
+      plan.kind === "task" ? [[plan.name, plan[implementation] as Callback | undefined]] : [],
+    ),
+  )
+  function table(kind: "tasks" | "watch", own?: typeof defaults) {
+    function find(name: string) {
+      const fn = at(read()?.[kind], name)
+      return fn === undefined ? own?.get(name) : fn
+    }
+    const names = new Set([...(own?.keys() ?? []), ...Object.keys(read()?.[kind] ?? {})])
     return Object.fromEntries(
-      Object.entries(jobs).map(([name, fn]) => [
+      Array.from(names, (name) => [
         name,
-        fn && ((...args: never[]) => invoke(current()?.[name])(...args)),
+        find(name) &&
+          ((...args: never[]) => {
+            const fn = find(name)
+            if (!fn) throw new TypeError("Changing work requires a new machine key")
+            return fn(...args)
+          }),
       ]),
-    ) as T
+    )
   }
-  const options = read()
+  const names = new Set([...children.keys(), ...Object.keys(read()?.children ?? {})])
   return {
-    ...options,
-    children:
-      options?.children &&
-      Object.fromEntries(
-        Object.keys(options.children).map((name) => [
-          name,
-          callbacks(() => read()?.children?.[name]),
-        ]),
-      ),
-    tasks: table(options?.tasks, () => read()?.tasks),
-    watch: table(options?.watch, () => read()?.watch),
+    ...read(),
+    children: Object.fromEntries(
+      Array.from(names, (name) => [
+        name,
+        callbacks(children.get(name) ?? { plans: [] }, () => at(read()?.children, name)),
+      ]),
+    ),
+    tasks: table("tasks", defaults),
+    watch: table("watch"),
     get initial() {
       return read()?.initial
     },

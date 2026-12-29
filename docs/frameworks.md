@@ -218,7 +218,7 @@ export function DraftEditor({ id }: { id: string }) {
 ```
 
 - `key` is a React-only option on `useMachine`. In Vue, Svelte, and Solid, key the component itself.
-- Inline `tasks`, `watch`, `onOutput`, and `onError` callbacks always use the latest committed render without restarting running work. Keep the same set of task, watch, and child names for a given `key`.
+- Inline `tasks`, `watch`, `onOutput`, and `onError` callbacks always use the latest committed render without restarting running work. A task made with `f.run` can gain or lose its override between renders, and its next run uses the latest one. Keep the same set of other tasks and of watches for a given `key`.
 
 ## Share an actor across screens
 

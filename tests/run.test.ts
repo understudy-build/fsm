@@ -277,3 +277,13 @@ test("inline services infer the state input, the result, and the failure route",
   }>()
   expect(app.get()).toEqual({ state: "ready", data: { value: 3, total: 6 } })
 })
+
+test("a null override is a mistake, not the default", () => {
+  const model = f.machine("a", {
+    a: { read: f.run(async () => {}, { done: "b", fail: "b" }) },
+    b: {},
+  })
+  expect(() => f.actor(model, { tasks: { read: null as never } })).toThrow(
+    'Missing task for "read"',
+  )
+})
