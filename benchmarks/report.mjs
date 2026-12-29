@@ -5,9 +5,11 @@ import { readFileSync } from "node:fs"
 import { bundle } from "./bundle.mjs"
 import { compare } from "./dispatch.mjs"
 import { memory } from "./memory.mjs"
+import { problems } from "./problems/build.mjs"
+import { measure, time } from "./problems/measure.mjs"
 import { compilers, instantiations } from "./types.mjs"
 
-// Print the cost of this checkout next to a reference checkout, as Markdown for a pull request.
+// Print measurements of this checkout next to a reference checkout, as Markdown for a pull request.
 // Build both and run benchmarks/size.mjs here first: it lists the bundles to compare.
 const [reference, label = "reference"] = process.argv.slice(2)
 assert(reference, "Pass a checkout of the reference revision, after building it")
@@ -132,9 +134,11 @@ async function heap() {
   return section("Memory", { head, rows, note })
 }
 
+const shifted = ({ low, high }) => low > 0.03 || high < -0.03
+
 async function speed() {
   const rows = (await compare(reference)).map(({ name, before, after, change, low, high }) => ({
-    moved: low > 0.03 || high < -0.03,
+    moved: shifted({ low, high }),
     cells: [
       name,
       count(Math.round(before)),
@@ -149,8 +153,78 @@ async function speed() {
   return section("Speed", { head, rows, note })
 }
 
+/** Solve the problems of benchmarks/problems with the reference library and with this one. */
+const solve = () => {
+  const solution = { style: "fsm", compilerOnly: true }
+  return measure(
+    problems.flatMap((problem) => [
+      { ...solution, problem, library: reference },
+      { ...solution, problem },
+    ]),
+  )
+}
+async function hard(solutions) {
+  const rows = []
+  const broken = []
+  const caught = { before: 0, after: 0, total: 0 }
+  for (const [index, problem] of problems.entries()) {
+    const [before, after] = solutions.slice(index * 2, index * 2 + 2)
+    const name = problem[0].toUpperCase() + problem.slice(1)
+    const row = (measure, was, is, change, moved) =>
+      rows.push({ moved, cells: [name, measure, was, is, change] })
+    if (after.fault) {
+      broken.push(`${name} ${after.fault}`)
+      row("Rules", before.fault ?? "follows the rules", after.fault, "", true)
+      continue
+    }
+    caught.before += before.compiler ?? 0
+    caught.after += after.compiler
+    caught.total += after.total
+    const measures = {
+      [`Caught mistakes, of ${after.total}`]: "compiler",
+      "Gzip bytes": "gzip",
+      "Type instantiations": "instantiations",
+    }
+    for (const [measure, key] of Object.entries(measures)) {
+      const was = before[key]
+      const cells = [
+        was === undefined ? "" : count(was),
+        count(after[key]),
+        change(was, after[key]),
+      ]
+      row(measure, ...cells, was !== after[key])
+    }
+    // A solution that fails on the reference has no speed to compare with.
+    if (before.fault) continue
+    const { size, change: ratio, low, high, ...times } = await time(problem, reference)
+    const nanoseconds = [times.before, times.after].map((value) => count(Math.round(value * 1000)))
+    const range = `${percent(ratio)}, ${percent(low)} to ${percent(high)}`
+    row(
+      size > 1 ? `Speed with ${size} items (ns)` : "Speed (ns)",
+      ...nanoseconds,
+      range,
+      shifted({ low, high }),
+    )
+  }
+  const works = problems.length - broken.length
+  const note = [
+    "Eight screens that are hard to model, each [solved with fsm](https://github.com/understudy-build/fsm/tree/main/benchmarks/problems) and checked against its rules on random schedules. Both sides run the solutions of this PR.",
+    broken.length
+      ? `**${works} of ${problems.length} solutions work with this PR.** ${broken.join(". ")}.`
+      : `All ${works} solutions follow their rules.`,
+    caught.total &&
+      `The compiler catches ${caught.after} of ${caught.total} deliberate mistakes (${label}: ${caught.before}).`,
+  ]
+    .filter(Boolean)
+    .join(" ")
+  const head = ["Problem", "Measure", label, "This PR", "Change"]
+  return section("Hard problems", { head, rows, note })
+}
+
 // Speed comes last and alone, so that no other work disturbs it.
-const report = [await sizes(), await types(), await heap(), await speed()]
+const report = [await sizes(), await types(), await heap()]
+const solutions = await solve()
+report.push(await speed(), await hard(solutions))
 console.log(
-  ["## Cost of this change", `Compared with ${label} at ${revision}.`, ...report].join("\n\n"),
+  ["## Library measurements", `Compared with ${label} at ${revision}.`, ...report].join("\n\n"),
 )

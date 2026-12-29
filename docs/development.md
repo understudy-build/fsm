@@ -55,7 +55,7 @@ After a build, `node benchmarks/memory.mjs` prints the bytes that a machine, an 
 
 ### Read the report on a pull request
 
-CI comments on each pull request with the bundle sizes, type instantiations, memory and speed of the base branch and of the change. The report never blocks a merge. The size and type budgets do, in the checks above. For a pull request from a fork, read the summary of the `report` job.
+CI comments on each pull request with the bundle sizes, type instantiations, memory and speed of the base branch and of the change. The last section runs the fsm solutions of eight [hard problems](https://github.com/understudy-build/fsm/tree/main/benchmarks/problems) on both. It says whether each one still compiles and follows its rules, and how many deliberate mistakes the compiler catches. The report never blocks a merge. The size and type budgets do, in the checks above. For a pull request from a fork, read the summary of the `report` job.
 
 To print the same report locally, build a checkout of `main`, then run `pnpm run bench:size && node benchmarks/report.mjs /path/to/that/checkout main`.
 
