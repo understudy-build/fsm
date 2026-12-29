@@ -244,7 +244,7 @@ export function SaveStatus({ session }: { session: Session }) {
 }
 ```
 
-Selectors compare by `Object.is`, so avoid returning a fresh object literal on every call (it will re-render on every commit). In React, an inline selector runs on every render in case it captured new props — wrap expensive selectors in `useCallback`.
+Selectors compare by `Object.is`, so avoid returning a fresh object literal on every call (it will re-render on every commit). Vue needs 3.4 for this; Vue 3.3 re-renders on every commit. In React, an inline selector runs on every render in case it captured new props — wrap expensive selectors in `useCallback`.
 
 ## Find out why a component is stuck
 

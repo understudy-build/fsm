@@ -26,19 +26,23 @@ export function useActor<S extends Snapshot, A>(
 export function useActor<V, S extends Snapshot, A>(...args: ActorArgs<V, S, A>) {
   if (args.length === 1) return mounted(observe(args[0]))
   const [app, select] = args
-  const state = mounted(app)
   const read = projection(select)
-  return {
-    get current() {
-      return read(state.current)
-    },
-  }
+  return mounted({
+    get: () => read(app.get()),
+    subscribe: (notify) => app.subscribe(notify),
+  })
 }
 
 function mounted<V>(source: Source<V>) {
   // A conditional template may stop reading .current while the component still owns work.
-  const current = writable(source.get())
-  onMount(() => connect(source, current.set))
+  let latest = source.get()
+  const current = writable(latest)
+  onMount(() =>
+    connect(source, (value) => {
+      // A store reports every object that it receives, even the one that it holds.
+      if (!Object.is(value, latest)) current.set((latest = value))
+    }),
+  )
   return fromStore({ subscribe: current.subscribe })
 }
 

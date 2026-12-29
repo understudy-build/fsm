@@ -152,6 +152,7 @@ export function views() {
   let children: Record<string, unknown> = Object.create(null)
   let shared = false
   const listeners = new Set<() => void>()
+  /** A function builds its value at the next read, so that a thousand starts build one collection. */
   function publish({ name, notify }: { name: string; notify?: Notify | undefined }, next: unknown) {
     if (shared) {
       children = { __proto__: null, ...children }
@@ -167,6 +168,11 @@ export function views() {
   return {
     publish,
     get() {
+      if (!shared)
+        for (const name in children) {
+          const next = children[name]
+          if (typeof next === "function" && !(children[name] = next())) delete children[name]
+        }
       shared = true
       return children
     },

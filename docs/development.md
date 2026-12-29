@@ -43,6 +43,8 @@ Each property runs for a second or two on a pull request. `pnpm exec vitest run 
 
 Build a checkout of the revision to compare with, then run `node benchmarks/dispatch.mjs /path/to/that/checkout` from the current one, on an idle machine and not alongside `pnpm run check`. Both builds run the same consumers in turn, so the reference must have the current API. Each line shows the median change of 15 rounds and the range that holds 80% of them. The script fails if an operation is more than 5% slower across that range.
 
+`pnpm run bench:growth` times the same operations with 16, 128 and 1,024 actors, children, regions or states. It fails when the time grows faster than the operation allows. `pnpm run bench:editor` times completions after `send.` in machines with 10, 50 and 300 states, on each TypeScript version. Both run every night.
+
 ### Read the report on a pull request
 
 CI comments on each pull request with the bundle sizes, type instantiations and speed of the base branch and of the change. The report never blocks a merge. The size and type budgets do, in the checks above. For a pull request from a fork, read the summary of the `report` job.
