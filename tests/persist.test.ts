@@ -479,6 +479,21 @@ it("sync persister loads, saves, removes, handles storage errors, and attaches p
   resumed.stop()
 })
 
+it("says that nothing was removed when the storage cannot remove", async () => {
+  const entries = new Map([["q", file({ state: "idle" })]])
+  const kept = {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => void entries.set(key, value),
+  }
+  const failure = {
+    status: "storageError",
+    cause: expect.objectContaining({ message: "This storage has no removeItem" }),
+  }
+  expect(persister(kept, snapshot(State)).remove("q")).toEqual(failure)
+  expect(await asyncPersister(kept, snapshot(State)).remove("q")).toEqual(failure)
+  expect(entries.has("q")).toBe(true)
+})
+
 it("asyncPersister serializes concurrent writes, coalesces throttled edits, and flushes cleanly", async () => {
   const model = f.machine(
     { state: "edit", data: { text: "" } },

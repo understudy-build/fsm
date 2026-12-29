@@ -13,7 +13,13 @@ export type Missing = { readonly status: "missing" }
 export type Loaded<S> = Restored<S> | Missing | StorageError
 export type Stored = Saved | StorageError
 export type Removed = { readonly status: "ok" } | StorageError
-export type PersistFailure = Exclude<Stored, { readonly status: "ok" }>
+/** A binding found an entry that it cannot read, and saves nothing until the entry is removed. */
+export type Unreadable = {
+  readonly status: "unreadable"
+  readonly key: string
+  readonly loaded: Exclude<Loaded<never>, Missing>
+}
+export type PersistFailure = Exclude<Stored, { readonly status: "ok" }> | Unreadable
 
 export interface SyncStorage {
   readonly getItem: (key: string) => string | null
@@ -101,12 +107,15 @@ export function persister(
       return { status: "storageError", cause }
     }
   }
-  function follow(app: Observable<Snapshot>, { key, moved }: { key: string; moved: boolean }) {
+  function follow(
+    app: Observable<Snapshot>,
+    { moved, write }: { moved: boolean; write: (target: unknown) => Stored | Unreadable },
+  ) {
     return watchActor(app, {
       isTree,
       moved,
       onCommit(target) {
-        const result = save(key, target)
+        const result = write(target)
         if (result.status !== "ok") onError?.(result)
       },
     })
@@ -115,25 +124,40 @@ export function persister(
     load,
     save,
     remove(key) {
+      if (!storage.removeItem) return unremovable()
       try {
-        storage.removeItem?.(key)
+        storage.removeItem(key)
         return { status: "ok" }
       } catch (cause) {
         return { status: "storageError", cause }
       }
     },
-    attach: (app, key) => follow(app, { key, moved: true }),
+    attach: (app, key) => follow(app, { moved: true, write: (target) => save(key, target) }),
     bind(key) {
+      let unreadable: Unreadable | undefined
       return {
         key,
         load() {
           const loaded = load(key)
-          if (loaded.status !== "ok") return undefined
-          return isTree
-            ? { restore: loaded.value as Position<Snapshot, unknown> }
-            : { initial: loaded.value as Snapshot }
+          unreadable = undefined
+          if (loaded.status === "ok")
+            return isTree
+              ? { restore: loaded.value as Position<Snapshot, unknown> }
+              : { initial: loaded.value as Snapshot }
+          if (loaded.status !== "missing") unreadable = { status: "unreadable", key, loaded }
+          return undefined
         },
-        attach: (app, { moved }) => follow(app, { key, moved }),
+        attach: (app, { moved }) =>
+          follow(app, {
+            // An entry that stays unsaved is news even before the state changes.
+            moved: moved || !!unreadable,
+            write(target) {
+              // The component started without this entry, so even one that reads now is not its own.
+              if (unreadable && load(key).status !== "missing") return unreadable
+              unreadable = undefined
+              return save(key, target)
+            },
+          }),
       }
     },
   }
@@ -219,15 +243,18 @@ export function asyncPersister(
         }
       })
     },
-    remove: (key) =>
-      laneOf(key).run(async () => {
+    async remove(key) {
+      // The change that waits in the lane would give way to a removal that cannot happen.
+      if (!storage.removeItem) return unremovable()
+      return laneOf(key).run(async () => {
         try {
-          await storage.removeItem?.(key)
+          await storage.removeItem!(key)
           return { status: "ok" }
         } catch (cause) {
           return { status: "storageError", cause }
         }
-      }),
+      })
+    },
     attach: (app, key) => follow(app, { key, moved: true }),
     bind(key) {
       return {
@@ -243,6 +270,11 @@ export function asyncPersister(
     },
   }
 }
+
+const unremovable = (): StorageError => ({
+  status: "storageError",
+  cause: new TypeError("This storage has no removeItem"),
+})
 
 type Job<A> = () => Promise<A>
 /** The changes to one entry, one at a time. Only the last of the writes that wait goes out. */

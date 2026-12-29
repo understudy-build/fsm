@@ -19,4 +19,5 @@ export {
   type Stored,
   type SyncPersister,
   type SyncStorage,
+  type Unreadable,
 } from "./storage.js"
