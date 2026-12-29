@@ -87,7 +87,10 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsrs --noEmit && tsrs -p tests/integration/tsconfig.json",
-    "test": "pnpm build && vitest run && vitest run --mode dist && vitest run --mode compiler",
+    "test": "pnpm test:unit && pnpm test:dist && pnpm test:compiler",
+    "test:unit": "pnpm build && vitest run",
+    "test:dist": "pnpm build && vitest run --mode dist",
+    "test:compiler": "vitest run --mode compiler",
     "test:browser": "vitest run --config vitest.browser.config.ts",
     "test:package": "pnpm build && node tests/package/check.mjs",
     "test:peers": "node tests/peers.mjs",
