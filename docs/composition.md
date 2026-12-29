@@ -55,7 +55,7 @@ export function describe(view: f.ViewOf<typeof player>) {
 
 - **Priority**: a sub-state handles an event before its parent group does; a `f.refuse(...)` stops there instead of bubbling up.
 - **Names**: sub-states always have full dotted paths (`"active.playing"`) in `view.match`, snapshots, traces, and `explain`. Inside a group, targets resolve from the declaring state outward, so write the full dotted path to jump into a different group.
-- **History**: `history("active")` restores the last sub-state and its `data` (and restarts its tasks). Before the first exit, it enters `active`'s initial sub-state. Snapshots store this in an optional `history` field (`persist.snapshot(player)` handles it automatically; custom union schemas must allow `history`, see [`tests/hierarchy.test.ts`](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/tests/hierarchy.test.ts)).
+- **History**: `history("active")` restores the last sub-state and its `data` (and restarts its tasks). Before the first exit, it enters `active`'s initial sub-state. Snapshots store this in an optional `history` field (`persist.snapshot(player)` handles it automatically; custom union schemas must allow `history`, see [`tests/hierarchy.test.ts`](https://github.com/understudy-build/fsm/blob/main/tests/hierarchy.test.ts)).
 - **Other notes**: activity names must be unique down any path from group to sub-state (conflicts throw on creation). Outside a view, test plain snapshots with `player.groups.active.matches(state)`. `nest` works with inferred machines only; for `f.machine<Contract>()`, use [`group`](#share-a-child-across-states).
 
 ## Share a child across states

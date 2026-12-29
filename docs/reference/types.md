@@ -132,7 +132,7 @@ Subpath helper types:
 
 ## Use existing state and event types
 
-Most machines let TypeScript infer states and events from the table. When your codebase already defines explicit state and event types, pass them as a contract to `f.machine<Contract>()({ ... })` (see [`benchmarks/table-payment.ts`](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/benchmarks/table-payment.ts)). Use `void` for states or events without data; `output` is optional too:
+Most machines let TypeScript infer states and events from the table. When your codebase already defines explicit state and event types, pass them as a contract to `f.machine<Contract>()({ ... })` (see [`benchmarks/table-payment.ts`](https://github.com/understudy-build/fsm/blob/main/benchmarks/table-payment.ts)). Use `void` for states or events without data; `output` is optional too:
 
 ```ts
 import * as f from "@understudy-build/fsm"
