@@ -40,8 +40,10 @@ Switch to **Simulate** to test hypothetical sequences starting from whichever Hi
 Because the browser cannot write to disk, start the local companion CLI in your project directory, then switch the panel to **Edit**:
 
 ```sh
-npx fsm-visual
+npx -p @understudy-build/fsm fsm-visual
 ```
+
+Keep `-p @understudy-build/fsm` in the command. Without it, `npx` looks for a package called `fsm-visual` when the library is not installed in the current directory, and that name is not ours.
 
 Requires TypeScript 5.9 or later in your project.
 
@@ -144,10 +146,10 @@ Dynamically generated machines (e.g. built in a loop) cannot be edited on disk, 
 
 `fsm-visual` binds strictly to `127.0.0.1`, accepts requests only from `localhost` / `127.0.0.1` pages, never accepts arbitrary file paths from the browser, and refuses symlinks pointing outside the project directory. Stop the CLI when you are done editing.
 
-| Option                           | Command                                                           |
-| -------------------------------- | ----------------------------------------------------------------- |
-| Scope to one package             | `npx fsm-visual packages/app`                                     |
-| Change port (default `4700`)     | `npx fsm-visual --port 4800`, with `inspect(app, { port: 4800 })` |
-| Open source links in another IDE | `npx fsm-visual --editor "idea://open?file={file}&line={line}"`   |
+| Option                           | Command                                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------------------ |
+| Scope to one package             | `npx -p @understudy-build/fsm fsm-visual packages/app`                                     |
+| Change port (default `4700`)     | `npx -p @understudy-build/fsm fsm-visual --port 4800`, with `inspect(app, { port: 4800 })` |
+| Open source links in another IDE | `npx -p @understudy-build/fsm fsm-visual --editor "idea://open?file={file}&line={line}"`   |
 
 If the panel says "Start the editor" even while `fsm-visual` is running, verify the app is served from `localhost`, CSP `connect-src` allows `http://127.0.0.1:4700`, and you are not on `https://` in Safari (which blocks local `http://` requests).

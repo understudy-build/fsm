@@ -725,7 +725,7 @@ export function rewind(root: Scope, entry: Entry): Scope {
 
   function stateOf(scope: Scope, above?: Scope): Snapshot | undefined {
     if (scope.region)
-      return (above!.read().data as Record<string, Snapshot | undefined>)[scope.name!]
+      return (above!.read().data as Record<string, Snapshot | undefined> | undefined)?.[scope.name!]
     const last = latest.find(({ source }) => source === scope)
     if (last) return last.to ?? last.from
     return later.find(({ source }) => source === scope)?.from ?? scope.read()

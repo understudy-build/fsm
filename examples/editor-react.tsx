@@ -8,7 +8,7 @@ import { drafts } from "./auto-save.js"
 import { editor, pages } from "./editor.js"
 
 const recovery = f.machine("writing", {
-  open: group(pages, { draft: child(drafts, { done: { idle: "closed" } }), close: "closed" }),
+  open: group(pages, { draft: child(drafts, { done: { saved: "closed" } }), close: "closed" }),
   closed: {},
 })
 

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest"
 import { autoSave } from "../examples/auto-save.js"
 import { checkout, openCheckout } from "../examples/checkout.js"
 import { player } from "../examples/overlay.js"
+import { parallel } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { record, type Recording } from "../src/inspect.js"
 import { inspect } from "../src/visual/index.js"
@@ -326,7 +327,9 @@ test("editing without the tool says how to start it", async () => {
   onTestFinished(() => offline.mockRestore())
   open(start(), { port: 1 })
   fireEvent.click(button("Edit"))
-  await waitFor(() => expect(form().getByText("npx fsm-visual --port 1")).toBeTruthy())
+  await waitFor(() =>
+    expect(form().getByText("npx -p @understudy-build/fsm fsm-visual --port 1")).toBeTruthy(),
+  )
   expect(form().getByRole("button", { name: "Connect" })).toBeTruthy()
   expect(offline).toHaveBeenCalledWith(
     "http://127.0.0.1:1/",
@@ -590,7 +593,7 @@ test("a simulation answers for the services, and fires a timer when it is presse
   expect(active()).toBe("State failed, active")
   send(/^Send retry/)
   send(/^Send save\.done/)
-  expect(active()).toBe("State idle, active")
+  expect(active()).toBe("State saved, active")
   expect(save).not.toHaveBeenCalled()
   expect(app.get().state).toBe("editing")
 })
@@ -604,6 +607,23 @@ test("regions hear a simulated event together", () => {
   expect(button("State playing, active")).toBeTruthy()
   expect(button("State visible, active")).toBeTruthy()
   expect(app.get().data.playback.state).toBe("paused")
+})
+
+test("a step from before the regions ran can be looked at", () => {
+  const lamp = f.machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
+  const room = f.machine("shut", {
+    shut: { enter: "open" },
+    open: parallel({ lamp })({ leave: "shut" }),
+  })
+  const app = f.actor(room)
+  onTestFinished(() => app.stop())
+  app.attempt("enter")
+  app.attempt("leave")
+  open(app)
+  fireEvent.click(steps()[0]!)
+  expect(button("State shut, active")).toBeTruthy()
+  fireEvent.click(steps()[1]!)
+  expect(button("State open, active")).toBeTruthy()
 })
 
 test("actors of one machine are told apart by a number", () => {

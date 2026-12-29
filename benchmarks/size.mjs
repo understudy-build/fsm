@@ -608,7 +608,7 @@ async function exerciseAutosave(autoSave) {
   app.subscribe(() => {})
   await setImmediate()
   assert.deepEqual(calls, ["A", "B"])
-  assert.equal(app.get().state, "idle")
+  assert.equal(app.get().state, "saved")
   app.stop()
 }
 

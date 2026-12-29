@@ -448,7 +448,7 @@ try {
     if(typeof snapshot !== "function") throw Error("missing subpath")
     const report=verify(drafts,{
       events:[{type:"edit",data:{draft:"A"}},{type:"edit",data:{draft:""}},"debounce.after","save.done",{type:"save.fail",data:"offline"},"retry"],
-      goal: s=>s.state==="idle"
+      goal: s=>s.state==="saved"
     })
     if(report.status!=="checked" || report.uncovered.length) throw Error("coverage")
     for (const edge of report.covered) {

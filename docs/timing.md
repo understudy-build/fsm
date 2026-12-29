@@ -36,7 +36,7 @@ For an absolute expiry timestamp or a quiet-period debounce that does not requir
 
 ## Auto-save while the user keeps typing
 
-Restart the timer on every edit until the first save starts. Once a write is in flight, keep its input (`current`) fixed and replace only `queued`. This keeps writes in order and preserves the latest draft for retry if the request fails.
+Restart the timer on every edit until the first save starts. Once a write is in flight, keep its input (`current`) fixed and replace only `queued`. This keeps writes in order and preserves the latest draft for retry if the request fails. `saved` keeps the stored text, so an editor that mounts later shows it.
 
 ```mermaid
 sequenceDiagram
@@ -89,12 +89,13 @@ export const drafts = f.machine("idle", {
       done: [
         // Check `=== undefined` (not truthiness) so clearing the text to "" still saves.
         f.to("saving", ({ queued }) => (queued === undefined ? f.skip : { current: queued })),
-        "idle",
+        f.to("saved", ({ current }) => ({ draft: current })),
       ],
       fail: f.to("failed", ({ current, queued }) => ({ draft: queued ?? current })),
     }),
   }),
   failed: f.on(draft, { edit: "editing", retry: save }),
+  saved: f.on(draft, { edit: "editing" }),
 })
 ```
 

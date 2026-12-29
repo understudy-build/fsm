@@ -220,7 +220,10 @@ test("simulation shares virtual time and replays across the editor group", () =>
   const job = page.children.draft!.job("save")
   expect(job.input).toBe("A")
   job.resolve()
-  expect(simulate(editor, page.trace).children.draft!.get()).toEqual({ state: "idle" })
+  expect(simulate(editor, page.trace).children.draft!.get()).toEqual({
+    state: "saved",
+    data: { draft: "A" },
+  })
 })
 
 test("invalid child declarations fail when the parent graph is built", () => {

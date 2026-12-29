@@ -30,6 +30,7 @@ function DraftForm({ view, initialText }: Form) {
       status: queued === undefined ? "Saving…" : "Saving… New edit queued",
     }),
     failed: ({ data: { draft } }) => ({ text: draft, status: "Save failed" }),
+    saved: ({ data: { draft } }) => ({ text: draft, status: "Saved" }),
   })
   return (
     <>

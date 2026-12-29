@@ -44,7 +44,7 @@ test("the draft survives preview, uses the editor clock and is revoked when the 
   expect(draft()!.get()).toEqual({ state: "saving", data: { current: "B" } })
   expect(writes[1]!.signal.aborted).toBe(false)
   fresh.resolve()
-  await expect.poll(() => draft()!.get()).toEqual({ state: "idle" })
+  await expect.poll(() => draft()!.get()).toEqual({ state: "saved", data: { draft: "B" } })
   screen.stop()
   expect(draft()).toBeUndefined()
 })
@@ -67,7 +67,7 @@ test("a write can fail in preview and retry on the same draft after returning", 
   expect(screen.children.draft).toBe(draft)
   draft.view.send.retry!()
   jobs[1]!.resolve()
-  await expect.poll(() => draft.get().state).toBe("idle")
+  await expect.poll(() => draft.get().state).toBe("saved")
   screen.stop()
 })
 

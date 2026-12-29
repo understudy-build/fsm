@@ -41,7 +41,7 @@ it("resets the debounce for equal text, coalesces edits and saves identical draf
   await next
   expect(writes.map((w) => w.draft)).toEqual(["A", "A"])
   writes[1]!.result.resolve()
-  expect(await waitFor(app, "idle")).toEqual({ state: "idle" })
+  expect(await waitFor(app, "saved")).toEqual({ state: "saved", data: { draft: "A" } })
   app.stop()
 })
 
@@ -60,7 +60,7 @@ it("finishes A after unmount, waits to start B and never repeats A", async () =>
   app.subscribe(() => {})
   expect(writes.map((w) => w.draft)).toEqual(["A", "B"])
   writes[1]!.result.resolve()
-  await waitFor(app, "idle")
+  await waitFor(app, "saved")
   app.stop()
 })
 
@@ -75,7 +75,7 @@ it("keeps the most recent draft, including empty text, after a detached write fa
   app.view.send.retry!()
   expect(writes[1]?.draft).toBe("")
   writes[1]!.result.resolve()
-  await waitFor(app, "idle")
+  await waitFor(app, "saved")
   app.stop()
 })
 
