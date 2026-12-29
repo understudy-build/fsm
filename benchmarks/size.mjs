@@ -16,8 +16,8 @@ import { checkTable } from "./docs.mjs"
 const budgets = new Map(
   Object.entries({
     machine: 1522,
-    actor: 2400,
-    "machine,actor": 3460,
+    actor: 2490,
+    "machine,actor": 3520,
     "machine,after": 3790,
     "machine,task": 3940,
     "machine,task,after": 4680,
@@ -28,9 +28,9 @@ const budgets = new Map(
     "machine,actor,group,child": 7246,
     "pure child": 6470,
     "live child": 6760,
-    "pure + live child": 8130,
+    "pure + live child": 8230,
     "machine,parallel": 5690,
-    "live parallel": 9160,
+    "live parallel": 9300,
     core: 7550,
     compose: 11410,
     activities: 5390,
@@ -40,7 +40,7 @@ const budgets = new Map(
     inspect: 13900,
     visual: 49590,
     "toggle consumer": 1576,
-    "actor consumer": 3520,
+    "actor consumer": 3580,
     "request consumer": 6030,
   }),
 )

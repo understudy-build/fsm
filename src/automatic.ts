@@ -23,6 +23,8 @@ type Test = {
 }
 export type Flow = {
   readonly inferred: Set<string>
+  /** What `internals` keeps. */
+  internal?: ReadonlySet<string>
   mount?: typeof import("./mount.js").mount
   tasks?: Map<string, string[]>
   open?: (

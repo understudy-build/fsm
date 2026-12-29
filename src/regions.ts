@@ -3,8 +3,10 @@ import type { Flow } from "./automatic.js"
 import { alias, bound as remember, heed, moved, region as follow } from "./journal.js"
 import type { Commit, Host, Work } from "./lifetime.js"
 import {
+  bare,
   bind,
   cancelled,
+  internals,
   invalid,
   rawBrowser,
   runtime,
@@ -59,29 +61,30 @@ function region(
   options: { host: RegionHost; site: Site; services: Services },
 ) {
   const { host, site, services } = options
-  const { report, notify, session, inbox, receipt, queue, running, opts } = host
-  const handles: Handles = Object.create(null)
-  const internal = new Set<string>(model.internal)
+  const { report, notify, session, Inbox, cursor, receipt, waiting, running, opts } = host
+  const handles: Handles = Object.create(bare)
+  const internal = internals(model)
   let current: ReturnType<typeof visit> | undefined
   if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
     follow(handles, { parent: host.handles, name, model, get: () => current!.app.get() })
   const control = host.control?.child(name, {
     edges: model.edges,
-    read: () => (current?.app[observers] ? current.ref : undefined),
+    read: () => (current?.app[observers].lifetime ? current.ref : undefined),
   })
   const inner: RegionHost = {
     owner: undefined,
     opts: { ...services, clock: opts?.clock },
     handles,
     session,
-    inbox,
+    Inbox,
+    cursor,
     receipt,
     control,
     report,
     notify,
     get: () => current!.app.get(),
     internal,
-    queue,
+    waiting,
     running,
     preview,
     send(mail) {
@@ -108,23 +111,22 @@ function region(
 
   /** One stay in the parent state. A handle to an earlier one reads its last state and sends nothing. */
   function visit(state: Snapshot) {
-    const [waiters, cursor, trace, place] = inbox()
-    if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") heed(handles, waiters)
-    const subscribers = new Set<(state: Snapshot) => void>()
-    let open = true
+    const inbox = new Inbox()
+    if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") heed(handles, inbox)
+    let subscribers: Set<{ readonly listener: (state: Snapshot) => void }> | undefined
     let actions: object | undefined
     let view: ReturnType<typeof render> & { children?: object | undefined }
     let seen: Snapshot | undefined
     function deliver(moment: Mail) {
       const step = host.send({
         event: moment.event,
-        accept: () => open && (!moment.actions || moment.actions === actions),
+        accept: () => !!inbox.lifetime && (!moment.actions || moment.actions === actions),
         origin: {
-          waiters,
+          inbox,
           moment,
-          end: (reason) => void trace(reason, moment),
+          end: (step) => void inbox.trace(step, moment),
           settle() {
-            if (!moment.step) trace(ignored, moment)
+            if (!moment.step) inbox.trace(ignored, moment)
           },
         },
       })
@@ -138,8 +140,8 @@ function region(
         internal,
         send(event, routes) {
           const request = routes && model[runtime].open?.(routes, { from, receipt })
-          const mail = { event, actions: current, request, cursor: cursor() }
-          return sent(current === actions ? deliver(mail) : trace(stale, mail), mail)
+          const mail = { event, actions: current, request, cursor: cursor(inbox) }
+          return sent(current === actions ? deliver(mail) : inbox.trace(stale, mail), mail)
         },
       })
       if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
@@ -151,7 +153,7 @@ function region(
     // visits on close, before that same scheduler can open new ones.
     let refs = handles
     const nested = !!work?.open
-    const children: Handles = nested ? Object.create(null) : handles
+    const children: Handles = nested ? Object.create(bare) : handles
     if (nested) {
       for (const key of Object.keys(handles))
         Object.defineProperty(children, key, { enumerable: true, get: () => refs[key] })
@@ -159,14 +161,12 @@ function region(
         alias(children, handles)
     }
     const app = {
-      get [observers]() {
-        return open ? waiters : undefined
-      },
+      [observers]: inbox,
       internal,
       children,
       get: () => state,
       view() {
-        if (!open) return view
+        if (!inbox.lifetime) return view
         const send = (actions ??= bound())
         const children = handles[tree]?.views.get()
         if (seen !== state || view.send !== send || view.children !== children)
@@ -175,9 +175,9 @@ function region(
       },
       enqueue: deliver,
       subscribe(listener: (state: Snapshot) => void) {
-        const entry = (next: Snapshot) => listener(next)
-        if (open) subscribers.add(entry)
-        return () => void subscribers.delete(entry)
+        const entry = { listener }
+        if (inbox.lifetime) (subscribers ??= new Set()).add(entry)
+        return () => void subscribers?.delete(entry)
       },
     }
     const ref = expose(
@@ -194,33 +194,34 @@ function region(
         if (step.kind === "enter") actions = undefined
         if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
           moved(handles, next, step.kind)
-        const moment: Moment = mail.origin?.waiters === waiters ? mail.origin.moment : { event }
-        place(step, moment)
+        const moment: Moment = mail.origin?.inbox === inbox ? mail.origin.moment : { event }
+        inbox.place(step, moment)
         return () => {
-          trace(step, moment)
+          inbox.trace(step, moment)
           control?.onStep({ prev, event, step })
-          for (const listener of Array.from(subscribers))
-            if (subscribers.has(listener)) notify(listener, state)
+          if (subscribers)
+            for (const entry of Array.from(subscribers))
+              if (subscribers?.has(entry)) notify(entry.listener, state)
           if (control) for (const output of step.outputs) control.onOutput(output)
         }
       },
-      cancel: (): undefined => void trace(cancelled),
+      cancel: (): undefined => void inbox.trace(cancelled),
       close() {
         app.view()
         if (nested) refs = { ...handles }
-        open = false
+        inbox.lifetime = 0
         if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
           moved(handles, state, "close")
         return () => {
-          trace(stopped)
-          subscribers.clear()
+          inbox.trace(stopped)
+          subscribers = undefined
         }
       },
       /** The part of a message that the work of this region may read. */
       own: (mail: Part, event: Event): Part => ({
         event,
         origin: mail.origin,
-        request: mail.origin?.waiters === waiters ? mail.origin.moment.request : undefined,
+        request: mail.origin?.inbox === inbox ? mail.origin.moment.request : undefined,
       }),
     }
   }
@@ -313,7 +314,6 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
           views: views(),
           branches: () => none,
           phase: () => "settled",
-          hooks: new Set(),
         } satisfies Branch,
       })
     const store = handles[tree]!.views
@@ -348,7 +348,6 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
     const own = handles[jobs]
     const working: Working = {
       clock: opts?.clock,
-      hooks: new Set(),
       active: host.running,
       each: (visit) => own?.each(visit),
       regions: () =>
@@ -383,7 +382,7 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
         }
         work?.start(state)
         for (const item of active) item.start()
-        if (first) for (const tell of working.hooks) tell()
+        if (first) working.hooks?.forEach((tell) => tell())
       },
       interrupt() {
         work?.interrupt()

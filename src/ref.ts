@@ -1,5 +1,4 @@
 import type { session } from "./actor.js"
-import type { MachineView } from "./binding.js"
 import type { ChildRef } from "./child.js"
 import type { Machine } from "./machine.js"
 import { match } from "./matching.js"
@@ -7,6 +6,15 @@ import { invalid, toEvent, type Event, type Snapshot } from "./model.js"
 import type { Moment, Cursor } from "./send.js"
 
 export const observers = Symbol()
+const current = Symbol()
+// A getter of its own would cost every actor two functions, and V8 the fast layout of the object.
+const viewer = {
+  configurable: true,
+  enumerable: true,
+  get(this: { readonly [current]: () => unknown }) {
+    return this[current]()
+  },
+}
 
 // A function passes through a reactive proxy as it is. An object would come back wrapped.
 const cursorKey = Symbol()
@@ -47,21 +55,17 @@ export function expose<S extends Snapshot, E extends Event, O, R, T, I, P extend
   app: ReturnType<typeof session<S, E, O, R, T, I, P>>,
 ) {
   type Public = Exclude<E, { type: P }>
-  const { internal, enqueue, get, view, subscribe, children } = app
-  const self: ChildRef<S, Public, T, O, R> = {
+  const { internal, enqueue, get, view, subscribe, children, [observers]: inbox } = app
+  const self = {
     get,
-    get view() {
-      return view() as unknown as MachineView<S, Public, T>
-    },
+    [current]: view,
     subscribe,
     children,
-    get [observers]() {
-      return app[observers]
-    },
+    [observers]: inbox,
     can(input: Public | string, data?: unknown) {
       const event = toEvent<E>(input, data)
       return (
-        !!app[observers] &&
+        !!inbox.lifetime &&
         !internal.has(event.type) &&
         (model as { can: (state: S, event: E) => boolean }).can(get(), event)
       )
@@ -72,5 +76,5 @@ export function expose<S extends Snapshot, E extends Event, O, R, T, I, P extend
       return enqueue({ event })
     },
   }
-  return self
+  return define(self, "view", viewer) as unknown as ChildRef<S, Public, T, O, R>
 }

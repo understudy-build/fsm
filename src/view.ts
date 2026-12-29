@@ -107,9 +107,10 @@ export type View<S extends Snapshot, E extends Event, T, C extends Child = never
 /** Keep the methods on the render snapshot, never on a domain object. */
 export function render(
   current: Snapshot,
-  { send, children }: { send: object; children?: object | undefined },
+  options: { send: object; children?: object | undefined },
 ) {
   const { state } = current
+  const { send, children } = options
   const view = {
     ...current,
     send,

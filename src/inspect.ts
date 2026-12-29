@@ -23,6 +23,7 @@ import {
   type Line,
   wrote,
 } from "./facts.js"
+import type { Inbox } from "./inbox.js"
 import {
   descend,
   entryOf,
@@ -39,7 +40,6 @@ import {
 import type { RuntimeModel } from "./machine.js"
 import { invalid, runtime, toEvent, type Event, type Snapshot } from "./model.js"
 import { observers, cursorOf } from "./ref.js"
-import type { Waiters } from "./send.js"
 import { show, table } from "./show.js"
 import { tape } from "./tape.js"
 import type { Handles, Live, Node } from "./tree.js"
@@ -289,14 +289,13 @@ export function record(
   let scope = actorOf(target)?.log.root
   if (scope) scope.log.limit = Math.max(scope.log.limit, limit)
   else {
-    const waitersOf = (live: object): Waiters =>
-      (live as { [observers]?: Waiters })[observers] ?? new Set()
+    const inboxOf = (live: object) => (live as { [observers]: Inbox })[observers]
     const { get, children } = target as { get?: () => Snapshot; children?: Handles }
     if (!get || !children || !(observers in target))
       invalid("Pass record an actor. Production builds cannot find it from a view")
-    const waiters = waitersOf(target)
-    scope = follow(children, { get, waiters, limit, found: true })
-    descend(children, scope, waitersOf)
+    const inbox = inboxOf(target)
+    scope = follow(children, { get, inbox, limit, found: true })
+    descend(children, scope, inboxOf)
     placed(children)
   }
   const { log } = scope
