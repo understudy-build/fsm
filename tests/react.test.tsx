@@ -781,6 +781,21 @@ const page = machine("idle", {
 })
 type PageProps = { read: () => Promise<string>; onRead: (text: string) => void }
 
+it("runs the default service when a component's optional prop is left out", async () => {
+  const model = machine("loading", {
+    loading: { read: run(async () => "Hello", { done: "ready", fail: "failed" }) },
+    ready: {},
+    failed: {},
+  })
+  function Page({ read }: { read?: () => Promise<string> }) {
+    const view = useMachine(model, { tasks: { read } })
+    return <output>{view.state === "ready" ? view.data : "Loading"}</output>
+  }
+  const screen = render(<Page />)
+  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Hello"))
+  screen.unmount()
+})
+
 // React runs these effects before useMachine subscribes.
 it.each(["a child's effect", "a layout effect"])(
   "reports a task started from %s",

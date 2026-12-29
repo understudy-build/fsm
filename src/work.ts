@@ -99,8 +99,12 @@ export type TaskOptions<
 > = [B] extends [never]
   ? { readonly tasks: TasksFor<S, E, T, N> }
   : [N] extends [B]
-    ? { readonly tasks?: { readonly [K in B]?: TaskFn<S, T, K> } }
-    : { readonly tasks: TasksFor<S, E, T, Exclude<N, B>> & { readonly [K in B]?: TaskFn<S, T, K> } }
+    ? { readonly tasks?: { readonly [K in B]?: TaskFn<S, T, K> | undefined } }
+    : {
+        readonly tasks: TasksFor<S, E, T, Exclude<N, B>> & {
+          readonly [K in B]?: TaskFn<S, T, K> | undefined
+        }
+      }
 export type TasksOf<M> =
   M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer _P>
     ? Tasks<S, E, T>

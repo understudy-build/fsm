@@ -1,4 +1,4 @@
-import { expect, expectTypeOf, onTestFinished, test } from "vitest"
+import { expect, expectTypeOf, onTestFinished, test, vi } from "vitest"
 
 import { child, group, parallel } from "../src/compose.js"
 import * as f from "../src/index.js"
@@ -163,6 +163,47 @@ test("a service runs only in live sessions and each actor can replace it indepen
   expect(await changed.tasks.lookup).toEqual({ status: "done", value: "tokyo" })
   expect(local.get()).toEqual({ state: "ready", data: "tokyo" })
   expect(calls).toEqual(["Lyon"])
+})
+
+test("an override left undefined keeps the service the table supplies", async () => {
+  const model = search(async (city) => city.toUpperCase())
+  const custom: { lookup?: (city: string) => Promise<string> } = {}
+  const regular = f.actor(model, { tasks: { lookup: custom.lookup } })
+  const parent = f.actor(f.machine("active", { active: { box: child(model) } }), {
+    children: { box: { tasks: { lookup: custom.lookup } } },
+  })
+  onTestFinished(() => {
+    regular.stop()
+    parent.stop()
+  })
+  const lyon = { status: "done", value: "LYON" }
+  expect(await regular.view.send.search!({ city: "Lyon" }).tasks.lookup).toEqual(lyon)
+  const box = parent.children.box!
+  expect(await box.view.send.search!({ city: "Lyon" }).tasks.lookup).toEqual(lyon)
+})
+
+test("a task route left undefined counts as absent", async () => {
+  const match = { yes: "ready", no: "idle" } as const
+  const spec = { done: undefined, match, fail: "idle" }
+  const model = f.machine("asking", {
+    asking: {
+      ask: f.run(
+        async (): Promise<"yes" | "no"> => "yes",
+        spec as unknown as { match: typeof match; fail: "idle" },
+      ),
+    },
+    ready: {},
+    idle: {},
+  })
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  await vi.waitFor(() => expect(app.get()).toEqual({ state: "ready" }))
+  const wrong = "Task needs fail and exactly one of done or match"
+  for (const bad of [
+    { done: undefined, match: undefined, fail: "idle" },
+    { done: "ready", fail: undefined },
+  ])
+    expect(() => f.run(async () => "yes", bad as never)).toThrow(wrong)
 })
 
 test("re-entry cancels the previous invocation and ignores a late result", async () => {

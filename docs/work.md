@@ -45,7 +45,7 @@ if (view.is("idle")) {
 app.stop()
 ```
 
-To replace the service for one actor, pass `{ tasks: { lookup: anotherLookup } }` to `f.actor`. TypeScript checks the override against the same input and result types. Pure steps, inspection and simulation never call either implementation.
+To replace the service for one actor, pass `{ tasks: { lookup: anotherLookup } }` to `f.actor`. An override that is `undefined`, such as an optional prop, leaves the default in place. TypeScript checks the override against the same input and result types. Pure steps, inspection and simulation never call either implementation.
 
 ### Map a service result
 
