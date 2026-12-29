@@ -356,6 +356,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
   function discard(reason: Status = cancelled) {
     for (const mail of queue) {
       trace(reason, mail)
+      mail.commit?.(reason)
       mail.outcome?.complete(reason)
     }
     queue.clear()

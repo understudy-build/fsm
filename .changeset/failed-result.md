@@ -2,4 +2,7 @@
 "@understudy-build/fsm": patch
 ---
 
-A persister reports a tree that it cannot save because the parent threw on the result of a child, also when the parent is paused. Its `onError` heard nothing before.
+A persister no longer loses what happens to the children of a child:
+
+- It reports a tree that it cannot save because a parent threw on the result of a child, at any depth and also when the actor pauses. Its `onError` heard nothing before.
+- It saves a tree once the children of a child have started, or once their parent refused a result, without waiting for the next event.

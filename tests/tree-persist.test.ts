@@ -967,10 +967,29 @@ test("persister and asyncPersister attach to tree actors on child commits, joins
   resumedPanel.stop()
 })
 
-test.each(["running", "paused"])(
-  "a child result that its %s parent throws on is reported, and the last good tree stays",
-  (phase) => {
-    const leaf = f.machine("open", { open: { finish: "done" }, done: {} })
+/** Follow an actor with a persister over a map, and collect what it could not save. */
+function follow(app: object, model: object) {
+  const saved = new Map<string, string>()
+  const errors: string[] = []
+  const stop = persist
+    .persister(
+      {
+        getItem: (key) => saved.get(key) ?? null,
+        setItem: (key, value) => void saved.set(key, value),
+      },
+      persist.tree(model as typeof grouped),
+      { onError: ({ status }) => errors.push(status) },
+    )
+    .attach(app as never, "app")
+  return { errors, stop, last: () => JSON.parse(saved.get("app")!).value }
+}
+const leaf = f.machine("open", { open: { finish: "done" }, done: {} })
+
+/** When the actor pauses, seen from the result of the child that its parent throws on. */
+const pauses = ["never", "before", "in onError", "after"] as const
+test.each(pauses.flatMap((pause) => [1, 2].map((depth) => ({ pause, depth }))))(
+  "a result that a parent throws on is reported at depth $depth, when the actor pauses $pause",
+  ({ pause, depth }) => {
     const page = f.machine("on", {
       on: {
         nudge: f.stay(),
@@ -984,31 +1003,47 @@ test.each(["running", "paused"])(
       },
       end: {},
     })
-    const saved = new Map<string, string>()
-    const errors: string[] = []
-    const app = f.actor(page, { run: "observed", onError() {} })
-    const leave = app.subscribe(() => {})
-    const stop = persist
-      .persister(
-        {
-          getItem: (key) => saved.get(key) ?? null,
-          setItem: (key, value) => void saved.set(key, value),
-        },
-        persist.tree(page),
-        { onError: ({ status }) => errors.push(status) },
-      )
-      .attach(app, "page")
-    app.attempt("nudge")
-    const before = saved.get("page")
-    if (phase === "paused") leave()
-    app.children.leaf!.attempt("finish")
-    expect(errors).not.toEqual([])
-    errors.length = 0
-    app.attempt("nudge")
-    expect(errors).not.toEqual([])
+    const top = f.machine("on", { on: { nudge: f.stay(), page: child(page) } })
+    const model = depth === 1 ? page : top
+    let leave = () => {}
+    const root = f.actor(model as typeof top, {
+      run: "observed",
+      onError: () => pause === "in onError" && leave(),
+    })
+    leave = root.subscribe(() => {})
+    const { errors, last, stop } = follow(root, model)
+    root.attempt("nudge")
+    const before = last()
+    if (pause === "before") leave()
+    const parent = depth === 1 ? (root as unknown as f.ActorOf<typeof page>) : root.children.page!
+    parent.children.leaf!.attempt("finish")
+    if (pause === "after") leave()
     expect(new Set(errors)).toEqual(new Set(["invalid"]))
-    expect(saved.get("page")).toBe(before)
+    errors.length = 0
+    root.attempt("nudge")
+    expect(new Set(errors)).toEqual(new Set(["invalid"]))
+    expect(last()).toEqual(before)
     stop()
-    app.stop()
+    root.stop()
   },
 )
+
+test("a persister saves what a child of a child settles on, without another event", () => {
+  const page = f.machine("on", {
+    on: { leaf: child(leaf, { done: { done: f.to("off", () => f.refuse("no")) } }), leave: "off" },
+    off: { back: "on" },
+  })
+  const model = f.machine("on", { on: { page: child(page) } })
+  const app = f.actor(model)
+  const { errors, last, stop } = follow(app, model)
+  const inside = () => last().children.page
+  app.children.page!.attempt("leave")
+  expect(inside()).toEqual({ state: "off", children: {} })
+  app.children.page!.attempt("back")
+  expect(inside()).toEqual({ state: "on", children: { leaf: { state: "open", children: {} } } })
+  app.children.page!.children.leaf!.attempt("finish")
+  expect(inside()).toMatchObject({ children: { leaf: { state: "done", completion: "refused" } } })
+  expect(errors).toEqual([])
+  stop()
+  app.stop()
+})

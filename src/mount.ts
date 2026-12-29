@@ -95,6 +95,8 @@ export function mount(plans: readonly Plan[], host: Host): Work {
   const ping = () => {
     for (const fn of hooks) fn()
   }
+  /** Whether this actor did not take the result of a child since its work last started. */
+  let untaken = false
   Object.defineProperty(handles, tree, {
     value: {
       clock: opts?.clock,
@@ -161,11 +163,14 @@ export function mount(plans: readonly Plan[], host: Host): Work {
             accept: retained,
             commit: (step) => {
               const { status } = step
-              const accepted = status === "accepted"
-              const completion = status === "cancelled" ? "failed" : "refused"
               step[fault]?.(host.report)
-              slot.child = { saved: accepted ? result : { ...result, completion } }
-              if (!accepted) ping()
+              slot.child = { saved: result }
+              if (status === "accepted") return
+              const completion = status === "cancelled" ? "failed" : "refused"
+              slot.child = { saved: { ...result, completion } }
+              untaken = true
+              // While the actor runs, its work starts again after this step and settles it.
+              if (!running()) ping()
             },
           })
       },
@@ -215,6 +220,7 @@ export function mount(plans: readonly Plan[], host: Host): Work {
     start(state) {
       prime(state)
       phase = "starting"
+      untaken = false
       try {
         start(branches!, {
           plans,
@@ -274,6 +280,8 @@ export function mount(plans: readonly Plan[], host: Host): Work {
             store.publish({ name: plan.name }, () => keyed(plan, "view"))
         }
         commit?.(after)
+        // The pause can come before the work starts again.
+        if (kind === "pause" && untaken) ping()
       }
     },
   }
