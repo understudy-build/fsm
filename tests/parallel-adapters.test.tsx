@@ -89,20 +89,23 @@ it("renders only the readers of the region that moved", () => {
   app.stop()
 })
 
-it("stops the regions of a hidden tree, and continues from their states", async () => {
-  const clock = virtualClock()
-  const tree = (mode: "visible" | "hidden") => (
-    <Activity mode={mode}>
-      <Owned clock={clock} />
-    </Activity>
-  )
-  const { rerender } = render(tree("visible"))
-  fireEvent.click(screen.getByRole("button"))
-  await act(async () => rerender(tree("hidden")))
-  expect(clock.pending).toBe(0)
-  await act(async () => rerender(tree("visible")))
-  expect(screen.getByRole("button").textContent).toBe("playing visible")
-  act(() => clock.advance(3000))
-  fireEvent.click(screen.getByRole("button", { name: "playing hidden" }))
-  expect(screen.getByRole("button").textContent).toBe("paused pinned")
-})
+it.skipIf(!Activity)(
+  "stops the regions of a hidden tree, and continues from their states",
+  async () => {
+    const clock = virtualClock()
+    const tree = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <Owned clock={clock} />
+      </Activity>
+    )
+    const { rerender } = render(tree("visible"))
+    fireEvent.click(screen.getByRole("button"))
+    await act(async () => rerender(tree("hidden")))
+    expect(clock.pending).toBe(0)
+    await act(async () => rerender(tree("visible")))
+    expect(screen.getByRole("button").textContent).toBe("playing visible")
+    act(() => clock.advance(3000))
+    fireEvent.click(screen.getByRole("button", { name: "playing hidden" }))
+    expect(screen.getByRole("button").textContent).toBe("paused pinned")
+  },
+)

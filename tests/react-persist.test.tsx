@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { fireEvent, render } from "@testing-library/react"
+import type { DetachedWindowAPI } from "happy-dom"
 import { Component, StrictMode, useLayoutEffect, type ReactNode } from "react"
 import { expect, it, onTestFinished, vi } from "vitest"
 import { z } from "zod"
@@ -336,6 +337,11 @@ it("detaches the persister of a component whose machine fails to start", () => {
   }
   const errors = vi.spyOn(console, "error").mockImplementation(() => {})
   onTestFinished(() => errors.mockRestore())
+  // Report a throwing listener on the window as a browser does. React 18 relies on it in
+  // development, and Vitest turns it off.
+  const { settings } = (window as unknown as Window & { happyDOM: DetachedWindowAPI }).happyDOM
+  settings.disableErrorCapturing = false
+  onTestFinished(() => void (settings.disableErrorCapturing = true))
   const screen = render(
     <Boundary>
       <Loop />
