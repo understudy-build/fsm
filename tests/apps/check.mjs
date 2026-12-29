@@ -29,7 +29,7 @@ async function until(read, message, ms = 30_000) {
   for (;;) {
     const value = await read()
     if (value) return value
-    assert(Date.now() < end, message)
+    assert(Date.now() < end, typeof message === "function" ? message() : message)
     await sleep(50)
   }
 }
@@ -54,10 +54,18 @@ async function serve(dir, script, use) {
   for (const stream of [child.stdout, child.stderr]) stream.on("data", (text) => (log += text))
   const url = `http://localhost:${port}/`
   try {
-    await until(async () => {
-      assert(child.exitCode === null, `${script} stopped`)
-      return (await fetch(url).catch(() => undefined))?.ok
-    }, `${script} does not answer`)
+    let answer
+    await until(
+      async () => {
+        assert(child.exitCode === null, `${script} stopped`)
+        const response = await fetch(url).catch((cause) => {
+          answer = cause.cause ?? cause
+        })
+        if (response && !response.ok) answer = `${response.status} ${await response.text()}`
+        return response?.ok
+      },
+      () => `${script} does not answer: ${answer}`,
+    )
     await use(url)
     assert(!log.includes("A task ran on the server"), "The server started a task")
   } catch (cause) {
