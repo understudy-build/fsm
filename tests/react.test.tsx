@@ -124,35 +124,39 @@ it("keeps a single initial request through Strict Mode replay and revokes it on 
   expect(cancel?.().status).toBe("stale")
 })
 
-it("stops work while Activity is hidden and starts a fresh timer when shown", async () => {
-  const clock = virtualClock()
-  const page = machine("waiting", { waiting: { delay: after(10, "done") }, done: {} })
-  function Pane() {
-    const view = useMachine(page, { clock })
-    return <output>{view.state}</output>
-  }
-  const display = (mode: "visible" | "hidden") => (
-    <StrictMode>
-      <Activity mode={mode}>
-        <Pane />
-      </Activity>
-    </StrictMode>
-  )
-  const screen = render(display("visible"))
-  try {
-    expect(clock.pending).toBe(1)
-    await act(async () => screen.rerender(display("hidden")))
-    expect(clock.pending).toBe(0)
-    clock.advance(15)
-    await act(async () => screen.rerender(display("visible")))
-    expect(screen.getByRole("status").textContent).toBe("waiting")
-    expect(clock.next).toBe(25)
-    act(() => clock.advance(10))
-    expect(screen.getByRole("status").textContent).toBe("done")
-  } finally {
-    screen.unmount()
-  }
-})
+// React 19.2 added Activity. pnpm test:peers also runs these files on React 18.
+it.skipIf(!Activity)(
+  "stops work while Activity is hidden and starts a fresh timer when shown",
+  async () => {
+    const clock = virtualClock()
+    const page = machine("waiting", { waiting: { delay: after(10, "done") }, done: {} })
+    function Pane() {
+      const view = useMachine(page, { clock })
+      return <output>{view.state}</output>
+    }
+    const display = (mode: "visible" | "hidden") => (
+      <StrictMode>
+        <Activity mode={mode}>
+          <Pane />
+        </Activity>
+      </StrictMode>
+    )
+    const screen = render(display("visible"))
+    try {
+      expect(clock.pending).toBe(1)
+      await act(async () => screen.rerender(display("hidden")))
+      expect(clock.pending).toBe(0)
+      clock.advance(15)
+      await act(async () => screen.rerender(display("visible")))
+      expect(screen.getByRole("status").textContent).toBe("waiting")
+      expect(clock.next).toBe(25)
+      act(() => clock.advance(10))
+      expect(screen.getByRole("status").textContent).toBe("done")
+    } finally {
+      screen.unmount()
+    }
+  },
+)
 
 it("lets cleanup update a parent on key changes and unmount without running in insertion effects", () => {
   const page = machine("open", { open: { track: watch({}) } })
@@ -773,7 +777,7 @@ it.each(["a child's effect", "a layout effect"])(
   },
 )
 
-it("reports a task sent from a hidden Activity once it is shown", async () => {
+it.skipIf(!Activity)("reports a task sent from a hidden Activity once it is shown", async () => {
   const read = vi.fn(async () => "Hello")
   const texts: string[] = []
   let load = () => {}

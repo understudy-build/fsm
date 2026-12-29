@@ -17,8 +17,8 @@ import { differences, mark } from "./outputs.mjs"
 const dir = mkdtempSync(join(tmpdir(), "fsm-consumer-"))
 const read = (file) => readFileSync(file, "utf8")
 const write = (name, body) => writeFileSync(join(dir, name), body)
-// Instantiation limits for benchmarks/types.ts. docs/design.md lists the measured counts.
-const budgets = { ts5: 15600, ts6: 15700, typescript: 15750 }
+// Name compilers to check only those. CI gives each one its own job.
+const compilers = process.argv.length > 2 ? process.argv.slice(2) : ["ts5", "ts6", "typescript"]
 const noTasks = [
   "Property 'tasks' is missing",
   "required in type '{ readonly tasks: { readonly lookup: Task<string, string, never>; }; }'",
@@ -778,9 +778,6 @@ try {
     f.task(f.data<"yes" | "no">, { done: undefined, match: { yes: "ready", no: "idle" }, fail: "idle" })
   `,
   )
-  mkdirSync(join(dir, "types"))
-  write("types/tsconfig.json", read(join(dir, "downstream/tsconfig.json")))
-  write("types/search.ts", read("benchmarks/types.ts"))
   mkdirSync(join(dir, "diagnostics"))
   write("diagnostics/tsconfig.json", read(join(dir, "downstream/tsconfig.json")))
   write(
@@ -905,27 +902,17 @@ try {
     }
   }
   if (!snippets.length) throw Error("No TypeScript examples found in docs")
-  for (const compiler of ["ts5", "ts6", "typescript"]) {
+  for (const compiler of compilers) {
     const tsc = resolve("node_modules", compiler, "bin/tsc")
     // An app with strict alone gets the same types from the library and from its emitted declarations.
     const plain = ["--exactOptionalPropertyTypes", "false", "--noUncheckedIndexedAccess", "false"]
-    // Parallel checkers repeat work, so TypeScript 7 counts with one.
-    const serial = compiler === "typescript" ? ["--singleThreaded"] : []
     run(process.execPath, [tsc, "--version"])
-    const [, , , , , cost, bad, wrong] = await Promise.all([
+    const [, , , , , bad, wrong] = await Promise.all([
       runAsync(process.execPath, [tsc, "--project", "."]),
       runAsync(process.execPath, [tsc, "--project", "core"]),
       runAsync(process.execPath, [tsc, "--project", "loose"]),
       runAsync(process.execPath, [tsc, "--project", "optional"]),
       runAsync(process.execPath, [tsc, "--project", ".", "--noEmit", ...plain]),
-      runAsync(process.execPath, [
-        tsc,
-        "--project",
-        "types",
-        "--skipLibCheck",
-        "--extendedDiagnostics",
-        ...serial,
-      ]),
       execAsync(process.execPath, [tsc, "--project", "diagnostics", "--pretty", "false"]),
       execAsync(process.execPath, [tsc, "--project", "messages", "--pretty", "false"]),
     ])
@@ -933,10 +920,6 @@ try {
     if (/\/\*elided\*\/|\bany\b/.test(emitted)) {
       throw Error("Unexpected elided/any in compatibility.d.ts:\n" + emitted)
     }
-    const count = Number(/Instantiations:\s+(\d+)/.exec(cost)?.[1])
-    console.log("Search workflow", count, "type instantiations")
-    if (!(count <= budgets[compiler]))
-      throw Error(count + " type instantiations exceed " + budgets[compiler] + " on " + compiler)
     if (
       bad.status === 0 ||
       !/Unknown destination.*pyaing.*at idle.pay/.test(bad.stdout) ||

@@ -27,7 +27,7 @@ afterEach(cleanup)
 afterEach(() => vi.unstubAllEnvs())
 
 function open(options: { persist?: object } = {}) {
-  const seen: { view?: View; submit?: () => object } = {}
+  const seen: { view?: View } = {}
   let settle = () => {}
   function Form() {
     const view = useMachine(form, {
@@ -36,7 +36,6 @@ function open(options: { persist?: object } = {}) {
     })
     seen.view = view
     if (view.state !== "draft") return <output>{view.state}</output>
-    seen.submit ??= view.send.submit
     return (
       <>
         <input
@@ -65,6 +64,7 @@ function open(options: { persist?: object } = {}) {
 
 test("a component answers through the view it renders, without an actor in sight", async () => {
   const { seen, type, save, settle, page } = open()
+  const { submit } = seen.view!.send
   save()
   type("Notes")
   expect(explain(seen.view!, "submit")).toMatch(
@@ -73,7 +73,7 @@ test("a component answers through the view it renders, without an actor in sight
   save()
   expect(explain(seen.view!)).toMatch(/submit +refused: "No title"/)
   expect(explain(seen.view!)).toMatch(/edit { title: "Notes" } +stays in draft: title "" → "Notes"/)
-  expect(explain(seen.submit!())).toMatch(
+  expect(explain(submit!())).toMatch(
     'Dropped: it was sent from an earlier draft, which "submit" had ended',
   )
   await settle()

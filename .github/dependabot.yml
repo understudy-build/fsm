@@ -1,0 +1,12 @@
+version: 2
+updates:
+  # Workflows pin each action to a commit. This keeps the pins current.
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/*"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

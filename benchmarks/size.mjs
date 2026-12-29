@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, resolve } from "node:path"
 import { setImmediate } from "node:timers/promises"
 import { runInNewContext } from "node:vm"
@@ -9,6 +9,7 @@ import * as v from "valibot"
 import { build as vite, rolldownVersion } from "vite"
 
 import { bundle, target } from "./bundle.mjs"
+import { checkTable } from "./docs.mjs"
 
 // Gzip bytes, about 3% above the measured sizes with an actor. Every actor carries its view and
 // the outcome promises of a send. Keep the flat paths independent.
@@ -30,6 +31,13 @@ const budgets = new Map(
     "pure + live child": 8130,
     "machine,parallel": 5690,
     "live parallel": 9160,
+    core: 7320,
+    compose: 11410,
+    activities: 5390,
+    workflow: 1975,
+    verify: 11890,
+    persist: 5700,
+    inspect: 12790,
     visual: 46500,
     "toggle consumer": 1576,
     "actor consumer": 3310,
@@ -44,8 +52,14 @@ function checkRegions(modules, contents) {
     assert.equal(modules.includes(id), expected, id + " in " + contents)
 }
 
+// Every measured bundle, so that benchmarks/report.mjs can build the same ones from another revision.
+const measured = new Map()
+const exceeded = []
+
 async function measure(name, contents, options) {
   const result = await bundle(contents, options)
+  const { minified, gzip, brotli } = result
+  measured.set(name, { contents, options, minified, gzip, brotli })
   checkRegions(result.modules, contents)
   // Development builds remember events for `explain`. No other bundle pays for it.
   const inspects = /@understudy-build\/fsm\/(inspect|visual)/.test(contents)
@@ -55,7 +69,7 @@ async function measure(name, contents, options) {
   assert.equal(result.modules.includes("visual/index.js"), visual, "visual in " + contents)
   console.log(name.padEnd(27), result.minified, "minified bytes,", result.gzip, "gzipped bytes")
   const budget = budgets.get(name)
-  if (budget !== undefined) assert(result.gzip <= budget, name + " exceeds " + budget + " bytes")
+  if (gzip > budget) exceeded.push(`${name} takes ${gzip} gzipped bytes and may take ${budget}`)
   if (!result.modules.includes("child.js"))
     for (const id of ["branches.js", "mount.js"])
       assert(!result.modules.includes(id), name + " / " + id)
@@ -480,6 +494,11 @@ for (const file of Object.values(optional))
   assert(!core.modules.includes(file), "core pulled in " + file)
 for (const name of [...Object.keys(subpaths), "verify", "persist", "inspect"])
   await measure(name, 'export * from "@understudy-build/fsm/' + name + '"')
+await measure("snapshot", 'export { snapshot } from "@understudy-build/fsm/persist"')
+await measure(
+  "snapshot,persister",
+  'export { snapshot, persister } from "@understudy-build/fsm/persist"',
+)
 // The inspector counts everything that it needs, with the parts it shares with the app.
 await measure("visual", 'export * from "@understudy-build/fsm/visual"')
 for (const framework of ["react", "vue", "svelte", "solid"]) {
@@ -657,3 +676,67 @@ const editor = await measure(
 )
 assert(editor.modules.includes("child.js"))
 assert.doesNotMatch(editor.code, /\bwaitFor\b/)
+
+mkdirSync("artifacts", { recursive: true })
+writeFileSync("artifacts/sizes.json", JSON.stringify([...measured]))
+assert.deepEqual(exceeded, [], "Bundles exceed their budgets")
+
+// The rows of the table in docs/design.md, and the bundles they state.
+const documented = {
+  "`machine`": "machine",
+  "`machine`, `actor`": "machine,actor",
+  "`machine`, `actor`, `data`, `on`": "machine,actor,data,on",
+  "`machine`, `actor`, `schema` (validator excluded)": "machine,actor,schema",
+  "`machine`, `actor`, `task`": "machine,actor,task",
+  "`machine`, `actor`, `task`, `after`": "machine,after,task,actor",
+  "`machine`, `actor`, `waitFor` from `@understudy-build/fsm/workflow`": "machine,actor,waitFor",
+  "`machine`, `actor`, `emit` from `@understudy-build/fsm/workflow`": "machine,actor,emit",
+  "`machine`, `actor`, `task`, `waitFor` from `@understudy-build/fsm/workflow`":
+    "machine,actor,task,waitFor",
+  "`machine`, `actor`, `watch` from `@understudy-build/fsm/activities`": "machine,actor,watch",
+  "`machine`, `actor`, `batch` from `@understudy-build/fsm/activities`": "machine,actor,batch",
+  Toggle: "toggle consumer",
+  "Toggle with actor": "actor consumer",
+  "`benchmarks/request.ts`": "request consumer",
+  "Lookup via `run` with an inferred result": "bound task",
+  "Flat player with `group`": "flat player",
+  "Nested player with `nest`": "nested player",
+  "Review child via `position`": "pure child",
+  "Review child via `actor`": "live child",
+  "Review child via both APIs": "pure + live child",
+  "`machine` with `parallel` from `@understudy-build/fsm/compose`": "machine,parallel",
+  "Two regions with a timer via `actor`": "live parallel",
+  "React `useActor`": "react useActor",
+  "Solid `useActor`": "solid useActor",
+  "Svelte `useActor`": "svelte useActor",
+  "Vue `useActor`": "vue useActor",
+  "Solid `machine` + `useMachine`": "solid machine + useMachine",
+  "Svelte `machine` + `useMachine`": "svelte machine + useMachine",
+  "Vue `machine` + `useMachine`": "vue machine + useMachine",
+  "React `machine` + `useMachine`": "react machine + useMachine",
+  "`examples/auto-save.ts` (incl. Valibot)": "auto-save",
+  "`examples/payment.ts` (incl. Valibot)": "payment",
+  "React autosave editor (incl. Valibot)": "React autosave editor",
+  "React editor with child (incl. Valibot)": "React editor with child",
+  "All `@understudy-build/fsm` exports": "core",
+  "All `@understudy-build/fsm/compose` exports": "compose",
+  "All `@understudy-build/fsm/activities` exports": "activities",
+  "All `@understudy-build/fsm/workflow` exports": "workflow",
+  "All `@understudy-build/fsm/verify` exports": "verify",
+  "All `@understudy-build/fsm/inspect` exports": "inspect",
+  "All `@understudy-build/fsm/visual` exports (incl. `inspect` and `verify`)": "visual",
+  "`@understudy-build/fsm/persist` `snapshot`": "snapshot",
+  "`@understudy-build/fsm/persist` `snapshot` + `persister`": "snapshot,persister",
+  "All `@understudy-build/fsm/persist` exports": "persist",
+}
+checkTable(
+  "### Entry points and example workloads",
+  Object.fromEntries(
+    Object.entries(documented).map(([label, name]) => {
+      const { minified, gzip, brotli } = measured.get(name)
+      return [label, { Minified: minified, Gzip: gzip, Brotli: brotli }]
+    }),
+  ),
+  // The compressors ship with Node, so a Node release can move their output by a few bytes.
+  { Gzip: 0.01, Brotli: 0.01 },
+)

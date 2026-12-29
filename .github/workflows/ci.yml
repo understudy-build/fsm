@@ -15,14 +15,104 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/setup
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm fallow
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm bench:size
+      - run: pnpm bench:types
+
+  package:
+    name: package (${{ matrix.compiler }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The aliases in package.json: TypeScript 5.9, 6.0 and 7.1.
+        compiler: [ts5, ts6, typescript]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm test:package ${{ matrix.compiler }}
+
+  peers:
+    name: oldest frameworks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm test:peers
+
+  # The one check for branch protection to require.
+  passed:
+    if: always()
+    needs: [check, package, peers]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULTS" = "success success success"
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+
+  report:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # GitHub checks out a merge commit, whose first parent is the tip of the base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+      - name: Build the base branch
+        run: |
+          git worktree add ../base HEAD^1
+          cd ../base
+          pnpm install --frozen-lockfile
+          pnpm build
+      - run: pnpm build
+      # The check job fails on a budget or a stale table. The report has to show by how much.
+      - run: node benchmarks/size.mjs || true
+      - name: Compare with the base branch
+        run: |
+          node benchmarks/report.mjs ../base "$BASE" > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          BASE: ${{ github.base_ref }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: report
+          path: report.md
+
+  # Only this job can write to the pull request, and it runs no code from it. A pull request from a
+  # fork gets a read-only token, so its report stays in the summary of the job above.
+  comment:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    needs: report
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: report
+      - run: gh pr comment "$NUMBER" --edit-last --create-if-none --body-file report.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
