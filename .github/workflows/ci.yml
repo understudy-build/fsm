@@ -37,6 +37,8 @@ jobs:
             run: pnpm test:dist --shard=3/3
           - name: compiled components
             run: pnpm test:compiler
+          - name: scheduler model
+            run: pnpm test:model
           - name: budgets
             run: pnpm bench:size && pnpm bench:types
     steps:

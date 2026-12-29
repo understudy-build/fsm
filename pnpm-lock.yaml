@@ -263,6 +263,9 @@ importers:
       svelte:
         specifier: 5.63.0
         version: 5.63.0
+      tla:
+        specifier: 0.0.36
+        version: 0.0.36
       ts5:
         specifier: npm:typescript@5.9.3
         version: typescript@5.9.3
@@ -1438,6 +1441,10 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@typescript/typescript6@6.0.2':
+    resolution: {integrity: sha512-mbCddXd+jm7hfx7w2YU64/Av4/NqqeG3GoRZgxPcgoTxYjhrcfJRw9ULch71SS4G+Q3bOXFhRvPqjguN0Hyp5w==}
+    hasBin: true
+
   '@understudy-build/figure@0.8.0':
     resolution: {integrity: sha512-h5A4mveNRVC52UxIRWLd1ofztpYsXuGN54k1G1kWi2OYE+R/p/s8PqUWoqCeacTJslPwSA+lG4IksLmIkCW8xQ==}
     engines: {node: '>=24.11.0'}
@@ -2067,6 +2074,10 @@ packages:
   tinyrainbow@3.2.1:
     resolution: {integrity: sha512-r3yUlyWK2Y942xGPwo7OOb0Qsb6/XtFfcyZxbCbvHjhg5BsyjbWwaWIrubnOprzT22aJQo5JgC4ChRlg6AscgA==}
     engines: {node: '>=14.0.0'}
+
+  tla@0.0.36:
+    resolution: {integrity: sha512-9rjPodhfAEINdr2OoT0sHKdYI0blgJD/4dxMe1/SGtMMU08fGA923AnZ0XRP83r7QZpZTBquEzpkN3cguGFQWA==}
+    hasBin: true
 
   tldts-core@7.6.10:
     resolution: {integrity: sha512-vzgx1/xfJPXPeq9CsQn1iWvAAlwRiMuy62EXUNo8Sxgb5T2BHKhSt0uFLmx0OCTIECZS5qwaRz1IdolM4UneRA==}
@@ -3014,6 +3025,10 @@ snapshots:
   '@typescript/typescript-win32-x64@7.1.2':
     optional: true
 
+  '@typescript/typescript6@6.0.2':
+    dependencies:
+      '@typescript/old': typescript@6.0.3
+
   '@understudy-build/figure@0.8.0(@solidjs/web@2.0.6(solid-js@2.0.6))(react@19.3.1)(solid-js@2.0.6)(svelte@5.63.0)(vue@3.5.48(typescript@7.1.2))':
     optionalDependencies:
       '@solidjs/web': 2.0.6(solid-js@2.0.6)
@@ -3661,6 +3676,10 @@ snapshots:
   tinypool@2.2.0: {}
 
   tinyrainbow@3.2.1: {}
+
+  tla@0.0.36:
+    dependencies:
+      '@typescript/typescript6': 6.0.2
 
   tldts-core@7.6.10: {}
 
