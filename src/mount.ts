@@ -6,7 +6,7 @@ import {
   type Services as Bound,
 } from "./activity.js"
 import type { Key, Options } from "./actor.js"
-import { choose, complete, start, terminal, type Branches, type Slot } from "./branches.js"
+import { choose, complete, start, type Branches, type Slot } from "./branches.js"
 import type { ChildRef } from "./child.js"
 import { adopt } from "./journal.js"
 import type { Host, Job, Owner, Work } from "./lifetime.js"
@@ -14,7 +14,7 @@ import type { RuntimeModel } from "./machine.js"
 import { fault, invalid, runtime, rawBrowser, type Event, type Snapshot } from "./model.js"
 import { checkNames } from "./names.js"
 import { expose } from "./ref.js"
-import { tree, type Branch } from "./tree.js"
+import { terminal, tree, type Branch } from "./tree.js"
 import { views, descendants, type render } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }

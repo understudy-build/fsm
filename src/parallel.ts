@@ -25,9 +25,10 @@ import {
   type StateOf,
   type Vetoed,
 } from "./model.js"
-import { decided, regions as mount } from "./regions.js"
+import { regions as mount } from "./regions.js"
 import type { Issue } from "./schema.js"
 import { origins } from "./select.js"
+import { decided } from "./tree.js"
 
 export type Member = { readonly name: string; readonly model: RuntimeModel }
 export type Data = Readonly<Record<string, Snapshot>>

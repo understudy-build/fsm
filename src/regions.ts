@@ -1,6 +1,5 @@
 import type { Services } from "./activity.js"
 import type { Flow } from "./automatic.js"
-import type { Result } from "./graph.js"
 import { alias, bound as remember, heed, moved, region as follow } from "./journal.js"
 import type { Commit, Host, Work } from "./lifetime.js"
 import {
@@ -13,11 +12,11 @@ import {
   type Event,
   type Snapshot,
 } from "./model.js"
-import type { Data, Member, Move, Moves, Site } from "./parallel.js"
+import type { Data, Member, Move, Site } from "./parallel.js"
 import { expose, observers, sent } from "./ref.js"
 import { origins } from "./select.js"
 import type { Mail, Moment } from "./send.js"
-import { jobs, tree, type Branch, type Handles, type Working } from "./tree.js"
+import { decided, jobs, tree, type Branch, type Handles, type Working } from "./tree.js"
 import { render, views } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -44,8 +43,6 @@ type Regional = Work & { open?(state: Snapshot): void }
 const ignored = Object.freeze({ status: "ignored" } as const)
 const stale = Object.freeze({ status: "stale" } as const)
 const none = new Map<never, never>()
-// Every decision belongs to one step. A second preview from the same data is independent.
-export const decided = new WeakMap<Snapshot | Result, Moves>()
 
 function unused({ tasks, watch, children }: Services) {
   if (

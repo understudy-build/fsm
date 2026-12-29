@@ -1,15 +1,17 @@
 import type { Plan } from "./activity.js"
 import type { Key } from "./actor.js"
+import type { Branches } from "./branches.js"
+import type { Owner } from "./lifetime.js"
 import type { RuntimeModel } from "./machine.js"
 import { stopped, trail, type Edge, type Event, type Path, type Snapshot } from "./model.js"
 import { save } from "./saved.js"
 import type { Cursor, Moment, Waiter } from "./send.js"
-import { jobs, tree, type Handles, type Node } from "./tree.js"
+import { jobs, terminal, tree, type Handles, type Live, type Node } from "./tree.js"
 
 // The runtime calls this module in development only, so a production bundle holds none of it.
 // `record` calls it too, which gives a production actor the same memory from that moment on.
 
-type Work = Exclude<Plan, { members: unknown }>
+export type Work = Exclude<Plan, { members: unknown }>
 
 /** One stay in a state. It ends when an event enters a state, even the same one. */
 export type Visit = {
@@ -62,6 +64,10 @@ export type Scope = {
   readonly now: () => number
   readonly log: Log
   readonly running: Map<object, Running>
+  /** The children that the state holds, finished ones included. */
+  readonly branches: () => Branches<unknown> | undefined
+  /** What the parent decides for a child. */
+  readonly owner?: Partial<Owner> | undefined
   readonly below: Set<Scope>
   visit: Visit
   /** The state after the last step. */
@@ -162,7 +168,7 @@ type Source = {
   readonly get: () => Snapshot
   readonly clock?: { readonly now?: number } | undefined
   readonly waiters?: Set<Waiter> | undefined
-  readonly owner?: object | undefined
+  readonly owner?: Partial<Owner> | undefined
   readonly origin?: boolean
   readonly limit?: number
   /** Whether the session already runs, as when `record` finds it. */
@@ -189,6 +195,8 @@ export function follow(handles: Handles, source: Source): Scope | undefined {
       return log
     },
     running: new Map(),
+    branches: () => handles[tree]?.branches() as Branches<unknown> | undefined,
+    owner,
     below: new Set(),
     visit: { state: state.state, since: at },
     state,
@@ -256,6 +264,8 @@ export function region(handles: object, { parent, name, model, get }: RegionSour
     now,
     log,
     running: new Map(),
+    // A region has no children of its own.
+    branches: () => undefined,
     below: new Set(),
     visit: { state: "", since: now() },
     state: { state: "" },
@@ -345,7 +355,8 @@ function note(scope: Scope, step: NonNullable<Moment["step"]>, moment: Moment) {
     if (scope.above && kind === "stop") {
       scope.above.below.delete(scope)
       const during = teller(scope.above).over === "stop" ? "stop" : undefined
-      stop(scope.above, { name: label(scope), during })
+      // A child that finished ended by itself, like a task that replied.
+      if (!finished(scope, scope.state)) stop(scope.above, { name: label(scope), during })
     } else write(scope, { kind })
     return
   }
@@ -413,6 +424,9 @@ export function label({ name, id }: Pick<Scope, "name" | "id">) {
 export function title(scope: Scope, name: string): string {
   return scope.region && scope.above ? title(scope.above, `${scope.name}.${name}`) : name
 }
+
+/** Whether a child has nothing left to do in this state, because its parent takes the result. */
+export const finished = ({ owner }: Scope, state: Snapshot) => !!owner?.terminal?.(state)
 
 export function began(
   handles: object,
@@ -484,11 +498,11 @@ export function descend(handles: Handles, scope: Scope, waitersOf: (child: objec
   function visit() {
     if (scope.log.closed) return void hooks?.delete(visit)
     // Regions are not here: they move in the steps of their parent.
-    for (const family of handles[tree]?.branches()?.values() ?? [])
+    for (const family of scope.branches()?.values() ?? [])
       for (const { member, id, child } of family.values()) {
-        const live = child.active?.ref
+        const live = (child.active as { ref: Live } | undefined)?.ref
         if (!live || scopes.get(live.children)?.log === scope.log) continue
-        const owner = {}
+        const owner = { terminal: (state: Snapshot) => terminal(member, state) }
         owners.set(owner, { name: member.name, id, above: scope })
         const next = follow(live.children, {
           get: live.get,

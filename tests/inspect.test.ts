@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, expect, test, vi } from "vitest"
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest"
 
 import { resource, watch } from "../src/activities.js"
-import { child, group, parallel } from "../src/compose.js"
+import { child, group, join, parallel } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { explain, record } from "../src/inspect.js"
 import { reproduce, simulate, virtualClock } from "../src/verify.js"
@@ -516,4 +516,102 @@ test("finds the actor in the ref, store or accessor of a framework", () => {
   const { app } = open()
   for (const held of [{ value: app.view }, { current: app.view }, () => app.view])
     expect(explain(held)).toMatch(/^idle for 0 ms/)
+})
+
+/** What an event would start and stop, and what it did. Both come from the scheduler. */
+function foretold(
+  app: Parameters<typeof explain>[0] & { attempt: unknown },
+  ...event: [string, unknown?]
+) {
+  const work = (line: string | undefined) =>
+    line?.match(/(, (starts|stops|restarts) .*?)\.?$/)?.[1] ?? ""
+  const asked = work(explain(app, ...(event as [string])).split("\n")[2])
+  ;(app.attempt as (type: string, data?: unknown) => unknown)(...event)
+  const [type] = event
+  const did = explain(app)
+    .split("\n")
+    .filter((line) => /^ +(just now|.* ago) /.test(line) && line.includes("  " + type))
+  return { asked, did: work(did.at(-1)) }
+}
+
+test("explain foretells that a finished child of a list stays finished", () => {
+  const upload = f.machine("sending", { sending: { finish: "sent" }, sent: {} })
+  type Files = { ids: readonly string[]; sent: number }
+  const start: Files = { ids: ["a", "b"], sent: 0 }
+  const model = f.machine(
+    { state: "on", data: start },
+    {
+      on: f.on(f.data<Files>, {
+        add: f.stay(({ ids, sent }, id: string) => ({ ids: [...ids, id], sent })),
+        drop: f.stay(({ ids, sent }, id: string) => ({
+          ids: ids.filter((one) => one !== id),
+          sent,
+        })),
+        uploads: child(upload).each("ids", {
+          done: { sent: f.stay(({ ids, sent }) => ({ ids, sent: sent + 1 })) },
+        }),
+      }),
+    },
+  )
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  app.children.uploads!.get("a")!.attempt("finish")
+  const added = ", starts uploads[c]"
+  expect(foretold(app, "add", "c")).toEqual({ asked: added, did: added })
+  expect(foretold(app, "drop", "a")).toEqual({ asked: "", did: "" })
+  const again = ", starts uploads[a]"
+  expect(foretold(app, "add", "a")).toEqual({ asked: again, did: again })
+  const dropped = ", stops uploads[b]"
+  expect(foretold(app, "drop", "b")).toEqual({ asked: dropped, did: dropped })
+})
+
+test("explain foretells that a key made anew on each step restarts its task", () => {
+  type Search = { query: string; page: number; note: string }
+  const start: Search = { query: "a", page: 1, note: "" }
+  const model = f.machine(
+    { state: "on", data: start },
+    {
+      on: f.on(f.data<Search>, {
+        jot: f.stay((data, note: string) => ({ ...data, note })),
+        load: f.run(() => new Promise<never>(() => {}), {
+          key: ({ query, page }) => [query, page],
+          done: "off",
+          fail: "off",
+        }),
+      }),
+      off: {},
+    },
+  )
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  expect(foretold(app, "jot", "hi")).toEqual({ asked: ", restarts load", did: ", restarts load" })
+})
+
+test("a step that leaves a join does not claim to stop the child that finished before it", () => {
+  const half = f.machine("open", { open: { finish: "closed" }, closed: {} })
+  const model = f.machine("both", {
+    both: {
+      halves: join({ left: [half, "closed"], right: [half, "closed"] }, "after"),
+      leave: "after",
+    },
+    after: {},
+  })
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  app.children.left!.attempt("finish")
+  expect(foretold(app, "leave")).toEqual({ asked: ", stops right", did: ", stops right" })
+})
+
+test("explain foretells the work of a region inside a region", () => {
+  const inner = f.machine("on", { on: { fade: f.after(50, "off") }, off: {} })
+  const side = f.machine("shown", { shown: parallel({ inner })({}) })
+  const model = f.machine("home", {
+    home: { open: "page" },
+    page: parallel({ side })({ close: "home" }),
+  })
+  const app = f.actor(model)
+  onTestFinished(() => app.stop())
+  const [starts, stops] = [", starts side.inner.fade", ", stops side.inner.fade"]
+  expect(foretold(app, "open")).toEqual({ asked: starts, did: starts })
+  expect(foretold(app, "close")).toEqual({ asked: stops, did: stops })
 })

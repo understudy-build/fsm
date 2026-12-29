@@ -2,7 +2,7 @@ import type { ChildPlan, Plan } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { Path, Snapshot } from "./model.js"
 import { select, type Runs } from "./select.js"
-import { encodeKey, type Node } from "./tree.js"
+import { encodeKey, terminal, type Node } from "./tree.js"
 
 export type Member = ChildPlan["members"][number]
 
@@ -48,10 +48,6 @@ export function choose<T>(
       }
     },
   })
-}
-
-export function terminal(member: Member, { state }: Snapshot) {
-  return Object.hasOwn(member.done, state)
 }
 
 // Start one child at a time. If it delivers mail, the parent gets the next

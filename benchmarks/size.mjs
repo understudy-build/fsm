@@ -19,10 +19,10 @@ const budgets = new Map(
     actor: 2270,
     "machine,actor": 3310,
     "machine,after": 3790,
-    "machine,task": 3940,
-    "machine,task,after": 4680,
-    "machine,actor,after": 5640,
-    "machine,actor,task": 5680,
+    "machine,task": 3990,
+    "machine,task,after": 4720,
+    "machine,actor,after": 5685,
+    "machine,actor,task": 5730,
     "machine,after,task,actor": 6530,
     "machine,actor,child": 7041,
     "machine,actor,group,child": 7246,
@@ -38,10 +38,10 @@ const budgets = new Map(
     verify: 11890,
     persist: 5700,
     inspect: 12790,
-    visual: 47524,
+    visual: 48548,
     "toggle consumer": 1576,
     "actor consumer": 3390,
-    "request consumer": 5800,
+    "request consumer": 5850,
   }),
 )
 
@@ -71,7 +71,8 @@ async function measure(name, contents, options) {
   const budget = budgets.get(name)
   if (gzip > budget) exceeded.push(`${name} takes ${gzip} gzipped bytes and may take ${budget}`)
   if (!result.modules.includes("child.js"))
-    for (const id of ["branches.js", "mount.js"])
+    // `explain` asks the selection of children what a commit would start.
+    for (const id of inspects ? ["mount.js"] : ["branches.js", "mount.js"])
       assert(!result.modules.includes(id), name + " / " + id)
   return result
 }

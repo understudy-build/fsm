@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest"
 import { autoSave } from "../examples/auto-save.js"
 import { checkout, openCheckout } from "../examples/checkout.js"
 import { player } from "../examples/overlay.js"
-import { parallel } from "../src/compose.js"
+import { child, parallel } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { record, type Recording } from "../src/inspect.js"
 import { inspect } from "../src/visual/index.js"
@@ -516,7 +516,7 @@ test("a simulation tries events on a copy, children included, and the app stays 
   expect(details().getByText(/^A copy: your app stays where it is/)).toBeTruthy()
   send(/^Send approval › reject, leads to denied/)
   expect(active()).toBe("State closed, active")
-  expect(details().getByText("Accepted: review → closed, stops approval.")).toBeTruthy()
+  expect(details().getByText("Accepted: review → closed.")).toBeTruthy()
   // Events in the diagram are pressed the same way.
   fireEvent.click(button(/^retry, leads to review/))
   expect(active()).toBe("State review, active")
@@ -607,6 +607,32 @@ test("regions hear a simulated event together", () => {
   expect(button("State playing, active")).toBeTruthy()
   expect(button("State visible, active")).toBeTruthy()
   expect(app.get().data.playback.state).toBe("paused")
+})
+
+test("an event sent after a past step starts what it would have started then", () => {
+  const upload = f.machine("sending", { sending: { finish: "sent" }, sent: {} })
+  const files = f.machine(
+    { state: "on", data: { ids: [1, 2] } },
+    {
+      on: f.on(f.data<{ ids: readonly number[] }>, {
+        more: f.stay(({ ids }) => ({ ids: [...ids, ids.length + 1] })),
+        look: f.stay((files) => files),
+        close: "off",
+        uploads: child(upload).each("ids", { done: { sent: f.stay((files) => files) } }),
+      }),
+      off: {},
+    },
+  )
+  const app = f.actor(files)
+  onTestFinished(() => app.stop())
+  app.children.uploads!.get(1)!.attempt("finish")
+  app.attempt("look")
+  app.attempt("close")
+  open(app)
+  fireEvent.click(steps().find((step) => step.textContent.includes("look"))!)
+  fireEvent.click(button(/^more, /))
+  expect(details().getByText("Sent after this step:")).toBeTruthy()
+  expect(details().getByText(/^"more" would be accepted: .*, starts uploads\[3\]\.$/)).toBeTruthy()
 })
 
 test("a step from before the regions ran can be looked at", () => {

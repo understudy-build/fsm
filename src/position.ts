@@ -5,7 +5,6 @@ import {
   choose,
   start,
   complete,
-  terminal,
   type Branches,
   type Member as Owner,
   type Slot,
@@ -52,7 +51,7 @@ import {
   type Variant,
 } from "./model.js"
 import { origins, select, type Runs } from "./select.js"
-import { hold, jobs, tree, type Held, type Node, type Position } from "./tree.js"
+import { hold, jobs, terminal, tree, type Held, type Node, type Position } from "./tree.js"
 
 type PublicOf<E extends Event, P extends string> = [P] extends [never] ? E : Exclude<E, { type: P }>
 
