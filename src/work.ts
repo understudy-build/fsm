@@ -350,7 +350,8 @@ export function now(clock: Clock | undefined) {
 /** One turn on a clock. Overdue timers trade their turns, so that the oldest one takes the first. */
 type Turn = { timer?: Overdue | undefined; cancel?: () => void }
 type Overdue = { readonly due: number; readonly fire: () => void; turn: Turn }
-const overdue = new WeakMap<Clock, Set<Overdue>>()
+/** The timers that wait on each clock, the oldest first. */
+const overdue = new WeakMap<Clock, Overdue[]>()
 
 /**
  * Fire a timer whose moment has passed, as after a restart. All that share a clock fire in the
@@ -360,28 +361,31 @@ export function catchUp(
   { due, signal, fire }: { due: number; signal: AbortSignal; fire: () => void },
   clock: Clock = system,
 ) {
-  const waiting = overdue.get(clock) ?? new Set()
+  const waiting = overdue.get(clock) ?? []
   overdue.set(clock, waiting)
   const turn: Turn = {}
   const timer: Overdue = { due, fire, turn }
   turn.timer = timer
   function leave() {
-    if (!waiting.delete(timer)) return
+    const index = waiting.indexOf(timer)
+    if (index < 0) return
+    waiting.splice(index, 1)
     timer.turn.timer = undefined
     timer.turn.cancel?.()
   }
-  waiting.add(timer)
+  // Of two with the same moment, the one that came first goes first.
+  let place = waiting.length
+  while (place && waiting[place - 1]!.due > due) place--
+  waiting.splice(place, 0, timer)
   signal.addEventListener("abort", leave, { once: true })
   try {
     turn.cancel = clock.schedule(0, () => {
       const holder = turn.timer
       if (!holder) return
-      // Of two with the same moment, the one that came first.
-      const [first = holder] = [...waiting].sort((a, b) => a.due - b.due)
+      const first = waiting.shift()!
       holder.turn = first.turn
       holder.turn.timer = holder
       turn.timer = undefined
-      waiting.delete(first)
       first.fire()
     })
   } catch (cause) {

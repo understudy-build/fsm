@@ -1,6 +1,7 @@
 import type { Home, Plan } from "./activity.js"
 import type { Key } from "./actor.js"
 import { invalid, trail, type Path, type Snapshot } from "./model.js"
+import { notes } from "./note.js"
 
 export function validKey(key: unknown): key is Key {
   return (
@@ -31,11 +32,12 @@ export type Runs<P, T> = Map<P, Map<unknown, T>>
 
 /**
  * How a snapshot of a region came to be: the step that made it, and the snapshot before. A restore
- * and a pure step read it to tell which work of the region goes on.
+ * and a pure step read it at once, to tell which work of the region goes on. The next step forgets
+ * `from`, or each snapshot would keep all that came before it in memory.
  */
-export const origins = new WeakMap<
+export const origins = /* @__PURE__ */ notes<
   Snapshot,
-  { readonly from: unknown; readonly step: Selection<never, never>["step"] }
+  { from: unknown; readonly step: Selection<never, never>["step"] }
 >()
 
 type Selection<P, T> = {
@@ -53,6 +55,14 @@ type Selection<P, T> = {
 /** Whether a group owns the plan and has this state too. */
 export function keeps({ group, from }: Home, state: string) {
   return group && from.has(state)
+}
+
+/** Whether the map holds exactly these keys, in this order. */
+function listed(family: ReadonlyMap<unknown, unknown>, keys: readonly unknown[]) {
+  if (family.size !== keys.length) return false
+  let index = 0
+  for (const key of family.keys()) if (key !== keys[index++]) return false
+  return true
 }
 
 /** Decide what stays and what starts, before anything stops. Guards and keys can throw here. */
@@ -73,8 +83,8 @@ export function select<P extends Exclude<Plan, { kind: "parallel" }>, T>(
       if (prior && inside) next.set(plan, prior)
     } else if (!plan.when || plan.when(data)) {
       const keys = plan.items?.(data) ?? [plan.key?.(data)]
-      // Most commits keep the only run of a plan. They keep its map too, so nothing compares runs.
-      if (!plan.items && prior?.has(keys[0])) next.set(plan, prior)
+      // Most commits keep every run of a plan. They keep its map too, so nothing compares runs.
+      if (prior && (plan.items ? listed(prior, keys) : prior.has(keys[0]))) next.set(plan, prior)
       else
         next.set(
           plan,

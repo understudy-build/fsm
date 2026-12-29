@@ -28,7 +28,7 @@ import {
 import { regions as mount } from "./regions.js"
 import type { Issue } from "./schema.js"
 import { origins } from "./select.js"
-import { decided } from "./tree.js"
+import { decided, landed } from "./tree.js"
 
 export type Member = { readonly name: string; readonly model: RuntimeModel }
 export type Data = Readonly<Record<string, Snapshot>>
@@ -65,7 +65,10 @@ function decide(members: readonly Member[], type: string): Decide {
       if (step.status === "refused") return step
       if (step.status !== "accepted") continue
       const state = snapshot(step)
-      origins.set(state, { from: data[name], step })
+      const from = data[name]!
+      const before = origins.get(from)
+      if (before) before.from = undefined
+      origins.set(state, { from, step })
       moves.set(name, { step, state, event })
       outputs.push(...step.outputs)
       send ??= (step as Accepted)[deliver]
@@ -86,6 +89,7 @@ function route(choose: Decide) {
         for (const [name, { state }] of result.moves) next[name] = state
         const step = enter(next, result.outputs)
         decided.set(step, result.moves)
+        landed.set(result.moves, next)
         return result.send ? Object.defineProperty(step, deliver, { value: result.send }) : step
       },
     }),
@@ -363,7 +367,7 @@ export function parallel(regions: Record<string, RuntimeModel>): unknown {
     [shape]: {
       parse(step, source) {
         // A region move already contains parsed snapshots. Only new seeds need filling.
-        if (!decided.has(step))
+        if (!decided.get(step))
           step.data = site.fill(step.data, step.kind === "stay" ? (source.data as Data) : undefined)
         return step
       },

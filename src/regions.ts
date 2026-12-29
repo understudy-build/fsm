@@ -18,7 +18,7 @@ import type { Data, Member, Move, Site } from "./parallel.js"
 import { expose, observers, sent } from "./ref.js"
 import { origins } from "./select.js"
 import type { Mail, Moment } from "./send.js"
-import { decided, jobs, tree, type Branch, type Handles, type Working } from "./tree.js"
+import { decided, jobs, landed, tree, type Branch, type Handles, type Working } from "./tree.js"
 import { render, views } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -311,7 +311,7 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
       Object.defineProperty(handles, tree, {
         value: {
           clock: opts?.clock,
-          views: views(),
+          views: views(handles),
           branches: () => none,
           phase: () => "settled",
         } satisfies Branch,
@@ -322,7 +322,7 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
       for (const item of group)
         Object.defineProperty(handles, item.name, {
           enumerable: true,
-          get: () => (active.includes(item) ? item.ref() : undefined),
+          get: () => (active === group ? item.ref() : undefined),
         })
     const show = (item: Region) => store.publish({ name: item.name }, item.view())
     let status: "cold" | "live" | "detached" = "cold"
@@ -406,7 +406,12 @@ export function regions(sites: ReadonlyMap<string, Site>, inner: Mount | undefin
         } else {
           const data = step.data as Data
           const leaving = kind === "enter"
-          for (const item of active) {
+          // Most steps move a few of many regions.
+          const changed =
+            !leaving && moves && landed.get(moves) === data
+              ? active.filter(({ name }) => moves.has(name))
+              : active
+          for (const item of changed) {
             const move = moves?.get(item.name)
             const state = leaving ? move?.state : data[item.name]!
             if (!state || state === item.get()) continue

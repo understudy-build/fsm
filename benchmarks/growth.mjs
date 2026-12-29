@@ -8,6 +8,7 @@ process.env.NODE_ENV = "production"
 const load = (name) => import(pathToFileURL(resolve("dist", name)).href)
 const { actor, machine, on, data, stay, to } = await load("index.js")
 const { child, parallel } = await load("compose.js")
+const { deadline, watch } = await load("activities.js")
 
 const toggle = machine("off", { off: { flip: "on" }, on: { flip: "off" } })
 const range = (length) => Array.from({ length }, (_, index) => index)
@@ -85,6 +86,31 @@ const operations = {
     prepare(n) {
       const app = family(n)
       return () => app.view.send.touch()
+    },
+  },
+  "Stay in a state with a watch of n keys": {
+    power: 1,
+    prepare(n) {
+      const app = actor(
+        machine(
+          { state: "open", data: { ids: range(n) } },
+          { open: on(data, { feed: watch("ids", {}), touch: stay((now) => ({ ...now })) }) },
+        ),
+        { watch: { feed() {} } },
+      )
+      return () => app.view.send.touch()
+    },
+  },
+  "Fire n overdue timers": {
+    power: 1,
+    prepare(n) {
+      const late = machine("late", { late: { expire: deadline(() => 5, "over") }, over: {} })
+      return () => {
+        const turns = []
+        const clock = { now: 10, schedule: (_, fire) => (turns.push(fire), () => {}) }
+        for (const _ of range(n)) actor(late, { clock })
+        for (const fire of turns) fire()
+      }
     },
   },
   "Send to one of n regions": {

@@ -1,7 +1,7 @@
 import type { Key } from "./actor.js"
-import type { Result } from "./graph.js"
 import type { Run } from "./lifetime.js"
 import { snapshot, type Path, type Snapshot } from "./model.js"
+import { notes } from "./note.js"
 import type { Moves } from "./parallel.js"
 import type { views } from "./view.js"
 import type { Clock } from "./work.js"
@@ -52,7 +52,9 @@ export const tree = Symbol("tree")
  * How each region moved in a step of its parent. Every decision belongs to one step, so a second preview
  * from the same data is independent.
  */
-export const decided = /* @__PURE__ */ new WeakMap<Snapshot | Result, Moves>()
+export const decided = /* @__PURE__ */ notes<object, Moves>()
+/** The data that these moves made, where no other region changed. A rule can keep the moves and replace it. */
+export const landed = /* @__PURE__ */ notes<Moves, object>()
 
 export const jobs = Symbol("jobs")
 /** The work of a session, for a save to read. The scheduler knows nothing of how it is written. */

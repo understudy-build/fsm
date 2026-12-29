@@ -1,3 +1,6 @@
+import { setFlagsFromString } from "node:v8"
+import { runInNewContext } from "node:vm"
+
 import { describe, expect, expectTypeOf, it } from "vitest"
 
 import { controls, playback, player } from "../examples/overlay.js"
@@ -804,5 +807,52 @@ it("does not cancel a wait of a region that starts while its actor pauses", asyn
   leave()
   app.children.job!.attempt("finish")
   expect(await outcome).toEqual({ status: "done", state: "done" })
+  app.stop()
+})
+
+it("a region follows an automatic rule that replaces it after another region moved", () => {
+  const lamp = f.machine("off", { off: { on: "on" }, on: {} })
+  const door = f.machine("shut", { shut: { knock: "open" }, open: { slam: "shut" } })
+  const app = f.actor(
+    f.machine("home", {
+      home: parallel({ lamp, door })({
+        welcome: when(
+          (now) => now.lamp.state === "on" && now.door.state === "shut",
+          f.stay((now) => ({ ...now, door: { state: "open" as const } })),
+        ),
+      }),
+    }),
+  )
+  const { door: shut } = app.view.children
+  app.view.send.on()
+  expect(app.get().data.door.state).toBe("open")
+  expect(app.children.door!.get().state).toBe("open")
+  expect(app.view.children.door.state).toBe("open")
+  expect(shut.match({ shut: ({ send }) => send.knock().status, open: () => "open" })).toBe("stale")
+  app.stop()
+})
+
+it("lets go of the earlier snapshots of a region", async () => {
+  setFlagsFromString("--expose-gc")
+  const collect = runInNewContext("gc") as () => void
+  type Note = { text: string }
+  const note = f.machine(
+    { state: "open", data: { text: "" } },
+    { open: f.on(f.data<Note>, { write: f.stay((_, next: Note) => next) }) },
+  )
+  const app = f.actor(f.machine("page", { page: parallel({ note }) }))
+  const first = (() => {
+    const draft = { text: "first" }
+    app.view.send.write(draft)
+    return new WeakRef(draft)
+  })()
+  // The development history keeps the last 100 to 200 steps.
+  for (let turn = 0; turn < 4; turn++) {
+    for (let i = 0; i < 100; i++) app.view.send.write({ text: String(i) })
+    await new Promise((done) => setTimeout(done))
+  }
+  collect()
+  expect(first.deref()).toBeUndefined()
+  expect(app.get().data.note.data.text).toBe("99")
   app.stop()
 })
