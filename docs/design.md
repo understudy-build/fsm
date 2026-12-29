@@ -173,7 +173,7 @@ The actor checks work guards and restart keys once before committing a transitio
 
 ### Entry points and example workloads
 
-Each row measures a separate production bundle. The optional helper rows include both `machine` and `actor`. Brotli uses the Node default settings.
+Each row measures a separate production bundle. The optional helper rows include both `machine` and `actor`. Brotli uses the Node default settings. The command fails when this table is out of date, and `pnpm run bench:size --write` updates it.
 
 | Import or workload                                                          |  Minified |     Gzip |   Brotli |
 | --------------------------------------------------------------------------- | --------: | -------: | -------: |
@@ -188,8 +188,12 @@ Each row measures a separate production bundle. The optional helper rows include
 | `machine`, `actor`, `task`, `waitFor` from `@understudy-build/fsm/workflow` |  13,197 B |  6,110 B |  5,562 B |
 | `machine`, `actor`, `watch` from `@understudy-build/fsm/activities`         |  12,783 B |  5,911 B |  5,424 B |
 | `machine`, `actor`, `batch` from `@understudy-build/fsm/activities`         |  12,465 B |  5,807 B |  5,295 B |
+| Toggle                                                                      |   2,727 B |  1,381 B |  1,262 B |
+| Toggle with actor                                                           |   6,718 B |  3,204 B |  2,939 B |
 | `benchmarks/request.ts`                                                     |  12,042 B |  5,625 B |  5,138 B |
 | Lookup via `run` with an inferred result                                    |  11,941 B |  5,598 B |  5,131 B |
+| Flat player with `group`                                                    |   9,078 B |  4,254 B |  3,886 B |
+| Nested player with `nest`                                                   |  10,829 B |  4,975 B |  4,530 B |
 | Review child via `position`                                                 |  14,732 B |  6,274 B |  5,725 B |
 | Review child via `actor`                                                    |  14,339 B |  6,390 B |  5,828 B |
 | Review child via both APIs                                                  |  18,422 B |  7,887 B |  7,216 B |
@@ -220,7 +224,7 @@ Each row measures a separate production bundle. The optional helper rows include
 
 The [review child fixture](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/benchmarks/size.mjs) finishes one child and reads the resulting parent state. The size check limits either API alone to about 6.5 KiB gzip and both to about 8 KiB. It also sets an upper bound on the gzip size of each flat machine, actor, task and timer bundle.
 
-The flat player weighs 4,254 B gzip. The nested player adds 721 B for `nest`. A flat `group` excludes `scope.js`.
+The nested player declares the same machine as the flat one, so the difference is the cost of `nest`. A flat `group` excludes `scope.js`.
 
 ### What each import includes
 
@@ -241,15 +245,15 @@ The flat player weighs 4,254 B gzip. The nested player adds 721 B for `nest`. A 
 
 ### Historical measurements
 
-The benchmark consumers use the current API, so the earlier columns are recorded results. Check out `89c0cd5` and run `pnpm run benchmark --baseline` there to rebuild the first four. Cells show minified bytes / gzip level 9 bytes (payment and auto-save include Valibot 1.6.0).
+The benchmark consumers use the current API, so these columns are recorded results. The table above has the current sizes. Check out `89c0cd5` and run `pnpm run benchmark --baseline` there to rebuild the first four. Cells show minified bytes / gzip level 9 bytes (payment and auto-save include Valibot 1.6.0).
 
-| Consumer            | `14b14d6` (original) | `c746100` (reviewed) | `e298929` (pre-schema) | `ceb6286` (shared overload) | `9e00d86` (children) |      `0bbdc27` |        Current |
-| ------------------- | -------------------: | -------------------: | ---------------------: | --------------------------: | -------------------: | -------------: | -------------: |
-| Toggle              |        3,400 / 1,512 |        3,205 / 1,474 |          2,801 / 1,402 |               2,848 / 1,432 |        2,925 / 1,472 |  2,976 / 1,524 |  2,706 / 1,381 |
-| Toggle with actor   |        9,606 / 4,129 |        6,921 / 3,101 |          5,979 / 2,829 |               6,026 / 2,863 |        6,444 / 3,020 |  5,530 / 2,698 |  6,621 / 3,167 |
-| Cancellable request |       11,526 / 4,850 |        8,231 / 3,626 |          7,203 / 3,330 |               7,963 / 3,627 |        7,765 / 3,556 |  9,597 / 4,430 | 11,137 / 5,190 |
-| Payment (Valibot)   |       12,432 / 5,148 |        9,871 / 4,233 |          9,241 / 4,100 |              12,397 / 5,208 |       12,988 / 5,453 | 15,677 / 6,626 | 17,650 / 7,648 |
-| Auto-save (Valibot) |       12,307 / 5,104 |        9,698 / 4,168 |          8,710 / 3,903 |              12,086 / 5,093 |       12,677 / 5,329 | 15,374 / 6,508 | 17,222 / 7,477 |
+| Consumer            | `14b14d6` (original) | `c746100` (reviewed) | `e298929` (pre-schema) | `ceb6286` (shared overload) | `9e00d86` (children) |      `0bbdc27` |
+| ------------------- | -------------------: | -------------------: | ---------------------: | --------------------------: | -------------------: | -------------: |
+| Toggle              |        3,400 / 1,512 |        3,205 / 1,474 |          2,801 / 1,402 |               2,848 / 1,432 |        2,925 / 1,472 |  2,976 / 1,524 |
+| Toggle with actor   |        9,606 / 4,129 |        6,921 / 3,101 |          5,979 / 2,829 |               6,026 / 2,863 |        6,444 / 3,020 |  5,530 / 2,698 |
+| Cancellable request |       11,526 / 4,850 |        8,231 / 3,626 |          7,203 / 3,330 |               7,963 / 3,627 |        7,765 / 3,556 |  9,597 / 4,430 |
+| Payment (Valibot)   |       12,432 / 5,148 |        9,871 / 4,233 |          9,241 / 4,100 |              12,397 / 5,208 |       12,988 / 5,453 | 15,677 / 6,626 |
+| Auto-save (Valibot) |       12,307 / 5,104 |        9,698 / 4,168 |          8,710 / 3,903 |              12,086 / 5,093 |       12,677 / 5,329 | 15,374 / 6,508 |
 
 The synchronous actor excludes the scheduler. Work and children share the selection in `select.js`. Keyed children use the completion logic in `branches.js` together with ordinary children and joins.
 
@@ -269,7 +273,7 @@ The synchronous actor excludes the scheduler. Work and children share the select
 
 ### Type checking cost
 
-[`benchmarks/types.ts`](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/benchmarks/types.ts) declares a search machine, starts an actor and matches its view. `pnpm run test:package` counts its type instantiations against the packed declarations with `skipLibCheck`, and fails when a compiler exceeds its budget. TypeScript 7 counts with `--singleThreaded`, since parallel checkers repeat work.
+[`benchmarks/types.ts`](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/benchmarks/types.ts) declares a search machine, starts an actor and matches its view. `pnpm run bench:types` counts its type instantiations against the built declarations with `skipLibCheck`, and fails when a compiler exceeds its budget or this table is out of date. TypeScript 7 counts with `--singleThreaded`, since parallel checkers repeat work.
 
 | Compiler       | `f25379a` | Current | Budget |
 | -------------- | --------: | ------: | -----: |
@@ -279,7 +283,7 @@ The synchronous actor excludes the scheduler. Work and children share the select
 
 TypeScript compares every member of a generic type twice per parameter to learn how it varies. For `Machine`, that expanded the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` now carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members. `observe` and the `useActor` hooks infer from the type of `actor.view` alone, which spares the compiler from taking the whole actor type apart to rebuild the same view.
 
-Run `pnpm run test:package` after changing public types. It measures the packed declarations and compiles the declarations emitted by a second package.
+After changing public types, run `pnpm run bench:types` to measure them and `pnpm run test:package` to compile the declarations that a second package emits.
 
 `f.task` and the other calls that take settings infer the type of what you wrote, then check it against what the call accepts (`Settings` in `src/activity.ts`). Checking it as the constraint of the type parameter would lose it: after one misspelled setting, TypeScript infers the constraint instead, and `done` and `fail` get blamed for a mistake in `input`.
 

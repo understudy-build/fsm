@@ -89,12 +89,14 @@
     "typecheck": "tsrs --noEmit && tsrs -p tests/integration/tsconfig.json",
     "test": "pnpm build && vitest run && vitest run --mode dist",
     "test:package": "pnpm build && node tests/package/check.mjs",
+    "test:peers": "node tests/peers.mjs",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "lint": "oxlint --deny-warnings",
     "fallow": "fallow --only-analyses dead-code,architecture --fail-on-findings",
-    "check": "pnpm format:check && pnpm lint && pnpm fallow && pnpm typecheck && pnpm test && pnpm test:package && pnpm bench:size",
-    "bench:size": "pnpm build && node benchmarks/size.mjs && node benchmarks/authoring.mjs"
+    "check": "pnpm format:check && pnpm lint && pnpm fallow && pnpm typecheck && pnpm test && pnpm test:package && pnpm bench:size && pnpm bench:types",
+    "bench:size": "pnpm build && node benchmarks/authoring.mjs && node benchmarks/size.mjs",
+    "bench:types": "pnpm build && node benchmarks/types.mjs"
   },
   "devDependencies": {
     "@changesets/changelog-github": "2.0.1",

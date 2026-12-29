@@ -4,21 +4,31 @@ Use Node 24.11 or later and pnpm 12. Run `pnpm install --frozen-lockfile` from t
 
 ## Commands
 
-| Command                 | What it does                                                                                                                                                            |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm run check`        | Checks formatting, lint, dead code and types, then runs tests, `test:package` and `bench:size`.                                                                         |
-| `pnpm run fallow`       | Reports unused files, exports and dependencies, import cycles, and imports that cross the [module boundaries](#work-on-the-inspector).                                  |
-| `pnpm run test:package` | Checks the installed package, its CLI, guides, examples, declaration emit and [type instantiation budget](design.md#type-checking-cost) on TypeScript 5.9, 6.0 and 7.1. |
-| `pnpm run bench:size`   | Measures [bundle sizes](design.md#bundle-costs) against their budgets, checks tree-shaking in esbuild and Vite, and runs the minified consumer bundles.                 |
-| `pnpm exec changeset`   | Records a changeset. Add one to any pull request that changes what the package publishes.                                                                               |
+| Command                 | What it does                                                                                                                                            |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm run check`        | Checks formatting, lint, dead code and types, then runs tests, `test:package`, `bench:size` and `bench:types`.                                          |
+| `pnpm run fallow`       | Reports unused files, exports and dependencies, import cycles, and imports that cross the [module boundaries](#work-on-the-inspector).                  |
+| `pnpm run test:package` | Checks the installed package, its CLI, guides, examples and declaration emit on TypeScript 5.9, 6.0 and 7.1.                                            |
+| `pnpm run test:peers`   | Runs the tests on the oldest React, Vue, Solid and Svelte that `peerDependencies` accepts, in a temporary copy.                                         |
+| `pnpm run bench:size`   | Measures [bundle sizes](design.md#bundle-costs) against their budgets, checks tree-shaking in esbuild and Vite, and runs the minified consumer bundles. |
+| `pnpm run bench:types`  | Counts [type instantiations](design.md#type-checking-cost) against their budgets on each compiler.                                                      |
+| `pnpm exec changeset`   | Records a changeset. Add one to any pull request that changes what the package publishes.                                                               |
+
+`bench:size` and `bench:types` also fail when the tables in [Design](design.md) are out of date. Add `--write` to update them.
 
 The [inference tests](https://github.com/understudy-build/fsm/blob/da5ba4b749bb03bbdb01776d29aeac042726b8e4/tests/inference-contracts.ts) check the same calls against the machine definitions and the declarations they emit. When changing inference, cover the exact type a caller gets and a call TypeScript must reject. Keep inferred types in comments near the relevant expression in the guides.
 
 The package check verifies local links and headings, typechecks every `ts` and `tsx` block and the scripts in Vue and Svelte components, and runs each `ts` block. It compares what each `console.log` prints with the comment beside it, the comment lines below it, or the `text` block after the snippet. It ignores durations, paths and quote style. A comment can explain a value after a comma or in parentheses, as in `// true, a draft accepts submit`.
 
-### Compare dispatch throughput
+### Compare speed
 
-Build both revisions with the same compiler, then run `node benchmarks/dispatch.mjs /path/to/reference/dist` from the current checkout on an idle machine, and not alongside `pnpm run check`. The reference must have the current API, because both builds run the same consumer. The script reports the median of 15 samples after four warmups and fails if throughput falls by more than 5%.
+Build a checkout of the revision to compare with, then run `node benchmarks/dispatch.mjs /path/to/that/checkout` from the current one, on an idle machine and not alongside `pnpm run check`. Both builds run the same consumers in turn, so the reference must have the current API. Each line shows the median change of 15 rounds and the range that holds 80% of them. The script fails if an operation is more than 5% slower across that range.
+
+### Read the report on a pull request
+
+CI comments on each pull request with the bundle sizes, type instantiations and speed of the base branch and of the change. The report never blocks a merge. The size and type budgets do, in the checks above. For a pull request from a fork, read the summary of the `report` job.
+
+To print the same report locally, build a checkout of `main`, then run `pnpm run bench:size && node benchmarks/report.mjs /path/to/that/checkout main`.
 
 ### Work on the inspector
 
