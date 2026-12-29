@@ -58,8 +58,8 @@ async function serve(dir, script, use) {
     await until(
       async () => {
         assert(child.exitCode === null, `${script} stopped`)
-        const response = await fetch(url).catch((cause) => {
-          answer = cause.cause ?? cause
+        const response = await fetch(url).catch((/** @type {unknown} */ cause) => {
+          answer = cause instanceof Error ? (cause.cause ?? cause) : cause
         })
         if (response && !response.ok) answer = `${response.status} ${await response.text()}`
         return response?.ok

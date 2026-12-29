@@ -7,6 +7,8 @@
     "benchmarks/*.{ts,mjs}",
     "tests/package/batch.mjs",
     "tests/unread.ts",
+    // check.mjs copies it into each app.
+    "tests/apps/places.ts",
     // vitest.browser.config.ts names it for Chromium only.
     "tests/browser/leaks.tsx",
     // The browser tests load it in place of intercept.ts.
@@ -15,6 +17,8 @@
     "tests/*contracts.ts",
     "tests/compatibility.ts",
   ],
+  // Projects of their own, which install the packed library outside this repository.
+  "ignorePatterns": ["tests/apps/*/**"],
   "ignoreDependencies": [
     // The package check runs these compilers by path.
     "ts5",
