@@ -183,9 +183,19 @@ export function Hint() {
 
 ## Choose who owns the work
 
+| What needs to survive                  | Where to keep it                                                                                                |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| A value while a watch is paused        | Store it in state. The [next watch run](activities.md#keep-live-handles-out-of-state) can read it with `get()`. |
+| A subscription across state changes    | Declare the watch on a [group](../examples/video.ts) shared by those states. Keep its key stable.               |
+| A connection while the actor is paused | Let the caller own and close the connection. Each watch run subscribes to it and removes its own listener.      |
+| Work after a component unmounts        | [Create the actor outside the component](#share-an-actor-across-screens) with the default `f.actor` lifetime.   |
+| State across actor restarts            | [Persist the snapshot](persistence.md#save-and-restore-a-snapshot). New watch runs acquire fresh handles.       |
+
+### Reset an actor when a prop changes
+
 Copy [`auto-save.ts`](../examples/auto-save.ts) and [`auto-save-http.ts`](../examples/auto-save-http.ts) beside the component and install Valibot with `pnpm add valibot`. The [auto-save guide](timing.md#auto-save-while-the-user-keeps-typing) explains how the machine queues edits.
 
-In React, define the machine outside the component. A new machine reference resets the actor. Pass `key` when a prop change should start a fresh session.
+In React, define the machine outside the component. A new machine reference or a change to the `key` option on `useMachine` replaces the actor. Change the component’s React key to reset its local state too.
 
 ```tsx
 import { useMachine } from "@understudy-build/fsm/react"
@@ -194,7 +204,6 @@ import { draftWork } from "./auto-save-http.js"
 import { drafts } from "./auto-save.js"
 
 export function DraftEditor({ id }: { id: string }) {
-  // Changing `key` stops the previous document's actor and starts a new one.
   // Inline `tasks` stay fresh on re-render without cancelling in-flight work.
   const { state, send } = useMachine(drafts, { key: id, tasks: draftWork(id) })
   const { edit, retry } = send
@@ -260,7 +269,7 @@ Suppose write `A` is in flight and a newer edit `C` is queued when the last UI c
 | `useActor(session)`                                | Keeps running: finishes `A` and immediately starts `C`, even with zero readers.                 |
 | `useActor(session)` created with `run: "observed"` | Finishes in-flight `A` (`onUnsubscribe: "finish"`), then pauses until a reader returns for `C`. |
 
-- With `run: "observed"`, work starts when the first component subscribes and pauses when the last unsubscribes. Pausing does not leave the state, so captured views and child handles stay valid.
+- With `run: "observed"`, the last unsubscribe pauses the actor. Captured views and child handles stay valid, but [watches restart](activities.md#keep-live-handles-out-of-state) when a subscriber returns.
 - `session.stop()` is permanent and aborts even `"finish"` tasks. `session.get()` still holds the final snapshot if you want to resume later with `f.actor(drafts, { initial: session.get(), tasks })`.
 - See [`examples/auto-save-react.tsx`](../examples/auto-save-react.tsx) for restoring textarea text across remounts, or [bind a persister](persistence.md#persist-in-ui-frameworks) to survive page reloads.
 
@@ -313,4 +322,4 @@ React `useMachine` details:
 - **Strict Mode**: double-subscribing in development does not duplicate requests. However, effects still run twice, so a second `send` fired from the same `useEffect` can resolve as `"stale"`.
 - **Hot reload**: saving a file with a component that calls `useMachine` starts its machine again, because React then discards what `useMemo` holds. To keep your place while you edit a screen, [share an actor](#share-an-actor-across-screens) from another file.
 - **Early sends**: a send from `useLayoutEffect` or a child component's `useEffect` runs before `useMachine` finishes subscribing. Its task starts once `useMachine` subscribes, and its promise resolves with the real outcome.
-- **React `<Activity>`**: hiding an `<Activity>` stops work; showing it again restarts work in the parent's last state. A send fired inside a hidden `<Activity>` waits until the tree becomes visible (and never resolves if React discards the hidden tree), so drive loading indicators from `view.state` and use task promises for follow-up actions.
+- **React `<Activity>`**: hiding an `<Activity>` stops work; showing it again restarts work in the parent's last state. To keep work running while hidden, [own the actor above the boundary](#share-an-actor-across-screens) with the default `f.actor` lifetime. A send fired inside a hidden `<Activity>` waits until the tree becomes visible (and never resolves if React discards the hidden tree), so drive loading indicators from `view.state` and use task promises for follow-up actions.

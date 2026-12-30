@@ -171,3 +171,53 @@ app.stop()
 | Shared media listener across states    | [`examples/video.ts`](../examples/video.ts) (`watch` declared in `group`)                                   |
 | Subscription per visible item          | [`examples/scoreboards.ts`](../examples/scoreboards.ts) (keyed `watch<number>()("games", ...)`)             |
 | Queued edits behind an active write    | [`examples/documents.ts`](../examples/documents.ts) (conditional `when` on separate `f.after` and `f.task`) |
+
+### Keep live handles out of state
+
+Keep the subscription in the watch runner and the values it reports in state. By default, an actor starts work immediately. With `run: "observed"`, the first subscriber starts the watch and the last unsubscribe runs cleanup. The state visit stays open.
+
+```ts
+import * as f from "@understudy-build/fsm"
+import { watch } from "@understudy-build/fsm/activities"
+
+const ticks = new EventTarget()
+const counter = f.machine(
+  { state: "active", data: 0 },
+  {
+    active: f.on(f.data<number>, {
+      clock: watch({
+        key: () => 0, // Keep the subscription when the count changes.
+        each: f.stay((count) => count + 1),
+      }),
+    }),
+  },
+)
+
+const app = f.actor(counter, {
+  run: "observed",
+  watch: {
+    clock: (_, { push }) => {
+      const tick = () => push()
+      ticks.addEventListener("tick", tick)
+      return () => ticks.removeEventListener("tick", tick)
+    },
+  },
+})
+
+const unsubscribe = app.subscribe(() => {})
+ticks.dispatchEvent(new Event("tick"))
+console.log(app.get()) // { state: "active", data: 1 }
+
+unsubscribe()
+ticks.dispatchEvent(new Event("tick"))
+console.log(app.get()) // { state: "active", data: 1 }
+
+app.subscribe(() => {})
+ticks.dispatchEvent(new Event("tick"))
+console.log(app.get()) // { state: "active", data: 2 }
+app.stop()
+```
+
+`view.is("active")` narrows the state's data and actions even while the watch is paused. If a handle must survive a pause, [choose an owner](frameworks.md#choose-who-owns-the-work) that outlives the watch.
+
+If setup finishes after the watch ends, the actor runs the returned cleanup immediately and ignores late calls to `push`. Check `signal.aborted` after an `await` before writing to an external store.

@@ -1,6 +1,6 @@
 # Tasks, results, and cancellation
 
-An actor starts a state's tasks on entry and aborts them on exit. Use `f.run` when you have the async function and [`f.task`](#read-a-task-outcome) when the caller supplies it.
+An actor starts a state's tasks on entry and aborts them on exit. Use `f.run` when you have the async function and [`f.task`](#read-a-task-outcome) when the caller supplies it. Both [route resolved values and exceptions](#route-expected-failures-with-match) the same way.
 
 ## Choose what to await
 
@@ -65,16 +65,16 @@ const checkout = f.machine("idle", {
     charge: f.run(charge, {
       done: "paid",
       // TypeScript infers order as Order and error as unknown.
-      fail: f.to("declined", (order, error) => ({ id: order.id, message: String(error) })),
+      fail: f.to("unconfirmed", (order, error) => ({ id: order.id, message: String(error) })),
     }),
   },
   paid: {}, // TypeScript infers { receipt: string } from charge.
-  declined: {}, // TypeScript infers { id: string, message: string } from the mapper.
+  unconfirmed: {}, // TypeScript infers { id: string, message: string } from the mapper.
 })
 
 const paying = checkout.next.submit({ id: "42", total: 25 })
-const declined = paying.next["charge.fail"](new Error("Card expired"))
-console.log(declined.data.id) // 42
+const unconfirmed = paying.next["charge.fail"](new Error("Connection lost"))
+console.log(unconfirmed.data.id) // 42
 ```
 
 With `input: "id"`, the service only describes one field. To read the whole order in a mapper or another handler, declare `paying` with `f.on(f.data<Order>, { ... })`.
@@ -111,6 +111,46 @@ app.stop()
 ```
 
 `done: { to: "ready", map }` runs the same transition. The mapper receives the full state data and the raw service result, even when `input` selects one field for the service. The task promise keeps the raw result.
+
+### Route expected failures with `match`
+
+Return an expected failure as a tagged value when the machine needs to act on it. A lookup can resolve to `missing` even though the service ran successfully. Reserve `fail` for throws and rejected promises, whose errors have type `unknown`.
+
+```ts
+import * as f from "@understudy-build/fsm"
+
+type Reply = { kind: "found"; value: number } | { kind: "missing" }
+
+const model = f.machine("idle", {
+  idle: { start: "running" },
+  running: {
+    lookup: f.task(f.data<Reply>, {
+      by: "kind",
+      match: {
+        found: f.to("ready", (_, reply) => reply.value),
+        missing: "empty",
+      },
+      fail: "failed",
+    }),
+  },
+  ready: {},
+  empty: {},
+  failed: {},
+})
+
+const running = model.next.start()
+const found = running.next["lookup.done"]({ kind: "found", value: 42 })
+const missing = running.next["lookup.done"]({ kind: "missing" })
+const failed = running.next["lookup.fail"](new Error("Offline"))
+
+console.log(found.state, found.data) // ready 42
+console.log(missing.state, missing.data) // empty { kind: "missing" }
+console.log(failed.state) // failed
+```
+
+TypeScript checks every tag in `Reply` and narrows each `match` arm. With `f.run`, it infers the union from the service's return type.
+
+Only [pure steps](api.md#test-transitions-without-an-actor) expose these replies through `next`. A live actor delivers them privately. [Await the task](#read-a-task-outcome) to get the original `Reply` with status `done` for either variant, even when a mapper stores just one field.
 
 ### Chain two services
 
@@ -460,7 +500,7 @@ With `f.run` or `f.task(f.data<Result>, options)`, `ready: {}` stores the suppli
 Use `match` when the result chooses the next state.
 
 - A [string label](workflows.md#follow-a-payment-through-confirmation) selects a state. A plain destination stays empty unless a mapper supplies data.
-- For a [tagged union](../examples/payment.ts), `by: "type"` narrows the result in each arm. A bare target stores that variant. TypeScript requires an arm for every tag.
+- For a [tagged union](#route-expected-failures-with-match), `by` names the field to match. A bare target stores the whole variant, as in [payment.ts](../examples/payment.ts).
 
 Use a schema when the service returns a different type from the one the screen needs.
 

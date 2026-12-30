@@ -16,13 +16,14 @@ To diagnose a real click, keep its original step and pass it to [`explain(step)`
 
 ## When a task finishes
 
-| What happened                                                 | What the caller receives  | What the actor does                                                               |
-| ------------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------- |
-| Service throws or rejects                                     | `failed` with `error`     | Reports to `onError` if supplied, then takes the `fail` route.                    |
-| Service succeeds but the destination schema rejects its value | `done` with the raw value | Keeps the current state and reports `f.ValidationError` to `onError` if supplied. |
-| Work loses its owner or its key changes                       | `cancelled`               | Aborts the task and ignores late replies.                                         |
-| The actor stops during work                                   | `stopped`                 | Aborts outstanding work, including tasks marked `onUnsubscribe: "finish"`.        |
-| A guard or branch prevents the task from starting             | `skipped`                 | Runs only the selected work.                                                      |
+| What happened                                                 | What the caller receives  | What the actor does                                                                   |
+| ------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------- |
+| Service resolves to a variant handled by `match`              | `done` with the raw value | Takes the corresponding [`match` arm](../work.md#route-expected-failures-with-match). |
+| Service throws or rejects                                     | `failed` with `error`     | Reports to `onError` if supplied, then takes the `fail` route.                        |
+| Service succeeds but the destination schema rejects its value | `done` with the raw value | Keeps the current state and reports `f.ValidationError` to `onError` if supplied.     |
+| Work loses its owner or its key changes                       | `cancelled`               | Aborts the task and ignores late replies.                                             |
+| The actor stops during work                                   | `stopped`                 | Aborts outstanding work, including tasks marked `onUnsubscribe: "finish"`.            |
+| A guard or branch prevents the task from starting             | `skipped`                 | Runs only the selected work.                                                          |
 
 A refused, stale or ignored send also resolves its [task promises](../work.md#handle-interruptions) with that status. To route invalid server responses through `fail`, parse them inside the service and throw on invalid input. To display errors on a form, [parse on state entry](../persistence.md#validate-state-fields).
 
