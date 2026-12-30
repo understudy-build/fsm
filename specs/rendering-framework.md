@@ -234,6 +234,12 @@ and known transition writes. Connect source reads through derived values to text
 listeners, branches and keyed rows. Each binding carries its owner, active states and source
 location. Analyze independent actors separately to avoid enumerating every combination of states.
 
+Coverage and code generation use the same [control-flow rules](../src/compiler/flow.ts).
+An early return or throw ends a path. Falling through a case reaches the next label. An
+unlabelled `break` jumps past the nearest switch. When a reactive guard moves a jump into
+a callback, the compiler emits a function at the destination and calls it from the callback.
+This keeps a shared fallback in its original scope even if a nested block shadows a name.
+
 ### Compile component factories and lazy routes
 
 Follow [component factories](./dependency-injection.md#split-a-feature-across-modules) through
@@ -249,6 +255,12 @@ Track dynamic imports as lazy edges in the graph. Analyze statically resolvable 
 turning them into eager imports. Loading a module once must still allow its factory to run with
 different accounts. If the target or its captures are opaque, preserve the original call,
 use conservative updates and report any unproven coverage as unknown.
+
+When a module changes in development, follow its importers back to the entries that check it,
+including type imports and unopened lazy routes. Recheck those screens. If the set of indexed
+writes changes, refresh the module that defines the mapper too. An unrelated screen should keep
+its compiled result. Rebuild the graph when the edit could affect the whole project, such as
+a change to a global declaration.
 
 Flag known resource starts during preparation, such as a TanStack Query client's `mount()` in
 a component body. Identify the operation by its symbol and point to the source expression.
@@ -310,8 +322,10 @@ or would change arithmetic results. Floating-point addition can depend on iterat
 
 The [entry graph](../src/compiler/graph.ts) follows static imports, re-exports and literal dynamic
 imports. It connects a mounted model to inline and named `stay` and `to` mappers in native TSX or
-imported TypeScript. The compiler indexes reads such as `view.data.price` when a spread copy
-replaces fewer fields than the screen reads. The first copy checks every observed field because
+imported TypeScript. For reads such as `view.data.price`, the [planner](../src/compiler/bindings.ts)
+adds a field index when a known spread copy can skip at least 15 distinct fields or 30 reads
+in the binding's own function. Smaller forms use direct readers to avoid paying for the index.
+The first copy checks every observed field because
 spreading an arbitrary object can drop inherited properties. Later copies can narrow the update
 when the previous object is a known literal result and matches this mount's committed input.
 
@@ -484,11 +498,20 @@ and packed imports, positive and negative types, and production bundles with and
 Check sparse and dense edits, cold mount, retained memory, build time, gzip size and input-to-paint
 latency separately.
 
+Run `pnpm exec vitest run tests/control.test.ts tests/properties/equivalence.test.ts` to check
+[nested guards and switches](../tests/control.tsx) and replay generated edits in a
+[notebook](../tests/properties/notebook.tsx). A plain model predicts the selection, title and
+save requests independently of both builds. The test checks each step in Happy DOM, including
+row identity, focus, selection, retries and cancellation on unmount.
+
 Run `pnpm bench:dom` for the [matched Chromium workloads](../benchmarks/dom.mjs). Each build
-runs the same 1,000-row screens. The benchmark reports the median of three trials, including
+runs two 1,000-row screens and editable forms with 2 and 128 lines. The forms import their
+screen and model from separate modules. The benchmark reports the median of three trials, including
 the JavaScript heap delta after disposal and garbage collection. A separate trusted click measures
 the interval from mouse release to the frame reported by Chromium's compositor. A sample requires
 matching event and frame timestamps. This measures presentation in a headless browser.
+Use timings to investigate tradeoffs. CI runs `pnpm bench:size` to enforce the
+[gzip budgets](../benchmarks/size.mjs) and check which helpers the compiler selected.
 
 Run `pnpm test:browser` with the Playwright browsers installed. The search check plays a local
 canvas stream in a video element while replacing 30,000 mounted results. A presented frame must

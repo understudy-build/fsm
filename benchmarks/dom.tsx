@@ -117,13 +117,15 @@ export function roastery(size: number, persist: Persist) {
       (sum, blend) => sum + blend.cents * (quantities.get(blend.id) ?? 0),
       0,
     )
+    const units = blends.reduce((sum, blend) => sum + (quantities.get(blend.id) ?? 0), 0)
+    const distinct = blends.filter((blend) => quantities.has(blend.id)).length
     const delivery = subtotal === 0 || subtotal >= 12500 ? 0 : 800
     return (
       <main>
         <button onClick={send.all}>Add one of each</button>
         <Save />
         <output>
-          {subtotal} + {delivery} = {subtotal + delivery}
+          {units} bags of {distinct} blends, {subtotal} + {delivery} = {subtotal + delivery}
         </output>
         <ul>
           {blends.map((blend) => (

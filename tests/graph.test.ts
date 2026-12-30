@@ -9,8 +9,9 @@ import { expect, it } from "vitest"
 import { application } from "../src/compiler/graph.js"
 import { fsm } from "../src/vite.js"
 
-function fixture() {
+function fixture({ lines = 0, copies = 0, handlers = 0 } = {}) {
   const root = mkdtempSync(resolve(".test-graph-"))
+  const keys = Array.from({ length: lines }, (_, i) => "line" + i)
   function write(file: string, text: string) {
     writeFileSync(resolve(root, file), text)
   }
@@ -25,7 +26,7 @@ function fixture() {
   write(
     "edits.ts",
     `
-    export type Cart = { qty:number; tax:number; shipping:number }
+    export type Cart = { qty:number; tax:number; shipping:number; ${keys.map((key) => key + ":number").join(";")} }
     export function more(old:Cart) {return {...old, qty:old.qty+1}}
     export const fees = (old:Cart) => ({...old, tax:3, shipping:5})
     export const remove = (old: Map<number,number>, id:number) => {
@@ -42,7 +43,7 @@ function fixture() {
     import * as f from "@understudy-build/fsm"
     import {more,fees,opaque,remove,type Cart} from "./edits.js"
     const change = f.stay
-    export const cart = f.machine({state:"open",data:{qty:1,tax:2,shipping:4}},{
+    export const cart = f.machine({state:"open",data:{qty:1,tax:2,shipping:4,${keys.map((key) => key + ":0").join(",")}}},{
       open:f.on(f.data<Cart>,{more:change(more),fees:f.to("open",fees),replace:f.stay(opaque)})
     })
     export const stock = f.machine({state:"ready",data:new Map([[1,2],[2,5]])},{
@@ -76,6 +77,9 @@ function fixture() {
       const subtotal = amount(view.data.qty)
       return <section>
         <output>{subtotal} + {amount(view.data.tax)} + {amount(prices.shipping)}</output>
+        ${keys.map((key) => `<span>{view.data.${key}}</span>`).join("\n")}
+        ${Array.from({ length: copies }, (_, i) => `<span>{view.data.tax * ${i + 1}}</span>`).join("\n")}
+        ${Array.from({ length: handlers }, (_, i) => `<button onClick={()=>amount(view.data.tax * ${i + 1})}>Tax ${i + 1}</button>`).join("\n")}
         <button onClick={view.send.more}>Add</button>
         <button onClick={view.send.fees}>Fees</button>
         <button onClick={()=>view.send.replace("shipping")}>Replace</button>
@@ -126,9 +130,23 @@ it("links each actor to its own imported writes and follows derived bindings wit
   }
 })
 
-it("applies imported edits to only dependent bindings and synchronizes a skipped snapshot", async () => {
-  const { root, file, close } = fixture()
+const forms = [
+  { name: "three fields", lines: 0, indexed: false },
+  { name: "sixteen fields", lines: 13, indexed: true },
+  { name: "repeated bindings", copies: 28, indexed: true },
+  { name: "callback captures", handlers: 28, indexed: false },
+]
+
+it.each(forms)("updates $name after a skipped snapshot", async (form) => {
+  const { root, file, close } = fixture(form)
   try {
+    const graph = application(root)
+    try {
+      graph.entry(file)
+      expect(graph.screens.get(file)!.reads.size).toBe(form.indexed ? 1 : 0)
+    } finally {
+      graph.close()
+    }
     const built = await build({
       root,
       configFile: false,

@@ -2,6 +2,7 @@ import * as ts from "tsrs/ast"
 import { TypeFlags, type Checker, type Symbol } from "tsrs/sync"
 
 import { callable, implementation, owner, unwrap, type Site } from "./calls.js"
+import { routes } from "./flow.js"
 
 export type Diagnostic = { level: "warning" | "error"; message: string; pos: number }
 
@@ -326,58 +327,68 @@ function trace({ binding, body, actions, locations, checker }: Origin) {
       for (const key of keys) if (!evidence.has(key)) evidence.set(key, label)
     }
 
-    // Keep states reaching a break separate from states that can fall
-    // through into the next clause. A return reaches neither destination.
-    function flow(
-      node: ts.Statement,
-      { active, exits }: { active: string[]; exits: Set<string> },
-    ): string[] {
-      if (!active.length) return []
-      record(node, active)
-      if (ts.isBlock(node)) {
-        for (const statement of node.statements) active = flow(statement, { active, exits })
-        return active
-      }
-      if (ts.isSwitchStatement(node) && ref(node.expression) === "state") {
-        record(node.expression, active)
-        const clauses = node.caseBlock.clauses
-        const targets = new Map<ts.CaseClause, string[]>()
-        const remaining = new Set(active)
-        for (const clause of clauses) {
-          if (!ts.isCaseClause(clause)) continue
-          const key = literal(clause.expression)
-          if (key === undefined) opaque(clause.expression, active)
-          else if (remaining.delete(key)) targets.set(clause, [key])
+    function flow(block: ts.Block, initial: string[]) {
+      const { links, order } = routes<ts.Node>(block, (node) => {
+        if (ts.isBlock(node) || ts.isCaseClause(node) || ts.isDefaultClause(node))
+          return { kind: "sequence", body: node.statements }
+        if (ts.isIfStatement(node))
+          return { kind: "if", yes: node.thenStatement, no: node.elseStatement }
+        if (ts.isSwitchStatement(node)) {
+          const clauses = node.caseBlock.clauses
+          return { kind: "switch", clauses, hasDefault: clauses.some(ts.isDefaultClause) }
         }
-        const rest = [...remaining]
-        const after = new Set(clauses.some(ts.isDefaultClause) ? [] : rest)
-        let next: string[] = []
-        for (const clause of clauses) {
-          const entering = ts.isDefaultClause(clause) ? rest : (targets.get(clause) ?? [])
-          if (ts.isCaseClause(clause)) cover(entering, "Switch case")
-          next = next.concat(entering)
-          record(clause, next)
-          for (const statement of clause.statements)
-            next = flow(statement, { active: next, exits: after })
+        if (ts.isBreakStatement(node)) return { kind: "break" }
+        if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) return { kind: "stop" }
+        return
+      })
+      const reached = new Map<ts.Node, string[]>()
+      function enter(target: ts.Node | undefined, keys: string[]) {
+        if (!target || !keys.length) return
+        const seen = reached.get(target)
+        reached.set(target, seen ? [...new Set([...seen, ...keys])] : keys)
+      }
+      enter(block, initial)
+      for (const node of order) {
+        const active = reached.get(node)
+        if (!active) continue
+        record(node, active)
+        const { next } = links.get(node)!
+        if (ts.isBlock(node) || ts.isCaseClause(node) || ts.isDefaultClause(node)) {
+          enter(node.statements[0] ?? next, active)
+        } else if (ts.isIfStatement(node)) {
+          const split = branch(node.expression, active)
+          enter(node.thenStatement, split.yes)
+          enter(node.elseStatement ?? next, split.no)
+        } else if (ts.isSwitchStatement(node)) {
+          const clauses = node.caseBlock.clauses
+          const fallback = clauses.find(ts.isDefaultClause) ?? next
+          if (ref(node.expression) !== "state") {
+            walk(node.expression, active)
+            for (const clause of clauses) enter(clause, active)
+            if (fallback === next) enter(next, active)
+            continue
+          }
+          record(node.expression, active)
+          const remaining = new Set(active)
+          for (const clause of clauses) {
+            if (!ts.isCaseClause(clause)) continue
+            const key = literal(clause.expression)
+            if (key === undefined) {
+              opaque(clause.expression, active)
+              enter(clause, [...remaining])
+            } else if (remaining.delete(key)) {
+              cover([key], "Switch case")
+              enter(clause, [key])
+            }
+          }
+          enter(fallback, [...remaining])
+        } else {
+          if (ts.isReturnStatement(node) && active.length === 1 && renders(node))
+            cover(active, "Fallback")
+          walk(node, active)
+          enter(next, active)
         }
-        return [...after, ...next]
       }
-      if (ts.isBreakStatement(node)) {
-        for (const key of active) exits.add(key)
-        return []
-      }
-      if (ts.isIfStatement(node)) {
-        const split = branch(node.expression, active)
-        const yes = flow(node.thenStatement, { active: split.yes, exits })
-        const no = node.elseStatement
-          ? flow(node.elseStatement, { active: split.no, exits })
-          : split.no
-        return [...new Set([...yes, ...no])]
-      }
-      if (ts.isReturnStatement(node) && active.length === 1 && renders(node))
-        cover(active, "Fallback")
-      walk(node, active)
-      return ts.isReturnStatement(node) || ts.isThrowStatement(node) ? [] : active
     }
 
     function walk(node: ts.Node, active: string[]) {
@@ -385,7 +396,7 @@ function trace({ binding, body, actions, locations, checker }: Origin) {
       record(node, active)
       if (callable(node)) return
       if (ts.isBlock(node)) {
-        flow(node, { active, exits: new Set() })
+        flow(node, active)
         return
       }
       if (ts.isVariableDeclaration(node)) {

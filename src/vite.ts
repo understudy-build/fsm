@@ -19,26 +19,32 @@ export function fsm(): Plugin {
       root = config.root
     },
     watchChange(file, { event }) {
-      if (this.environment.mode === "dev") {
-        const graph = this.environment.moduleGraph
-        const affected = new Set(graph.getModulesByFile(file))
-        const invalidated = new Set<EnvironmentModuleNode>()
-        // A child or even an unloaded lazy dependency can change the proof
-        // used for a parent, including decisions in imported mapper files.
-        for (const files of entries.values()) {
-          if (files.has(file))
-            for (const path of files)
-              for (const mod of graph.getModulesByFile(path) ?? []) affected.add(mod)
-        }
-        for (const module of affected) {
-          for (const parent of module.importers) affected.add(parent)
-          if (module.file && (entries.has(module.file) || project?.modules.has(module.file)))
-            graph.invalidateModule(module, invalidated)
+      if (this.environment.mode !== "dev") {
+        reset()
+        entries.clear()
+        return
+      }
+      let affected: Set<string> | undefined
+      if (event === "update" && project) {
+        try {
+          affected = project.update(file, entries)
+        } catch {
+          // A half-written file can fail to parse. Let Vite's normal transform
+          // report it against the current source, and discard partial plans.
+          reset()
         }
       }
-      reset()
-      if (this.environment.mode !== "dev") entries.clear()
-      else if (event === "delete") entries.delete(file)
+      if (!affected) {
+        reset()
+        affected = new Set([file])
+        for (const files of entries.values()) for (const path of files) affected.add(path)
+      }
+      if (event === "delete") entries.delete(file)
+      const graph = this.environment.moduleGraph
+      const invalidated = new Set<EnvironmentModuleNode>()
+      for (const path of affected)
+        for (const module of graph.getModulesByFile(path) ?? [])
+          graph.invalidateModule(module, invalidated)
     },
     closeBundle() {
       reset()
@@ -58,7 +64,7 @@ export function fsm(): Plugin {
         project = application(root)
         for (const name of entries.keys()) entries.set(name, project.entry(name))
       }
-      if (!project.modules.has(file) && (entry || file.endsWith(".tsx"))) {
+      if (!project.appFiles.has(file) && (entry || file.endsWith(".tsx"))) {
         const files = project.entry(file)
         if ([...files].some((path) => project?.screens.has(path))) entries.set(file, files)
       }
@@ -69,7 +75,7 @@ export function fsm(): Plugin {
           if (path === file) continue
           const failure = project.screens.get(path)?.issues.find((issue) => issue.level === "error")
           if (failure) {
-            const source = project.modules.get(path)!.source
+            const source = project.source(path)
             const { line, character } = source.getLineAndCharacterOfPosition(failure.pos)
             this.error({
               message: `${path}:${line + 1}:${character + 1} ${failure.message}`,

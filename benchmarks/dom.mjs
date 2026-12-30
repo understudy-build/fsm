@@ -1,49 +1,8 @@
 import assert from "node:assert/strict"
-import { resolve } from "node:path"
-import { gzipSync } from "node:zlib"
 
 import { chromium } from "playwright"
-import { build } from "vite"
 
-import { application } from "../dist/compiler/graph.js"
-import { lower } from "../dist/compiler/lower.js"
-
-const entry = resolve("benchmarks/dom.tsx")
-
-async function bundle(optimize) {
-  const start = performance.now()
-  const analysis = application(process.cwd())
-  try {
-    const [
-      {
-        output: [chunk],
-      },
-    ] = await build({
-      configFile: false,
-      logLevel: "silent",
-      define: { "process.env.NODE_ENV": '"production"' },
-      plugins: [
-        {
-          name: "native-benchmark",
-          enforce: "pre",
-          transform(code, file) {
-            if (file !== entry) return
-            analysis.entry(file)
-            assert.deepEqual(analysis.screens.get(file).issues, [])
-            const result = lower(code, { ...analysis.plan(file), optimize })
-            for (const helper of ["aggregate", "edit", "patch"])
-              assert.equal(result.includes(helper + " as "), optimize, helper)
-            return result
-          },
-        },
-      ],
-      build: { lib: { entry, name: "bench", formats: ["iife"] }, write: false },
-    })
-    return { code: chunk.code, build: performance.now() - start, gzip: gzipSync(chunk.code).length }
-  } finally {
-    analysis.close()
-  }
-}
+import { nativeBundle, workloads } from "./dom-bundle.mjs"
 
 // Time synchronous work in the page, outside Playwright protocol round trips.
 async function exercise({ name, size, edits, batches }) {
@@ -57,6 +16,36 @@ async function exercise({ name, size, edits, batches }) {
   const start = performance.now()
   const close = window.bench[name](size, persist)
   const mount = performance.now() - start
+  if (name === "budget") {
+    const [increment, raise] = document.querySelectorAll("button")
+    const fields = Array.from(document.querySelectorAll("input"))
+    const outputs = document.querySelectorAll("output")
+    if (fields.length !== size || outputs.length !== size) throw new Error("Missing budget lines")
+    const edited = fields.at(-1)
+    function verifyLines(sparse, dense) {
+      for (const [i, field] of fields.entries()) {
+        const cents = dense + (i === 0 ? sparse : 0) + (i === size - 1 ? 17 : 0)
+        if (!field.isConnected || !outputs[i].isConnected) throw new Error("Replaced line " + i)
+        assertLabel(field.value, String(cents))
+        assertLabel(outputs[i].textContent, String(cents * 12))
+      }
+      if (document.activeElement !== edited) throw new Error("Lost input focus")
+    }
+    edited.focus()
+    edited.value = ""
+    edited.dispatchEvent(new Event("input", { bubbles: true }))
+    assertLabel(outputs[size - 1].textContent, "0")
+    edited.value = "17"
+    edited.dispatchEvent(new Event("input", { bubbles: true }))
+    verifyLines(0, 0)
+    const sparse = time(increment, edits)
+    verifyLines(edits, 0)
+    const dense = time(raise, batches)
+    verifyLines(edits, batches)
+    close()
+    if (document.body.childNodes.length) throw new Error("Disposal left nodes")
+    return { mount, sparse, dense }
+  }
   const lines = Array.from(document.querySelectorAll("li"))
   const first = lines[0].querySelector("button")
   const [all, reverse] = document.querySelectorAll("main > button")
@@ -102,10 +91,14 @@ async function exercise({ name, size, edits, batches }) {
         assertLabel(row.querySelector("span").textContent, String(amount))
       }
     }
+    const units = sparse + dense * size
+    const distinct = dense ? size : sparse ? 1 : 0
     const fee = total > 0 && total < 12500 ? 800 : 0
     assertLabel(
       output.textContent,
-      notes ? total + " selected" : total + " + " + fee + " = " + (total + fee),
+      notes
+        ? total + " selected"
+        : `${units} bags of ${distinct} blends, ${total} + ${fee} = ${total + fee}`,
     )
   }
   function assertLabel(actual, expected) {
@@ -162,7 +155,10 @@ async function presentation(page, { devtools, name, size }) {
     ({ name, size }) => window.bench[name](size, async () => {}),
     { name, size },
   )
-  const first = page.locator("li button").first()
+  const first =
+    name === "budget"
+      ? page.getByRole("button", { name: "Add to first" })
+      : page.locator("li button").first()
   const events = []
   devtools.on("Tracing.dataCollected", ({ value }) => {
     for (const event of value)
@@ -175,6 +171,7 @@ async function presentation(page, { devtools, name, size }) {
   await devtools.send("Tracing.start", { categories: "devtools.timeline,benchmark,input" })
   await first.click()
   if (name === "fieldnotes") assert.equal(await first.getAttribute("aria-pressed"), "true")
+  else if (name === "budget") assert.equal(await page.locator("input").first().inputValue(), "1")
   else assert.equal(await first.textContent(), "Blend 0 × 1")
   // Wait for presentation feedback. Event Timing can omit clicks under 16 ms,
   // so bound the wait and always require the actual compositor trace below.
@@ -230,39 +227,43 @@ async function presentation(page, { devtools, name, size }) {
   return (end.ts - click.ts) / 1000
 }
 
-const workload = { size: 1000, edits: 31, batches: 7 }
 const browser = await chromium.launch()
 const runs = new Map()
 try {
-  for (const optimize of [false, true, true, false, false, true]) {
-    const { code, build, gzip } = await bundle(optimize)
-    for (const name of ["fieldnotes", "roastery"]) {
-      const page = await browser.newPage({ offline: true })
-      const devtools = await page.context().newCDPSession(page)
-      async function heap() {
-        await devtools.send("HeapProfiler.collectGarbage")
-        return (await devtools.send("Runtime.getHeapUsage")).usedSize
+  for (const workload of workloads()) {
+    console.log(
+      `${workload.name}: ${workload.size} lines, ${workload.edits} sparse clicks, ${workload.batches} bulk clicks.`,
+    )
+    for (const optimize of [false, true, true, false, false, true]) {
+      const { code, build, gzip } = await nativeBundle(workload, optimize)
+      for (const name of workload.screens) {
+        const page = await browser.newPage({ offline: true })
+        const devtools = await page.context().newCDPSession(page)
+        async function heap() {
+          await devtools.send("HeapProfiler.collectGarbage")
+          return (await devtools.send("Runtime.getHeapUsage")).usedSize
+        }
+        await page.addScriptTag({ content: code })
+        const before = await heap()
+        const times = await page.evaluate(exercise, { ...workload, name })
+        const retained = (await heap()) - before
+        times.presentation = await presentation(page, { devtools, name, size: workload.size })
+        const label =
+          (name === "budget" ? workload.name : name) +
+          " " +
+          (optimize ? "optimized" : "conservative")
+        if (!runs.has(label)) runs.set(label, [])
+        runs.get(label).push({ build, gzip, ...times, retained })
+        await page.close()
       }
-      await page.addScriptTag({ content: code })
-      const before = await heap()
-      const times = await page.evaluate(exercise, { name, ...workload })
-      const retained = (await heap()) - before
-      times.presentation = await presentation(page, { devtools, name, size: workload.size })
-      const label = name + " " + (optimize ? "optimized" : "conservative")
-      if (!runs.has(label)) runs.set(label, [])
-      runs.get(label).push({ build, gzip, ...times, retained })
-      await page.close()
     }
   }
   console.log(
     "Median of 3 runs, Chromium",
     browser.version(),
-    workload.size,
-    "rows. Build and gzip cover both screens.",
+    "Build and gzip cover Fieldnotes and Roastery together. Each budget app stands alone.",
   )
-  console.log(
-    `Milliseconds for build, first mount and per click (${workload.edits} sparse, ${workload.batches} dense) without forcing layout.`,
-  )
+  console.log("Milliseconds for build, first mount and per click without forcing layout.")
   console.log(
     "presentation measures a trusted mouse release to matching compositor presentation in headless Chromium (ms).",
   )

@@ -176,3 +176,15 @@ time from 10,000 IDs per account. The cache test used a controlled clock and a 6
 `gcTime` chosen for the fixture. The generated screens repeated a small template. These checks
 leave production latency, retained memory and type-checking cost unmeasured. Durable delivery
 and cross-tab coordination need separate tests.
+
+## Measure an edit across 200 screens
+
+Run `pnpm bench:dev` with Chromium installed. The [development benchmark](../tests/desk/dev.mjs)
+starts three fresh Vite servers and edits one screen seven times per server. It checks the
+visible text after each hot update and requests a cached sibling to count unnecessary rebuilds.
+An edit to this screen should leave that sibling cached.
+
+The medians separate time to the first visible screen, time from Vite's file notification to
+the updated transform, and time from the file write to the browser update. The last interval
+includes the file watcher. Heap and resident memory deltas cover the Node process after garbage
+collection. The browser and TypeScript service run in separate processes.

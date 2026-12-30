@@ -10,6 +10,7 @@ import { build as vite, rolldownVersion } from "vite"
 
 import { bundle, target } from "./bundle.mjs"
 import { checkTable } from "./docs.mjs"
+import { nativeBundle, workloads } from "./dom-bundle.mjs"
 
 // Gzip bytes, about 3% above the measured sizes with an actor. Every actor carries its view and
 // the outcome promises of a send. Keep the flat paths independent.
@@ -42,6 +43,9 @@ const budgets = new Map(
     "toggle consumer": 1576,
     "actor consumer": 3700,
     "request consumer": 6290,
+    "native collections": 15600,
+    "native budget 2": 8650,
+    "native budget 128": 14560,
   }),
 )
 
@@ -67,14 +71,18 @@ async function measure(name, contents, options) {
     assert.equal(result.modules.includes(id), inspects, id + " in " + contents)
   const visual = contents.includes("@understudy-build/fsm/visual")
   assert.equal(result.modules.includes("visual/index.js"), visual, "visual in " + contents)
-  console.log(name.padEnd(27), result.minified, "minified bytes,", result.gzip, "gzipped bytes")
-  const budget = budgets.get(name)
-  if (gzip > budget) exceeded.push(`${name} takes ${gzip} gzipped bytes and may take ${budget}`)
+  checkSize(name, result)
   if (!result.modules.includes("child.js"))
     // `explain` asks the selection of children what a commit would start.
     for (const id of inspects ? ["mount.js"] : ["branches.js", "mount.js"])
       assert(!result.modules.includes(id), name + " / " + id)
   return result
+}
+
+function checkSize(name, { minified, gzip }) {
+  console.log(name.padEnd(27), minified, "minified bytes,", gzip, "gzipped bytes")
+  const budget = budgets.get(name)
+  if (gzip > budget) exceeded.push(`${name} takes ${gzip} gzipped bytes and may take ${budget}`)
 }
 
 async function roll(contents) {
@@ -680,6 +688,14 @@ assert.doesNotMatch(editor.code, /\bwaitFor\b/)
 
 mkdirSync("artifacts", { recursive: true })
 writeFileSync("artifacts/sizes.json", JSON.stringify([...measured]))
+// These apps need native TSX compilation. The reference report above only
+// replays esbuild consumers, so check the Vite builds independently.
+for (const workload of workloads()) {
+  const { code, gzip } = await nativeBundle(workload, true)
+  const name = "native " + workload.name
+  assert(budgets.has(name), "Missing budget for " + name)
+  checkSize(name, { minified: Buffer.byteLength(code), gzip })
+}
 assert.deepEqual(exceeded, [], "Bundles exceed their budgets")
 
 // The rows of the table in docs/design.md, and the bundles they state.

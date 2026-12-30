@@ -20,9 +20,10 @@ function pragma(code: string) {
   return undefined
 }
 
+// Cached records can outlive a TypeScript snapshot. Store positions and
+// paths here, and always read nodes from the live project.
 type Module = {
-  source: ts.SourceFile
-  imports: Map<string, "static" | "lazy">
+  imports: Map<string, "static" | "lazy" | "type">
   native: boolean
   mappers: Set<number>
 }
@@ -44,22 +45,17 @@ export function application(root: string) {
     const native =
       file.endsWith(".tsx") &&
       (pragma(source.text) ?? program.getCompilerOptions().jsxImportSource) === runtime
-    modules.set(file, { source, imports, native, mappers: new Set() })
-    if (file.endsWith(".tsx") && !native) return
+    modules.set(file, { imports, native, mappers: new Set() })
     for (const spec of source.imports) {
       if (!ts.isStringLiteralLikeNode(spec) || spec.text.startsWith("@understudy-build/fsm"))
         continue
       const node = spec.parent
       const lazy = ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
-      if (
-        !lazy &&
-        !(
-          ts.isImportDeclaration(node) &&
-          node.importClause?.phaseModifier !== ts.SyntaxKind.TypeKeyword
-        ) &&
-        !(ts.isExportDeclaration(node) && !node.isTypeOnly)
-      )
-        continue
+      const value =
+        lazy ||
+        (ts.isImportDeclaration(node) &&
+          node.importClause?.phaseModifier !== ts.SyntaxKind.TypeKeyword) ||
+        (ts.isExportDeclaration(node) && !node.isTypeOnly)
       const path = program.getResolvedModuleFromModuleSpecifier(
         spec,
         source.fileName,
@@ -71,7 +67,11 @@ export function application(root: string) {
         path.endsWith(".d.ts")
       )
         continue
-      if (imports.get(path) !== "static") imports.set(path, lazy ? "lazy" : "static")
+      // Type declarations can change a screen's state union, but never
+      // contribute a screen or a mapper to the executable graph.
+      if (!value || (file.endsWith(".tsx") && !native)) {
+        if (!imports.has(path)) imports.set(path, "type")
+      } else if (imports.get(path) !== "static") imports.set(path, lazy ? "lazy" : "static")
       discover(path)
     }
   }
@@ -84,7 +84,7 @@ export function application(root: string) {
     if (!target || (!target.native && file.endsWith(".tsx"))) return
     let writes = effects.get(file)
     if (!writes) {
-      const tree = syntax(target.source.text, file)
+      const tree = syntax(mapper.getSourceFile().text, file)
       const found = new Map<number, Write>()
       function visit(node: Parameters<typeof children>[0]) {
         if (fn(node)) {
@@ -142,7 +142,8 @@ export function application(root: string) {
     return found
   }
 
-  function screen(file: string, mod: Module) {
+  function screen(file: string) {
+    const source = project.source(file)
     const analysis = project.analyze(file)
     const actors = new Map<number, Origin>()
     function visit(node: ts.Node) {
@@ -159,13 +160,9 @@ export function application(root: string) {
       }
       node.forEachChild(visit)
     }
-    if (analysis.states.size) visit(mod.source)
-    const tree = syntax(mod.source.text, file)
+    if (analysis.states.size) visit(source)
+    const tree = syntax(source.text, file)
     const graph = bindings(tree, { actors, resources: analysis.resources })
-    for (const [id, actor] of actors)
-      for (const edit of actor.transitions)
-        if (edit.write.kind === "key" || graph.reads.has(id))
-          modules.get(edit.file)!.mappers.add(edit.pos)
     return { ...analysis, ...graph, actors }
   }
 
@@ -175,12 +172,74 @@ export function application(root: string) {
     for (const path of reachable) {
       const mod = modules.get(path)
       if (!mod) continue
-      for (const child of mod.imports.keys()) reachable.add(child)
-      if (mod.native && !screens.has(path)) screens.set(path, screen(path, mod))
+      for (const [child, kind] of mod.imports) if (kind !== "type") reachable.add(child)
+      if (!mod.native) continue
+      const result = screens.get(path) ?? screen(path)
+      screens.set(path, result)
+      for (const [id, actor] of result.actors)
+        for (const edit of actor.transitions)
+          if (edit.write.kind === "key" || result.reads.has(id))
+            modules.get(edit.file)!.mappers.add(edit.pos)
     }
     if ([...reachable].some((path) => screens.has(path)))
       for (const path of reachable) appFiles.add(path)
     return reachable
+  }
+
+  function update(file: string, entries: Map<string, Set<string>>) {
+    // Global scripts and module augmentations can change unrelated types.
+    if (!modules.has(file)) return
+    const before = project.source(file)
+    if (!before.externalModuleIndicator || before.moduleAugmentations.length) return
+    project.update(file)
+    const after = project.source(file)
+    if (!after.externalModuleIndicator || after.moduleAugmentations.length) return
+
+    // A lazy route may have no Vite node. Follow the source imports all the
+    // way to the entries responsible for checking its diagnostics.
+    const parents = new Map<string, Set<string>>()
+    const previous = new Map<string, Set<number>>()
+    for (const [path, mod] of modules) {
+      for (const child of mod.imports.keys()) {
+        let paths = parents.get(child)
+        if (!paths) parents.set(child, (paths = new Set()))
+        paths.add(path)
+      }
+      if (mod.mappers.size) {
+        previous.set(path, mod.mappers)
+        mod.mappers = new Set()
+      }
+    }
+    const changed = new Set([file])
+    for (const path of changed) {
+      for (const parent of parents.get(path) ?? []) changed.add(parent)
+      modules.delete(path)
+      screens.delete(path)
+      effects.delete(path)
+    }
+    appFiles.clear()
+    for (const name of entries.keys()) entries.set(name, entry(name))
+    for (const path of screens.keys()) if (!appFiles.has(path)) screens.delete(path)
+
+    const retained = new Set(entries.keys())
+    for (const path of retained) {
+      for (const child of modules.get(path)?.imports.keys() ?? []) retained.add(child)
+    }
+
+    // A screen can start or stop using a narrow edit without changing its
+    // imported mapper. Refresh that module even though it imports no screen.
+    for (const [path, mod] of modules) {
+      if (!retained.has(path)) {
+        modules.delete(path)
+        effects.delete(path)
+      }
+      const old = previous.get(path)
+      if (mod.mappers.size !== (old?.size ?? 0) || [...mod.mappers].some((pos) => !old?.has(pos)))
+        changed.add(path)
+      previous.delete(path)
+    }
+    for (const path of previous.keys()) changed.add(path)
+    return changed
   }
 
   function plan(file: string, dev = false) {
@@ -196,5 +255,14 @@ export function application(root: string) {
       ...(factories && (screen || factories.size) && { factories }),
     }
   }
-  return { entry, modules, screens, plan, close: project.close }
+  return {
+    entry,
+    modules,
+    screens,
+    plan,
+    update,
+    appFiles,
+    source: project.source,
+    close: project.close,
+  }
 }

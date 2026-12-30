@@ -27,7 +27,7 @@ export function screen({ total }: Needs) {
 `
 }
 
-function generate(dir) {
+export function generate(dir) {
   const write = (file, source) => writeFileSync(resolve(dir, file), source)
   write(
     "tsconfig.json",
@@ -79,7 +79,7 @@ export async function visit(team: number, page: number) {
   )
 }
 
-function typecheck(dir) {
+export function typecheck(dir) {
   const result = spawnSync(
     resolve(root, "node_modules/.bin/tsrs"),
     ["-p", dir, "--pretty", "false"],

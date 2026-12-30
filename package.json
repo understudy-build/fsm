@@ -132,6 +132,7 @@
     "check": "pnpm format:check && pnpm lint && pnpm fallow && pnpm typecheck && pnpm test && pnpm test:model && pnpm test:package && pnpm bench:size && pnpm bench:types",
     "bench:size": "pnpm build && node benchmarks/authoring.mjs && node benchmarks/size.mjs",
     "bench:growth": "pnpm build && node benchmarks/growth.mjs",
+    "bench:dev": "pnpm build && node --expose-gc tests/desk/dev.mjs",
     "bench:dom": "pnpm build && node benchmarks/dom.mjs",
     "bench:editor": "pnpm build && node benchmarks/editor.mjs",
     "bench:types": "pnpm build && node benchmarks/types.mjs",

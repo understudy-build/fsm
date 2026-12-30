@@ -4,6 +4,7 @@ import { access, aggregate } from "./aggregate.js"
 import type { bindings } from "./bindings.js"
 import { debug } from "./debug.js"
 import { edit } from "./edit.js"
+import { routes } from "./flow.js"
 import { patches } from "./patch.js"
 import type { States } from "./states.js"
 import { callable, children, syntax, type Fn } from "./syntax.js"
@@ -636,27 +637,120 @@ export function compile(
     return ""
   }
 
-  function statements(container: t.BlockStatement | t.FunctionBody | t.SwitchCase) {
-    const entries = container.type === "SwitchCase" ? container.consequent : container.body
-    let close = ""
-    for (const entry of entries) {
-      let prefix = ""
-      if (entry.type === "IfStatement" || entry.type === "SwitchStatement") {
-        prefix = control(entry)
-        setup.add(entry)
+  function statements(body: t.BlockStatement | t.FunctionBody) {
+    const { links } = routes<t.Node>(body, (node) => {
+      if (node.type === "BlockStatement") return { kind: "sequence", body: node.body }
+      if (node.type === "SwitchCase") return { kind: "sequence", body: node.consequent }
+      if (node.type === "IfStatement")
+        return { kind: "if", yes: node.consequent, no: node.alternate ?? undefined }
+      if (node.type === "SwitchStatement")
+        return {
+          kind: "switch",
+          clauses: node.cases,
+          hasDefault: node.cases.some((clause) => !clause.test),
+        }
+      if (node.type === "BreakStatement") return { kind: "break" }
+      if (node.type === "ReturnStatement" || node.type === "ThrowStatement") return { kind: "stop" }
+      return
+    })
+    // Only a jump across a generated callback needs a continuation. Keep
+    // it at its destination so the tail sees the original lexical scope.
+    const tails = new Map<t.Node, string>()
+    // A hoisted function is callable even from an earlier case. Unlike an
+    // arrow it has its own receiver and arguments. Read those two bindings
+    // in the original component, including through any nested arrows.
+    const captures = new Map<string, string>()
+    function capture(node: t.Node) {
+      if (
+        edits.has(node) ||
+        (callable(node) && node.type !== "ArrowFunctionExpression") ||
+        node.type === "ClassDeclaration" ||
+        node.type === "ClassExpression"
+      )
+        return
+      if (
+        node.type === "ThisExpression" ||
+        (node.type === "Identifier" && node.name === "arguments" && !binding(node))
+      ) {
+        const name = text(node)
+        let get = captures.get(name)
+        if (!get) captures.set(name, (get = fresh(name)))
+        edits.set(node, get + "()")
+        return
       }
-      transform(entry, { parent: container })
-      if (prefix) {
-        edits.set(entry, prefix + print(entry))
-        close += "});"
+      for (const child of children(node)) capture(child)
+    }
+    function resume(from: t.Node) {
+      let { next } = links.get(from)!
+      while (next?.type === "SwitchCase") next = next.consequent[0] ?? links.get(next)!.next
+      if (!next) return "return;"
+      let name = tails.get(next)
+      if (!name) tails.set(next, (name = fresh("resume")))
+      return `return ${name}();`
+    }
+
+    function sequence(
+      parent: t.Node,
+      { entries, crossed }: { entries: readonly t.Node[]; crossed: boolean },
+    ) {
+      setup.add(parent)
+      const prefixes: [t.Node, string][] = []
+      let close = ""
+      let through = true
+      let inTail = false
+      for (const entry of entries) {
+        let prefix = ""
+        const tail = tails.get(entry)
+        if (tail) {
+          prefix = `return ${tail}();function ${tail}(){`
+          close = "}" + close
+          crossed = true
+          inTail = true
+        }
+        if (inTail) capture(entry)
+        if (entry.type === "IfStatement" || entry.type === "SwitchStatement") {
+          const start = control(entry)
+          if (start) {
+            prefix += start
+            close = "});" + close
+            crossed = true
+          }
+        }
+        if (entry.type === "BlockStatement") {
+          sequence(entry, { entries: entry.body, crossed })
+        } else if (entry.type === "IfStatement") {
+          sequence(entry, { entries: [entry.consequent], crossed })
+          if (entry.alternate) sequence(entry, { entries: [entry.alternate], crossed })
+        } else if (entry.type === "SwitchStatement") {
+          for (const clause of entry.cases) {
+            if (clause.test) transform(clause.test, { parent: clause })
+            sequence(clause, { entries: clause.consequent, crossed: false })
+          }
+        } else if (entry.type === "BreakStatement" && crossed) {
+          if (entry.label) fail(entry, "Use an unlabelled break in a reactive switch")
+          edits.set(entry, resume(entry))
+        } else transform(entry, { parent })
+        if (prefix) prefixes.push([entry, prefix])
+        through &&= links.get(entry)!.through
+      }
+      if (plans)
+        for (const entry of entries)
+          if (entry.type === "VariableDeclaration") entry.declarations.forEach(plans.finish)
+      // A continuation can start with an actor declaration. Print it only
+      // after its last consumer has determined the patch plan.
+      for (const [entry, prefix] of prefixes) edits.set(entry, prefix + print(entry))
+      const last = entries.at(-1)
+      if (close && last) {
+        const next = through && links.get(last)!.next ? resume(last) : ""
+        const result = print(last) + "\n" + next + close
+        edits.set(last, parent.type === "IfStatement" ? "{" + result + "}" : result)
       }
     }
-    if (plans)
-      for (const entry of entries) {
-        if (entry.type === "VariableDeclaration") entry.declarations.forEach(plans.finish)
-      }
-    const last = entries.at(-1)
-    if (close && last) edits.set(last, print(last) + "\n" + close)
+    sequence(body, { entries: body.body, crossed: false })
+    if (captures.size) {
+      const declarations = [...captures].map(([name, get]) => `const ${get}=()=>${name};`).join("")
+      edits.set(body, "{" + declarations + print(body).slice(1))
+    }
   }
 
   function mapper(node: Fn) {
@@ -676,23 +770,7 @@ export function compile(
       if (callable(node)) mapper(node)
       return
     }
-    if (
-      parent &&
-      setup.has(parent) &&
-      (node.type === "BlockStatement" || node.type === "SwitchCase")
-    )
-      setup.add(node)
-    if (setup.has(node) && (node.type === "BlockStatement" || node.type === "SwitchCase")) {
-      if (node.type === "SwitchCase" && node.test) transform(node.test, { parent: node })
-      return statements(node)
-    }
-    if (parent?.type === "IfStatement" && setup.has(parent) && node.type === "IfStatement") {
-      const prefix = control(node)
-      setup.add(node)
-      for (const child of children(node)) transform(child, { parent: node })
-      if (prefix) edits.set(node, `{${prefix}${print(node)}\n});}`)
-      return
-    }
+    if (setup.has(node) && node.type === "BlockStatement") return statements(node)
     if (callable(node)) {
       const finish = component(node, parent)
       for (const child of children(node)) {

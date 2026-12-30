@@ -22,6 +22,11 @@ type Graph = {
   resources: Map<number, string>
 }
 
+// A standalone field index adds about 1 KB gzip. In the budget benchmark
+// the first 2x sparse speedup came from skipping 15 fields (30 read sites).
+// Repeated reads of a small record can avoid just as much work.
+const minSkipped = 15
+
 // A declaration can combine several actors. Keep the path from each one
 // independently, even when their types and current state names coincide.
 export function bindings(tree: ReturnType<typeof syntax>, { actors, resources }: Graph) {
@@ -38,6 +43,7 @@ export function bindings(tree: ReturnType<typeof syntax>, { actors, resources }:
   }
   const positions = new Map<number, Position>()
   const reads = new Map<number, Map<number, { name: string; end: number }>>()
+  const owners = new Map<number, number>()
   function inputs(node: t.Node): Input[] {
     if (node.type === "Identifier") return values.get(tree.binding(node) ?? node) ?? []
     if (node.type === "MemberExpression" && !node.computed)
@@ -63,6 +69,7 @@ export function bindings(tree: ReturnType<typeof syntax>, { actors, resources }:
   function visit(node: t.Node, context: { owner: number; parent?: t.Node }) {
     const owner = callable(node) ? node.start : context.owner
     const { parent } = context
+    if (node.type === "CallExpression" && actors.has(node.start)) owners.set(node.start, owner)
     // Index data reads only when the base is the original record. Method
     // calls must keep their receiver. Callback captures stay in lower().
     if (
@@ -73,7 +80,12 @@ export function bindings(tree: ReturnType<typeof syntax>, { actors, resources }:
       !(parent?.type === "TaggedTemplateExpression" && parent.tag === node)
     ) {
       const base = alias(node.object)
-      if (base && base.path.length === 1 && base.path[0] === "data") {
+      if (
+        base &&
+        base.path.length === 1 &&
+        base.path[0] === "data" &&
+        owners.get(base.source) === owner
+      ) {
         let fields = reads.get(base.source)
         if (!fields) reads.set(base.source, (fields = new Map()))
         fields.set(node.start, { name: node.property.name, end: node.end })
@@ -132,12 +144,22 @@ export function bindings(tree: ReturnType<typeof syntax>, { actors, resources }:
   visit(tree.program, { owner: 0 })
   for (const [id, fields] of reads) {
     const writes = actors.get(id)!.transitions
-    const names = new Set([...fields.values()].map(({ name }) => name))
-    if (
-      names.size < 2 ||
-      !writes.some(({ write }) => write.kind === "fields" && write.fields.length < names.size)
-    )
-      reads.delete(id)
+    const counts = new Map<string, number>()
+    for (const { name } of fields.values()) counts.set(name, (counts.get(name) ?? 0) + 1)
+    const narrow = writes.some(({ write }) => {
+      if (write.kind !== "fields") return false
+      let names = counts.size
+      let sites = fields.size
+      for (const key of write.fields) {
+        const count = counts.get(key)
+        if (count) {
+          names--
+          sites -= count
+        }
+      }
+      return names >= minSkipped || sites >= 2 * minSkipped
+    })
+    if (!narrow) reads.delete(id)
   }
   return { positions, reads }
 }

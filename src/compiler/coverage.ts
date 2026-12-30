@@ -8,6 +8,7 @@ import {
   type Checker,
   type ModuleResolver,
   type Project,
+  type Snapshot,
   type Symbol,
 } from "tsrs/sync"
 
@@ -136,21 +137,22 @@ function inspect(source: ts.SourceFile, context: { checker: Checker; names: Map<
     const scope = owner(call)
     if (scope && components.has(scope)) prepare(call, call)
   }
-  return { resources, states, active, models, issues, factories: () => factories(source, checker) }
+  return { resources, states, active, models, issues }
 }
 
-/** A snapshot belongs to a build. Release it before reading a changed module in watch mode. */
+/** A build owns the snapshots. A watch edit can reuse their TypeScript programs,
+ * but symbols, resolvers and checkers always belong to one snapshot. */
 export function coverage(root: string) {
   const api = new API({ cwd: root })
+  const snapshots: Snapshot[] = []
+  const resolvers = new Set<ModuleResolver>()
   const projects = new Map<Project, (file: string) => Map<Symbol, string>>()
   const analyses = new Map<string, ReturnType<typeof inspect>>()
-  function projectFor(file: string) {
-    for (const project of projects.keys()) {
-      if (project.program.getSourceFile(file)) return project
-    }
-    const snapshot = api.createSnapshot({ openFiles: [file] })
+  function register(snapshot: Snapshot) {
+    snapshots.push(snapshot)
     for (const project of snapshot.getProjects()) {
       const resolver = api.createModuleResolver(project.program.getCompilerOptions())
+      resolvers.add(resolver)
       const modules = new Map<string, Map<Symbol, string>>()
       projects.set(project, (directory) => {
         let names = modules.get(directory)
@@ -160,16 +162,36 @@ export function coverage(root: string) {
         }
         return names
       })
+    }
+  }
+  function update(file: string) {
+    analyses.clear()
+    projects.clear()
+    for (const resolver of resolvers) resolver.dispose()
+    resolvers.clear()
+    for (const previous of snapshots.splice(0)) {
+      register(previous.update({ fileNotifications: { changed: [file] }, ensurePrograms: true }))
+      previous.dispose()
+    }
+  }
+  function projectFor(file: string) {
+    for (const project of projects.keys()) {
       if (project.program.getSourceFile(file)) return project
     }
-    return undefined
+    const snapshot = api.createSnapshot({ openFiles: [file] })
+    register(snapshot)
+    return snapshot.getProjects().find((project) => project.program.getSourceFile(file))
+  }
+  function context(file: string) {
+    const project = projectFor(file)
+    const source = project?.program.getSourceFile(file)
+    if (!project || !source) throw new Error("Cannot open TypeScript project for " + file)
+    return { project, source }
   }
   function analyze(file: string) {
     const known = analyses.get(file)
     if (known) return known
-    const project = projectFor(file)
-    const source = project?.program.getSourceFile(file)
-    if (!project || !source) throw new Error("Cannot open TypeScript project for " + file)
+    const { project, source } = context(file)
     const result = inspect(source, {
       checker: project.checker,
       names: projects.get(project)!(dirname(file)),
@@ -180,11 +202,16 @@ export function coverage(root: string) {
   return {
     analyze,
     projectFor,
+    source: (file: string) => context(file).source,
+    update,
     jsxImportSource: (file: string) =>
       projectFor(file)?.program.getCompilerOptions().jsxImportSource,
     resources: (file: string): ReadonlyMap<number, string> => analyze(file).resources,
     states: (file: string) => analyze(file).states,
-    factories: (file: string) => analyze(file).factories(),
+    factories(file: string) {
+      const { project, source } = context(file)
+      return factories(source, project.checker)
+    },
     check: (file: string) => analyze(file).issues,
     close: () => api.close(),
   }
