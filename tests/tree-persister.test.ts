@@ -5,6 +5,7 @@ import { child, group, join } from "../src/compose.js"
 import * as f from "../src/index.js"
 import * as persist from "../src/persist.js"
 import { virtualClock } from "../src/verify.js"
+import { emit, when } from "../src/workflow.js"
 import { at } from "./record.js"
 
 const side = f.machine("open", {
@@ -304,6 +305,36 @@ test("a persister saves what a child of a child settles on, without another even
   app.children.page!.children.leaf!.attempt("finish")
   expect(inside()).toMatchObject({ children: { leaf: { state: "done", completion: "refused" } } })
   expect(errors).toEqual([])
+  stop()
+  app.stop()
+})
+
+test("a persister waits for the children that a pause keeps from starting", () => {
+  const loud = f.machine("new", {
+    new: {
+      boot: when(
+        () => true,
+        f.to("up", () => emit(undefined, "up")),
+      ),
+    },
+    up: {},
+  })
+  const model = f.machine("off", {
+    off: { open: "on" },
+    on: { first: child(loud), second: child(leaf) },
+  })
+  let leave = () => {}
+  const app = f.actor(model, {
+    run: "observed",
+    children: { first: { onOutput: () => leave() } },
+  })
+  const { errors, last, stop } = follow(app, model)
+  leave = app.subscribe(() => {})
+  app.attempt("open")
+  expect(app.children.second).toBeUndefined()
+  expect(errors).toEqual([])
+  app.subscribe(() => {})
+  expect(last().children).toMatchObject({ first: { state: "up" }, second: { state: "open" } })
   stop()
   app.stop()
 })

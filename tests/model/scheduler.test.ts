@@ -2,6 +2,7 @@ import { expect, test } from "vitest"
 
 import * as f from "../../src/index.js"
 import { answer, first, step, type Action, type Event, type World } from "./scheduler.js"
+import { flush, walk } from "./walk.js"
 
 // tla checks the rules on the model. This test takes every step of the model on a real actor, so the
 // rules hold for the library too.
@@ -24,8 +25,6 @@ const machine = f.machine("idle", {
 
 type Sent = { status: string; tasks?: { load?: Promise<{ status: string }> } }
 type Sends = Partial<Record<Event, () => Sent>>
-/** Let replies cross the promises between a service and its actor. */
-const flush = () => new Promise((resolve) => setImmediate(resolve))
 
 class Rig {
   private readonly calls: {
@@ -118,7 +117,7 @@ class Rig {
   }
 }
 
-/** tla allows one more. Here it would triple the steps and only repeat the second. */
+/** tla allows one more, which can only be a second aborted call. It takes four times as long here. */
 const limit = 2
 const events: readonly Event[] = ["start", "edit", "touch", "cancel"]
 const actions: readonly Action[] = [
@@ -139,82 +138,45 @@ const actions: readonly Action[] = [
   { type: "stop" },
 ]
 
-type Step = { readonly action: Action; readonly to: Situation }
-type Situation = {
-  readonly world: World
-  /** The shortest way here. */
-  readonly way: readonly Step[]
-  /** The steps out of here that no actor has taken. */
-  readonly untried: Step[]
-}
-/** Every situation of the model, the nearest first. */
-function explore(): Situation[] {
-  const found = new Map<string, Situation>()
-  const visit = (world: World, way: () => readonly Step[]) => {
-    const key = JSON.stringify(world)
-    const known = found.get(key)
-    if (known) return known
-    const situation: Situation = { world, way: way(), untried: [] }
-    found.set(key, situation)
-    return situation
-  }
-  visit(first, () => [])
-  // A map also visits what is added during the loop.
-  for (const { world, way, untried } of found.values())
-    for (const action of actions) {
-      const next = step(world, action)
-      const sends = action.type === "send" || (action.type === "sendOld" && world.view !== "none")
-      if (next.calls.length > limit || (next === world && !sends)) continue
-      const taken: { action: Action; to?: Situation } = { action }
-      taken.to = visit(next, () => [...way, taken as Step])
-      untried.push(taken as Step)
-    }
-  return [...found.values()]
-}
-
-/** Take a step on both sides, and compare them. */
-function compare(rig: Rig, { world }: Situation, { action, to }: Step) {
+/** Take a step on both sides. */
+function compare(rig: Rig, { from, action, to }: { from: World; action: Action; to: World }) {
   const status = rig.take(action)
-  const { state, n, calls, echo, promise } = to.world
-  const wanted = {
-    // A view has no function for an event that its state ignores.
-    status:
-      status && (action.type === "send" || action.type === "sendOld")
-        ? answer(world, action)
-        : undefined,
-    state,
-    n,
-    calls,
-    echo,
-    ...(action.type === "turn" && { promise }),
+  const { state, n, calls, echo, promise } = to
+  const turn = action.type === "turn"
+  return {
+    seen: { status, ...rig.look(), ...(turn && { promise: rig.outcome }) },
+    wanted: {
+      // A view has no function for an event that its state ignores.
+      status:
+        status && (action.type === "send" || action.type === "sendOld")
+          ? answer(from, action)
+          : undefined,
+      state,
+      n,
+      calls,
+      echo,
+      ...(turn && { promise }),
+    },
   }
-  const seen = {
-    status,
-    ...rig.look(),
-    ...(action.type === "turn" && { promise: rig.outcome }),
-  }
-  // A deep comparison of every step would take minutes.
-  if (JSON.stringify(seen) !== JSON.stringify(wanted))
-    expect(seen, JSON.stringify({ from: world, action })).toEqual(wanted)
 }
 
 test("an actor takes every step of the model", async () => {
-  const situations = explore()
-  expect(situations.length).toBeGreaterThan(4_000)
-  for (const { way, untried } of situations)
-    while (untried.length > 0) {
+  const situations = await walk<World, Action>({
+    first,
+    actions,
+    next(world, action) {
+      const after = step(world, action)
+      const sends = action.type === "send" || (action.type === "sendOld" && world.view !== "none")
+      return after.calls.length > limit || (after === world && !sends) ? undefined : after
+    },
+    actor: () => {
       const rig = new Rig()
-      const path = [...way]
-      let at = situations[0]!
-      for (
-        let next = path.shift() ?? at.untried.pop();
-        next;
-        next = path.shift() ?? at.untried.pop()
-      ) {
+      return (from, action, to) =>
         // Promises run in a turn only, so a reply waits until the turn that delivers it.
-        if (next.action.type === "turn") await flush()
-        compare(rig, at, next)
-        at = next.to
-      }
-    }
+        action.type === "turn"
+          ? flush().then(() => compare(rig, { from, action, to }))
+          : compare(rig, { from, action, to })
+    },
+  })
+  expect(situations).toBeGreaterThan(4_000)
 }, 60_000)

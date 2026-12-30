@@ -4,7 +4,7 @@ import { expect, expectTypeOf, test } from "vitest"
 import { checkout, openCheckout } from "../examples/checkout.js"
 import { editor } from "../examples/editor.js"
 import { watch } from "../src/activities.js"
-import { child, group, nest, observe, position } from "../src/compose.js"
+import { child, group, join, nest, observe, parallel, position } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { simulate, virtualClock } from "../src/verify.js"
 import { emit, Stopped, waitFor } from "../src/workflow.js"
@@ -254,6 +254,30 @@ test("invalid child declarations fail when the parent graph is built", () => {
       other: { check: child(approve) },
     }),
   ).toThrow("Conflicting child")
+  // @ts-expect-error a join without members would never end
+  expect(() => join({}, "released")).toThrow("Expected named join members")
+})
+
+test("a pause while a child computes its input keeps that child from starting", () => {
+  const model = f.machine("draft", { draft: { open: "review" }, review: { check: child(approve) } })
+  let leave = () => {}
+  const app = f.actor(model, {
+    run: "observed",
+    children: {
+      check: {
+        initial() {
+          leave()
+          return "asking"
+        },
+      },
+    },
+  })
+  leave = app.subscribe(() => {})
+  app.attempt("open")
+  expect(app.children.check).toBeUndefined()
+  app.subscribe(() => {})
+  expect(app.children.check?.get()).toEqual({ state: "asking" })
+  app.stop()
 })
 
 test("only an explicit group shares a keyed child across rows", () => {
@@ -333,6 +357,33 @@ test("actor checks the child's services even when the editor starts closed", () 
     // @ts-expect-error unknown service
     f.actor(editor, { initial, children: { draft: { tasks: { save, typo: save } } } }),
   ).toThrow("Unknown task binding")
+})
+
+test("actor asks for the watch of a child before any state starts it", () => {
+  const feed = f.machine("on", { on: { ticks: watch({}) } })
+  const page = f.machine("closed", { closed: { open: "open" }, open: { feed: child(feed) } })
+  // @ts-expect-error an untyped caller omitted the watch
+  expect(() => f.actor(page, { children: { feed: {} } })).toThrow('Missing watch for "ticks"')
+})
+
+test("actor rejects a service or a child that a machine without children does not name", () => {
+  const form = f.machine("saving", {
+    saving: { save: f.task({ done: "saved", fail: "saved" }) },
+    saved: {},
+  })
+  const save = async () => {}
+  const start = (options: object) => () => f.actor(form, { tasks: { save }, ...options } as never)
+  expect(start({ tasks: { save, svae: save } })).toThrow("Unknown task binding")
+  expect(start({ watch: { save } })).toThrow("Unknown watch binding")
+  expect(start({ children: { save: {} } })).toThrow("Unknown child binding")
+  // Neither a machine nor a region without work loads the scheduler that checks the names above.
+  const lamp = f.machine("off", { off: { flip: "on" }, on: {} })
+  const room = f.machine("on", { on: parallel({ lamp }) })
+  expect(() => f.actor(lamp, { tasks: { save } } as never)).toThrow("Unknown binding")
+  expect(() => f.actor(room, { tasks: { save } } as never)).toThrow("Unknown binding")
+  expect(() => f.actor(room, { children: { lamp: { tasks: { save } } } } as never)).toThrow(
+    "Unknown binding",
+  )
 })
 
 test("malformed rows report the event location", () => {

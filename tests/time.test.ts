@@ -376,3 +376,45 @@ test("a clock that fires at once gets every overdue timer once", () => {
   )
   expect(calls).toBe(2)
 })
+
+test("a virtual clock refuses a time that it cannot reach, and stays where it was", () => {
+  const clock = virtualClock()
+  clock.advance(5)
+  for (const ms of [-1, NaN, Infinity]) expect(() => clock.advance(ms)).toThrow(RangeError)
+  expect(clock.now).toBe(5)
+})
+
+test("a virtual clock stops an advance in which timers keep starting each other", () => {
+  const clock = virtualClock()
+  let fired = 0
+  const tick = () => {
+    // The clock has to give up first.
+    if (fired++ < 20_000) clock.schedule(0, tick)
+  }
+  tick()
+  expect(() => clock.advance(0)).toThrow("Too many timers in one advance")
+  expect(clock.now).toBe(0)
+})
+
+test("a watch can wait for the next clock turn, or for a time that never comes", () => {
+  const clock = virtualClock()
+  const m = f.machine("open", {
+    open: { feed: watch<"soon" | "never">()({ match: { soon: "closed", never: "lost" } }) },
+    closed: {},
+    lost: {},
+  })
+  const app = f.actor(m, {
+    clock,
+    watch: {
+      feed(_, { after }) {
+        after(Infinity, "never")
+        after(0, "soon")
+      },
+    },
+  })
+  expect(clock.pending).toBe(1)
+  expect(app.get().state).toBe("open")
+  clock.advance(0)
+  expect(app.get().state).toBe("closed")
+  app.stop()
+})

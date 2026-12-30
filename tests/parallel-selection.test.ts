@@ -265,6 +265,7 @@ it("never lends a new visit's descendants to a closed region handle", () => {
   const app = f.actor(model)
   const old = app.children.panel!
   const first = old.children.door!
+  expect(Object.keys(old.children)).toEqual(["door"])
   const snapshot = old.view
   app.view.send.hide?.()
   app.view.send.show?.()

@@ -1,0 +1,41 @@
+# Changes the runtime in one place at a time, and lists the changes that no test notices. A survivor
+# is a question and never fails a job, so nothing waits for this: read the log.
+name: Mutation
+
+on:
+  schedule:
+    - cron: "17 5 * * 0"
+  workflow_dispatch:
+  # A change to the run itself has to prove itself before it reaches main.
+  pull_request:
+    paths:
+      - .github/workflows/mutation.yml
+      - stryker.config.mjs
+      - tests/shard.mjs
+      - vitest.mutation.config.ts
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutation:
+    name: shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every shard starts with two minutes of unchanged tests, so many more would save little.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm test:mutate
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
