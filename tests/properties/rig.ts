@@ -119,7 +119,7 @@ export const settled = (value: number | "error"): Settled =>
     : { status: "done", value: { n: value } }
 const flat = (path: string) => path.replaceAll(/\[\w\]/g, "")
 /** Let replies cross the promises between a service and its actor. */
-const flush = () => new Promise((resolve) => setImmediate(resolve))
+export const flush = () => new Promise((resolve) => setImmediate(resolve))
 
 type Step = { status: string; tasks: Record<string, Promise<unknown>> }
 type Sends = Record<string, () => Step>
