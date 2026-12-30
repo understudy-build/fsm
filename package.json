@@ -91,7 +91,7 @@
     "test:unit": "pnpm build && vitest run",
     "test:dist": "pnpm build && vitest run --mode dist",
     "test:compiler": "vitest run --mode compiler",
-    "test:model": "tla tests/model/scheduler.tla.ts -workers 4",
+    "test:model": "ls tests/model/*.tla.ts | xargs -P 3 -n 1 tla -workers 1",
     "test:browser": "vitest run --config vitest.browser.config.ts",
     "test:apps": "pnpm build && node tests/apps/check.mjs",
     "test:package": "pnpm build && node tests/package/check.mjs",
