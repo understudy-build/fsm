@@ -1,14 +1,16 @@
 import { owner, type Owner } from "./owner.js"
 import { transaction, type Root, type TextBinding } from "./transaction.js"
 
-export type Location = {
+type Point = { line: number; column: number }
+export type Location = Point & {
   file: string
-  line: number
-  column: number
+  sources?: (Point & { path: string[]; via: Point[]; states?: readonly string[] })[]
   expression: string
   component: string
 }
 type Read = () => unknown
+// A detached row should retain its last snapshots, never a live list reader.
+export type RowSource = { items: WeakRef<Read>; site: Location }
 type Cell = { value: unknown }
 type Kind = "machine" | "actor" | "query" | "source" | "deferred"
 type Origin = { site: Location; kind: Kind; scope: WeakRef<Owner>; factory?: Location }
@@ -49,6 +51,8 @@ const cells = new WeakMap<Read, Cell>()
 const origins = new WeakMap<Cell, Origin>()
 const incoming = new WeakMap<Cell, Iterable<Cell>>()
 const sites = new WeakMap<Read, Entry>()
+const rows = new WeakMap<Text, Entry & RowSource>()
+const collections = new WeakMap<Read, Iterable<Cell>>()
 const nodes = new WeakMap<Node, Set<Entry>>()
 const visits = new WeakMap<object, number>()
 const factories = new WeakMap<object, Location | null>()
@@ -121,9 +125,11 @@ function identify(value: object) {
   return id
 }
 
-function sources(inputs: Iterable<Cell>) {
+function sources(inputs: Iterable<Cell>, list?: WeakRef<Read>) {
   const result: Resource[] = []
   const seen = new Set(inputs)
+  const items = list?.deref()
+  if (items) for (const cell of collections.get(items) ?? []) seen.add(cell)
   for (const cell of seen) {
     const origin = origins.get(cell)
     if (origin) {
@@ -183,18 +189,62 @@ export function unchanged(read: Read) {
   if (entry) entry.skipped = true
 }
 
+// A synchronous list prepares its rows before the list observer returns.
+// Queue its inputs first so rows see the right collection on commit.
+export function collection(read: Read, inputs: Iterable<Cell>) {
+  if (sites.get(read)?.target?.property === "rows")
+    transaction().writes.push(() => collections.set(read, inputs))
+}
+
+type Evaluation = { value: unknown; inputs: Iterable<Cell> }
+
 export function evaluated(
   read: Read,
-  {
-    value,
-    inputs,
-    text,
-  }: { value: unknown; inputs: Iterable<Cell>; text?: TextBinding | undefined },
+  observation: Evaluation & { text?: TextBinding | undefined },
 ) {
   const entry = sites.get(read)
   if (!entry) return
+  const { text } = observation
   if (text) entry.target = { node: text.node, property: "text" }
-  const before = text?.value
+  record(entry, observation)
+}
+
+// Fast rows share one selector, so identify each binding by its text node.
+export function row(
+  node: Text,
+  {
+    source,
+    value,
+    inputs = [],
+    used = true,
+  }: {
+    source?: RowSource | undefined
+    value: unknown
+    inputs?: Iterable<Cell>
+    used?: boolean
+  },
+) {
+  let entry = rows.get(node)
+  if (!entry && source) {
+    entry = { ...source, target: { node, property: "text" } }
+    rows.set(node, entry)
+  }
+  if (entry) record(entry, { value, inputs, text: node, list: used ? entry.items : undefined })
+}
+
+function displayed(text: TextBinding | Text | undefined) {
+  return text && ("node" in text ? text.value : text.data)
+}
+
+function record(
+  entry: Entry,
+  evaluation: Evaluation & {
+    text?: TextBinding | Text | undefined
+    list?: WeakRef<Read> | undefined
+  },
+) {
+  const { value, inputs, text, list } = evaluation
+  const before = displayed(text)
   const commit = journal()
   const { root, writes } = transaction()
   const changed = !entry.result || !Object.is(value, entry.result.value)
@@ -207,12 +257,12 @@ export function evaluated(
       if (!entries) nodes.set(node, (entries = new Set()))
       entries.add(entry)
       roots.set(entry, root)
-      if (changed && !entry.skipped && (!text || !entry.result || text.value !== before))
+      if (changed && !entry.skipped && (!text || !entry.result || displayed(text) !== before))
         next.write = property
       delete entry.skipped
     }
     entry.result = next
-    entry.inputs = sources(inputs)
+    entry.inputs = sources(inputs, list)
   })
 }
 

@@ -17,7 +17,7 @@ it("rechecks the screen on a child edit and leaves mixed React modules alone", a
     JSON.stringify({
       extends: "../tsconfig.json",
       compilerOptions: { jsxImportSource: "@understudy-build/fsm/dom" },
-      include: ["*.tsx"],
+      include: ["*.tsx", "*.ts"],
     }),
   )
   write(
@@ -44,6 +44,7 @@ it("rechecks the screen on a child edit and leaves mixed React modules alone", a
       </>
     }`
   write("controls.tsx", child)
+  write("routes.ts", 'export const open = () => import("./panel.js")')
   write(
     "react.tsx",
     `/** @jsxImportSource react */
@@ -67,6 +68,15 @@ it("rechecks the screen on a child edit and leaves mixed React modules alone", a
   }
   try {
     expect((await client.transformRequest("/react.tsx"))?.code).toContain("react/jsx-dev-runtime")
+    // The route stays lazy, but its source is already checkable. A change
+    // to the unopened panel's child must invalidate this entry too.
+    expect((await client.transformRequest("/routes.ts"))?.code).toContain("import(")
+    await edit(child.replace(disable, ""))
+    await expect(client.transformRequest("/routes.ts")).rejects.toThrow(
+      /panel.tsx.*Panel does not handle "on"/,
+    )
+    await edit(child)
+    await expect(client.transformRequest("/routes.ts")).resolves.toBeDefined()
     await client.transformRequest("/controls.tsx")
     await client.transformRequest("/panel.tsx")
     await edit(child.replace(disable, ""))

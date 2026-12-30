@@ -1,6 +1,15 @@
 import { rawBrowser } from "../model.js"
-import { actions, bind, derive, fixed, observe, readItem, TextRow } from "./bind.js"
-import { onDispose, owner, setup, type Owner } from "./owner.js"
+import {
+  actions,
+  bind,
+  derive,
+  fixed,
+  observe,
+  readItem,
+  TextRow,
+  type RowContext,
+} from "./bind.js"
+import { onDispose, owner, setup } from "./owner.js"
 import { populate } from "./structure.js"
 import { content, scalar } from "./text.js"
 import * as trace from "./trace.js"
@@ -8,6 +17,7 @@ import { batch, queueRef, restore, transaction } from "./transaction.js"
 export { aggregate } from "./aggregate.js"
 export { derive, fixed, lookup } from "./bind.js"
 export { edit } from "./edit.js"
+export { fields, update } from "./fields.js"
 export { keyed } from "./list.js"
 export { patch } from "./patch.js"
 export { branch } from "./structure.js"
@@ -106,7 +116,7 @@ function apply(value: unknown, write: (value: unknown) => void) {
 
 export function textRow(tag: string, label: (item: () => unknown) => unknown) {
   const view = { tag, read: () => label(readItem), display }
-  return <T>(value: T, parent: Owner) => new TextRow(value, { parent, label: view })
+  return <T>(value: T, context: RowContext) => new TextRow(value, { context, label: view })
 }
 
 function display(parent: ParentNode, { value, reactive }: { value: unknown; reactive: boolean }) {
@@ -197,6 +207,14 @@ export function jsx(
     }
     if (key.startsWith("on")) {
       listen(element, { event: key.slice(2).toLowerCase(), value, checks })
+    } else if (
+      typeof value === "string" &&
+      !tag.includes("-") &&
+      /^(role|class|(?:aria|data)-[a-z0-9-]+)$/.test(key)
+    ) {
+      // Detached literal attributes must already be present when a template
+      // is cloned. Keep property setters and custom elements in the commit.
+      element.setAttribute(key, value)
     } else if (key in element && key !== "style" && key !== "role") {
       let accepted: unknown
       function sync() {

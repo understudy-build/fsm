@@ -243,6 +243,8 @@ it("preserves short circuits, other inputs, accumulator dependencies and unknown
     "items.reduce((sum, id) => sum + counts[id] * sum, 0)",
     "items.reduce((sum, id) => sum + counts[other], 0)",
     "items.filter(id => id && counts[id]).length",
+    "items.filter(row => counts.has(keyFor(row))).length",
+    "items.filter(row => counts.has(row[field])).length",
   ]
   function compile(expression: string, optimize = true) {
     return lower(
@@ -353,4 +355,132 @@ it("keeps all occurrences of a repeated membership key in the count", () => {
   expect(screen.getByRole("status").textContent).toBe("2")
   fireEvent.click(button)
   expect(screen.getByRole("status").textContent).toBe("0")
+})
+
+it("indexes a shared key path once per mount while each total reads its own table and amount", () => {
+  const keys: number[] = []
+  const rows = [1, 2, 1].map((id, i) => ({
+    product: {
+      get id() {
+        keys.push(id)
+        return id
+      },
+    },
+    supplier: { id: i + 1 },
+    price: i + 1,
+  }))
+  const stock = store<ReadonlyMap<number, number>>(new Map([[1, 3]]))
+  const featured = store<ReadonlySet<number>>(new Set([1]))
+  function Order() {
+    const { data: quantities } = actor(stock)
+    const { data: selected } = actor(featured)
+    const count = rows.filter((item) => selected.has(item.product.id)).length
+    const sum = rows.reduce(
+      (total, row) => total + row.price * (quantities.get(row.product.id) ?? 0),
+      0,
+    )
+    const suppliers = rows.filter((item) => selected.has(item.supplier.id)).length
+    return (
+      <output>
+        Products {count}, suppliers {suppliers}, {sum} cents
+      </output>
+    )
+  }
+
+  for (let i = 0; i < 2; i++) {
+    keys.length = 0
+    stops.push(mount(document.body, () => <Order />))
+    expect(keys).toEqual([1, 2, 1])
+  }
+  const bills = () => screen.getAllByRole("status").map((output) => output.textContent)
+  const both = (value: string) => expect(bills()).toEqual([value, value])
+  both("Products 2, suppliers 1, 12 cents")
+  stock.view.send.replace(
+    new Map([
+      [1, 4],
+      [2, 1],
+    ]),
+  )
+  both("Products 2, suppliers 1, 18 cents")
+  featured.view.send.replace(new Set([2, 3]))
+  both("Products 1, suppliers 2, 18 cents")
+})
+
+it("discards a replacement sequence's shared membership when its preparation fails", () => {
+  const reads: number[] = []
+  function row(id: number) {
+    return {
+      get id() {
+        reads.push(id)
+        return id
+      },
+    }
+  }
+  const rows = store([row(1)])
+  const prices = store(
+    new Map([
+      [1, 5],
+      [2, 3],
+    ]),
+  )
+  function display(total: number) {
+    if (total === 6) throw new Error("Cannot display")
+    return total
+  }
+  function Order() {
+    const { data: items } = actor(rows)
+    const { data: price } = actor(prices)
+    const count = items.filter((item) => price.has(item.id)).length
+    const sum = items.reduce((total, row) => total + (price.get(row.id) ?? 0), 0)
+    return (
+      <output>
+        Items {count}, {display(sum)} cents
+      </output>
+    )
+  }
+
+  stops.push(mount(document.body, () => <Order />))
+  const bill = screen.getByRole("status")
+  const replacement = [row(2), row(2)]
+  reads.length = 0
+  expect(() => batch(() => rows.view.send.replace(replacement))).toThrow("Cannot display")
+  expect(bill.textContent).toBe("Items 1, 5 cents")
+  expect(reads).toEqual([2, 2])
+  reads.length = 0
+  prices.view.send.replace(new Map([[2, 4]]))
+  expect(bill.textContent).toBe("Items 2, 8 cents")
+  expect(reads).toEqual([2, 2])
+})
+
+it("keeps key reads and callbacks in source order for custom receivers", () => {
+  const calls: string[] = []
+  const rows = [1, 2].map((id) => ({
+    get id() {
+      calls.push(`id ${id}`)
+      return id
+    },
+  }))
+  const custom = store({
+    has(id: number) {
+      calls.push(`has ${id}`)
+      return id === 1
+    },
+    get(id: number) {
+      calls.push(`get ${id}`)
+      return 2 * id
+    },
+  })
+  function Order() {
+    const { data: table } = actor(custom)
+    const count = rows.filter((item) => table.has(item.id)).length
+    const sum = rows.reduce((total, row) => total + table.get(row.id), 0)
+    return (
+      <output>
+        Items {count}, {sum} cents
+      </output>
+    )
+  }
+  stops.push(mount(document.body, () => <Order />))
+  expect(screen.getByRole("status").textContent).toBe("Items 1, 6 cents")
+  expect(calls).toEqual(["id 1", "has 1", "id 2", "has 2", "id 1", "get 1", "id 2", "get 2"])
 })

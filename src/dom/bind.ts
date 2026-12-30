@@ -372,7 +372,16 @@ export function indexable(table: unknown, method: Method) {
 
 // One producer per list checks the keys its rows actually read. New
 // entries stay private until commit so failed renders cannot retain keys.
-export function lookup<T, K, V>(read: () => T, { method, select }: Access<T, K, V>) {
+export function lookup<T, K, V>(
+  read: () => T,
+  {
+    method,
+    select,
+    changes,
+  }: Access<T, K, V> & {
+    changes?: (before: T | undefined, next: T) => readonly K[] | undefined
+  },
+) {
   const scope = owner()
   const binding: Binding = { order: ++order, root: scope.root, prepare }
   let entries = new Map<K, Entry>()
@@ -489,6 +498,17 @@ export function lookup<T, K, V>(read: () => T, { method, select }: Access<T, K, 
         entry.forEach(work.add)
         if (work.parts) yield
       }
+      return
+    }
+    const keys = changes?.(committed, table)
+    if (keys) {
+      const changed: Entry[] = []
+      for (const key of keys) {
+        const entry = entries.get(key)
+        if (entry) changed.push(entry)
+      }
+      if (work.exclusive) stageEntries(table, changed)
+      else for (const entry of changed) stage(entry, select(table, entry.key))
       return
     }
     const hint = method !== "index" && change(committed, table)
@@ -622,6 +642,7 @@ type Label = {
   read: () => unknown
   display: (parent: Element, input: { value: unknown; reactive: boolean }) => TextBinding | void
 }
+export type RowContext = { parent: Owner; source?: trace.RowSource }
 
 export class TextRow<T> extends Owner implements Binding, Signal<T> {
   readonly order = ++order
@@ -634,8 +655,8 @@ export class TextRow<T> extends Owner implements Binding, Signal<T> {
   private cells: Cells
   private readonly target: TextBinding | void
 
-  constructor(value: T, { parent, label }: { parent: Owner; label: Label }) {
-    super(parent)
+  constructor(value: T, { context, label }: { context: RowContext; label: Label }) {
+    super(context.parent)
     this.value = value
     this.read = label.read
     this.range = document.createElement(label.tag)
@@ -654,7 +675,15 @@ export class TextRow<T> extends Owner implements Binding, Signal<T> {
             for (const cell of members(cells)) cell.subscribe(this)
           })
       }
-      return label.display(this.range, { value, reactive: this.used || !!cells })
+      const target = label.display(this.range, { value, reactive: this.used || !!cells })
+      if (!rawBrowser && process.env.NODE_ENV !== "production" && target)
+        trace.row(target.node, {
+          source: context.source,
+          value,
+          inputs: members(cells),
+          used: this.used,
+        })
+      return target
     })
   }
 
@@ -683,6 +712,8 @@ export class TextRow<T> extends Owner implements Binding, Signal<T> {
         this.used = used
       })
     writeText(this.target, value)
+    if (!rawBrowser && process.env.NODE_ENV !== "production")
+      trace.row(this.target.node, { value, inputs: members(next), used })
   }
 
   override dispose() {
@@ -755,10 +786,13 @@ class Observer<T> implements Binding {
   }
 
   private evaluate() {
-    return track(this.read, {
+    const result = track(this.read, {
       cells: undefined,
       item: this.scope.item,
     })
+    if (!rawBrowser && process.env.NODE_ENV !== "production")
+      trace.collection(this.read, members(result.inputs.cells))
+    return result
   }
 
   prepare() {

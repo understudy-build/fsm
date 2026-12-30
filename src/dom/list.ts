@@ -1,5 +1,5 @@
 import { rawBrowser } from "../model.js"
-import { bind, reader, stage, type TextRow } from "./bind.js"
+import { bind, reader, stage, type RowContext, type TextRow } from "./bind.js"
 import { owner, register, setup, type Owner } from "./owner.js"
 import { populate, region } from "./structure.js"
 import { content } from "./text.js"
@@ -72,7 +72,12 @@ function remove<T>(
       i++
     }
     if (i === rows.length && child === end) {
-      if (parent !== removing) parent.replaceChildren(end)
+      if (parent === removing) return
+      // WebKit renumbers every following marker on each removal, even in
+      // replaceChildren(). Leave the anchor in place and clear from the tail.
+      if (parent.nodeName === "UL" || parent.nodeName === "OL") {
+        for (let i = rows.length - 1; i >= 0; i--) rangeOf(rows[i]!).remove()
+      } else parent.replaceChildren(end)
       return
     }
   }
@@ -126,9 +131,9 @@ function place(range: Range, before: ChildNode) {
 
 export function keyed<T>(
   items: () => readonly T[],
-  view: { key: (item: T) => Key } & (
+  view: { key: (item: T) => Key; site?: trace.Location } & (
     | { text: string; attrs?: [string, string][]; label?: (value: T) => unknown }
-    | { binding: (value: T, parent: Owner) => TextRow<T> }
+    | { binding: (value: T, context: RowContext) => TextRow<T> }
     | { render: (item: () => T, key: Key) => Node }
     | { renderKey: (key: Key) => Node }
   ),
@@ -148,6 +153,9 @@ export function keyed<T>(
     for (const [name, value] of view.attrs) template.setAttribute(name, value)
   }
   const parent = owner()
+  const context: RowContext = { parent }
+  if (!rawBrowser && process.env.NODE_ENV !== "production" && view.site)
+    context.source = { items: new WeakRef(items), site: view.site }
   let container: Element | undefined
   register(parent, (removing) => {
     if ("text" in view) {
@@ -166,11 +174,13 @@ export function keyed<T>(
     if ("text" in row && "label" in view) {
       // The list is the sole producer. Publish the new item with its text.
       if (Object.is(row.value, value)) return
-      const label = content(view.label(value))
+      const next = view.label(value)
+      const label = content(next)
       transaction().writes.push(() => {
         row.value = value
         if (row.text.data !== label) row.text.data = label
       })
+      if (!rawBrowser && process.env.NODE_ENV !== "production") trace.row(row.text, { value: next })
     } else if ("version" in row) stage(row, value)
     else if ("item" in row && row.item) stage(row.item, value)
   }
@@ -318,9 +328,11 @@ export function keyed<T>(
           const element = template
             ? (template.cloneNode(false) as HTMLElement)
             : document.createElement(view.text)
+          let label: unknown = id
           if (view.label) {
             const value = suffix[offset]!
-            const text = document.createTextNode(content(view.label(value)))
+            label = view.label(value)
+            const text = document.createTextNode(content(label))
             element.appendChild(text)
             row = { range: element, text, value }
           } else {
@@ -329,13 +341,15 @@ export function keyed<T>(
             else element.textContent = String(id)
             row = element
           }
+          if (!rawBrowser && process.env.NODE_ENV !== "production")
+            trace.row(element.firstChild as Text, { source: context.source, value: label })
           // A plain label has no ref or cleanup. On rollback its detached
           // fragment can go away as a whole, without unlinking each child.
           if (!direct) group!.appendChild(element)
           else if (!direct.parent) direct.nodes.push(element)
           else direct.parent.insertBefore(element, end)
         } else if ("binding" in view) {
-          row = view.binding(suffix[offset]!, parent)
+          row = view.binding(suffix[offset]!, context)
           work.discard.push(row.range, row)
           group!.appendChild(row.range)
         } else {

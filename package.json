@@ -120,6 +120,7 @@
     "test:dist": "pnpm build && vitest run --mode dist",
     "test:compiler": "vitest run --mode compiler",
     "test:model": "tla tests/model/scheduler.tla.ts -workers 4",
+    "test:desk": "pnpm build && node tests/desk/check.mjs",
     "test:browser": "vitest run --config vitest.browser.config.ts",
     "test:apps": "pnpm build && node tests/apps/check.mjs",
     "test:package": "pnpm build && node tests/package/check.mjs",

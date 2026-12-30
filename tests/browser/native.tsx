@@ -71,23 +71,27 @@ it("preserves focus, selection and local edits when a focused row moves", () => 
   }
 })
 
-it("publishes only the current 30,000 results while other controls stay live", async () => {
+it("publishes only the current 30,000 results while video frames keep playing", async () => {
   const search = f.machine(
-    { state: "open", data: "" },
+    { state: "open", data: "initial" },
     {
       open: f.on(f.data<string>, { edit: f.stay((_, value: string) => value) }),
     },
   )
-  const player = f.machine("playing", { playing: { pause: "paused" }, paused: { play: "playing" } })
+  const player = f.machine(
+    { state: "playing", data: 0 },
+    { playing: f.on(f.data<number>, { present: f.stay((_, frame: number) => frame) }) },
+  )
+  const playback = f.actor(player)
   const rows = Array.from({ length: 30_000 }, (_, i) => i)
   const started = Promise.withResolvers<void>()
   function results(term: string) {
-    started.resolve()
+    if (term === "old") started.resolve()
     return rows.map((i) => term + i)
   }
   function Page() {
     const input = machine(search)
-    const playback = machine(player)
+    const video = actor(playback)
     const term = deferred(input.data)
     const matches = term ? results(term) : []
     return (
@@ -98,7 +102,8 @@ it("publishes only the current 30,000 results while other controls stay live", a
           value={input.data}
           onInput={(e) => input.send.edit(e.currentTarget.value)}
         />
-        <button onClick={playback.send.pause ?? playback.send.play}>{playback.state}</button>
+        <video aria-label="Preview" muted playsInline />
+        <output aria-label="Presented frames">{video.data}</output>
         <ul aria-label="Results" aria-busy={input.data !== term}>
           {matches.map((name) => (
             <li key={name}>{name}</li>
@@ -108,24 +113,58 @@ it("publishes only the current 30,000 results while other controls stay live", a
     )
   }
   const close = mount(document.body, () => <Page />)
+  // Keep the source local and deterministic. The browser still captures,
+  // plays and presents the stream through its native video pipeline.
+  const canvas = document.createElement("canvas")
+  const context = canvas.getContext("2d")!
+  const stream = canvas.captureStream(60)
+  let animation = 0
+  let frame = 0
+  function draw() {
+    context.fillStyle = frame++ % 2 ? "blue" : "gold"
+    context.fillRect(0, 0, canvas.width, canvas.height)
+    animation = requestAnimationFrame(draw)
+  }
+  const page = within(document.body)
+  const video = page.getByLabelText<HTMLVideoElement>("Preview")
+  const list = page.getByRole("list")
+  const visible: string[] = []
+  const changes = new MutationObserver(() =>
+    visible.push(list.firstElementChild?.textContent ?? ""),
+  )
+  function presented() {
+    return new Promise<number>((resolve) => {
+      video.requestVideoFrameCallback((_, { presentedFrames }) => {
+        playback.view.send.present(presentedFrames)
+        resolve(presentedFrames)
+      })
+    })
+  }
   try {
-    const page = within(document.body)
     const searchbox = page.getByRole<HTMLInputElement>("searchbox")
-    const toggle = page.getByRole("button")
-    const list = page.getByRole("list")
+    const counter = page.getByRole("status", { name: "Presented frames" })
     const edit = (value: string) => fireEvent.input(searchbox, { target: { value } })
+    expect(list.childElementCount).toBe(rows.length)
+    expect(list.firstElementChild?.textContent).toBe("initial0")
+    changes.observe(list, { childList: true })
+    video.srcObject = stream
+    draw()
+    await video.play()
+    const first = await presented()
     edit("old")
     await started.promise
-    fireEvent.click(toggle)
-    expect(toggle.textContent).toBe("paused")
     edit("new")
+    const next = await presented()
+    expect(next).toBeGreaterThan(first)
+    expect(counter.textContent).toBe(String(next))
     expect(searchbox.value).toBe("new")
     expect(list.getAttribute("aria-busy")).toBe("true")
-    expect(list.childElementCount).toBe(0)
+    expect(list.firstElementChild?.textContent).toBe("initial0")
     await vi.waitFor(() => expect(list.getAttribute("aria-busy")).toBe("false"), {
       timeout: 10_000,
     })
     expect(list.childElementCount).toBe(rows.length)
+    expect(visible).toEqual(["new0"])
     expect(list.firstElementChild?.textContent).toBe("new0")
     expect(list.lastElementChild?.textContent).toBe("new29999")
     // Exercise teardown with live list markers in the layout tree.
@@ -134,9 +173,135 @@ it("publishes only the current 30,000 results while other controls stay live", a
     expect(list.isConnected).toBe(false)
     expect(list.childElementCount).toBe(rows.length)
   } finally {
+    changes.disconnect()
+    cancelAnimationFrame(animation)
+    video.srcObject = null
+    for (const track of stream.getTracks()) track.stop()
     close()
+    playback.stop()
   }
-}, 15_000)
+}, 30_000)
+
+it("traces keyed text, labels and lookups to each row's own committed inputs", () => {
+  type Item = { id: string; label: string | number }
+  const inventory = f.machine(
+    {
+      state: "open",
+      data: [
+        { id: "tea", label: 7 },
+        { id: "coffee", label: "Coffee" },
+      ],
+    },
+    {
+      open: f.on(f.data<readonly Item[]>, {
+        replace: f.stay((_, items: readonly Item[]) => items),
+      }),
+    },
+  )
+  const orders = f.machine(
+    { state: "open", data: new Map<string, number>() },
+    {
+      open: f.on(f.data<ReadonlyMap<string, number>>, {
+        add: f.stay((before, id: string) => new Map(before).set(id, (before.get(id) ?? 0) + 1)),
+      }),
+    },
+  )
+  const catalog = f.actor(inventory)
+  const basket = f.actor(orders)
+  function Shop() {
+    const products = actor(catalog)
+    const counts = actor(basket)
+    return (
+      <>
+        <ul aria-label="Keys">
+          {products.data.map((item) => (
+            <li key={item.id}>{item.id}</li>
+          ))}
+        </ul>
+        <ul aria-label="Labels">
+          {products.data.map((item) => (
+            <li key={item.id} class="title">
+              {item.label}
+            </li>
+          ))}
+        </ul>
+        <ul aria-label="Quantities">
+          {products.data.map((item) => (
+            <li key={item.id}>{counts.data.get(item.id) ?? 0}</li>
+          ))}
+        </ul>
+      </>
+    )
+  }
+  const close = mount(document.body, () => <Shop />)
+  try {
+    const rows = (name: string) =>
+      within(within(document.body).getByRole("list", { name })).getAllByRole("listitem")
+    const key = rows("Keys")[0]!
+    const label = rows("Labels")[0]!
+    const [tea, coffee] = rows("Quantities")
+    expect(inspect(key)?.bindings[0]).toMatchObject({
+      site: { expression: "item.id", component: "Shop" },
+      value: "tea",
+      write: "text",
+      resources: [{ site: { expression: "actor(catalog)" } }],
+    })
+    expect(inspect(label)?.bindings[0]).toMatchObject({
+      site: { expression: "item.label" },
+      value: 7,
+      write: "text",
+    })
+    basket.view.send.add("tea")
+    expect(tea!.textContent).toBe("1")
+    const update = inspect(tea!.firstChild!)!
+    expect(update.bindings[0]).toMatchObject({
+      site: { expression: "counts.data.get(item.id) ?? 0" },
+      value: 1,
+      write: "text",
+    })
+    expect(update.bindings[0]!.resources.map(({ site }) => site.expression).sort()).toEqual([
+      "actor(basket)",
+      "actor(catalog)",
+    ])
+    expect(update.commit.bindings.filter((entry) => entry.write)).toMatchObject([
+      { value: 1, write: "text" },
+    ])
+    expect(inspect(coffee!)?.bindings[0]?.value).toBe(0)
+    const items = [
+      { id: "coffee", label: "Espresso" },
+      { id: "tea", label: "7" },
+    ]
+    catalog.view.send.replace(items)
+    expect(rows("Labels")[1]).toBe(label)
+    expect(inspect(label)?.bindings[0]).toMatchObject({
+      value: "7",
+      changed: true,
+      resources: [{ snapshot: { data: items } }],
+    })
+    expect(inspect(label)?.bindings[0]?.write).toBeUndefined()
+    expect(inspect(label)?.commit.bindings).toContainEqual(
+      expect.objectContaining({ value: "Espresso", write: "text" }),
+    )
+    expect(rows("Quantities")[1]).toBe(tea)
+    const espresso = rows("Labels")[0]!
+    const committed = inspect(espresso)
+    const invalid = {
+      id: "tea",
+      get label(): string {
+        throw new Error("Missing price")
+      },
+    }
+    expect(() =>
+      batch(() => catalog.view.send.replace([{ id: "coffee", label: "Mocha" }, invalid])),
+    ).toThrow("Missing price")
+    expect(espresso.textContent).toBe("Espresso")
+    expect(inspect(espresso)).toEqual(committed)
+  } finally {
+    close()
+    catalog.stop()
+    basket.stop()
+  }
+})
 
 it("explains committed updates through a child component and releases a borrowed actor", () => {
   const count = f.machine(
@@ -231,6 +396,9 @@ it("shows which control bindings a state change ran, retaining the previous comm
     const output = within(document.body).getByRole("status")
     const initial = inspect(output)!
     expect(initial.commit.patches[0]?.reason).toBe("Initial mount")
+    expect(initial.bindings[0]?.site.sources).toMatchObject([
+      { path: ["state"], states: expect.arrayContaining(["off", "on"]), via: [] },
+    ])
     fail = true
     expect(() => batch(() => session.view.send.start?.())).toThrow("Cannot format")
     expect(inspect(output)).toEqual(initial)
@@ -251,7 +419,11 @@ it("distinguishes a stopped workflow from a released observer across factory mod
   const client = new QueryClient()
   client.setQueryData(["draft", "work", "notes"], "Budget")
   const store = { account: "work", read: async () => "Budget", write: async () => {} }
-  const work = documents({ client, store })
+  function workspace(client: QueryClient) {
+    const views = documents({ client, store })
+    return views
+  }
+  const work = workspace(client)
   const close = mount(document.body, () => (
     <>
       <work.Editor id="notes" />
@@ -269,7 +441,7 @@ it("distinguishes a stopped workflow from a released observer across factory mod
       kind: "query",
       site: { component: "SavedDocument" },
       owner: "external",
-      factory: { expression: expect.stringContaining("documents(") },
+      factory: { expression: "workspace(client)" },
     })
     expect(status()).toMatchObject({
       kind: "machine",

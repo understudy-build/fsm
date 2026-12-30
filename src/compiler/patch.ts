@@ -21,42 +21,60 @@ function child(base: Path | undefined, field: string) {
   return base && { plan: base.plan, fields: [...base.fields, field] }
 }
 
-// Pick a patch by the *observed* pair of states. A batch or an automatic
-// transition can connect any two snapshots, even without a direct edge.
-function delta(rows: Scalar[][]) {
-  const full = rows[0]!.map((_, i) => i)
+// The same indices change in both directions. Store one triangle, omit
+// the diagonal and share identical lists across all observed state pairs.
+function differences(rows: Scalar[][], costs: number[]) {
   const shared = new Map<string, number>()
   const patches: number[][] = []
-  function add(indices: number[]) {
-    const key = indices.join(",")
-    let index = shared.get(key)
-    if (index === undefined) {
-      index = patches.length
-      patches.push(indices)
-      shared.set(key, index)
+  const pairs: number[] = []
+  let skipped = 0
+  for (const [hi, before] of rows.entries()) {
+    for (let lo = 0; lo < hi; lo++) {
+      const after = rows[lo]!
+      const indices: number[] = []
+      for (const [index, value] of before.entries()) {
+        if (Object.is(value, after[index])) skipped += 2 * costs[index]!
+        else indices.push(index)
+      }
+      const key = indices.join(",")
+      let id = shared.get(key)
+      if (id === undefined) {
+        id = patches.length
+        shared.set(key, id)
+        patches.push(indices)
+      }
+      pairs.push(id)
     }
-    return index
   }
-
-  // Generating a square table for hundreds of independent states would
-  // cost more than rechecking every control when the state changes.
-  if (rows.length > 32) return ""
-  const table = rows.map((before) =>
-    rows.map((after) => add(full.filter((i) => !Object.is(before[i], after[i])))),
-  )
-  // Self-transitions need no state-only work. Many small views have the
-  // same patch between every pair of distinct rows.
-  if (patches.length <= 2) return ",diff:()=>" + JSON.stringify(patches[1] ?? [])
-  return `,diff:((p,t)=>(a,b)=>p[t[a][b]])(${JSON.stringify(patches)},${JSON.stringify(table)})`
+  if (!skipped) return { code: "", skipped }
+  if (patches.length === 1)
+    return { code: `,diff:(p=>()=>p)(${JSON.stringify(patches[0])})`, skipped }
+  const lists = JSON.stringify(patches)
+  if (patches.length === pairs.length) return { code: `,diff:(p=>i=>p[i])(${lists})`, skipped }
+  let code = `,diff:((p,t)=>i=>p[t[i]])(${lists},[${pairs.join(",")}])`
+  // Printable one-byte IDs. Count the decoder and any JSON escapes too.
+  if (patches.length <= 62) {
+    const ids = String.fromCharCode(...pairs.map((id) => id + 65))
+    const packed = `,diff:((p,t)=>i=>p[t.charCodeAt(i)-65])(${lists},${JSON.stringify(ids)})`
+    if (packed.length < code.length) code = packed
+  }
+  return { code, skipped }
 }
 
-function emit({ selectors, states, actions }: Plan) {
-  const inputs = [...selectors.values()]
+// Compare emitted code against the expression work saved over a short run.
+// Equal weight per observed row pair includes batches and same-state visits.
+// These are source-size estimates, not predictions of a minifier or workload.
+const updates = 16
+const patchBytes = 384 // Approximate minified production patch() body, once per module.
+const observer = 12 // A separate derive/read call per extra subscription.
+
+function index(plan: Plan, inputs: Expression[]) {
+  const { states, actions } = plan
+  if (!states.size || states.size * inputs.length > 4096) return
   const rows: Scalar[][] = []
   const groups = new Map<string, number>()
   // A borrowed session or optional action can disagree with the inferred
-  // availability. Check each snapshot before trusting its row. One shared
-  // mask avoids repeating every action in every case of a large switch.
+  // availability. Check each snapshot before trusting its row.
   const guards = [...actions]
   const availability = guards
     .map((name, i) => `(!!v.send[${JSON.stringify(name)}]<<${i})`)
@@ -66,10 +84,11 @@ function emit({ selectors, states, actions }: Plan) {
   for (const [state, available] of states) {
     const values = inputs.map((input) => input.evaluate(state, available))
     const key = JSON.stringify(values)
-    let index = groups.get(key)
-    if (index === undefined) {
-      index = rows.length
-      groups.set(key, index)
+    let id = groups.get(key)
+    if (id === undefined) {
+      id = rows.length
+      if (id === 32) return
+      groups.set(key, id)
       rows.push(values)
     }
     const expected = guards.reduce(
@@ -77,11 +96,34 @@ function emit({ selectors, states, actions }: Plan) {
       0,
     )
     cases.push(
-      `case ${JSON.stringify(state)}:return ${mask ? "m===" + expected + "?" + index + ":-1" : index};`,
+      `case ${JSON.stringify(state)}:return ${mask ? "m===" + expected + "?" + id + ":-1" : id};`,
     )
   }
-  const projections = inputs.map((input) => "v=>" + input.code)
-  return `{index:v=>{${mask}switch(v.state){${cases.join("")}}return -1},select:[${projections.join(",")}]${delta(rows)}}`
+  const lookup = `,index:v=>{${mask}switch(v.state){${cases.join("")}}return -1}`
+  const costs = inputs.map((input) => input.code.length)
+  const total = costs.reduce((sum, cost) => sum + cost, 0)
+  const diff = differences(rows, costs)
+  const same = (updates * total) / rows.length
+  const across = (updates * diff.skipped) / (rows.length * rows.length)
+  const code = lookup + (across > diff.code.length ? diff.code : "")
+  const saving = same + Math.max(0, across - diff.code.length) - lookup.length
+  return { code, saving }
+}
+
+function choose(plan: Plan, shared: boolean) {
+  const inputs = [...plan.selectors.values()]
+  if (inputs.length === 1) return
+  const selectors = inputs.map((input) => "v=>" + input.code)
+  const ordered = `select:[${selectors.join(",")}]`
+  const table = index(plan, inputs)
+  const indexed = table && table.saving > 0 ? table : undefined
+  // Compare the same expression bodies on both paths. Single-letter names
+  // estimate local identifiers after minification.
+  const direct = selectors.map((expr) => `d(()=>(${expr})(v()))`).join(",")
+  const separate = direct.length + updates * observer * (inputs.length - 1)
+  const grouped = ordered.length + (shared ? 0 : patchBytes) - (indexed?.saving ?? 0)
+  if (separate <= grouped) return
+  return `{${ordered}${indexed?.code ?? ""}}`
 }
 
 type Context = Pick<ReturnType<typeof syntax>, "binding" | "fresh" | "edits" | "print"> & {
@@ -213,16 +255,16 @@ export function patches({ states, binding, fresh, edits, helper, print }: Contex
   function finish(node: t.VariableDeclarator) {
     const plan = plans.get(node)
     if (!plan?.selectors.size || !node.init) return
-    // A single decision has no other bindings to skip. Use a direct reader
-    // so the bundler can eliminate the patch runtime from small screens.
-    if (plan.selectors.size === 1) {
-      const [input] = plan.selectors.values()
-      const read = `()=>(v=>${input!.code})(${plan.view}())`
-      edits.set(node, `${print(node)},${plan.name}=[${helper("derive")}(${read})]`)
+    const code = choose(plan, definitions.length > 0)
+    if (!code) {
+      const direct = [...plan.selectors.values()].map(
+        (input) => `${helper("derive")}(()=>(v=>${input.code})(${plan.view}()))`,
+      )
+      edits.set(node, `${print(node)},${plan.name}=[${direct.join(",")}]`)
       return
     }
     const name = fresh("plan")
-    definitions.push(`const ${name}=${emit(plan)};`)
+    definitions.push(`const ${name}=${code};`)
     edits.set(node, `${print(node)},${plan.name}=${helper("patch")}(${plan.view},${name})`)
   }
 

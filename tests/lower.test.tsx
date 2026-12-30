@@ -172,8 +172,8 @@ function View() {
 it("shares an inert tree without reusing DOM owned by another mount", () => {
   function Article() {
     return (
-      <article>
-        <header>
+      <article class="recipe" aria-label="Salt &amp; pepper">
+        <header data-kind="card">
           <h2>Salt &amp; pepper</h2>
           <p>Season to taste</p>
         </header>
@@ -182,11 +182,16 @@ it("shares an inert tree without reusing DOM owned by another mount", () => {
   }
   const first = dom.mount(document.body, () => <Article />)
   const heading = screen.getByRole("heading", { name: "Salt & pepper" })
+  const card = screen.getByRole("article", { name: "Salt & pepper" })
+  expect(card.className).toBe("recipe")
+  expect(heading.parentElement?.dataset.kind).toBe("card")
+  card.className = "changed"
   heading.textContent = "Changed"
   const second = dom.mount(document.body, () => <Article />)
   try {
     expect(screen.getByRole("heading", { name: "Salt & pepper" })).not.toBe(heading)
     first()
+    expect(screen.getByRole("article").className).toBe("recipe")
     expect(screen.getByRole("heading", { name: "Salt & pepper" })).toBeDefined()
   } finally {
     first()

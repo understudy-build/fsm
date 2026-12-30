@@ -272,12 +272,16 @@ Deduplicate identical patches. Emit direct JavaScript for small views and compac
 shared operations when they reduce the whole bundle, including the interpreter. Both encodings
 stage changes through the same transaction. The inspector can display either as a patch.
 
-The current compiler uses a direct reader for a single decision. For multiple decisions it
-indexes the outputs of state tests, action guards and scalar alternatives by the two observed
-snapshots. It shares identical patch lists and caps the table at 32 distinct output rows.
-Larger tables synchronize all decisions on a row change. Guards beyond the 32-action mask
-use ordinary reactive readers. Unknown states or unexpected actions force synchronization.
-These thresholds bound generated code. They do not predict the final bundle size.
+The [planner](../src/compiler/patch.ts) compares direct readers, one ordered pass and an index
+over pairs of observed output rows. The index stores one triangle because both directions change
+the same bindings. It shares identical lists and uses single-byte IDs when the table and its decoder
+together cost less than the literal indices.
+
+The estimate charges the patch helper once per module and weighs the generated code against
+selector work skipped over 16 updates, giving each pair of rows equal weight. Actual traffic and
+minification can differ. The planner stops building an index above 32 distinct rows or 4,096
+state-selector pairs. Guards beyond one 32-bit availability mask use ordinary readers.
+Unknown states or unexpected actions force synchronization.
 
 ### Choose the work for each update
 
@@ -304,12 +308,21 @@ For example, a quantity edit can update one line and the subtotal, then recomput
 threshold. Fall back to the original calculation when an edit changes ordering, escapes analysis
 or would change arithmetic results. Floating-point addition can depend on iteration order.
 
-The current compiler clones nested, attribute-free inert HTML and specializes some `filter`
-counts and `reduce` totals with one indexed input per item. In native TSX it recognizes direct
-`stay` mappers that copy a Map and set one key or copy a Set and add or toggle one member.
-Each mount verifies the preceding collection by identity. The runtime scans keys when history
-is missing or a key occurs more than once in a total. Changed sequences and inexact arithmetic
-use a fresh fold. Arbitrary mapper writes across modules remain outside this analysis.
+The [entry graph](../src/compiler/graph.ts) follows static imports, re-exports and literal dynamic
+imports. It connects a mounted model to inline and named `stay` and `to` mappers in native TSX or
+imported TypeScript. The compiler indexes reads such as `view.data.price` when a spread copy
+replaces fewer fields than the screen reads. The first copy checks every observed field because
+spreading an arbitrary object can drop inherited properties. Later copies can narrow the update
+when the previous object is a known literal result and matches this mount's committed input.
+
+A fresh Map or Set copy can carry a single-key edit for a set, add, delete or toggle. Counts and
+integer sums prepared together can share a membership index for the same immutable array and
+key path. Each calculation keeps its own inputs and contributions. Duplicate keys, gaps in
+history, changes in order and inexact arithmetic require a scan or a fresh fold.
+
+Nested inert HTML can include literal `class`, `role`, `data-*` and `aria-*` attributes.
+Each mount clones a private original. Refs, listeners, custom elements and other property writes
+keep their normal lifecycle.
 
 Use conservative evaluation across unknown module boundaries. Reject syntax that would silently
 lose a reactive read or a resource lifetime, with a diagnostic at the original expression.
@@ -399,7 +412,8 @@ Save does not handle "failed".
 
 Track each `machine()` or `actor()` binding by its origin. Follow aliases, props and imported
 children that receive that view. Combine evidence only for a proven shared origin within the
-same screen. A retry button on a different route cannot satisfy the current screen's obligation,
+same screen. In a `switch`, pass only the states that can reach each case, including fallthrough.
+A `break` continues after the switch. A return or throw ends that path. A retry button on a different route cannot satisfy the current screen's obligation,
 even when both borrow the same actor. Two document sessions can have identical types while
 only one offers a retry button.
 
@@ -433,7 +447,8 @@ covers the supplied data and schedules. Use browser tests for focus, hit testing
 
 In development, `inspect(node)` from `@understudy-build/fsm/dom/inspect` connects a binding
 to the original TSX, component and actor visit. Each binding records the inputs that produced
-its displayed value. The root keeps the latest committed evaluations, changes, writes, control
+its displayed value, including optimized text and label rows. Static source paths show the
+declarations and possible states behind a binding. Runtime inputs show which sources it read. The root keeps the latest committed evaluations, changes, writes, control
 patches and aggregate decisions. A failed preparation leaves the previous report intact.
 
 For a captured dependency, show the supplying factory call, the component that observes it
@@ -457,7 +472,7 @@ actor state and attaching to existing nodes.
 | 5. Interruptible preparation        | Replace 30,000 search results while typing and playing video. Publish only current results and let unrelated playback updates proceed.                                    |
 | 6. Inspection and behavioral checks | Trace a text write to its source and a borrowed service to its owner. Reproduce a miswired Retry control and a checkout with no exit.                                     |
 
-Run the [application composition checks](./application-composition.md#what-the-prototypes-established)
+Run the [application composition checks](./application-composition.md#run-the-application-checks)
 against a split production build. Delay a route import and navigate elsewhere. A late success
 or failure must leave the new page intact. Repeat after shutdown and verify that no page mounts.
 Verify that the initial bundle excludes unopened screens and that coverage still checks their
@@ -471,8 +486,13 @@ latency separately.
 
 Run `pnpm bench:dom` for the [matched Chromium workloads](../benchmarks/dom.mjs). Each build
 runs the same 1,000-row screens. The benchmark reports the median of three trials, including
-the JavaScript heap delta after disposal and garbage collection. It measures the next frame
-callback after a synthetic click. Measuring presentation latency requires a separate paint trace.
+the JavaScript heap delta after disposal and garbage collection. A separate trusted click measures
+the interval from mouse release to the frame reported by Chromium's compositor. A sample requires
+matching event and frame timestamps. This measures presentation in a headless browser.
+
+Run `pnpm test:browser` with the Playwright browsers installed. The search check plays a local
+canvas stream in a video element while replacing 30,000 mounted results. A presented frame must
+advance before the new list commits, and the abandoned search must never appear.
 
 ### Evidence and scope
 

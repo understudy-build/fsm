@@ -1,9 +1,15 @@
 import type { ESTree as t } from "vite"
 
-function path(node: t.Node): string | undefined {
-  if (node.type === "Identifier") return node.name
-  if (node.type === "MemberExpression" && !node.computed && !node.optional) return path(node.object)
-  return undefined
+// Only public, static fields identify the same key across two callbacks.
+// The parameter name and the spelling of the source expression can differ.
+function path(node: t.Node) {
+  let fields = ""
+  while (node.type === "MemberExpression" && !node.computed && !node.optional) {
+    if (node.property.type !== "Identifier") return
+    fields = "." + node.property.name + fields
+    node = node.object
+  }
+  return node.type === "Identifier" ? { root: node.name, fields } : undefined
 }
 
 export function access(node: t.Node) {
@@ -31,7 +37,7 @@ type Lookup = NonNullable<ReturnType<typeof access>>
 // value. No captured scalars, other rows, callback index or opaque calls.
 // Keep a lookup behind a short circuit in the original expression.
 function contribution(expr: t.Node, item: string) {
-  let input: (Lookup & { node: t.Node }) | undefined
+  let input: (Lookup & { node: t.Node; path: string }) | undefined
   function visit(node: t.Node, eager: boolean): boolean {
     if (node.type === "TSNonNullExpression" || node.type === "TSAsExpression")
       return visit(node.expression, eager)
@@ -47,9 +53,10 @@ function contribution(expr: t.Node, item: string) {
       )
     }
     const lookup = access(node)
-    if (!lookup) return path(node) === item
-    if (!eager || input || path(lookup.key) !== item || !path(lookup.table)) return false
-    input = { ...lookup, node }
+    if (!lookup) return path(node)?.root === item
+    const key = path(lookup.key)
+    if (!eager || input || key?.root !== item || !path(lookup.table)) return false
+    input = { ...lookup, node, path: key.fields }
     return true
   }
   return visit(expr, true) ? input : undefined
@@ -113,6 +120,7 @@ export function aggregate(
   const table = selector(input.table)
   if (!table.live) return
   const key = text(input.key)
+  const membership = input.method === "index" ? "" : `path:${JSON.stringify(input.path)},`
   const value = fresh("value")
   const index = fresh("table")
   const read = input.method === "index" ? "[k]" : `.${input.method}(k)`
@@ -123,7 +131,7 @@ export function aggregate(
     original.slice(input.node.end - term.start)
   return `${helper("aggregate")}(${selector(call.callee.object).get},{
     ${site ? "site:" + site(expr) + "," : ""}operation:"${method}",fallback:${fallback},
-    table:${table.get},key:${item.name}=>(${key}),method:"${input.method}",select:(${index},k)=>${index}${read},
+    table:${table.get},${membership}key:${item.name}=>(${key}),method:"${input.method}",select:(${index},k)=>${index}${read},
     amount:(${item.name},${value})=>(${amount})${count ? "?1:0" : ""}
   })`
 }

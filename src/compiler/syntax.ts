@@ -142,7 +142,10 @@ export function syntax(code: string, file: string) {
       `${file}:${row}:${column + 1} ${message}\n> ${row} | ${code.split("\n")[row - 1]}\n${" ".repeat(column + String(row).length + 5)}^`,
     )
   }
-  const { program, errors } = parseSync(file, code, { lang: "tsx", preserveParens: false })
+  const { program, errors } = parseSync(file, code, {
+    lang: file.endsWith(".tsx") ? "tsx" : "ts",
+    preserveParens: false,
+  })
   const error = errors[0]
   if (error) fail(error.labels[0] ?? program, error.message)
   const { binding, fresh } = lexical(program)

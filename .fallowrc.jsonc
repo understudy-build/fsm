@@ -11,6 +11,8 @@
     "benchmarks/problems/*/{plain,xstate,xstate6,fsm,rules}.ts",
     "tests/package/batch.mjs",
     "tests/package/dom.mjs",
+    "tests/desk/demo.ts",
+    "tests/desk/fixture.ts",
     "tests/unread.ts",
     // check.mjs copies it into each app.
     "tests/apps/places.ts",

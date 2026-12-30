@@ -86,7 +86,8 @@ In the [notebook](../examples/dom-demo.tsx), two calls to
 [`documents({ client, store })`](../examples/auto-save-dom.tsx) share a query client.
 Both accounts use the ID `notes`. The account in the query key keeps their reads and saves
 separate. Each editor and [preview](../examples/draft-preview.tsx) owns one observer.
-The application mounts the client and releases it on shutdown.
+The application mounts the client and releases it on shutdown. Calling `client.mount()`
+during preparation, even through a known helper, produces a build error.
 
 Install `@tanstack/query-core@^5.108.11` to use `query(client, options)` from
 `@understudy-build/fsm/query`. From this repository, run `pnpm demo:dom` and open the printed
@@ -128,8 +129,10 @@ if (import.meta.env.DEV) {
 
 `inspect(node)` finds bindings on the node and its direct text and comment children. It returns
 `undefined` when none are recorded. Select the element that owns a property or text binding.
+For a keyed label, inspect the row or its text node.
 
 - `bindings` gives each expression's original TSX file, line, column, component and last result.
+  When available, `site.sources` traces local declarations, field paths and possible states.
   Its `resources` describe the inputs when that expression last ran. An unchanged label can still
   show an earlier actor visit. A known `factory` points to the call that supplied the component.
 - `commit` describes the root's latest committed work. Compare `bindings[].changed` with
@@ -171,9 +174,13 @@ simulated services. Test independent asynchronous work, focus and layout in a br
 
 ## Measure a collection update
 
+Keep data immutable. For a mapper like `f.stay(before => ({ ...before, qty: before.qty + 1 }))`,
+the compiler can skip bindings that read only other fields. Named mappers in imported TypeScript
+files work too. A batch that skips a snapshot checks every observed field.
+
 Keep input collections immutable. For a quantity edit such as
 `f.stay((before, id: number) => new Map(before).set(id, (before.get(id) ?? 0) + 1))`,
-the compiler can identify the changed key in native TSX. When a mount observed the exact
+the compiler can identify the changed key. When a mount observed the exact
 previous map, it can refresh that row and update an integer subtotal. Copying the map still
 takes time proportional to its size. Opaque replacements and skipped snapshots require a scan.
 A reorder or inexact sum can require a fresh left-to-right calculation.
@@ -181,5 +188,6 @@ A reorder or inexact sum can require a fresh left-to-right calculation.
 Run `pnpm bench:dom` in this repository with Playwright Chromium installed. It exercises
 selection and pricing on 1,000 rows and verifies the visible results
 in both builds. Compare sparse edits, bulk edits and first mount separately. Maintaining the
-index costs time and memory. The frame measurement ends at the next animation callback, before
-the browser necessarily paints.
+index costs time and memory. The `presentation` column measures a separate trusted click from
+mouse release to compositor presentation in headless Chromium. The benchmark requires the click
+and its presented frame to have matching end timestamps.

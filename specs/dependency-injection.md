@@ -317,8 +317,11 @@ The application owns the query client across all documents.
   and actor visit that produced them, including across an `await`.
 - **Diagnostics.** TypeScript checks missing and incompatible service arguments at factory calls.
   The [compiler](./rendering-framework.md#compile-component-factories-and-lazy-routes)
-  flags direct calls to `QueryClient.mount()` during preparation. The [development inspector](./rendering-framework.md#explain-a-commit)
-  reports the supplying factory when known and distinguishes a stopped machine from a released observer.
+  follows direct and imported helpers called during preparation. It reports a known
+  `QueryClient.mount()` at the preparation call and identifies the original operation. Startup,
+  event handlers and disposal callbacks have separate lifetimes. The
+  [development inspector](./rendering-framework.md#explain-a-commit) follows delegated factories
+  and named returns. It leaves the supplier unknown if unrelated calls return the same component.
 
 ## Acceptance criteria
 

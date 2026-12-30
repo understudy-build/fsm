@@ -306,3 +306,111 @@ it("retains live controls when a workflow exceeds one action mask", () => {
     app.close()
   }
 })
+
+it("keeps cheap decisions direct when a state index would outweigh the work it saves", () => {
+  const app = mount(
+    `
+    import * as f from "@understudy-build/fsm"
+    import { machine, mount } from "@understudy-build/fsm/dom"
+    const toggle = f.machine("open", {
+      open: {toggle: "a_long_state_name_that_only_appears_in_the_machine_definition"},
+      a_long_state_name_that_only_appears_in_the_machine_definition: {toggle: "open"},
+    })
+    function Toggle() {
+      const current = machine(toggle)
+      return <button aria-pressed={current.state === "open"} onClick={current.send.toggle}>{current.state}</button>
+    }
+    export const close = mount(document.body, () => <Toggle/>)
+  `,
+    { optimize: true },
+  )
+  try {
+    const button = screen.getByRole("button", { name: "open", pressed: true })
+    fireEvent.click(button)
+    expect(button.textContent).toContain("a_long_state")
+    expect(button.getAttribute("aria-pressed")).toBe("false")
+    expect(inspect(button)!.commit.patches).toEqual([])
+  } finally {
+    app.close()
+  }
+})
+
+function cycle(controls: string, count: number) {
+  const steps = Array.from(
+    { length: count },
+    (_, i) => `s${i}: {next:"s${(i + 1) % count}", back:"s${(i + count - 1) % count}"}`,
+  )
+  return `
+    import * as f from "@understudy-build/fsm"
+    import { machine, mount } from "@understudy-build/fsm/dom"
+    const flow = f.machine("s0", { ${steps.join(",")} })
+    function Steps() {
+      const current = machine(flow)
+      return <section>
+        <button onClick={current.send.next}>Next</button>
+        <button onClick={current.send.back}>Back</button>
+        <output>{current.state}</output>
+        ${controls}
+      </section>
+    }
+    export const close = mount(document.body, () => <Steps/>)
+  `
+}
+
+it("synchronizes dense decisions in order even below the row cap", () => {
+  const app = mount(
+    cycle(
+      `<span>{current.state === "s0" ? "start" : current.state}</span>
+    <strong>{current.state === "s1" ? "second" : current.state}</strong>`,
+      16,
+    ),
+    { optimize: true },
+  )
+  try {
+    click("Next")
+    expect(screen.getByText("second")).toBeDefined()
+    const status = screen.getByRole("status")
+    expect(inspect(status)!.commit.patches[0]).toMatchObject({
+      indices: [0, 1, 2],
+      reason: expect.stringContaining("full synchronization"),
+    })
+    click("Back")
+    expect(screen.getByText("start")).toBeDefined()
+  } finally {
+    app.close()
+  }
+})
+
+it("applies shared sparse patches in both directions across a large set of outputs", () => {
+  const count = 16
+  const bits = Array.from({ length: 4 }, (_, bit) => {
+    let value = "false"
+    for (let i = 0; i < count; i++)
+      if (i & (1 << bit)) value = `current.state === "s${i}" ? true : ${value}`
+    return `<button aria-pressed={${value}}>Bit ${bit}</button>`
+  })
+  const app = mount(cycle(bits.join(""), count), { optimize: true })
+  try {
+    const status = screen.getByRole("status")
+    let previous = 0
+    for (const direction of ["Next", "Back"]) {
+      for (let step = 0; step < count; step++) {
+        click(direction)
+        const next = (previous + (direction === "Next" ? 1 : -1) + count) % count
+        const indices = [0]
+        for (let bit = 0; bit < bits.length; bit++) {
+          const mask = 1 << bit
+          if ((previous ^ next) & mask) indices.push(bit + 1)
+          expect(
+            screen.getByRole("button", { name: "Bit " + bit, pressed: !!(next & mask) }),
+          ).toBeDefined()
+        }
+        expect(status.textContent).toBe("s" + next)
+        expect(inspect(status)!.commit.patches[0]!.indices).toEqual(indices)
+        previous = next
+      }
+    }
+  } finally {
+    app.close()
+  }
+})

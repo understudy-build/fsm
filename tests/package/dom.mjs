@@ -97,6 +97,31 @@ try {
   write("save.tsx", screen.replace(retry, ""))
   await assert.rejects(compile("app.tsx"), /Save does not handle "failed"/)
 
+  // A lazy screen cannot borrow coverage from a child that only mounts in idle.
+  write(
+    "retry.tsx",
+    `
+    export function Retry({session}: {session: {send: {retry?: () => unknown}}}) {
+      return <>{session.send.retry && <button onClick={session.send.retry}>Retry</button>}</>
+    }`,
+  )
+  write(
+    "save.tsx",
+    screen.slice(0, screen.indexOf("  const { submit, retry }")) +
+      `
+    switch (view.state) {
+      case "idle": return <><button onClick={view.send.submit}>Save</button><Retry session={view}/></>
+      case "saving": return <output>Saving</output>
+      case "saved": return <output>Saved</output>
+    }
+    return <div/>
+  }
+  import { Retry } from "./retry.js"
+  export const close = mount(document.body, () => <Save/>)
+  `,
+  )
+  await assert.rejects(compile("app.tsx"), /Save does not handle "failed"/)
+
   // The packed, multi-module example uses file pragmas outside this app's tsconfig.
   await compile("../dom-demo.tsx")
   const notebook = await import(bundle + "?notebook")

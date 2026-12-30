@@ -1,5 +1,6 @@
 import type { ESTree as t } from "vite"
 
+import type { bindings } from "./bindings.js"
 import { positions } from "./map.js"
 import { callable, children } from "./syntax.js"
 
@@ -7,7 +8,12 @@ import { callable, children } from "./syntax.js"
 // column are one-based offsets into the original TSX, before any edits.
 export function debug(
   code: string,
-  context: { file: string; name: string; factories: ReadonlySet<number> },
+  context: {
+    file: string
+    name: string
+    factories: ReadonlySet<number>
+    graph?: ReturnType<typeof bindings> | undefined
+  },
 ) {
   const locate = positions(code)
   const owners = new Map<t.Node, string>()
@@ -30,12 +36,20 @@ export function debug(
   function site(node: t.Node, kind?: string) {
     const { line, column } = locate(node.start)
     const expression = code.slice(node.start, node.end)
+    const position = context.graph?.positions.get(node.start)
+    const sources = position?.inputs.map(({ source, path, via, states }) => ({
+      ...locate(source),
+      path,
+      via: via.map(locate),
+      states,
+    }))
     return JSON.stringify({
       file: context.file,
       line,
       column,
       expression,
       component: owners.get(node),
+      sources,
       kind,
     })
   }

@@ -8,6 +8,7 @@ declare const process: { env: { NODE_ENV?: string } }
 
 type Plan<Table, Item, Value> = Access<Table, unknown, Value> & {
   key: (item: Item) => unknown
+  path?: string
   site?: Location
   operation: "reduce" | "filter"
   fallback: () => number
@@ -16,6 +17,7 @@ type Plan<Table, Item, Value> = Access<Table, unknown, Value> & {
 }
 
 type Line<Value> = { input: Value; amount: number }
+type Membership = { keys: readonly unknown[]; positions: Map<unknown, number | "many"> }
 
 function exact(value: number) {
   return Number.isSafeInteger(value) && value >= 0
@@ -25,11 +27,11 @@ function exact(value: number) {
 // old contribution first so a replacement cannot overflow transiently.
 export function aggregate<Table, Item, Value>(
   read: () => readonly Item[],
-  { method, operation, fallback, table, select, amount, site, key }: Plan<Table, Item, Value>,
+  { method, operation, fallback, table, select, amount, site, key, path }: Plan<Table, Item, Value>,
 ) {
   type Sum = {
     values: Table
-    positions: Map<unknown, number | "many"> | undefined
+    membership: Membership | undefined
     items: readonly Item[]
     lines: Line<Value>[]
     total: number
@@ -60,15 +62,16 @@ export function aggregate<Table, Item, Value>(
     if (previous?.items === items) {
       // A key can occur more than once in a reduction. Check all inputs
       // for repeated keys, skipped snapshots and opaque replacements.
-      const hint = previous.positions && change(previous.values, values)
-      const position = hint ? previous.positions!.get(hint.key) : "many"
+      const { membership } = previous
+      const hint = membership && change(previous.values, values)
+      const position = hint ? membership.positions.get(hint.key) : "many"
       let changed: { index: number; input: Value } | undefined
       const start = position === "many" ? 0 : (position ?? items.length)
       const end = typeof position === "number" ? position + 1 : items.length
       for (let i = start; i < end; i++) {
         const line = previous.lines[i]
         if (!line) continue
-        const input = select(values, key(items[i]!))
+        const input = select(values, membership ? membership.keys[i] : key(items[i]!))
         if (Object.is(line.input, input)) continue
         if (changed) return rebuild("bulk")
         changed = { index: i, input }
@@ -99,24 +102,41 @@ export function aggregate<Table, Item, Value>(
     // left fold in source order. Never publish speculative contributions.
     function rebuild(cause: "bulk" | "arithmetic" | "sequence") {
       const lines: Line<Value>[] = []
-      const reuse = previous?.items === items
-      const positions = reuse
-        ? previous.positions
-        : method === "index"
-          ? undefined
-          : new Map<unknown, number | "many">()
+      // Share only the immutable sequence's key projection. Values and amounts
+      // belong to the individual fold. A discarded preparation drops its memo.
+      const { memo } = transaction()
+      let paths = memo.get(items) as Map<string, Membership> | undefined
+      const shared =
+        previous?.items === items
+          ? previous.membership
+          : path === undefined
+            ? undefined
+            : paths?.get(path)
+      // For an identity key (the empty path), the input array already holds the keys.
+      const projection: unknown[] | undefined = path && !shared ? [] : undefined
+      const membership: Membership | undefined =
+        shared ??
+        (path === undefined ? undefined : { positions: new Map(), keys: projection ?? items })
       let total = 0
       let cacheable = true
       for (let i = 0; i < items.length; i++) {
         if (!(i in items)) continue
         const item = items[i]!
-        const id = key(item)
-        if (!reuse) positions?.set(id, positions.has(id) ? "many" : i)
+        const id = shared ? shared.keys[i] : key(item)
+        if (membership && !shared) {
+          if (projection) projection[i] = id
+          const { positions } = membership
+          positions.set(id, positions.has(id) ? "many" : i)
+        }
         const input = select(values, id)
         const value = amount(item, input)
         total += value
         if (cacheable && exact(value) && exact(total)) lines[i] = { input, amount: value }
         else cacheable = false
+      }
+      if (membership && !shared && path !== undefined) {
+        if (!paths) memo.set(items, (paths = new Map()))
+        paths.set(path, membership)
       }
       if (!rawBrowser && process.env.NODE_ENV !== "production" && site) {
         const reason =
@@ -130,7 +150,7 @@ export function aggregate<Table, Item, Value>(
         calculation(site, { kind: "rebuild", reason })
       }
       transaction().writes.push(() => {
-        committed = cacheable ? { items, lines, total, positions, values } : undefined
+        committed = cacheable ? { items, lines, total, membership, values } : undefined
       })
       return total
     }

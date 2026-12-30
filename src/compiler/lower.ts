@@ -1,6 +1,7 @@
 import type { ESTree as t } from "vite"
 
 import { access, aggregate } from "./aggregate.js"
+import type { bindings } from "./bindings.js"
 import { debug } from "./debug.js"
 import { edit } from "./edit.js"
 import { patches } from "./patch.js"
@@ -13,6 +14,8 @@ const query = "@understudy-build/fsm/query"
 type Options = {
   file: string
   factories?: ReadonlySet<number>
+  mappers?: ReadonlySet<number>
+  graph?: ReturnType<typeof bindings>
   resources?: ReadonlyMap<number, string>
   states?: ReadonlyMap<number, States>
   optimize?: boolean
@@ -38,7 +41,13 @@ function inert(node: t.JSXElement): boolean {
     /^(article|aside|b|br|div|em|footer|h[1-6]|header|i|li|main|nav|ol|p|section|small|span|strong|ul)$/.test(
       name.name,
     ) &&
-    !attributes.length &&
+    attributes.every(
+      (attr) =>
+        attr.type === "JSXAttribute" &&
+        attr.name.type === "JSXIdentifier" &&
+        /^(role|class|(?:aria|data)-[a-z0-9-]+)$/.test(attr.name.name) &&
+        attr.value?.type === "Literal",
+    ) &&
     node.children.every(
       (child) => child.type === "JSXText" || (child.type === "JSXElement" && inert(child)),
     )
@@ -71,10 +80,10 @@ export function lower(code: string, options: Options) {
 
 export function compile(
   code: string,
-  { file, resources, states, optimize = true, factories }: Options,
+  { file, resources, states, optimize = true, factories, mappers, graph }: Options,
 ) {
   const { program, binding, edits, fail, fresh, print, text, mark, finish } = syntax(code, file)
-  const dev = factories && debug(code, { file, name: fresh("dev"), factories })
+  const dev = factories && debug(code, { file, name: fresh("dev"), factories, graph })
   dev?.collect(program)
   function inspect(node: t.Node, get: string) {
     return dev ? dev.binding(node, get) : get
@@ -84,6 +93,7 @@ export function compile(
   const imports = new Map<t.Node, { module: string; name?: string }>()
   const reads = new Map<t.Node, Read>()
   const views = new Set<string>()
+  const data = new Map<number, { name: string; end: number; index: string }>()
   const props = new Map<t.Node, { input: string; field: (name?: string) => Read }>()
   const setup = new Set<t.Node>()
   const projections = new Map<t.Node, Read>()
@@ -181,6 +191,12 @@ export function compile(
     let live = false
     function visit(part: t.Node, capture: boolean) {
       if (markup(part)) return
+      const field = !capture && data.get(part.start)
+      if (field && field.end === part.end && part.type === "MemberExpression") {
+        live = true
+        edits.set(part, field.index + "(" + JSON.stringify(field.name) + ")")
+        return
+      }
       const value = read(part)
       if (value) {
         live = true
@@ -325,6 +341,13 @@ export function compile(
     plans?.declare(node, name)
     edits.set(node.id, name)
     edits.set(init, value)
+    const members = optimize && graph?.reads.get(init.start)
+    if (members) {
+      const index = fresh("data")
+      for (const [pos, field] of members) data.set(pos, { ...field, index })
+      // Append to the declaration, outside any parentheses around the call.
+      edits.set(node, `${print(node)},${index}=${helper("fields")}(()=>${name}().data)`)
+    }
     return true
   }
 
@@ -408,7 +431,7 @@ export function compile(
         for (const child of children(node)) visit(child, input)
         return
       }
-      if (!input) return
+      if (!input || data.get(node.start)?.end === node.end) return
       const from = dependency(node, list?.item)
       if (list && from === "item" && node.type === "MemberExpression") {
         if (dependency(node.object, list.item) === "item") visit(node.object, true)
@@ -523,6 +546,8 @@ export function compile(
         ? `render:(${list.item},${key.id})=>(${print(body)})`
         : `renderKey:${key.id}=>(${print(body)})`
     }
+    if (dev && only && (render.startsWith("text:") || render.startsWith("binding:")))
+      render += ",site:" + dev.site(only)
     const result = `${helper("keyed")}(${get},{key:${keyOfItem},${render}})`
     edits.set(call, withFields(result, list.fields))
   }
@@ -634,11 +659,23 @@ export function compile(
     if (close && last) edits.set(last, print(last) + "\n" + close)
   }
 
+  function mapper(node: Fn) {
+    const pos = node.type === "FunctionDeclaration" && node.id ? node.id.start : node.start
+    if (optimize && mappers?.has(pos)) edit(node, { binding, helper, edits, print, fields: true })
+  }
+
   function transform(
     node: t.Node,
     { parent, list }: { parent?: t.Node; list?: List | undefined } = {},
   ): void {
     if (edits.has(node)) return
+    if (file.endsWith(".ts")) {
+      for (const child of children(node)) transform(child, { parent: node })
+      if (node.type === "CallExpression" && dev?.factory(node))
+        edits.set(node, dev.supply(node, print(node)))
+      if (callable(node)) mapper(node)
+      return
+    }
     if (
       parent &&
       setup.has(parent) &&
@@ -669,6 +706,7 @@ export function compile(
         else transform(child, { parent: node })
       }
       finish?.()
+      mapper(node)
       return
     }
     if (node.type === "VariableDeclaration" && node.kind === "const") {
@@ -681,11 +719,10 @@ export function compile(
     if (node.type === "CallExpression") {
       const kind = resource(node)
       const entry = optimize ? imported(node) : undefined
-      if (entry?.module === core && entry.name === "stay") {
+      if (!mappers && entry?.module === core && (entry.name === "stay" || entry.name === "to")) {
         for (const child of children(node)) transform(child, { parent: node, list })
-        const mapper = node.arguments[0]
-        if (mapper?.type === "ArrowFunctionExpression")
-          edit(mapper, { binding, helper, edits, print })
+        const mapper = node.arguments[entry.name === "stay" ? 0 : 1]
+        if (mapper && callable(mapper)) edit(mapper, { binding, helper, edits, print })
         return
       }
       if (kind === "onDispose") return disposal(node)
@@ -748,9 +785,10 @@ export function compile(
   }
   const names = [...helpers].map(([key, id]) => key + " as " + id)
   const header = names.length ? `import {${names.join(",")}} from "${dom}/jsx-runtime";` : ""
-  const pragma = /@jsxImportSource\s+@understudy-build\/fsm\/dom\b/.test(code)
-    ? ""
-    : `/** @jsxImportSource ${dom} */\n`
+  const pragma =
+    file.endsWith(".ts") || /@jsxImportSource\s+@understudy-build\/fsm\/dom\b/.test(code)
+      ? ""
+      : `/** @jsxImportSource ${dom} */\n`
   return finish(
     pragma +
       mark(0, true) +

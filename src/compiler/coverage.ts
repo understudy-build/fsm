@@ -11,11 +11,9 @@ import {
   type Symbol,
 } from "tsrs/sync"
 
-import { checkBinding, owner, type Diagnostic, type States } from "./states.js"
-
-function original(symbol: Symbol, checker: Checker) {
-  return symbol.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol
-}
+import { callable, implementation, original, owner, unwrap } from "./calls.js"
+import { factories } from "./factories.js"
+import { checkBinding, type Active, type Diagnostic, type States } from "./states.js"
 
 // Compare canonical symbols, so namespace imports, renames and re-exports
 // behave alike. A different library can export its own `machine`.
@@ -31,63 +29,33 @@ function exportsFor(directory: string, context: { project: Project; resolver: Mo
     const symbol = source && checker.getSymbolAtLocation(source)
     if (!symbol) return
     for (const entry of checker.getExportsOfModule(symbol)) {
-      if (wanted.includes(entry.name)) names.set(original(entry, checker), entry.name)
+      if (wanted.includes(entry.name)) {
+        const name = module === "@understudy-build/fsm" ? "f." + entry.name : entry.name
+        names.set(original(entry, checker), name)
+      }
     }
   }
   collect("@understudy-build/fsm/dom", ["machine", "actor", "source", "deferred", "onDispose"])
+  collect("@understudy-build/fsm", ["actor", "machine", "on", "after", "run", "task", "to", "stay"])
   collect("@understudy-build/fsm/query", ["query"])
   collect("@tanstack/query-core", ["QueryClient"])
   return names
 }
 
-// A plain factory returns a component or a record of components. Follow
-// imported implementations, but leave arbitrary objects and opaque calls alone.
-function factories(source: ts.SourceFile, checker: Checker) {
-  const calls = new Set<number>()
-  function visit(node: ts.Node) {
-    if (ts.isCallExpression(node) && ts.isVariableDeclaration(node.parent)) {
-      const fn = checker.getResolvedSignature(node).declaration?.resolve()
-      if (
-        fn &&
-        (ts.isFunctionDeclaration(fn) ||
-          ts.isFunctionExpression(fn) ||
-          ts.isMethodDeclaration(fn) ||
-          ts.isArrowFunction(fn)) &&
-        fn.body
-      ) {
-        const last = ts.isBlock(fn.body) ? fn.body.statements.at(-1) : fn.body
-        const returned = last && (ts.isReturnStatement(last) ? last.expression : last)
-        if (
-          returned &&
-          (ts.isFunctionExpression(returned) ||
-            ts.isArrowFunction(returned) ||
-            (ts.isObjectLiteralExpression(returned) &&
-              returned.properties.some(
-                (prop) => "name" in prop && prop.name && /^[A-Z]/.test(prop.name.getText()),
-              )))
-        ) {
-          calls.add(node.getStart())
-        }
-      }
-    }
-    node.forEachChild(visit)
-  }
-  visit(source)
-  return calls
-}
-
 function inspect(source: ts.SourceFile, context: { checker: Checker; names: Map<Symbol, string> }) {
   const { checker, names } = context
   const resources = new Map<number, string>()
+  const models = new Map<number, string>()
   const states = new Map<number, States>()
+  const active = new Map<number, Active>()
   const issues: Diagnostic[] = []
   const components = new Set<ts.Node>()
-  const starts: ts.CallExpression[] = []
+  const calls = new Map<ts.CallExpression, Symbol | undefined>()
   // A local const does not have TypeScript's Alias flag. Follow only
   // immutable, direct assignments. Never infer identity from a call signature.
   function targetOf(expression: ts.Expression) {
     const seen = new Set<Symbol>()
-    let symbol = checker.getSymbolAtLocation(expression)
+    let symbol = checker.getSymbolAtLocation(unwrap(expression))
     while (symbol) {
       symbol = original(symbol, checker)
       if (
@@ -105,7 +73,7 @@ function inspect(source: ts.SourceFile, context: { checker: Checker; names: Map<
         !decl.initializer
       )
         return symbol
-      const value = decl.initializer
+      const value = unwrap(decl.initializer)
       if (!ts.isIdentifier(value) && !ts.isPropertyAccessExpression(value)) return symbol
       symbol = checker.getSymbolAtLocation(value)
     }
@@ -113,37 +81,62 @@ function inspect(source: ts.SourceFile, context: { checker: Checker; names: Map<
   }
 
   function visit(node: ts.Node) {
-    if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
+    if (
+      ts.isJsxSelfClosingElement(node) ||
+      ts.isJsxOpeningElement(node) ||
+      ts.isJsxFragment(node)
+    ) {
       const component = owner(node)
       if (component) components.add(component)
     }
     if (ts.isCallExpression(node)) {
       const target = targetOf(node.expression)
+      calls.set(node, target)
       const name = target && names.get(target)
-      if (name && name !== "QueryClient") {
+      if (name?.startsWith("f.")) models.set(node.getStart(), name.slice(2))
+      else if (name && name !== "QueryClient") {
         resources.set(node.getStart(), name)
         if (name === "machine" || name === "actor")
-          issues.push(...checkBinding(node, { checker, states }))
-      } else if (target?.name === "mount") {
-        const parent = target.getParent()
-        if (parent && names.get(parent) === "QueryClient") starts.push(node)
+          issues.push(...checkBinding(node, { checker, states, active }))
       }
     }
     node.forEachChild(visit)
   }
   visit(source)
-  for (const start of starts) {
-    const enclosing = owner(start)
-    if (enclosing && components.has(enclosing)) {
+  // Follow calls that run now. A function passed to an event, disposal
+  // hook or opaque library isn't known to run during preparation.
+  const visited = new Set<ts.Node>()
+  function prepare(call: ts.CallExpression, entry: ts.CallExpression) {
+    const target = calls.has(call) ? calls.get(call) : targetOf(call.expression)
+    if (target && names.has(target)) return
+    const parent = target?.name === "mount" && target.getParent()
+    if (parent && names.get(parent) === "QueryClient") {
+      const file = call.getSourceFile()
+      const pos = call.getStart()
+      const { line, character } = file.getLineAndCharacterOfPosition(pos)
+      const location = file === source ? "" : ` at ${file.fileName}:${line + 1}:${character + 1}`
       issues.push({
         level: "error",
-        pos: start.getStart(),
-        message:
-          "Move QueryClient.mount() out of render preparation. Mount the client at application startup.",
+        pos: file === source ? pos : entry.getStart(),
+        message: `Move QueryClient.mount()${location} out of render preparation. Mount the client at application startup.`,
       })
+      return
     }
+    const fn = implementation(call, checker)
+    if (!fn?.body || visited.has(fn.body) || components.has(fn)) return
+    visited.add(fn.body)
+    function run(node: ts.Node) {
+      if (callable(node) || ts.isTypeNode(node)) return
+      if (ts.isCallExpression(node)) prepare(node, entry)
+      node.forEachChild(run)
+    }
+    run(fn.body)
   }
-  return { resources, states, issues, factories: () => factories(source, checker) }
+  for (const call of calls.keys()) {
+    const scope = owner(call)
+    if (scope && components.has(scope)) prepare(call, call)
+  }
+  return { resources, states, active, models, issues, factories: () => factories(source, checker) }
 }
 
 /** A snapshot belongs to a build. Release it before reading a changed module in watch mode. */
@@ -185,6 +178,8 @@ export function coverage(root: string) {
     return result
   }
   return {
+    analyze,
+    projectFor,
     jsxImportSource: (file: string) =>
       projectFor(file)?.program.getCompilerOptions().jsxImportSource,
     resources: (file: string): ReadonlyMap<number, string> => analyze(file).resources,

@@ -46,7 +46,7 @@ across navigation and shutdown.
 
 ## Assign an owner to every resource
 
-The small demo creates both workspaces up front. The support desk prototype opens an account on
+The small demo creates both workspaces up front. The [support desk](../tests/desk/main.tsx) opens an account on
 first use and creates a delivery actor only when someone queues a reply.
 
 | Owner       | Owns                                                      | Releases work when                               |
@@ -139,17 +139,32 @@ Adding a required service to a screen should expose the missing argument at its 
 factory call. If the domain already owns the service, update that call alone. When the service
 is new to the application, also wire it at the boundary that owns its lifetime.
 
-## What the prototypes established
+## Run the application checks
 
-The two original fixtures used the native prototype at `46b5ebb`. Both passed again with the
-[native Vite compiler](./rendering-framework.md#implementation-plan) in a split production build.
-The support desk exercised delivery and navigation in Chromium. The generated application tested
-module loading and TypeScript diagnostics. Run `pnpm test:package` for the smaller, checked-in
-desk's account switches, loader failures and shutdown cases.
+Use the [multi-ticket desk](../tests/desk/demo.ts) to exercise account and delivery lifetimes.
+Run these commands from the repository root with dependencies installed.
+
+```sh
+pnpm exec playwright install chromium
+pnpm test:desk
+pnpm demo:dom tests/desk/demo.ts
+```
+
+Open the printed file URL. Queue a reply, select another ticket and use **Undo** in the account
+outbox. Return to the original ticket to find the draft. Arm **Fail next reply**, queue it
+again and close the ticket. Retry the failed delivery before closing. Switch accounts, then sign
+out of one of them. The other account retains its tickets and drafts.
+
+The [Chromium checks](../tests/desk/check.mjs) build the application with the Vite plugin and
+intercept module requests in memory. They exercise both the single-file demo and a production
+build with separate route chunks. The [scale check](../tests/desk/scale.mjs) generates a fresh
+application for each run. The smaller [packed consumer](../tests/package/dom.mjs) also runs under
+`pnpm test:package`.
 
 | Exercise                                                                                 | Observed result                                                                                                                                                                     |
 | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Queue replies two seconds apart, undo the second from another ticket and switch accounts | The first began posting at its original five-second deadline. The second draft returned to its ticket.                                                                              |
+| Sign out while a close or route is pending                                               | The workspace stops, only its private queries leave the shared cache and a late import cannot restore it.                                                                           |
 | Reject delivery during close, then retry                                                 | The ticket stayed open with its draft intact. The successful retry posted before close.                                                                                             |
 | Delay the Reports import and switch accounts                                             | The late route did not replace the new inbox. Reports later received updates with zero inbox query observers.                                                                       |
 | Navigate 100 pages of four generated rows                                                | The DOM element count stayed the same. Two readers observed the selected ticket. Of 101 cached tickets, only the active one remained after the configured 60 seconds of inactivity. |

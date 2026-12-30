@@ -23,7 +23,36 @@ const order = f.machine("ascending", {
   descending: { reverse: "ascending" },
 })
 
-export function fieldnotes(size: number) {
+const save = f.machine("idle", {
+  idle: { submit: "saving" },
+  saving: { persist: f.task({ done: "saved", fail: "failed" }) },
+  failed: { retry: "saving" },
+  saved: { submit: "saving" },
+})
+
+type Persist = f.TaskOf<typeof save, "persist">
+
+function confirmation(persist: Persist) {
+  return function Save() {
+    const view = machine(save, { tasks: { persist } })
+    return (
+      <button
+        disabled={view.state === "saving"}
+        onClick={() => (view.send.submit ?? view.send.retry)?.()}
+      >
+        {view.match({
+          idle: () => "Save",
+          saving: () => "Saving…",
+          saved: () => "Save again",
+          failed: () => "Retry",
+        })}
+      </button>
+    )
+  }
+}
+
+export function fieldnotes(size: number, persist: Persist) {
+  const Save = confirmation(persist)
   const notes = Array.from({ length: size }, (_, id) => ({ id, title: "Note " + id }))
   const marks = f.machine(
     { state: "open", data: new Set<number>() },
@@ -60,6 +89,7 @@ export function fieldnotes(size: number) {
                 {note.title}
               </button>
               {note.id === 0 && <Draft />}
+              {note.id === 0 && <Save />}
             </li>
           ))}
         </ul>
@@ -69,7 +99,8 @@ export function fieldnotes(size: number) {
   return mount(document.body, () => <Fieldnotes />)
 }
 
-export function roastery(size: number) {
+export function roastery(size: number, persist: Persist) {
+  const Save = confirmation(persist)
   const blends = Array.from({ length: size }, (_, id) => ({ id, cents: 400 + (id % 101) }))
   const cart = f.machine(
     { state: "open", data: new Map<number, number>() },
@@ -90,6 +121,7 @@ export function roastery(size: number) {
     return (
       <main>
         <button onClick={send.all}>Add one of each</button>
+        <Save />
         <output>
           {subtotal} + {delivery} = {subtotal + delivery}
         </output>

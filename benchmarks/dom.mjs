@@ -5,14 +5,14 @@ import { gzipSync } from "node:zlib"
 import { chromium } from "playwright"
 import { build } from "vite"
 
-import { coverage } from "../dist/compiler/coverage.js"
+import { application } from "../dist/compiler/graph.js"
 import { lower } from "../dist/compiler/lower.js"
 
 const entry = resolve("benchmarks/dom.tsx")
 
 async function bundle(optimize) {
   const start = performance.now()
-  const analysis = coverage(process.cwd())
+  const analysis = application(process.cwd())
   try {
     const [
       {
@@ -28,13 +28,9 @@ async function bundle(optimize) {
           enforce: "pre",
           transform(code, file) {
             if (file !== entry) return
-            assert.deepEqual(analysis.check(file), [])
-            const result = lower(code, {
-              file,
-              optimize,
-              resources: analysis.resources(file),
-              states: analysis.states(file),
-            })
+            analysis.entry(file)
+            assert.deepEqual(analysis.screens.get(file).issues, [])
+            const result = lower(code, { ...analysis.plan(file), optimize })
             for (const helper of ["aggregate", "edit", "patch"])
               assert.equal(result.includes(helper + " as "), optimize, helper)
             return result
@@ -49,17 +45,35 @@ async function bundle(optimize) {
   }
 }
 
-// All interactions run in the page so protocol round trips are outside the timings.
+// Time synchronous work in the page, outside Playwright protocol round trips.
 async function exercise({ name, size, edits, batches }) {
   const notes = name === "fieldnotes"
+  const requests = []
+  function persist(_, { signal }) {
+    const request = Promise.withResolvers()
+    requests.push({ ...request, signal })
+    return request.promise
+  }
   const start = performance.now()
-  const close = window.bench[name](size)
+  const close = window.bench[name](size, persist)
   const mount = performance.now() - start
   const lines = Array.from(document.querySelectorAll("li"))
   const first = lines[0].querySelector("button")
   const [all, reverse] = document.querySelectorAll("main > button")
   const field = document.querySelector("input")
   const output = document.querySelector("output")
+  const save = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Save")
+  function verifyTask(label, count) {
+    if (!save.isConnected || save.textContent !== label || save.disabled !== (label === "Saving…"))
+      throw new Error("Expected the same save control in state " + label)
+    if (requests.length !== count) throw new Error("Expected " + count + " saves")
+    if (save.disabled && requests.at(-1).signal.aborted) throw new Error("Interrupted a live save")
+  }
+  verifyTask("Save", 0)
+  save.click()
+  verifyTask("Saving…", 1)
+  save.click()
+  verifyTask("Saving…", 1)
   if (notes) {
     field.focus()
     field.value = "Field notes"
@@ -74,6 +88,7 @@ async function exercise({ name, size, edits, batches }) {
       const row = rows[id]
       if (row !== lines[id]) throw new Error("Replaced row " + id)
       const button = row.querySelector("button")
+      if (button.disabled) throw new Error("Disabled row " + id)
       const quantity = dense + (id === 0 ? sparse : 0)
       if (notes) {
         const marked = quantity % 2
@@ -109,14 +124,6 @@ async function exercise({ name, size, edits, batches }) {
   verify(edits, 0)
   const dense = time(all, batches)
   verify(edits, batches)
-  // Let Chromium render the dense update before measuring an isolated click.
-  await frame()
-  await frame()
-  const click = performance.now()
-  first.click()
-  await frame()
-  const nextFrame = performance.now() - click
-  verify(edits + 1, batches)
   if (notes) {
     reverse.click()
     assertLabel(reverse.textContent, "Oldest first")
@@ -131,9 +138,96 @@ async function exercise({ name, size, edits, batches }) {
     )
       throw new Error("Reordering lost field identity, focus, edits or selection")
   }
+  verifyTask("Saving…", 1)
+  requests[0].reject(new Error("Offline"))
+  await frame()
+  verifyTask("Retry", 1)
+  save.click()
+  verifyTask("Saving…", 2)
+  requests[1].resolve()
+  await frame()
+  verifyTask("Save again", 2)
+  save.click()
+  verifyTask("Saving…", 3)
   close()
+  if (!requests[2].signal.aborted) throw new Error("Disposal left an active save")
   if (document.body.childNodes.length) throw new Error("Disposal left nodes")
-  return { mount, sparse, dense, nextFrame }
+  return { mount, sparse, dense }
+}
+
+// Trace a separate, trusted input on a fresh screen. Match the mouse release
+// to its compositor presentation, even if other frames arrive in between.
+async function presentation(page, { devtools, name, size }) {
+  const dispose = await page.evaluateHandle(
+    ({ name, size }) => window.bench[name](size, async () => {}),
+    { name, size },
+  )
+  const first = page.locator("li button").first()
+  const events = []
+  devtools.on("Tracing.dataCollected", ({ value }) => {
+    for (const event of value)
+      if (
+        event.name === "EventTiming" ||
+        event.name === "SubmitCompositorFrameToPresentationCompositorFrame"
+      )
+        events.push(event)
+  })
+  await devtools.send("Tracing.start", { categories: "devtools.timeline,benchmark,input" })
+  await first.click()
+  if (name === "fieldnotes") assert.equal(await first.getAttribute("aria-pressed"), "true")
+  else assert.equal(await first.textContent(), "Blend 0 × 1")
+  // Wait for presentation feedback. Event Timing can omit clicks under 16 ms,
+  // so bound the wait and always require the actual compositor trace below.
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        let remaining = 8
+        let frame = requestAnimationFrame(check)
+        const observer = new PerformanceObserver((entries) => {
+          if (entries.getEntriesByName("click").length) finish()
+        })
+        observer.observe({ type: "event", buffered: true, durationThreshold: 16 })
+        function check() {
+          if (--remaining) frame = requestAnimationFrame(check)
+          else finish()
+        }
+        function finish() {
+          cancelAnimationFrame(frame)
+          observer.disconnect()
+          resolve()
+        }
+      }),
+  )
+  const complete = new Promise((resolve) => devtools.once("Tracing.tracingComplete", resolve))
+  await devtools.send("Tracing.end")
+  await complete
+  await dispose.evaluate((close) => close())
+  await dispose.dispose()
+  // Chromium can coalesce mouse move, press and release into one frame.
+  // Event Timing preserves the click's own start and presentation timestamps.
+  const click = events.find(
+    (event) =>
+      event.name === "EventTiming" &&
+      event.args.data?.type === "click" &&
+      event.args.data.interactionId,
+  )
+  assert.ok(click?.id, "Missing trusted click in Chromium trace")
+  const end = events.find(
+    (event) =>
+      event.name === "EventTiming" &&
+      event.ph === "e" &&
+      event.pid === click.pid &&
+      event.id === click.id,
+  )
+  const presented = events.some(
+    (event) =>
+      event.name === "SubmitCompositorFrameToPresentationCompositorFrame" &&
+      event.ph === "e" &&
+      event.pid === click.pid &&
+      event.ts === end?.ts,
+  )
+  assert.ok(presented, "Missing presentation for the clicked row")
+  return (end.ts - click.ts) / 1000
 }
 
 const workload = { size: 1000, edits: 31, batches: 7 }
@@ -153,6 +247,7 @@ try {
       const before = await heap()
       const times = await page.evaluate(exercise, { name, ...workload })
       const retained = (await heap()) - before
+      times.presentation = await presentation(page, { devtools, name, size: workload.size })
       const label = name + " " + (optimize ? "optimized" : "conservative")
       if (!runs.has(label)) runs.set(label, [])
       runs.get(label).push({ build, gzip, ...times, retained })
@@ -169,7 +264,7 @@ try {
     `Milliseconds for build, first mount and per click (${workload.edits} sparse, ${workload.batches} dense) without forcing layout.`,
   )
   console.log(
-    "nextFrame measures a synthetic click to the next frame callback. Actual paint time is unknown.",
+    "presentation measures a trusted mouse release to matching compositor presentation in headless Chromium (ms).",
   )
   console.log(
     "Bytes for gzip and retained JS heap delta after disposal and GC, including engine noise.",

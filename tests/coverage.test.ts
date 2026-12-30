@@ -22,7 +22,7 @@ export function Retry({ session: view }: { session: f.ViewOf<typeof save> }) {
   return <>{again && <button onClick={again}>Retry</button>}</>
 }`
 
-function inspect(code: string) {
+function inspect(code: string, files: Record<string, string> = {}) {
   const root = mkdtempSync(resolve(".test-coverage-"))
   try {
     writeFileSync(
@@ -35,6 +35,8 @@ function inspect(code: string) {
     )
     writeFileSync(resolve(root, "model.ts"), model)
     writeFileSync(resolve(root, "retry.tsx"), retry)
+    for (const [file, contents] of Object.entries(files))
+      writeFileSync(resolve(root, file), contents)
     const file = resolve(root, "app.tsx")
     const source = `import { own as machine, save, options } from "./model.js"
 import { Retry } from "./retry.js"
@@ -46,6 +48,9 @@ ${code}`
     try {
       return {
         issues: analyzer.check(file),
+        factories: [...analyzer.factories(file)].map((pos) =>
+          source.slice(pos, source.indexOf("(", pos)),
+        ),
         calls: [...analyzer.resources(file)].map(([pos, name]) => [
           source.slice(pos, source.indexOf("(", pos)),
           name,
@@ -237,5 +242,331 @@ it("allows a final rendered fallback for one state after early returns", () => {
     }`)
   expect(result.issues).toMatchObject([
     { level: "error", message: expect.stringContaining("Partial does not handle") },
+  ])
+})
+
+it("restricts switch evidence to reachable states, including fallthrough and break", () => {
+  const result = inspect(`
+    function Save() {
+      const current = machine(save, options)
+      switch (current.state) {
+        case "idle":
+          return <Retry session={current}/>
+        case "saving":
+          return <output>Saving</output>
+        case "saved":
+          return <output>Saved</output>
+      }
+      return <div/>
+    }
+    function EmptyDefault() {
+      const current = machine(save, options)
+      switch (current.state) {
+        case "idle":
+        case "saving":
+        case "saved":
+          return <output>Done</output>
+        default: return null
+      }
+    }
+    function Complete() {
+      const current = machine(save, options)
+      switch (current.state) {
+        case "idle": break
+        default:
+        case "saving":
+          return <Retry session={current}/>
+        case "saved": return <output>Saved</output>
+      }
+      return <button>Save</button>
+    }
+    function Duplicate() {
+      const current = machine(save, options)
+      switch (current.state) {
+        case "idle": break
+        case "saving":
+        case "saved":
+          return <output>Done</output>
+      }
+      return <output>Ready</output>
+    }`)
+  expect(result.issues).toMatchObject([
+    { level: "error", message: expect.stringContaining('Save does not handle "failed".') },
+    { level: "error", message: expect.stringContaining('EmptyDefault does not handle "failed".') },
+    { level: "error", message: expect.stringContaining('Duplicate does not handle "failed".') },
+  ])
+})
+
+it("accepts a rendered switch fallback before or after the last clause", () => {
+  const result = inspect(`
+    function Save() {
+      const current = machine(save, options)
+      switch (current.state) {
+        case "idle": return <button>Save</button>
+        case "saving": return <output>Saving</output>
+        case "saved": return <output>Saved</output>
+      }
+      return <button>Retry</button>
+    }
+    function Status() {
+      const current = machine(save, options)
+      switch (current.state) {
+        case "idle": return <button>Save</button>
+        default: return <button>Retry</button>
+        case "saving": return <output>Saving</output>
+        case "saved": return <output>Saved</output>
+      }
+    }`)
+  expect(result.issues).toEqual([])
+})
+
+it("follows imported render helpers and typed components separately for each argument", () => {
+  const result = inspect(
+    `
+    import { render } from "./helpers.js"
+    function Save() {
+      const session = machine(save, options)
+      const other = machine(save, options)
+      const props = { session }
+      return <>
+        {render(other, props)}
+        {session.accepts("submit") && <button>Save</button>}
+        {session.is("saved") && <output>Saved</output>}
+        {session.is("saving") && <output>Saving</output>}
+      </>
+    }`,
+    {
+      "helpers.tsx": `
+      import type * as f from "@understudy-build/fsm"
+      import type { save } from "./model.js"
+      import { Retry } from "./retry.js"
+      type Session = f.ViewOf<typeof save>
+      type Props = {session: Session}
+      const Status: (props: Props) => ReturnType<typeof Retry> = props => <Retry session={props.session}/>
+      export function render(first: Session, props: Props) {
+        return <>{first.send.submit && <button>Save</button>}<Status session={props.session}/></>
+      }`,
+    },
+  )
+  expect(result.issues).toMatchObject([
+    {
+      pos: result.source.indexOf("machine(save", result.source.indexOf("const other")),
+      level: "error",
+      message: expect.stringContaining("failed  Missing"),
+    },
+  ])
+})
+
+it("distinguishes known missing coverage in a helper from a recursive or opaque call", () => {
+  const result = inspect(
+    `
+    import { missing, cycle } from "./helpers.js"
+    function Missing() {
+      const session = machine(save, options)
+      return <output>{missing(session)}</output>
+    }
+    function Recursive() {
+      const session = machine(save, options)
+      return <output>{cycle({ session })}</output>
+    }`,
+    {
+      "helpers.ts": `
+      import type * as f from "@understudy-build/fsm"
+      import type { save } from "./model.js"
+      type Session = f.ViewOf<typeof save>
+      export const missing = (current: Session) => current.state === "idle" ? "Idle" : ""
+      export function cycle(props: {session: Session}): string { return cycle(props) }`,
+    },
+  )
+  expect(result.issues).toMatchObject([
+    { level: "error", message: expect.stringContaining("Missing does not handle") },
+    {
+      level: "warning",
+      message: expect.stringContaining("Recursive state coverage is incomplete at cycle"),
+    },
+  ])
+})
+
+it("reports an imported start reached during preparation at its local call and original source", () => {
+  const result = inspect(
+    `
+    import { start as connect } from "./client.js"
+    function prepare() { connect() }
+    function Screen() {
+      prepare()
+      return <button onClick={connect}>Reload</button>
+    }`,
+    {
+      "client.ts": `import { QueryClient } from "@tanstack/query-core"
+      const client = new QueryClient()
+      export function start() { client.mount() }`,
+    },
+  )
+  expect(result.issues).toMatchObject([
+    {
+      level: "error",
+      pos: result.source.indexOf("prepare()", result.source.indexOf("function Screen")),
+      message: expect.stringMatching(/QueryClient\.mount\(\).*client\.ts:3:/),
+    },
+  ])
+})
+
+it("follows immediately called helpers without treating deferred or opaque callbacks as starts", () => {
+  const result = inspect(`
+    import { QueryClient } from "@tanstack/query-core"
+    const client = new QueryClient()
+    function connect() { client.mount() }
+    function cycle() { cycle() }
+    declare function register(callback: () => void): void
+    connect()
+    function Screen() {
+      register(connect)
+      register(() => client.mount())
+      dom.onDispose(connect)
+      cycle()
+      return <button onClick={() => connect()}>Connect</button>
+    }
+    function Broken() {
+      (() => client.mount())()
+      return <></>
+    }`)
+  expect(result.issues).toMatchObject([
+    {
+      level: "error",
+      pos: result.source.lastIndexOf("client.mount()"),
+      message: expect.stringContaining("QueryClient.mount()"),
+    },
+  ])
+})
+
+it("finds the supplying call through imported factories, named returns and immutable aliases", () => {
+  const result = inspect(
+    `
+    import { bind, form as construct, tools } from "./factories.js"
+    function workspace(label: string) {
+      const fields = construct(label)
+      return fields
+    }
+    const make = bind
+    const First = make("work")
+    const home = workspace("home")
+    const Last = construct("third").Label
+    const unrelated = tools()
+    declare function plugin(): { Label: typeof First }
+    const unknown = plugin()
+    const recursive = () => recursive()
+    const cycle = recursive()`,
+    {
+      "factories.tsx": `
+      export function bind(text: string) {
+        function Label() { return <output>{text}</output> }
+        return Label
+      }
+      export function form(text: string) {
+        const Label = bind(text)
+        return { Label }
+      }
+      export function tools() { return { Format: () => "not a component" } }`,
+    },
+  )
+  expect(result.factories).toEqual(["make", "workspace", "construct"])
+})
+
+it("marks each branch of an imported factory call while keeping the wrapper's delegates unmarked", () => {
+  const result = inspect(`
+    function create(text: string) {
+      const Label = () => <output>{text}</output>
+      return { Label }
+    }
+    function wrapped(text: string) {
+      const fields = create(text)
+      return fields
+    }
+    declare const condition: boolean
+    const view = condition ? create("Home") : wrapped("Work")`)
+  expect(result.factories).toEqual(["create", "wrapped"])
+})
+
+it("resolves switch labels by value and keeps opaque calls local to their branch", () => {
+  const result = inspect(`
+    declare function plugin(session: f.ViewOf<typeof save>): string
+    const failed = "idle"
+    function Save() {
+      const current = machine(save, options)
+      switch (current.state) {
+        case failed: return <output>{plugin(current)}</output>
+        case "saving": return <output>Saving</output>
+        case "saved": return <output>Saved</output>
+        default: return null
+      }
+    }`)
+  expect(result.issues).toMatchObject([
+    { level: "error", message: expect.stringContaining('Save does not handle "failed".') },
+  ])
+})
+
+it("keeps a guarded child out of states excluded by compound conditions", () => {
+  const result = inspect(`
+    declare const visible: boolean
+    function Save() {
+      const current = machine(save, options)
+      return <>
+        {visible && current.is("idle") && <Retry session={current}/>}
+        {current.is("saved") || current.is("saving") ? <Retry session={current}/> : null}
+      </>
+    }`)
+  expect(result.issues).toMatchObject([
+    { level: "error", message: expect.stringContaining('Save does not handle "failed".') },
+  ])
+})
+
+it("does not mistake an opaque function's type for its implementation", () => {
+  const result = inspect(`
+    import { QueryClient } from "@tanstack/query-core"
+    const client = new QueryClient()
+    const startup = () => client.mount()
+    declare const configure: typeof startup
+    declare const Replacement: typeof Retry
+    function Screen() {
+      configure()
+      const current = machine(save, options)
+      return <Replacement session={current}/>
+    }`)
+  expect(result.issues).toMatchObject([
+    { level: "warning", message: expect.stringContaining("incomplete at Replacement") },
+  ])
+})
+
+it("keeps a view's origin through helper returns, including projected action and state aliases", () => {
+  const result = inspect(
+    `
+    import { actions, session, state } from "./selectors.js"
+    function Save() {
+      const current = machine(save, options)
+      const other = machine(save, options)
+      const {submit} = actions(current)
+      return <>
+        {submit && <button>Save</button>}
+        {state(current) === "saving" && <output>Saving</output>}
+        {state(current) === "saved" && <output>Saved</output>}
+        <Retry session={session(other, current)} />
+      </>
+    }`,
+    {
+      "selectors.ts": `
+      import type * as f from "@understudy-build/fsm"
+      import type { save } from "./model.js"
+      type Session = f.ViewOf<typeof save>
+      export const actions = (view: Session) => view.send
+      export function state(view: Session) { return view.state }
+      export const session = (_other: Session, current: Session) => current`,
+    },
+  )
+  expect(result.issues).toMatchObject([
+    {
+      pos: result.source.indexOf("machine(save", result.source.indexOf("const other")),
+      level: "error",
+      message: expect.stringContaining("failed  Missing"),
+    },
   ])
 })

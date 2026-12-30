@@ -95,6 +95,8 @@ jobs:
         env:
           # Firefox refuses a home directory that belongs to another user.
           HOME: /root
+      - if: matrix.browser == 'chromium'
+        run: pnpm test:desk
 
   # The one check for branch protection to require.
   passed:

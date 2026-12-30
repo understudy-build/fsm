@@ -1,18 +1,9 @@
 import * as ts from "tsrs/ast"
 import { TypeFlags, type Checker, type Symbol } from "tsrs/sync"
 
+import { callable, implementation, owner, unwrap, type Site } from "./calls.js"
+
 export type Diagnostic = { level: "warning" | "error"; message: string; pos: number }
-
-function component(node: ts.Node) {
-  return ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node)
-}
-
-export function owner(node: ts.Node) {
-  for (let parent = node.parent; parent; parent = parent.parent) {
-    if (component(parent)) return parent
-  }
-  return undefined
-}
 
 // Each case has a literal state and its own send type. An unavailable
 // action is an optional never, so looking at property names alone is wrong.
@@ -44,26 +35,8 @@ function member(input: Reference | undefined, name: string): Reference | undefin
   return undefined
 }
 
-function unwrap(node: ts.Node): ts.Node {
-  while (
-    ts.isParenthesizedExpression(node) ||
-    ts.isNonNullExpression(node) ||
-    ts.isAsExpression(node) ||
-    ts.isSatisfiesExpression(node)
-  )
-    node = node.expression
-  return node
-}
-
 function nameOf(node: ts.Node) {
   return ts.isIdentifier(node) || ts.isStringLiteral(node) ? node.text : undefined
-}
-
-function returns(node: ts.Statement): boolean {
-  if (ts.isReturnStatement(node)) return true
-  if (!ts.isBlock(node)) return false
-  const last = node.statements.at(-1)
-  return !!last && returns(last)
 }
 
 function renders(node: ts.Node): boolean {
@@ -73,6 +46,18 @@ function renders(node: ts.Node): boolean {
     const last = node.statements.at(-1)
     return !!last && renders(last)
   }
+  if (ts.isJsxFragment(node)) return node.children.some(renders)
+  if (ts.isJsxText(node)) return !!node.text.trim()
+  if (ts.isJsxExpression(node)) return !!node.expression && renders(node.expression)
+  if (ts.isJsxSelfClosingElement(node) || ts.isJsxElement(node)) {
+    const tag = ts.isJsxElement(node) ? node.openingElement : node
+    if (
+      ts.isIdentifier(tag.tagName) &&
+      /^[a-z]/.test(tag.tagName.text) &&
+      !tag.attributes.properties.length
+    )
+      return ts.isJsxElement(node) && node.children.some(renders)
+  }
   return (
     node.kind !== ts.SyntaxKind.NullKeyword &&
     node.kind !== ts.SyntaxKind.FalseKeyword &&
@@ -81,35 +66,49 @@ function renders(node: ts.Node): boolean {
   )
 }
 
+export type Active = Map<number, readonly string[]>
 export type States = Map<string, Set<string>>
 
 type Origin = {
   binding: ts.VariableDeclaration
   body: ts.Node
   actions: States
+  locations: Active
   checker: Checker
 }
 
 // Start a fresh trace for each binding and each invocation of a child.
 // The same child may receive views of the same type from different actors.
-function trace({ binding, body, actions, checker }: Origin) {
+function trace({ binding, body, actions, locations, checker }: Origin) {
   const evidence = new Map<string, string>()
   const states = [...actions.keys()]
   const visiting = new Set<ts.Node>()
-  let opaque: ts.Node | undefined
+  const unknown = new Map<string, ts.Node>()
+  function opaque(node: ts.Node, active: string[]) {
+    for (const key of active) if (!unknown.has(key)) unknown.set(key, node)
+  }
+  function record(node: ts.Node, active: string[]) {
+    if (node.getSourceFile() !== binding.getSourceFile()) return
+    const pos = node.getStart()
+    const previous = locations.get(pos)
+    locations.set(
+      pos,
+      previous && previous !== active ? [...new Set([...previous, ...active])] : active,
+    )
+  }
 
   function scope(
     root: ts.Node,
-    params: { name: ts.BindingName; input: Reference; active: string[] },
+    params: { inputs: Map<ts.BindingName, Reference>; active: string[] },
   ) {
     // Resolve every use in one request. A separate tsrs round trip for
     // each identifier makes even small templates expensive across many routes.
     const uses: ts.Identifier[] = []
     function collect(node: ts.Node) {
       if (ts.isIdentifier(node)) uses.push(node)
-      else if (!component(node) && !ts.isTypeNode(node)) node.forEachChild(collect)
+      else if (!callable(node) && !ts.isTypeNode(node)) node.forEachChild(collect)
     }
-    collect(params.name)
+    for (const name of params.inputs.keys()) collect(name)
     collect(root)
     const symbols = checker.getSymbolAtLocation(uses)
     const resolved = new Map(uses.map((node, i) => [node, symbols[i]]))
@@ -127,13 +126,67 @@ function trace({ binding, body, actions, checker }: Origin) {
         }
       }
     }
-    bind(params.name, params.input)
+    for (const [name, input] of params.inputs) bind(name, input)
+
+    // An imported selector can return its argument or a path into it.
+    // Resolve the parameter declaration so equal view types stay separate.
+    function projection(call: ts.CallExpression) {
+      const args = call.arguments.map(ref)
+      if (!args.some(Boolean)) return
+      const fn = implementation(call, checker)
+      if (!fn?.body) return
+      let value: ts.Node = fn.body
+      if (ts.isBlock(value)) {
+        const [result] = value.statements
+        if (
+          value.statements.length !== 1 ||
+          !result ||
+          !ts.isReturnStatement(result) ||
+          !result.expression
+        )
+          return
+        value = result.expression
+      }
+      const path: string[] = []
+      value = unwrap(value)
+      while (ts.isPropertyAccessExpression(value)) {
+        path.push(value.name.text)
+        value = unwrap(value.expression)
+      }
+      if (!ts.isIdentifier(value)) return
+      const param = checker.getSymbolAtLocation(value)?.valueDeclaration?.resolve()
+      if (!param || !ts.isParameterDeclaration(param)) return
+      let input = args[fn.parameters.indexOf(param)]
+      for (const key of path.reverse()) input = member(input, key)
+      return input
+    }
 
     function ref(node: ts.Node): Reference | undefined {
       node = unwrap(node)
+      if (ts.isCallExpression(node)) return projection(node)
       if (ts.isIdentifier(node)) {
         const symbol = resolved.get(node)
         return symbol && refs.get(symbol)
+      }
+      if (ts.isObjectLiteralExpression(node)) {
+        const props = new Map<string, Reference>()
+        for (const field of node.properties) {
+          if (ts.isSpreadAssignment(field)) {
+            spread(props, ref(field.expression))
+            continue
+          }
+          if (!field.name) continue
+          const name = nameOf(field.name)
+          if (!name) continue
+          let value: Reference | undefined
+          if (ts.isShorthandPropertyAssignment(field)) {
+            const symbol = checker.getShorthandAssignmentValueSymbol(field)
+            value = symbol && refs.get(symbol)
+          } else if (ts.isPropertyAssignment(field)) value = ref(field.initializer)
+          if (value) props.set(name, value)
+          else props.delete(name)
+        }
+        return props.size ? props : undefined
       }
       if (ts.isPropertyAccessExpression(node)) return member(ref(node.expression), node.name.text)
       if (ts.isElementAccessExpression(node) && ts.isStringLiteral(node.argumentExpression))
@@ -146,28 +199,49 @@ function trace({ binding, body, actions, checker }: Origin) {
       return symbol ? derived.get(symbol) : undefined
     }
 
-    function follow(site: ts.JsxSelfClosingElement | ts.JsxOpeningElement, active: string[]) {
-      const props = new Map<string, Reference>()
-      for (const attr of site.attributes.properties) {
-        if (!ts.isJsxAttribute(attr) || !attr.initializer || !ts.isJsxExpression(attr.initializer))
-          continue
-        const arg = attr.initializer.expression
-        const value = arg && ref(arg)
-        if (value) props.set(attr.name.getText(), value)
+    function spread(props: Map<string, Reference>, input: Reference | undefined) {
+      if (input instanceof Map) for (const [key, value] of input) props.set(key, value)
+      else props.clear()
+    }
+
+    function follow(site: Site, active: string[]) {
+      const args: (Reference | undefined)[] = []
+      if (ts.isCallExpression(site)) {
+        for (const arg of site.arguments) args.push(ref(arg))
+      } else {
+        if (ts.isIdentifier(site.tagName) && /^[a-z]/.test(site.tagName.text)) return
+        const props = new Map<string, Reference>()
+        for (const attr of site.attributes.properties) {
+          if (ts.isJsxSpreadAttribute(attr)) {
+            spread(props, ref(attr.expression))
+            continue
+          }
+          const arg =
+            attr.initializer && ts.isJsxExpression(attr.initializer) && attr.initializer.expression
+          const value = arg && ref(arg)
+          if (value) props.set(attr.name.getText(), value)
+          else props.delete(attr.name.getText())
+        }
+        if (props.size) args.push(props)
       }
-      if (!props.size || (ts.isIdentifier(site.tagName) && /^[a-z]/.test(site.tagName.text))) return
-      const child = checker.getResolvedSignature(site).declaration?.resolve()
-      if (
-        !child ||
-        !component(child) ||
-        !child.body ||
-        !child.parameters[0] ||
-        visiting.has(child.body)
-      ) {
-        opaque ??= site.tagName
+      if (!args.some(Boolean)) return
+      const child = implementation(site, checker)
+      if (!child?.body || visiting.has(child.body)) {
+        opaque(ts.isCallExpression(site) ? site.expression : site.tagName, active)
         return
       }
-      scope(child.body, { name: child.parameters[0].name, input: props, active })
+      const inputs = new Map<ts.BindingName, Reference>()
+      for (const [index, input] of args.entries()) {
+        const param = child.parameters[index]
+        if (input && param) inputs.set(param.name, input)
+      }
+      if (inputs.size) scope(child.body, { inputs, active })
+    }
+
+    function literal(node: ts.Node) {
+      if (ts.isStringLiteralLikeNode(node)) return node.text
+      const type = checker.getTypeAtLocation(node)
+      return type.isStringLiteralType() ? type.value : undefined
     }
 
     function testStates(node: ts.Node, active: string[]) {
@@ -177,30 +251,34 @@ function trace({ binding, body, actions, checker }: Origin) {
       if (ts.isBinaryExpression(node)) {
         const { left, right, operatorToken } = node
         const state = ref(left) === "state" ? right : ref(right) === "state" ? left : undefined
-        if (!state || !ts.isStringLiteral(state)) return
+        if (!state) return
         if (
           operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
           operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
-        )
-          return active.filter((key) => key === state.text)
+        ) {
+          const label = literal(state)
+          if (label !== undefined) return active.filter((key) => key === label)
+        }
       }
       if (
         ts.isCallExpression(node) &&
         ts.isPropertyAccessExpression(node.expression) &&
         ref(node.expression.expression) === "view"
       ) {
-        const arg = node.arguments[0]
-        if (!arg || !ts.isStringLiteral(arg)) return
-        if (node.expression.name.text === "is")
-          return active.filter((key) => key === arg.text || key.startsWith(arg.text + "."))
-        if (node.expression.name.text === "accepts")
-          return active.filter((key) => actions.get(key)?.has(arg.text))
+        const method = node.expression.name.text
+        if (method !== "is" && method !== "accepts") return
+        const arg = node.arguments[0] && literal(node.arguments[0])
+        if (arg === undefined) return
+        return method === "is"
+          ? active.filter((key) => key === arg || key.startsWith(arg + "."))
+          : active.filter((key) => actions.get(key)?.has(arg))
       }
       return undefined
     }
 
     // Only the branch reachable by a state can contribute evidence for it.
-    function branch(condition: ts.Node, active: string[]) {
+    function branch(condition: ts.Node, active: string[]): { yes: string[]; no: string[] } {
+      record(condition, active)
       let test = unwrap(condition)
       let inverse = false
       const seen = new Set<ts.Node>()
@@ -215,8 +293,25 @@ function trace({ binding, body, actions, checker }: Origin) {
           test = unwrap(alias)
         }
       }
+      if (ts.isBinaryExpression(test)) {
+        const operator = test.operatorToken.kind
+        const and = operator === ts.SyntaxKind.AmpersandAmpersandToken
+        if (and || operator === ts.SyntaxKind.BarBarToken) {
+          if (visiting.has(test)) return { yes: active, no: active }
+          visiting.add(test)
+          const left = branch(test.left, active)
+          const right = branch(test.right, and ? left.yes : left.no)
+          visiting.delete(test)
+          const yes = and ? right.yes : [...new Set([...left.yes, ...right.yes])]
+          const no = and ? [...new Set([...left.no, ...right.no])] : right.no
+          return inverse ? { yes: no, no: yes } : { yes, no }
+        }
+      }
       const tested = testStates(test, active)
-      if (!tested) return
+      if (!tested) {
+        walk(test, active)
+        return { yes: active, no: active }
+      }
       if (
         ts.isBinaryExpression(test) &&
         test.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
@@ -224,34 +319,73 @@ function trace({ binding, body, actions, checker }: Origin) {
         inverse = !inverse
       cover(tested, condition.getText())
       const rest = active.filter((key) => !tested.includes(key))
-      return { yes: inverse ? rest : tested, no: inverse ? tested : rest, rest, inverse }
+      return inverse ? { yes: rest, no: tested } : { yes: tested, no: rest }
     }
 
     function cover(keys: string[], label: string) {
       for (const key of keys) if (!evidence.has(key)) evidence.set(key, label)
     }
 
-    function walk(node: ts.Node, active: string[]) {
-      if (!active.length || component(node) || ts.isTypeNode(node)) return
+    // Keep states reaching a break separate from states that can fall
+    // through into the next clause. A return reaches neither destination.
+    function flow(
+      node: ts.Statement,
+      { active, exits }: { active: string[]; exits: Set<string> },
+    ): string[] {
+      if (!active.length) return []
+      record(node, active)
       if (ts.isBlock(node)) {
-        for (const statement of node.statements) {
-          if (
-            ts.isIfStatement(statement) &&
-            !statement.elseStatement &&
-            returns(statement.thenStatement)
-          ) {
-            const split = branch(statement.expression, active)
-            if (split) {
-              walk(statement.thenStatement, split.yes)
-              active = split.no
-              continue
-            }
-          }
-          if (ts.isReturnStatement(statement) && active.length === 1 && renders(statement))
-            cover(active, "Fallback")
-          walk(statement, active)
-          if (returns(statement)) break
+        for (const statement of node.statements) active = flow(statement, { active, exits })
+        return active
+      }
+      if (ts.isSwitchStatement(node) && ref(node.expression) === "state") {
+        record(node.expression, active)
+        const clauses = node.caseBlock.clauses
+        const targets = new Map<ts.CaseClause, string[]>()
+        const remaining = new Set(active)
+        for (const clause of clauses) {
+          if (!ts.isCaseClause(clause)) continue
+          const key = literal(clause.expression)
+          if (key === undefined) opaque(clause.expression, active)
+          else if (remaining.delete(key)) targets.set(clause, [key])
         }
+        const rest = [...remaining]
+        const after = new Set(clauses.some(ts.isDefaultClause) ? [] : rest)
+        let next: string[] = []
+        for (const clause of clauses) {
+          const entering = ts.isDefaultClause(clause) ? rest : (targets.get(clause) ?? [])
+          if (ts.isCaseClause(clause)) cover(entering, "Switch case")
+          next = next.concat(entering)
+          record(clause, next)
+          for (const statement of clause.statements)
+            next = flow(statement, { active: next, exits: after })
+        }
+        return [...after, ...next]
+      }
+      if (ts.isBreakStatement(node)) {
+        for (const key of active) exits.add(key)
+        return []
+      }
+      if (ts.isIfStatement(node)) {
+        const split = branch(node.expression, active)
+        const yes = flow(node.thenStatement, { active: split.yes, exits })
+        const no = node.elseStatement
+          ? flow(node.elseStatement, { active: split.no, exits })
+          : split.no
+        return [...new Set([...yes, ...no])]
+      }
+      if (ts.isReturnStatement(node) && active.length === 1 && renders(node))
+        cover(active, "Fallback")
+      walk(node, active)
+      return ts.isReturnStatement(node) || ts.isThrowStatement(node) ? [] : active
+    }
+
+    function walk(node: ts.Node, active: string[]) {
+      if (!active.length || ts.isTypeNode(node)) return
+      record(node, active)
+      if (callable(node)) return
+      if (ts.isBlock(node)) {
+        flow(node, { active, exits: new Set() })
         return
       }
       if (ts.isVariableDeclaration(node)) {
@@ -282,19 +416,16 @@ function trace({ binding, body, actions, checker }: Origin) {
         ref(node.expression) === "state"
       )
         cover(active, "State label")
-      if (ts.isConditionalExpression(node) || ts.isIfStatement(node)) {
-        const test = ts.isConditionalExpression(node) ? node.condition : node.expression
-        const yes = ts.isConditionalExpression(node) ? node.whenTrue : node.thenStatement
-        const no = ts.isConditionalExpression(node) ? node.whenFalse : node.elseStatement
-        const split = branch(test, active)
-        if (split) {
-          const fallback = split.inverse ? yes : no
-          if (split.rest.length === 1 && fallback && renders(fallback))
-            cover(split.rest, "Fallback")
-          walk(yes, split.yes)
-          if (no) walk(no, split.no)
-          return
-        }
+      if (ts.isConditionalExpression(node)) {
+        const { condition, whenTrue: yes, whenFalse: no } = node
+        const split = branch(condition, active)
+        if (split.yes.length === 1 && !split.no.includes(split.yes[0]!) && renders(yes))
+          cover(split.yes, "Fallback")
+        if (split.no.length === 1 && !split.yes.includes(split.no[0]!) && renders(no))
+          cover(split.no, "Fallback")
+        walk(yes, split.yes)
+        walk(no, split.no)
+        return
       }
       if (ts.isBinaryExpression(node)) {
         const operator = node.operatorToken.kind
@@ -303,10 +434,8 @@ function trace({ binding, body, actions, checker }: Origin) {
           operator === ts.SyntaxKind.BarBarToken
         ) {
           const split = branch(node.left, active)
-          if (split) {
-            walk(node.right, operator === ts.SyntaxKind.BarBarToken ? split.no : split.yes)
-            return
-          }
+          walk(node.right, operator === ts.SyntaxKind.BarBarToken ? split.no : split.yes)
+          return
         }
       }
       if (ts.isBinaryExpression(node) || ts.isCallExpression(node)) {
@@ -321,7 +450,7 @@ function trace({ binding, body, actions, checker }: Origin) {
           ref(callee.expression) === "view"
         ) {
           const arms = node.arguments[0]
-          if (!arms || !ts.isObjectLiteralExpression(arms)) opaque ??= callee
+          if (!arms || !ts.isObjectLiteralExpression(arms)) opaque(callee, active)
           else {
             const names = new Set(arms.properties.map((p) => "name" in p && nameOf(p.name)))
             cover(
@@ -331,19 +460,7 @@ function trace({ binding, body, actions, checker }: Origin) {
             const rest = active.filter((key) => key === "otherwise" || !names.has(key))
             if (names.has("otherwise") && rest.length === 1) cover(rest, "Fallback")
           }
-        } else if (node.arguments.some((arg) => ref(arg) === "view")) opaque ??= callee
-      }
-      if (ts.isSwitchStatement(node) && ref(node.expression) === "state") {
-        const labels = new Set(
-          node.caseBlock.clauses.filter(ts.isCaseClause).map((c) => nameOf(c.expression)),
-        )
-        cover(
-          active.filter((key) => labels.has(key)),
-          "Switch case",
-        )
-        const rest = active.filter((key) => !labels.has(key))
-        if (rest.length === 1 && node.caseBlock.clauses.some(ts.isDefaultClause))
-          cover(rest, "Default")
+        } else follow(node, active)
       }
       if (ts.isElementAccessExpression(node) && ref(node.argumentExpression) === "state") {
         const table = checker.getTypeAtLocation(node.expression)
@@ -358,13 +475,17 @@ function trace({ binding, body, actions, checker }: Origin) {
     walk(root, params.active)
     visiting.delete(root)
   }
-  scope(body, { name: binding.name, input: "view", active: states })
-  return { evidence, opaque }
+  scope(body, { inputs: new Map([[binding.name, "view"]]), active: states })
+  return { evidence, unknown }
 }
 
 export function checkBinding(
   call: ts.CallExpression,
-  { checker, states }: { checker: Checker; states: Map<number, States> },
+  {
+    checker,
+    states,
+    active,
+  }: { checker: Checker; states: Map<number, States>; active: Map<number, Active> },
 ): Diagnostic[] {
   let binding = call.parent
   while (ts.isParenthesizedExpression(binding)) binding = binding.parent
@@ -386,7 +507,9 @@ export function checkBinding(
       },
     ]
   states.set(pos, actions)
-  const { evidence, opaque } = trace({ binding, body: screen.body, checker, actions })
+  const locations: Active = new Map()
+  active.set(pos, locations)
+  const { evidence, unknown } = trace({ binding, body: screen.body, checker, actions, locations })
   const statement = binding.parent.parent
   const comment = statement
     .getFullText()
@@ -407,16 +530,18 @@ export function checkBinding(
       }
     }
   }
-  const missing = [...actions.keys()].filter((key) => !evidence.has(key))
-  if (missing.length && actions.size > 1) {
+  const missing = [...actions.keys()].filter((key) => !evidence.has(key) && !unknown.has(key))
+  const opaque = [...unknown].find(([key]) => !evidence.has(key))?.[1]
+  if ((missing.length || opaque) && actions.size > 1) {
     const rows = [...actions.keys()].map(
-      (key) => "  " + key + "  " + (evidence.get(key) ?? (opaque ? "Unknown" : "Missing")),
+      (key) =>
+        "  " + key + "  " + (evidence.get(key) ?? (unknown.has(key) ? "Unknown" : "Missing")),
     )
-    const message = opaque
-      ? `${name} state coverage is incomplete at ${opaque.getText()}.`
-      : `${name} does not handle ${missing.map((key) => JSON.stringify(key)).join(", ")}.`
+    const message = missing.length
+      ? `${name} does not handle ${missing.map((key) => JSON.stringify(key)).join(", ")}.`
+      : `${name} state coverage is incomplete at ${opaque!.getText()}.`
     issues.push({
-      level: opaque ? "warning" : "error",
+      level: missing.length ? "error" : "warning",
       pos,
       message: [message, ...rows].join("\n"),
     })
