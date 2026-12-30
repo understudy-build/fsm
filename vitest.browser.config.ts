@@ -16,7 +16,14 @@ const include = [
 export default defineConfig({
   plugins: [fsm(), svelte({ configFile: false })],
   // Finding these late would load a second React in the middle of a run.
-  optimizeDeps: { include: ["react-dom/client", "react-dom/server", "vue/server-renderer"] },
+  optimizeDeps: {
+    include: [
+      "react-dom/client",
+      "react-dom/server",
+      "vue/server-renderer",
+      "@tanstack/query-core",
+    ],
+  },
   define: {
     __VUE_OPTIONS_API__: true,
     __VUE_PROD_DEVTOOLS__: false,

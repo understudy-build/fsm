@@ -1,6 +1,9 @@
 import { connect, type Source } from "../binding.js"
+import { rawBrowser } from "../model.js"
+import { change } from "./edit.js"
 import { onDispose, owner, register, Owner } from "./owner.js"
 import { content } from "./text.js"
+import * as trace from "./trace.js"
 import {
   type TextBinding,
   Slot,
@@ -11,6 +14,8 @@ import {
   type Binding,
   type Signal,
 } from "./transaction.js"
+
+declare const process: { env: { NODE_ENV?: string } }
 
 type Values = Map<() => unknown, unknown>
 type Cell = Slot<unknown>
@@ -73,11 +78,13 @@ export function readItem() {
 
 // A key-only row never retains this reader or allocates a subscriber set.
 export function reader<T>(slot: Slot<T>) {
-  return function read() {
+  function read() {
     const snapshot = readSlot(slot)
     reading?.values?.set(read, snapshot)
     return snapshot
   }
+  if (!rawBrowser && process.env.NODE_ENV !== "production") trace.link(read, slot)
+  return read
 }
 
 // An unread item can still be revealed in the same transaction, or while
@@ -255,6 +262,7 @@ class Calculation extends Slot<unknown> {
       reconnect(this.binding, { previous: this.inputs, next })
     }
     this.inputs = next
+    if (!rawBrowser && process.env.NODE_ENV !== "production") trace.depends(this, members(next))
   }
 }
 
@@ -347,26 +355,42 @@ function sameInputs(current: Cells, next: Cells) {
 
 let order = 0
 
+type Method = "get" | "has" | "index"
+export type Access<T, K, V> = {
+  method: Method
+  select: (table: T, key: K) => V
+}
+
+// A method named get or has may perform arbitrary work. Only native
+// collections let a producer read ahead of a row's conditional guards.
+export function indexable(table: unknown, method: Method) {
+  if (method === "index") return true
+  if (!table || typeof table !== "object" || Object.hasOwn(table, method)) return false
+  const proto = Object.getPrototypeOf(table)
+  return proto === Map.prototype || (method === "has" && proto === Set.prototype)
+}
+
 // One producer per list checks the keys its rows actually read. New
 // entries stay private until commit so failed renders cannot retain keys.
-export function lookup<T extends object>(read: () => T) {
+export function lookup<T, K, V>(read: () => T, { method, select }: Access<T, K, V>) {
   const scope = owner()
   const binding: Binding = { order: ++order, root: scope.root, prepare }
-  let entries = new Map<keyof T, Entry>()
+  let entries = new Map<K, Entry>()
+  let committed: T | undefined
   let cells: Cells
   let revision = 0
   const empty = Symbol()
 
-  class Entry extends Slot<T[keyof T]> {
-    pending: T[keyof T] | typeof empty = empty
+  class Entry extends Slot<V> {
+    pending: V | typeof empty = empty
 
     get current() {
       return this.pending === empty ? this.value : this.pending
     }
 
     constructor(
-      readonly key: keyof T,
-      value: T[keyof T],
+      readonly key: K,
+      value: V,
     ) {
       super(value)
     }
@@ -398,18 +422,29 @@ export function lookup<T extends object>(read: () => T) {
     }
   }
 
-  type Snapshot = { table: T; fresh: Map<keyof T, Entry>; reserved: number }
+  type Snapshot = { table: T; opaque: boolean; fresh: Map<K, Entry>; reserved: number }
   function snapshot() {
     const work = transaction()
     const pending = work.memo.get(snapshot) as Snapshot | undefined
     if (pending) return pending
     const { value: table, inputs } = track(read)
-    const next: Snapshot = { table, fresh: new Map(), reserved: 0 }
+    const next: Snapshot = {
+      table,
+      opaque: !indexable(table, method),
+      fresh: new Map(),
+      reserved: 0,
+    }
     work.memo.set(snapshot, next)
     work.writes.push(() => {
-      if (entries.size && !sameInputs(cells, inputs.cells))
-        reconnect(binding, { previous: cells, next: inputs.cells })
+      committed = table
+      const reconnecting = entries.size && !sameInputs(cells, inputs.cells)
+      if (reconnecting) reconnect(binding, { previous: cells, next: inputs.cells })
       cells = inputs.cells
+      if (!rawBrowser && process.env.NODE_ENV !== "production") {
+        const parents = members(cells)
+        if (reconnecting) for (const entry of entries.values()) trace.depends(entry, parents)
+        for (const entry of next.fresh.values()) trace.depends(entry, parents)
+      }
       if (!next.reserved) return
       // Publish the prepared index in one step. A calculation may have
       // read a key without mounting a reader, so omit any dormant keys.
@@ -438,7 +473,15 @@ export function lookup<T extends object>(read: () => T) {
     const work = transaction()
     let table: T
     try {
-      table = snapshot().table
+      const next = snapshot()
+      if (next.opaque) {
+        for (const entry of entries.values()) {
+          entry.forEach(work.add)
+          if (work.parts) yield
+        }
+        return
+      }
+      table = next.table
     } catch (error) {
       // The entire path may be absent on the way out of a branch.
       for (const entry of entries.values()) {
@@ -448,13 +491,21 @@ export function lookup<T extends object>(read: () => T) {
       }
       return
     }
+    const hint = method !== "index" && change(committed, table)
+    if (hint) {
+      const entry = entries.get(hint.key as K)
+      if (!entry) return
+      if (work.exclusive) stageEntries(table, [entry])
+      else stage(entry, select(table, entry.key))
+      return
+    }
     if (work.exclusive) {
       stageEntries(table)
       return
     }
     for (const entry of entries.values()) {
       try {
-        stage(entry, table[entry.key])
+        stage(entry, select(table, entry.key))
       } catch (error) {
         // A row can switch keys or disappear in this same transaction.
         work.memo.set(entry, { error })
@@ -466,15 +517,15 @@ export function lookup<T extends object>(read: () => T) {
 
   // An exclusive scan owns these entries until commit or rollback. Share
   // one pair of callbacks across all the keys that actually change.
-  function stageEntries(table: T) {
+  function stageEntries(table: T, candidates: Iterable<Entry> = entries.values()) {
     const work = transaction()
     const changed: Entry[] = []
     work.discard.push(() => {
       for (const entry of changed) entry.pending = empty
     })
-    for (const entry of entries.values()) {
+    for (const entry of candidates) {
       try {
-        const next = table[entry.key]
+        const next = select(table, entry.key)
         if (Object.is(entry.value, next)) continue
         changed.push(entry)
         entry.pending = next
@@ -502,19 +553,22 @@ export function lookup<T extends object>(read: () => T) {
     else steps.next()
   }
 
-  return function get<K extends keyof T>(key: K): T[K] {
+  return function get(key: K): V {
     check()
+    const work = transaction()
     let entry = entries.get(key)
+    const pending = entry ? (work.memo.get(snapshot) as Snapshot | undefined) : snapshot()
+    // Let each live row read and subscribe to an opaque receiver directly.
+    if (pending?.opaque) return select(read(), key)
     if (!entry) {
-      const { fresh, table } = snapshot()
+      const { fresh, table } = pending!
       entry = fresh.get(key)
       if (!entry) {
-        entry = new Entry(key, table[key])
+        entry = new Entry(key, select(table, key))
         fresh.set(key, entry)
       }
       if (!entries.size && reading) reading.fresh = entry
     }
-    const work = transaction()
     const failure = work.memo.get(entry) as { error: unknown } | undefined
     if (failure) throw failure.error
     const result = work.exclusive
@@ -528,7 +582,7 @@ export function lookup<T extends object>(read: () => T) {
       // A prop may outlive its last reader. Rejoin by key after dormancy.
       reading.values?.set(() => get(key), result)
     }
-    return result as T[K]
+    return result as V
   }
 }
 
@@ -676,6 +730,12 @@ class Observer<T> implements Binding {
       } else transaction().writes.push(this)
     }
     this.target = start(value, !!cells)
+    if (!rawBrowser && process.env.NODE_ENV !== "production")
+      trace.evaluated(read, {
+        value,
+        inputs: members(cells),
+        text: this.target && typeof this.target !== "function" ? this.target : undefined,
+      })
   }
 
   subscribe() {
@@ -718,6 +778,12 @@ class Observer<T> implements Binding {
       })
     if (typeof target === "function") target(value)
     else writeText(target, value)
+    if (!rawBrowser && process.env.NODE_ENV !== "production")
+      trace.evaluated(this.read, {
+        value,
+        inputs: members(next),
+        text: typeof target === "function" ? undefined : target,
+      })
   }
 }
 

@@ -75,6 +75,18 @@ for (const config of ["tsconfig.build.json", "tsconfig.tool.json", "tsconfig.com
   execFileSync(tsrs, ["-p", config], { stdio: "inherit" })
 }
 
+// Keep source map encoding in the compiler. Runtime consumers install no tools.
+const codec = readFileSync("node_modules/@jridgewell/sourcemap-codec/LICENSE", "utf8")
+await build({
+  entryPoints: ["dist/compiler/map.js"],
+  outfile: "dist/compiler/map.js",
+  allowOverwrite: true,
+  bundle: true,
+  format: "esm",
+  target: "es2022",
+  banner: { js: `/*! @jridgewell/sourcemap-codec\n${codec}\n*/` },
+})
+
 // The inspector ships as one file. It carries the drawing code of figure, so an app installs
 // nothing else, and shares the modules of the library with the app that it looks at.
 const figure = "node_modules/@understudy-build/figure/"
@@ -110,7 +122,7 @@ const mangleCache = Object.fromEntries(
 const mangleProps = new RegExp("^(" + internal.join("|") + ")$")
 for (const file of readdirSync("dist")) {
   // The plugin talks to Vite and tsrs using their own property names.
-  if (!file.endsWith(".js") || file === "vite.js") continue
+  if (!file.endsWith(".js") || file === "vite.js" || file === "check.js") continue
   const path = "dist/" + file
   const { code } = transformSync(readFileSync(path, "utf8"), { mangleProps, mangleCache })
   writeFileSync(path, code)

@@ -4,8 +4,8 @@ The renderer compiles ordinary TSX into targeted DOM updates and reports machine
 screen forgets to handle.
 
 The [implementation guide](../docs/dom.md) covers the Vite compiler, native runtime and optional
-Query adapter. This spec also describes work ahead, including transition-specific patch plans,
-the development inspector and behavioral exploration.
+Query adapter. It also shows how to [inspect an update](../docs/dom.md#trace-a-dom-update)
+and [check a screen](../docs/dom.md#check-what-a-control-does) against simulated work.
 
 ## Run a save and retry
 
@@ -257,7 +257,7 @@ The same call in application startup is valid.
 ### Compile control states to patches
 
 Represent each view as a template for initial construction, indexed bindings for dynamic positions
-and a list of binding indices for each known transition. The plan for `Save` should contain these
+and a list of binding indices for each known transition. The plan for `Save` contains these
 patches.
 
 | Transition        | Changes to the mounted view                                        |
@@ -271,6 +271,13 @@ Keep empty JSX positions stable so inserting Retry never moves the output to a d
 Deduplicate identical patches. Emit direct JavaScript for small views and compact tables with
 shared operations when they reduce the whole bundle, including the interpreter. Both encodings
 stage changes through the same transaction. The inspector can display either as a patch.
+
+The current compiler uses a direct reader for a single decision. For multiple decisions it
+indexes the outputs of state tests, action guards and scalar alternatives by the two observed
+snapshots. It shares identical patch lists and caps the table at 32 distinct output rows.
+Larger tables synchronize all decisions on a row change. Guards beyond the 32-action mask
+use ordinary reactive readers. Unknown states or unexpected actions force synchronization.
+These thresholds bound generated code. They do not predict the final bundle size.
 
 ### Choose the work for each update
 
@@ -297,6 +304,13 @@ For example, a quantity edit can update one line and the subtotal, then recomput
 threshold. Fall back to the original calculation when an edit changes ordering, escapes analysis
 or would change arithmetic results. Floating-point addition can depend on iteration order.
 
+The current compiler clones nested, attribute-free inert HTML and specializes some `filter`
+counts and `reduce` totals with one indexed input per item. In native TSX it recognizes direct
+`stay` mappers that copy a Map and set one key or copy a Set and add or toggle one member.
+Each mount verifies the preceding collection by identity. The runtime scans keys when history
+is missing or a key occurs more than once in a total. Changed sequences and inexact arithmetic
+use a fresh fold. Arbitrary mapper writes across modules remain outside this analysis.
+
 Use conservative evaluation across unknown module boundaries. Reject syntax that would silently
 lose a reactive read or a resource lifetime, with a diagnostic at the original expression.
 Developers should need neither profiling data nor a choice of optimization mode.
@@ -320,8 +334,8 @@ In the [autosave machine](../examples/auto-save.ts), typing during `editing` res
 timer by re-entering that state. Typing during `saving` stays in the visit, keeps the write alive
 and replaces the queued draft. Neither operation should replace the textarea.
 
-Install one native listener per event binding. Publish its new callback at commit. An asynchronous
-handler keeps the values it captured across an `await`, including its
+Install one native listener per event binding. Publish its new callback at commit. Rows that capture only the actor's actions share a reader for the visit. A data edit in
+the same visit leaves their callbacks intact. An asynchronous handler keeps the values it captured across an `await`, including its
 [visit-bound sends](../docs/api.md#reject-stale-clicks).
 
 **Controlled fields need a check even without a notification.** If the browser clears a title and
@@ -402,12 +416,13 @@ without `otherwise` when one particular label or panel must cover every state in
 ### Check behavior separately
 
 State coverage cannot tell whether Retry sends the right event. Optional `*.check.tsx` files use
-`check` and `sample` from the proposed `@understudy-build/fsm/check` entry. Mount the real native
+`check` and `sample` from `@understudy-build/fsm/check`. Mount the real native
 view, operate its accessible controls and use the [FSM simulator](../docs/testing.md#simulate-timing-and-child-trees)
 to vary time and task outcomes. Keep this tooling out of production bundles.
 
-For the save example, supply a failed write and a successful write. After failure, require a
-visible Retry button. Pressing it must start another write. Report the shortest failing sequence,
+For the [Save check](../examples/save.check.tsx), supply a failed write and a successful write.
+After failure, require a visible Retry button. Pressing it must start another write.
+Report the shortest failing sequence,
 including service replies. For a checkout, an exit rule can require a way back to review even if
 the bank never replies. A simulated bank response cannot count as a user action.
 
@@ -416,10 +431,10 @@ covers the supplied data and schedules. Use browser tests for focus, hit testing
 
 ### Explain a commit
 
-The development inspector should connect a DOM node to its component, source expression, actor
-visit and last committed snapshot. Show which bindings ran, which values changed and which DOM
-writes followed. For a full refresh, explain why the compiler or runtime could not use a narrower
-plan.
+In development, `inspect(node)` from `@understudy-build/fsm/dom/inspect` connects a binding
+to the original TSX, component and actor visit. Each binding records the inputs that produced
+its displayed value. The root keeps the latest committed evaluations, changes, writes, control
+patches and aggregate decisions. A failed preparation leaves the previous report intact.
 
 For a captured dependency, show the supplying factory call, the component that observes it
 and the resource owner when known. Distinguish an observer leaving from an actor stopping.
@@ -453,6 +468,11 @@ enabled controls, node identity, focus, selection, task starts and cleanup. Exer
 and packed imports, positive and negative types, and production bundles with and without Query.
 Check sparse and dense edits, cold mount, retained memory, build time, gzip size and input-to-paint
 latency separately.
+
+Run `pnpm bench:dom` for the [matched Chromium workloads](../benchmarks/dom.mjs). Each build
+runs the same 1,000-row screens. The benchmark reports the median of three trials, including
+the JavaScript heap delta after disposal and garbage collection. It measures the next frame
+callback after a synthetic click. Measuring presentation latency requires a separate paint trace.
 
 ### Evidence and scope
 

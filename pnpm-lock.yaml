@@ -191,6 +191,9 @@ importers:
       '@changesets/cli':
         specifier: 3.2.0
         version: 3.2.0
+      '@jridgewell/sourcemap-codec':
+        specifier: 1.6.0
+        version: 1.6.0
       '@solidjs/web':
         specifier: 2.0.6
         version: 2.0.6(solid-js@2.0.6)

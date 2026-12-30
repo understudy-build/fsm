@@ -1,5 +1,7 @@
 import { parseSync, Visitor, type ESTree as t } from "vite"
 
+import { mapping } from "./map.js"
+
 type Id = Extract<t.Node, { type: "Identifier" }>
 
 export type Fn = t.Function | t.ArrowFunctionExpression
@@ -148,7 +150,8 @@ export function syntax(code: string, file: string) {
   function text(node: t.Node) {
     return code.slice(node.start, node.end)
   }
-  function print(node: t.Node): string {
+  const { mark, finish } = mapping(code, file)
+  function print(node: t.Node, mapped = true): string {
     const edit = edits.get(node)
     if (edit !== undefined) return edit
     let pos = node.start
@@ -157,10 +160,12 @@ export function syntax(code: string, file: string) {
       result += code.slice(pos, child.start)
       if (node.type === "Property" && node.shorthand && edits.has(child))
         result += text(child) + ": "
-      result += print(child)
+      if (mapped) result += mark(child.start, !edits.has(child))
+      result += print(child, mapped)
+      if (mapped) result += mark(child.end, true)
       pos = child.end
     }
     return result + code.slice(pos, node.end)
   }
-  return { program, fail, text, print, edits, binding, fresh }
+  return { program, fail, text, print, edits, binding, fresh, mark, finish }
 }

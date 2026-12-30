@@ -425,6 +425,7 @@ try {
   }
   write("request.ts", read("benchmarks/request.ts"))
   write("contracts.ts", consumerSource("tests/contracts.ts"))
+  write("behavior-contracts.tsx", consumerSource("tests/behavior-contracts.tsx"))
   write("dom-contracts.tsx", consumerSource("tests/dom-contracts.tsx"))
   write("default-contracts.ts", consumerSource("tests/default-contracts.ts"))
   write("data-contracts.ts", consumerSource("tests/data-contracts.ts"))

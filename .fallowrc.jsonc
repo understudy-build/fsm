@@ -4,7 +4,7 @@
     // Shipped for readers to copy, so an unused export is part of the example.
     "examples/*.{ts,tsx}",
     // Run by hand, or read as text by the size, authoring and package checks.
-    "benchmarks/*.{ts,mjs}",
+    "benchmarks/*.{ts,tsx,mjs}",
     "benchmarks/problems/*.mjs",
     // build.mjs bundles these by name.
     "benchmarks/problems/{check,load}.ts",
@@ -30,8 +30,9 @@
     // The package check runs these compilers by path.
     "ts5",
     "ts6",
-    // The build bundles it into dist/visual/index.js, so apps do not install it.
+    // The build bundles these into the inspector and compiler, so apps do not install them.
     "@understudy-build/figure",
+    "@jridgewell/sourcemap-codec",
   ],
   "rules": {
     // Modules name their own Branch, Entry or Scope. TypeScript rejects ambiguous re-exports.

@@ -1,10 +1,22 @@
 import type { ESTree as t } from "vite"
 
+import { access, aggregate } from "./aggregate.js"
+import { debug } from "./debug.js"
+import { edit } from "./edit.js"
+import { patches } from "./patch.js"
+import type { States } from "./states.js"
 import { callable, children, syntax, type Fn } from "./syntax.js"
 
+const core = "@understudy-build/fsm"
 const dom = "@understudy-build/fsm/dom"
 const query = "@understudy-build/fsm/query"
-type Options = { file: string; resources?: ReadonlyMap<number, string> }
+type Options = {
+  file: string
+  factories?: ReadonlySet<number>
+  resources?: ReadonlyMap<number, string>
+  states?: ReadonlyMap<number, States>
+  optimize?: boolean
+}
 type Read = { reader: string; field?: string }
 type Projection = Map<string, string>
 type List = { item: string; fields: Projection }
@@ -15,6 +27,22 @@ function markup(node: t.Node) {
 
 function hasMarkup(node: t.Node): boolean {
   return markup(node) || children(node).some(hasMarkup)
+}
+
+// A plain subtree has no hooks, property writes, custom elements or user
+// expressions. Let the JSX transform handle whitespace and entity decoding.
+function inert(node: t.JSXElement): boolean {
+  const { name, attributes } = node.openingElement
+  return (
+    name.type === "JSXIdentifier" &&
+    /^(article|aside|b|br|div|em|footer|h[1-6]|header|i|li|main|nav|ol|p|section|small|span|strong|ul)$/.test(
+      name.name,
+    ) &&
+    !attributes.length &&
+    node.children.every(
+      (child) => child.type === "JSXText" || (child.type === "JSXElement" && inert(child)),
+    )
+  )
 }
 
 function method(
@@ -37,19 +65,35 @@ function withFields(call: string, fields: Projection) {
 
 /** Lower bindings on the original TSX. Vite strips the types and emits the
  * automatic JSX calls after this pass. Application code never runs here. */
-export function lower(code: string, { file, resources }: Options): string {
-  const { program, binding, edits, fail, fresh, print, text } = syntax(code, file)
+export function lower(code: string, options: Options) {
+  return compile(code, options).code
+}
+
+export function compile(
+  code: string,
+  { file, resources, states, optimize = true, factories }: Options,
+) {
+  const { program, binding, edits, fail, fresh, print, text, mark, finish } = syntax(code, file)
+  const dev = factories && debug(code, { file, name: fresh("dev"), factories })
+  dev?.collect(program)
+  function inspect(node: t.Node, get: string) {
+    return dev ? dev.binding(node, get) : get
+  }
+  const templates = new Map<string, string>()
   const helpers = new Map<string, string>()
   const imports = new Map<t.Node, { module: string; name?: string }>()
   const reads = new Map<t.Node, Read>()
+  const views = new Set<string>()
   const props = new Map<t.Node, { input: string; field: (name?: string) => Read }>()
   const setup = new Set<t.Node>()
   const projections = new Map<t.Node, Read>()
+  const plans =
+    optimize && states?.size ? patches({ states, binding, edits, print, fresh, helper }) : undefined
 
   for (const statement of program.body) {
     if (statement.type !== "ImportDeclaration" || statement.importKind === "type") continue
     const module = statement.source.value
-    if (module !== dom && module !== query) continue
+    if (module !== dom && module !== query && module !== core) continue
     for (const spec of statement.specifiers) {
       if (spec.type === "ImportNamespaceSpecifier") imports.set(spec.local, { module })
       if (
@@ -67,9 +111,7 @@ export function lower(code: string, { file, resources }: Options): string {
     return id
   }
 
-  function resource(call: t.CallExpression) {
-    const known = resources?.get(call.start)
-    if (known) return known
+  function imported(call: t.CallExpression) {
     const callee = call.callee
     const id = callee.type === "MemberExpression" && !callee.computed ? callee.object : callee
     if (id.type !== "Identifier") return
@@ -78,6 +120,15 @@ export function lower(code: string, { file, resources }: Options): string {
     const member = callee.type === "MemberExpression" && !callee.computed
     if (member === !!entry.name) return
     const name = member ? callee.property.name : entry.name
+    return { module: entry.module, name }
+  }
+
+  function resource(call: t.CallExpression) {
+    const known = resources?.get(call.start)
+    if (known) return known
+    const entry = imported(call)
+    if (!entry || entry.module === core) return
+    const { name } = entry
     if (entry.module === query) return name === "query" ? name : undefined
     if (name && ["machine", "actor", "source", "deferred", "onDispose"].includes(name)) return name
     return undefined
@@ -148,7 +199,7 @@ export function lower(code: string, { file, resources }: Options): string {
       for (const child of children(part)) visit(child, capture || callable(part))
     }
     visit(node, mode === "fixed")
-    let expression = print(node)
+    let expression = print(node, false)
     if (mode === "condition") expression = "!!(" + expression + ")"
     let prefix = ""
     for (const [reader, name] of captures) {
@@ -241,7 +292,14 @@ export function lower(code: string, { file, resources }: Options): string {
       return true
     }
     let value: string
-    if (kind && kind !== "onDispose" && init.type === "CallExpression") {
+    const decision =
+      init.type === "ConditionalExpression" ||
+      init.type === "BinaryExpression" ||
+      init.type === "UnaryExpression"
+        ? plans?.select(init)
+        : undefined
+    if (decision) value = decision.get
+    else if (kind && kind !== "onDispose" && init.type === "CallExpression") {
       const args = init.arguments.map((arg) => {
         if (arg.type === "SpreadElement") return fail(arg, "Pass resource inputs explicitly")
         if (kind !== "machine") return selector(arg).get
@@ -249,16 +307,22 @@ export function lower(code: string, { file, resources }: Options): string {
         return fixed.live ? `(${fixed.get})()` : fixed.expression
       })
       value = `${text(init.callee)}.live(${args.join(",")})`
+      if (dev) value = dev.resource(init, { kind, value })
     } else {
       // Reuse a derived result while the inputs to its calls are identical.
       // Selecting a row, for example, need not refilter an unchanged array.
       const fields = project(init)
       const result = selector(init)
       if (!result.live) return
-      value = withFields(`${helper("derive")}(${result.get})`, fields)
+      const plan = optimize
+        ? aggregate(init, { selector, helper, fresh, text, fallback: result.get, site: dev?.site })
+        : undefined
+      value = withFields(plan ?? `${helper("derive")}(${result.get})`, fields)
     }
     const name = fresh("read")
     bind(node.id, name)
+    if (kind === "machine" || kind === "actor") views.add(name)
+    plans?.declare(node, name)
     edits.set(node.id, name)
     edits.set(init, value)
     return true
@@ -287,13 +351,25 @@ export function lower(code: string, { file, resources }: Options): string {
   // property of a method call on its receiver, and leave optional chains intact.
   function project(expr: t.Node, list?: List) {
     const fields = list?.fields ?? new Map<string, string>()
-    function field(node: t.Node, kind: "derive" | "lookup") {
-      const init = `${helper(kind)}(${selector(node).get})`
+    function field(init: string) {
       let reader = fields.get(init)
       if (!reader) fields.set(init, (reader = fresh("field")))
       return reader
     }
+    // A row handler that only closes over actions follows the visit. A
+    // quantity change needn't allocate a fresh callback for every product.
+    function actions(node: t.Node) {
+      const fieldAccess =
+        node.type === "MemberExpression" && !node.computed && node.property.name === "send"
+      const ref = read(fieldAccess ? node.object : node)
+      if (ref && views.has(ref.reader) && (fieldAccess ? !ref.field : ref.field === "send")) {
+        projections.set(node, { reader: field(`${helper("derive")}(()=>${ref.reader}().send)`) })
+        return
+      }
+      for (const child of children(node)) actions(child)
+    }
     function visit(node: t.Node, input: boolean) {
+      if (list && optimize && callable(node)) return actions(node)
       if (node.type === "TSNonNullExpression" || node.type === "TSAsExpression")
         return visit(node.expression, input)
       if (
@@ -302,6 +378,22 @@ export function lower(code: string, { file, resources }: Options): string {
         !node.expression.computed
       )
         return visit(node.expression.object, input)
+      const hit = list && input && access(node)
+      if (
+        hit &&
+        (optimize || hit.method === "index") &&
+        dependency(hit.table, list.item) === "shared" &&
+        dependency(hit.key, list.item) === "item"
+      ) {
+        const table = selector(hit.table).get
+        const select = hit.method === "index" ? "m[k]" : `m.${hit.method}(k)`
+        const index = field(
+          `${helper("lookup")}(${table},{method:"${hit.method}",select:(m,k)=>${select}})`,
+        )
+        const key = selector(hit.key).expression
+        projections.set(node, { reader: `(()=>${index}(${key}))` })
+        return
+      }
       if (node.type === "CallExpression") {
         if (node.callee.type === "MemberExpression") visit(node.callee.object, true)
         for (const arg of node.arguments) visit(arg, true)
@@ -320,13 +412,8 @@ export function lower(code: string, { file, resources }: Options): string {
       const from = dependency(node, list?.item)
       if (list && from === "item" && node.type === "MemberExpression") {
         if (dependency(node.object, list.item) === "item") visit(node.object, true)
-        else if (node.computed) {
-          const index = field(node.object, "lookup")
-          const key = selector(node.property).expression
-          projections.set(node, { reader: `(()=>${index}(${key}))` })
-        }
       } else if (from === "shared" && (!read(node) || read(node)?.field)) {
-        projections.set(node, { reader: field(node, "derive") })
+        projections.set(node, { reader: field(`${helper("derive")}(${selector(node).get})`) })
       }
     }
     visit(expr, !!list)
@@ -377,7 +464,7 @@ export function lower(code: string, { file, resources }: Options): string {
       return fail(key.expr, "Derive the key from the row, without an outer reactive value")
     const list: List = { item: fresh("item"), fields: new Map() }
     bind(param, list.item)
-    const get = selector(call.callee.object).get
+    const get = inspect(call.callee.object, selector(call.callee.object).get)
     const keyOfItem = `(${param.name})=>(${text(key.expr)})`
     const { name, attributes } = body.openingElement
     const tag =
@@ -462,7 +549,7 @@ export function lower(code: string, { file, resources }: Options): string {
     edits.set(call.callee.object, current + "()")
     edits.set(
       call,
-      `((${current})=>${helper("branch")}(()=>${current}().state,()=>${print(call)}))(${view.get})`,
+      `((${current})=>${helper("branch")}(${inspect(call.callee.object, "()=>" + current + "().state")},()=>${print(call)}))(${view.get})`,
     )
     return true
   }
@@ -482,7 +569,7 @@ export function lower(code: string, { file, resources }: Options): string {
       ) {
         const test = expr.type === "ConditionalExpression" ? expr.test : expr.left
         if (list) project(test, list)
-        const key = selector(test, "condition")
+        const key = plans?.select(test, true) ?? selector(test, "condition")
         const yes = expr.type === "ConditionalExpression" ? expr.consequent : expr.right
         const no = expr.type === "ConditionalExpression" ? expr.alternate : undefined
         render(yes, list)
@@ -494,7 +581,7 @@ export function lower(code: string, { file, resources }: Options): string {
           }
           edits.set(
             expr,
-            `${helper("branch")}(${key.get},${show}=>${show}?(${arm(yes)}):(${no ? arm(no) : "null"}))`,
+            `${helper("branch")}(${inspect(test, key.get)},${show}=>${show}?(${arm(yes)}):(${no ? arm(no) : "null"}))`,
           )
         }
         return
@@ -502,9 +589,9 @@ export function lower(code: string, { file, resources }: Options): string {
       fail(expr, "Use view.match, a JSX conditional or a keyed map for changing nodes")
     }
     const fields = project(expr, list)
-    const result = selector(expr)
+    const result = plans?.select(expr) ?? selector(expr)
     if (result.live) {
-      const binding = `${helper("dynamic")}(${result.get})`
+      const binding = `${helper("dynamic")}(${inspect(expr, result.get)})`
       edits.set(expr, list ? binding : withFields(binding, fields))
     }
   }
@@ -515,11 +602,11 @@ export function lower(code: string, { file, resources }: Options): string {
   function control(statement: t.IfStatement | t.SwitchStatement) {
     const isGuard = statement.type === "IfStatement"
     const test = isGuard ? statement.test : statement.discriminant
-    const choice = selector(test, isGuard ? "condition" : "value")
+    const choice = plans?.select(test, isGuard) ?? selector(test, isGuard ? "condition" : "value")
     if (choice.live) {
       const current = fresh("choice")
       edits.set(test, current)
-      return `return ${helper("branch")}(${choice.get},${current}=>{`
+      return `return ${helper("branch")}(${inspect(test, choice.get)},${current}=>{`
     }
     return ""
   }
@@ -539,6 +626,10 @@ export function lower(code: string, { file, resources }: Options): string {
         close += "});"
       }
     }
+    if (plans)
+      for (const entry of entries) {
+        if (entry.type === "VariableDeclaration") entry.declarations.forEach(plans.finish)
+      }
     const last = entries.at(-1)
     if (close && last) edits.set(last, print(last) + "\n" + close)
   }
@@ -589,8 +680,21 @@ export function lower(code: string, { file, resources }: Options): string {
     }
     if (node.type === "CallExpression") {
       const kind = resource(node)
+      const entry = optimize ? imported(node) : undefined
+      if (entry?.module === core && entry.name === "stay") {
+        for (const child of children(node)) transform(child, { parent: node, list })
+        const mapper = node.arguments[0]
+        if (mapper?.type === "ArrowFunctionExpression")
+          edit(mapper, { binding, helper, edits, print })
+        return
+      }
       if (kind === "onDispose") return disposal(node)
       if (kind) return fail(node, `Bind ${kind} to a const in component setup`)
+      if (dev?.factory(node)) {
+        for (const child of children(node)) transform(child, { parent: node, list })
+        edits.set(node, dev.supply(node, print(node)))
+        return
+      }
     }
     if (node.type === "JSXSpreadAttribute") fail(node, "Write JSX attributes explicitly")
     if (
@@ -604,8 +708,17 @@ export function lower(code: string, { file, resources }: Options): string {
     }
     if (node.type === "JSXExpressionContainer") return render(node.expression, list)
     if (node.type === "JSXElement") {
+      // A single literal element costs less to build directly. Share larger
+      // static trees between mounts, including copies inside keyed rows.
+      if (optimize && node.children.some((child) => child.type === "JSXElement") && inert(node)) {
+        const source = text(node)
+        let clone = templates.get(source)
+        if (!clone) templates.set(source, (clone = fresh("clone")))
+        edits.set(node, parent && markup(parent) ? "{" + clone + "()}" : clone + "()")
+        return
+      }
       const key = keyOf(node)
-      const get = key && selector(key.expr).get
+      const get = key && inspect(key.expr, selector(key.expr).get)
       for (const child of children(node)) transform(child, { parent: node, list })
       if (key) {
         const wrapped = `${helper("branch")}(${get},${key.id}=>(${print(node)}))`
@@ -626,10 +739,25 @@ export function lower(code: string, { file, resources }: Options): string {
     for (const child of children(node)) transform(child, { parent: node, list })
   }
   transform(program)
+  const declarations = plans?.definitions ?? []
+  for (const [source, clone] of templates)
+    declarations.push(`const ${clone}=/* @__PURE__ */ ${helper("template")}(()=>${source});`)
+  if (declarations.length) {
+    const first = program.body.find((node) => !("directive" in node && node.directive))
+    if (first) edits.set(first, declarations.join("\n") + "\n" + print(first))
+  }
   const names = [...helpers].map(([key, id]) => key + " as " + id)
   const header = names.length ? `import {${names.join(",")}} from "${dom}/jsx-runtime";` : ""
   const pragma = /@jsxImportSource\s+@understudy-build\/fsm\/dom\b/.test(code)
     ? ""
     : `/** @jsxImportSource ${dom} */\n`
-  return pragma + print(program) + "\n" + header
+  return finish(
+    pragma +
+      mark(0, true) +
+      print(program) +
+      mark(code.length, false) +
+      "\n" +
+      header +
+      (dev?.header ?? ""),
+  )
 }

@@ -21,6 +21,6 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["src", "tests", "examples"],
+  "include": ["src", "tests", "examples", "benchmarks/dom.tsx"],
   "exclude": ["tests/integration", "tests/apps"]
 }

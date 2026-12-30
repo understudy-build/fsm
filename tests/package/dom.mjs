@@ -66,7 +66,11 @@ assert.equal(entry.dynamicImports.length, 1)
 assert.ok(!entry.code.includes("Retry"))
 for (const chunk of app.output) {
   if (chunk.type !== "chunk") continue
-  for (const id of chunk.moduleIds) assert.doesNotMatch(id, /tanstack|tsrs|dist\/compiler\//)
+  for (const id of chunk.moduleIds)
+    assert.doesNotMatch(
+      id,
+      /tanstack|tsrs|testing-library|dist\/(compiler\/|check\.js|dom\/trace\.js)/,
+    )
 }
 
 const window = new Window()
@@ -99,6 +103,64 @@ try {
   assert.equal((await page.findByDisplayValue("Budget")).tagName, "TEXTAREA")
   assert.equal(page.getByDisplayValue("Recipes").tagName, "TEXTAREA")
   notebook.close()
+  assert.equal(document.body.childNodes.length, 0)
+
+  // Production splits the read-only report from the two account inboxes.
+  const [workspace] = await compile("../workspace.tsx")
+  const shell = workspace.output.find((file) => file.isEntry)
+  assert.equal(shell.dynamicImports.length, 1)
+  assert.ok(!shell.code.includes("Delivery report"))
+  const { desk } = await import(bundle + "?workspace")
+  const click = (name) => fireEvent.click(page.getByRole("button", { name }))
+  const close = desk(document.body)
+  click("Queue reply")
+  click("Reports")
+  assert.equal((await page.findByRole("status", { name: "Delivery report" })).textContent, "held")
+  click("Fern")
+  assert.equal(page.getByRole("status", { name: "Reply" }).textContent, "idle")
+  click("Aster")
+  assert.equal(page.getByRole("status", { name: "Reply" }).textContent, "held")
+  close()
+
+  // Delay only the loader. Both paths use the real compiled route and owner.
+  const reports = await import("./native/dist/" + shell.dynamicImports[0])
+  let offline = true
+  const stop = desk(document.body, async () => {
+    if (offline) throw new Error("Cannot fetch route")
+    return reports
+  })
+  click("Reports")
+  assert.match((await page.findByRole("alert")).textContent, /Report unavailable/)
+  offline = false
+  click("Reports")
+  assert.equal((await page.findByRole("status", { name: "Delivery report" })).textContent, "idle")
+  stop()
+
+  for (const fail of [false, true]) {
+    for (const shutdown of [false, true]) {
+      const delayed = Promise.withResolvers()
+      const dispose = desk(document.body, () => delayed.promise)
+      click("Reports")
+      if (shutdown) dispose()
+      else click("Fern")
+      if (fail) delayed.reject(new Error("Cannot fetch route"))
+      else delayed.resolve(reports)
+      await delayed.promise.catch(() => {})
+      if (!shutdown) {
+        assert.ok(page.getByRole("heading", { name: "Fern · Ticket 1042" }))
+        assert.ok(page.getByRole("button", { name: "Queue reply" }))
+        assert.equal(page.queryByRole("alert"), null)
+        dispose()
+      }
+      assert.equal(document.body.childNodes.length, 0)
+    }
+  }
+
+  // Run the supplied behavioral specification in the same consumer.
+  await compile("../save.check.tsx")
+  const { checkSave } = await import(bundle + "?check")
+  const result = checkSave()
+  assert.equal(result.status, "checked", JSON.stringify(result, Object.getOwnPropertyNames(result)))
   assert.equal(document.body.childNodes.length, 0)
 } finally {
   await window.happyDOM.close()

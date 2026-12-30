@@ -11,7 +11,7 @@ import {
   type Symbol,
 } from "tsrs/sync"
 
-import { checkBinding, owner, type Diagnostic } from "./states.js"
+import { checkBinding, owner, type Diagnostic, type States } from "./states.js"
 
 function original(symbol: Symbol, checker: Checker) {
   return symbol.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol
@@ -40,9 +40,46 @@ function exportsFor(directory: string, context: { project: Project; resolver: Mo
   return names
 }
 
+// A plain factory returns a component or a record of components. Follow
+// imported implementations, but leave arbitrary objects and opaque calls alone.
+function factories(source: ts.SourceFile, checker: Checker) {
+  const calls = new Set<number>()
+  function visit(node: ts.Node) {
+    if (ts.isCallExpression(node) && ts.isVariableDeclaration(node.parent)) {
+      const fn = checker.getResolvedSignature(node).declaration?.resolve()
+      if (
+        fn &&
+        (ts.isFunctionDeclaration(fn) ||
+          ts.isFunctionExpression(fn) ||
+          ts.isMethodDeclaration(fn) ||
+          ts.isArrowFunction(fn)) &&
+        fn.body
+      ) {
+        const last = ts.isBlock(fn.body) ? fn.body.statements.at(-1) : fn.body
+        const returned = last && (ts.isReturnStatement(last) ? last.expression : last)
+        if (
+          returned &&
+          (ts.isFunctionExpression(returned) ||
+            ts.isArrowFunction(returned) ||
+            (ts.isObjectLiteralExpression(returned) &&
+              returned.properties.some(
+                (prop) => "name" in prop && prop.name && /^[A-Z]/.test(prop.name.getText()),
+              )))
+        ) {
+          calls.add(node.getStart())
+        }
+      }
+    }
+    node.forEachChild(visit)
+  }
+  visit(source)
+  return calls
+}
+
 function inspect(source: ts.SourceFile, context: { checker: Checker; names: Map<Symbol, string> }) {
   const { checker, names } = context
   const resources = new Map<number, string>()
+  const states = new Map<number, States>()
   const issues: Diagnostic[] = []
   const components = new Set<ts.Node>()
   const starts: ts.CallExpression[] = []
@@ -85,7 +122,8 @@ function inspect(source: ts.SourceFile, context: { checker: Checker; names: Map<
       const name = target && names.get(target)
       if (name && name !== "QueryClient") {
         resources.set(node.getStart(), name)
-        if (name === "machine" || name === "actor") issues.push(...checkBinding(node, checker))
+        if (name === "machine" || name === "actor")
+          issues.push(...checkBinding(node, { checker, states }))
       } else if (target?.name === "mount") {
         const parent = target.getParent()
         if (parent && names.get(parent) === "QueryClient") starts.push(node)
@@ -105,7 +143,7 @@ function inspect(source: ts.SourceFile, context: { checker: Checker; names: Map<
       })
     }
   }
-  return { resources, issues }
+  return { resources, states, issues, factories: () => factories(source, checker) }
 }
 
 /** A snapshot belongs to a build. Release it before reading a changed module in watch mode. */
@@ -150,6 +188,8 @@ export function coverage(root: string) {
     jsxImportSource: (file: string) =>
       projectFor(file)?.program.getCompilerOptions().jsxImportSource,
     resources: (file: string): ReadonlyMap<number, string> => analyze(file).resources,
+    states: (file: string) => analyze(file).states,
+    factories: (file: string) => analyze(file).factories(),
     check: (file: string) => analyze(file).issues,
     close: () => api.close(),
   }

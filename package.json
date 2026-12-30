@@ -99,6 +99,14 @@
     "./vite": {
       "types": "./dist/vite.d.ts",
       "default": "./dist/vite.js"
+    },
+    "./dom/inspect": {
+      "types": "./dist/dom/inspect.d.ts",
+      "default": "./dist/dom/inspect.js"
+    },
+    "./check": {
+      "types": "./dist/check.d.ts",
+      "default": "./dist/check.js"
     }
   },
   "publishConfig": {
@@ -123,6 +131,7 @@
     "check": "pnpm format:check && pnpm lint && pnpm fallow && pnpm typecheck && pnpm test && pnpm test:model && pnpm test:package && pnpm bench:size && pnpm bench:types",
     "bench:size": "pnpm build && node benchmarks/authoring.mjs && node benchmarks/size.mjs",
     "bench:growth": "pnpm build && node benchmarks/growth.mjs",
+    "bench:dom": "pnpm build && node benchmarks/dom.mjs",
     "bench:editor": "pnpm build && node benchmarks/editor.mjs",
     "bench:types": "pnpm build && node benchmarks/types.mjs",
     "demo:dom": "pnpm build && node scripts/dom.mjs"
@@ -130,6 +139,7 @@
   "devDependencies": {
     "@changesets/changelog-github": "2.0.1",
     "@changesets/cli": "3.2.0",
+    "@jridgewell/sourcemap-codec": "1.6.0",
     "@solidjs/web": "2.0.6",
     "@sveltejs/vite-plugin-svelte": "7.4.0",
     "@tanstack/query-core": "5.108.11",
@@ -171,6 +181,7 @@
   "peerDependencies": {
     "@solidjs/web": ">=2",
     "@tanstack/query-core": "^5.108.11",
+    "@testing-library/dom": "^10.4.2",
     "react": ">=18",
     "solid-js": ">=2",
     "svelte": ">=5.7",
@@ -184,6 +195,9 @@
       "optional": true
     },
     "@tanstack/query-core": {
+      "optional": true
+    },
+    "@testing-library/dom": {
       "optional": true
     },
     "react": {

@@ -35,6 +35,8 @@
 | ----------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | What can this machine do? Why did a click do nothing? | [`explain`](inspection.md)                                              | `@understudy-build/fsm/inspect`                                    |
 | Can I try a change on a copy or edit the source?      | [Visual inspector](visual.md)                                           | `@understudy-build/fsm/visual`                                     |
+| Why did this DOM node change?                         | [Trace a DOM update](dom.md#trace-a-dom-update)                         | `@understudy-build/fsm/dom/inspect`                                |
+| Does Retry start a new write?                         | [Check a control](dom.md#check-what-a-control-does)                     | `@understudy-build/fsm/check`                                      |
 | Can I replay a bug report?                            | [`record` and `reproduce`](inspection.md#turn-a-bug-report-into-a-test) | `@understudy-build/fsm/inspect` and `@understudy-build/fsm/verify` |
 | Can a late reply win? Can the workflow get stuck?     | [Simulation and verification](testing.md)                               | `@understudy-build/fsm/verify`                                     |
 

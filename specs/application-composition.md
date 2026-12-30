@@ -10,10 +10,23 @@ In this example, the inbox can queue or undo a reply. Reports can only read its 
 accounts use ticket 1042. A five-second timer simulates successful delivery for one ticket per
 account.
 
-Run `pnpm install --frozen-lockfile` from the repository root.
+Run the [desk](../examples/desk.tsx) from the repository root.
 
-Create `examples/reports.tsx`. The module takes a [source](./rendering-framework.md#public-api)
-and has no dependency on the inbox or its actor.
+```sh
+pnpm install --frozen-lockfile
+pnpm demo:dom examples/desk.tsx
+```
+
+Open the printed file URL. In Aster, press **Queue reply**, then **Reports**. The report
+changes from **held** to **sent** while the inbox is absent. Switch to **Fern**. Its ticket
+still reads **idle**. Return to **Aster** to see **sent**.
+
+The [workspace](../examples/workspace.tsx) owns the actors and a single mount. Each navigation
+advances a counter. The loader checks that counter before it calls a screen factory or shows
+a load error. Closing the desk invalidates pending requests and stops both actors.
+
+The [reports module](../examples/reports.tsx) takes a read-only source. It can display delivery
+status without importing the inbox or receiving its actions.
 
 ```tsx
 /** @jsxImportSource @understudy-build/fsm/dom */
@@ -27,99 +40,9 @@ export function reports({ status }: { status: Source<string> }) {
 }
 ```
 
-Save this entry point as `examples/desk.tsx`.
-
-```tsx
-/** @jsxImportSource @understudy-build/fsm/dom */
-import * as f from "@understudy-build/fsm"
-import { actor, mount, type Source } from "@understudy-build/fsm/dom"
-
-const reply = f.machine("idle", {
-  idle: { queue: "held" },
-  held: { undo: "idle", deadline: f.after(5_000, "sent") },
-  sent: { queue: "held" },
-})
-
-function workspace(name: string) {
-  const box = f.actor(reply)
-  const status: Source<string> = {
-    get: () => box.get().state,
-    subscribe: (notify) => box.subscribe(() => notify()),
-  }
-
-  function Inbox() {
-    const view = actor(box)
-    const { queue, undo } = view.send
-    return (
-      <section>
-        <output aria-label="Reply">{view.state}</output>
-        {queue && <button onClick={queue}>Queue reply</button>}
-        {undo && <button onClick={undo}>Undo</button>}
-      </section>
-    )
-  }
-
-  async function loadReports() {
-    const { reports } = await import("./reports.js")
-    return reports({ status })
-  }
-
-  return { name, Inbox, loadReports, stop: box.stop }
-}
-
-const aster = workspace("Aster")
-const fern = workspace("Fern")
-let generation = 0
-let unmount: (() => void) | undefined
-
-async function navigate(account: ReturnType<typeof workspace>, route: "inbox" | "reports") {
-  const request = ++generation
-  let Body: () => Node
-  try {
-    Body = route === "inbox" ? account.Inbox : await account.loadReports()
-  } catch {
-    Body = () => <p role="alert">Report unavailable. Open Reports to retry.</p>
-  }
-  if (request !== generation) return
-
-  function Page() {
-    return (
-      <section>
-        <button onClick={() => void navigate(aster, "inbox")}>Aster</button>
-        <button onClick={() => void navigate(fern, "inbox")}>Fern</button>
-        <button onClick={() => void navigate(account, "reports")}>Reports</button>
-        <h1>{account.name} · Ticket 1042</h1>
-        <Body />
-      </section>
-    )
-  }
-
-  unmount?.()
-  unmount = mount(document.body, () => <Page />)
-}
-
-void navigate(aster, "inbox")
-
-export function stop() {
-  generation++
-  const errors: unknown[] = []
-  for (const release of [unmount, fern.stop, aster.stop]) {
-    try {
-      release?.()
-    } catch (error) {
-      errors.push(error)
-    }
-  }
-  if (errors.length) throw new AggregateError(errors, "Workspace cleanup failed")
-}
-```
-
-Run `pnpm demo:dom examples/desk.tsx` and open the printed file URL. In Aster, press **Queue reply** and then
-**Reports**. The report changes from **held** to **sent** while the inbox is absent. Switch to
-**Fern**. Its ticket still reads **idle**. Return to **Aster** to see **sent**.
-
-The demo bundles both modules in one file. The [module loading checks](#what-the-prototypes-established)
-use a split ES module build so they can observe which files the browser downloads.
+The offline demo bundles both screens into one file. The [packed consumer](../tests/package/dom.mjs)
+builds separate modules, checks that the entry excludes Reports and delays success and failure
+across navigation and shutdown.
 
 ## Assign an owner to every resource
 
@@ -218,9 +141,11 @@ is new to the application, also wire it at the boundary that owns its lifetime.
 
 ## What the prototypes established
 
-Two separate fixtures used the native prototype at `46b5ebb`. The support desk exercised
-delivery and navigation in Chromium. A generated application tested module loading and TypeScript
-diagnostics. Use these scenarios as regression cases for the [proposed renderer](./rendering-framework.md#implementation-plan).
+The two original fixtures used the native prototype at `46b5ebb`. Both passed again with the
+[native Vite compiler](./rendering-framework.md#implementation-plan) in a split production build.
+The support desk exercised delivery and navigation in Chromium. The generated application tested
+module loading and TypeScript diagnostics. Run `pnpm test:package` for the smaller, checked-in
+desk's account switches, loader failures and shutdown cases.
 
 | Exercise                                                                                 | Observed result                                                                                                                                                                     |
 | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

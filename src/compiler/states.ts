@@ -81,10 +81,12 @@ function renders(node: ts.Node): boolean {
   )
 }
 
+export type States = Map<string, Set<string>>
+
 type Origin = {
   binding: ts.VariableDeclaration
   body: ts.Node
-  actions: Map<string, Set<string>>
+  actions: States
   checker: Checker
 }
 
@@ -360,8 +362,12 @@ function trace({ binding, body, actions, checker }: Origin) {
   return { evidence, opaque }
 }
 
-export function checkBinding(call: ts.CallExpression, checker: Checker): Diagnostic[] {
-  const binding = call.parent
+export function checkBinding(
+  call: ts.CallExpression,
+  { checker, states }: { checker: Checker; states: Map<number, States> },
+): Diagnostic[] {
+  let binding = call.parent
+  while (ts.isParenthesizedExpression(binding)) binding = binding.parent
   const screen = owner(call)
   if (!screen?.body || !ts.isVariableDeclaration(binding)) return []
   const actions = cases(call, checker)
@@ -379,6 +385,7 @@ export function checkBinding(call: ts.CallExpression, checker: Checker): Diagnos
         message: name + " state coverage is unknown. The view has no finite set of states.",
       },
     ]
+  states.set(pos, actions)
   const { evidence, opaque } = trace({ binding, body: screen.body, checker, actions })
   const statement = binding.parent.parent
   const comment = statement

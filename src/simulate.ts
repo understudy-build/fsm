@@ -93,7 +93,7 @@ type Command<E extends Event, J extends Jobs, W extends Streams, T> =
   | Advance
   | { readonly kind: Lifecycle }
 
-type Pending<J extends Jobs, K extends Name<J> = Name<J>> =
+export type Pending<J extends Jobs, K extends Name<J> = Name<J>> =
   K extends Name<J>
     ? {
         readonly name: K
@@ -231,7 +231,7 @@ type Action =
   | { kind: "progress"; name: string; id: number; value: unknown }
   | { kind: "watch"; name: string; id: number; value?: unknown; error?: unknown }
   | { kind: "child"; name: string; item?: Key; id: number; command: Action }
-type SamplesTree = {
+export type SamplesTree = {
   events: readonly (Event | string)[]
   tasks: Record<string, readonly Answer<unknown>[]>
   progress?: Record<string, readonly unknown[]>
@@ -723,6 +723,9 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
   })
   const runtime = {
     view,
+    // A native check mounts the very actor whose services and clock we control.
+    app,
+    run,
     trace,
     choices: root.choices,
     get count() {
@@ -803,7 +806,7 @@ type ChildSamples<M> =
   M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer P>
     ? Inputs<Exclude<E, { type: P }>, Tasks<S, E, T>, Watches<S, T>, T>
     : never
-type Inputs<E extends Event, J extends Jobs, W extends Streams, T> = {
+export type Inputs<E extends Event, J extends Jobs, W extends Streams, T> = {
   readonly events: readonly Input<E>[]
   readonly tasks: Samples<J>
 } & ([keyof ProgressTasks<J>] extends [never]

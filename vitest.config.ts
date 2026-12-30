@@ -24,8 +24,8 @@ const native: Plugin = {
   enforce: "pre",
   async transform(code, id) {
     if (id.endsWith(".tsx") && code.includes("@jsxImportSource @understudy-build/fsm/dom")) {
-      const { lower } = await import("./src/compiler/lower.js")
-      return lower(code, { file: id })
+      const { compile } = await import("./src/compiler/lower.js")
+      return compile(code, { file: id })
     }
   },
 }

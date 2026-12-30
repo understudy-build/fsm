@@ -1,6 +1,10 @@
+import { rawBrowser } from "../model.js"
 import { bind } from "./bind.js"
 import { onDispose, owner, setup, type Owner } from "./owner.js"
+import * as trace from "./trace.js"
 import { shutdown, invalidate, transaction, type Root } from "./transaction.js"
+
+declare const process: { env: { NODE_ENV?: string } }
 
 // A fragment can finish building its children once JSX creates the element.
 export const populate = new WeakMap<Node, (parent: HTMLElement, ref: unknown) => void>()
@@ -57,6 +61,8 @@ export function branch<K>(key: () => K, render: (key: K) => Node | null): Docume
   const range = region()
   let active: Owner | undefined
   const parent = owner()
+  if (!rawBrowser && process.env.NODE_ENV !== "production")
+    trace.target(key, { node: range.start, property: "branch" })
   bind(key, (value) => {
     const work = transaction()
     if (active) {

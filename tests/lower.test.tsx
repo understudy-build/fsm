@@ -168,3 +168,28 @@ function View() {
     new RegExp("view.tsx:3:.*" + message + "[\\s\\S]*> 3"),
   )
 })
+
+it("shares an inert tree without reusing DOM owned by another mount", () => {
+  function Article() {
+    return (
+      <article>
+        <header>
+          <h2>Salt &amp; pepper</h2>
+          <p>Season to taste</p>
+        </header>
+      </article>
+    )
+  }
+  const first = dom.mount(document.body, () => <Article />)
+  const heading = screen.getByRole("heading", { name: "Salt & pepper" })
+  heading.textContent = "Changed"
+  const second = dom.mount(document.body, () => <Article />)
+  try {
+    expect(screen.getByRole("heading", { name: "Salt & pepper" })).not.toBe(heading)
+    first()
+    expect(screen.getByRole("heading", { name: "Salt & pepper" })).toBeDefined()
+  } finally {
+    first()
+    second()
+  }
+})

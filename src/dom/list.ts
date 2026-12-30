@@ -1,8 +1,12 @@
+import { rawBrowser } from "../model.js"
 import { bind, reader, stage, type TextRow } from "./bind.js"
 import { owner, register, setup, type Owner } from "./owner.js"
 import { populate, region } from "./structure.js"
 import { content } from "./text.js"
+import * as trace from "./trace.js"
 import { Slot, transaction } from "./transaction.js"
+
+declare const process: { env: { NODE_ENV?: string } }
 
 // JSX evaluates children before it creates their parent. A fresh JSX
 // element can adopt a text list while both are still being prepared.
@@ -146,8 +150,12 @@ export function keyed<T>(
   const parent = owner()
   let container: Element | undefined
   register(parent, (removing) => {
-    if ("text" in view)
-      return remove(rows, { end, removing: removing === container ? removing : undefined })
+    if ("text" in view) {
+      // The root removes its entire range. Detach a plain list intact so
+      // WebKit needn't renumber every marker after removing each row.
+      const departing = parent.root.closed || removing === container
+      return remove(rows, { end, removing: departing ? container : undefined })
+    }
     for (const row of rows) {
       if (!("nodeType" in row)) row.scope?.dispose()
       rangeOf(row).remove()
@@ -388,6 +396,8 @@ export function keyed<T>(
     })
   }
   let mounting = true
+  if (!rawBrowser && process.env.NODE_ENV !== "production")
+    trace.target(items, { node: end, property: "rows" })
   bind(items, (values) => {
     const { parts } = transaction()
     let initial: Assembly | undefined

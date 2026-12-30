@@ -68,8 +68,7 @@ action guards, match arms and views passed to imported components. When a view r
 plugin cannot inspect, it can warn that coverage is incomplete. To omit a state deliberately,
 put `// fsm-ignore failed` immediately above the binding. Unknown or redundant names fail the build.
 
-Coverage cannot tell whether a button sends the right event. Exercise the failure and retry in
-your UI tests. Use [simulation](testing.md#simulate-timing-and-child-trees) to check the workflow
+Coverage cannot tell whether a button sends the right event. [Check the failure and retry](#check-what-a-control-does) in your UI tests. Use [simulation](testing.md#simulate-timing-and-child-trees) to check the workflow
 independently.
 
 ## Choose a lifetime
@@ -112,3 +111,75 @@ keeps the [actions from its original visit](api.md#reject-stale-clicks) across a
 Start browser work in a ref after insertion and register cleanup with `onDispose` during
 setup. Preparation can be abandoned before the ref runs, so cleanup must tolerate a missing
 resource. The renderer currently supports client-side HTML mounting. It has no hydration path.
+
+## Trace a DOM update
+
+In the Save example, add this code after the call to `mount`. Press **Save**, then **Retry**.
+Click **Saved** to see where the output came from. Include `vite/client` in your TypeScript
+project for the `import.meta.env` types.
+
+```js
+if (import.meta.env.DEV) {
+  const { inspect } = await import("@understudy-build/fsm/dom/inspect")
+  const output = document.querySelector("output")
+  if (output) output.addEventListener("click", () => console.log(inspect(output)))
+}
+```
+
+`inspect(node)` finds bindings on the node and its direct text and comment children. It returns
+`undefined` when none are recorded. Select the element that owns a property or text binding.
+
+- `bindings` gives each expression's original TSX file, line, column, component and last result.
+  Its `resources` describe the inputs when that expression last ran. An unchanged label can still
+  show an earlier actor visit. A known `factory` points to the call that supplied the component.
+- `commit` describes the root's latest committed work. Compare `bindings[].changed` with
+  `bindings[].write` to see when a new value produced the same text. `patches` lists the selected
+  controls and `calculations` shows which totals reused, replaced or rebuilt their lines.
+
+A removed component stops its own machine and releases its subscription to a borrowed actor.
+Inspect a retained node after disposal to see `stopped` or `released`. Keep reports local to
+development because snapshots can contain application data. The production plugin omits tracing.
+
+## Check what a control does
+
+Run the [Save check](../examples/save.check.tsx) with the Vite plugin and a test runner that
+provides a DOM. Install the optional test dependency in your application.
+
+```sh
+pnpm add -D @testing-library/dom@^10.4.2
+```
+
+Copy the example next to your test. Assert that `checkSave().status` equals `"checked"`.
+Change Retry's handler to `discard` and rerun. The failing trace clicks Save, rejects
+`persist` with `Offline`, then clicks Retry. The rule fails because no new write is pending.
+
+Import `check` and `sample` from `@understudy-build/fsm/check`. Pass the machine to `check`
+and render the supplied session with `actor(session)`. Each replay gets a fresh mount.
+
+- List accessible controls in `actions`. Use `sample("Retry")` for a button or
+  `sample("Title", { value: "Budget" })` for a text field.
+- Supply task results, progress and watch samples for the [simulator](testing.md#simulate-timing-and-child-trees).
+  Write `invariants` against the page, snapshot, pending work and last action.
+- Supply `exit` to require a path from every explored situation to an acceptable screen using
+  controls alone. For example, a checkout can require a way back while the bank is silent.
+
+`broken` includes the shortest failing trace. `crashed` includes the exception and trace.
+`limited` means the search was inconclusive. The defaults are `depth: 8` and `maxSchedules: 1000`.
+`checked` covers the supplied samples. The search assumes that the same simulator state,
+clock, markup and form values give the same future behavior. Use synchronous handlers and
+simulated services. Test independent asynchronous work, focus and layout in a browser.
+
+## Measure a collection update
+
+Keep input collections immutable. For a quantity edit such as
+`f.stay((before, id: number) => new Map(before).set(id, (before.get(id) ?? 0) + 1))`,
+the compiler can identify the changed key in native TSX. When a mount observed the exact
+previous map, it can refresh that row and update an integer subtotal. Copying the map still
+takes time proportional to its size. Opaque replacements and skipped snapshots require a scan.
+A reorder or inexact sum can require a fresh left-to-right calculation.
+
+Run `pnpm bench:dom` in this repository with Playwright Chromium installed. It exercises
+selection and pricing on 1,000 rows and verifies the visible results
+in both builds. Compare sparse edits, bulk edits and first mount separately. Maintaining the
+index costs time and memory. The frame measurement ends at the next animation callback, before
+the browser necessarily paints.

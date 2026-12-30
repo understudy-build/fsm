@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { SourceMap } from "node:module"
 import { resolve } from "node:path"
 
 import { createServer } from "vite"
@@ -78,4 +79,33 @@ it("rechecks the screen on a child edit and leaves mixed React modules alone", a
     await server.close()
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+it("maps a nested callback and the following code to the original TSX", async () => {
+  const { compile } = await import("../src/compiler/lower.js")
+  const source = `import { actor } from "@understudy-build/fsm/dom"
+export function Screen({ session }) {
+  const view = actor(session)
+  if (view.state === "active") {
+    return <button onClick={() => view.send.stop()}>Stop</button>
+  }
+  return <p>{view.state}</p>
+}
+export function other(){ throw Error("unrelated") }`
+  const file = "/project/screen.tsx"
+  const { code, map } = compile(source, { file, factories: new Set() })
+  const consumer = new SourceMap({ ...map, file, sourceRoot: "" })
+  function locate(text: string) {
+    const i = code.indexOf(text)
+    expect(i).toBeGreaterThan(-1)
+    const lines = code.slice(0, i).split("\n")
+    return consumer.findEntry(lines.length - 1, lines.at(-1)!.length)
+  }
+  expect(locate(".send.stop()")).toMatchObject({
+    originalSource: file,
+    originalLine: 4,
+    originalColumn: source.split("\n")[4]!.indexOf("() =>"),
+  })
+  expect(locate("unrelated")).toMatchObject({ originalLine: 8 })
+  expect(map.sourcesContent).toEqual([source])
 })

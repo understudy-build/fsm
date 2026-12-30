@@ -1012,6 +1012,30 @@ it("detaches a complete group intact and updates the retained group in place", (
   expect(drinks.textContent).toBe("Water")
 })
 
+it("clears a referenced list when its whole root closes", () => {
+  const values = store(["Apple", "Pear"])
+  let list: HTMLUListElement | undefined
+  function Fruit() {
+    const items = source(values)
+    return (
+      <ul
+        ref={(node) => {
+          list = node
+        }}
+      >
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    )
+  }
+  const close = show(() => <Fruit />)
+  expect(screen.getAllByRole("listitem")).toHaveLength(2)
+  close()
+  expect(list?.childElementCount).toBe(0)
+  expect(list?.isConnected).toBe(false)
+})
+
 it("clears referenced groups and releases listeners before detaching interactive groups", () => {
   const groups = store([{ id: "Choices", items: ["Tea", "Coffee"] }])
   const refs: HTMLElement[] = []

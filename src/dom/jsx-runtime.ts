@@ -1,11 +1,18 @@
+import { rawBrowser } from "../model.js"
 import { actions, bind, derive, fixed, observe, readItem, TextRow } from "./bind.js"
 import { onDispose, owner, setup, type Owner } from "./owner.js"
 import { populate } from "./structure.js"
 import { content, scalar } from "./text.js"
+import * as trace from "./trace.js"
 import { batch, queueRef, restore, transaction } from "./transaction.js"
+export { aggregate } from "./aggregate.js"
 export { derive, fixed, lookup } from "./bind.js"
+export { edit } from "./edit.js"
 export { keyed } from "./list.js"
+export { patch } from "./patch.js"
 export { branch } from "./structure.js"
+
+declare const process: { env: { NODE_ENV?: string } }
 
 type Scalar = string | number | boolean | null | undefined
 type Child = Node | Scalar | readonly Child[]
@@ -71,6 +78,16 @@ export namespace JSX {
         ref?: (node: HTMLElementTagNameMap[K]) => void
         [attribute: `aria-${string}` | `data-${string}`]: Scalar
       }
+  }
+}
+
+// Keep the detached original private. A ref or user code may change any
+// mounted copy. Never create a document or a node at module evaluation.
+export function template(build: () => Node) {
+  let original: Node | undefined
+  return () => {
+    if (original?.ownerDocument !== document) original = build()
+    return original.cloneNode(true)
   }
 }
 
@@ -157,7 +174,11 @@ export function jsx(
     for (const [key, value] of Object.entries(props)) {
       if (isBinding(value)) Object.defineProperty(props, key, { get: derive(value[binding]) })
     }
-    return tag === Fragment ? Fragment(props) : setup(() => tag(props), owner()).value
+    if (tag === Fragment) return Fragment(props)
+    return setup(() => {
+      if (!rawBrowser && process.env.NODE_ENV !== "production") trace.component(tag)
+      return tag(props)
+    }, owner()).value
   }
   const element = document.createElement(tag)
   const child = props.children
@@ -171,6 +192,9 @@ export function jsx(
   for (const key in props) {
     if (key === "children" || key === "ref" || !Object.hasOwn(props, key)) continue
     const value = props[key]
+    if (!rawBrowser && process.env.NODE_ENV !== "production") {
+      if (isBinding(value)) trace.target(value[binding], { node: element, property: key })
+    }
     if (key.startsWith("on")) {
       listen(element, { event: key.slice(2).toLowerCase(), value, checks })
     } else if (key in element && key !== "style" && key !== "role") {
@@ -179,13 +203,15 @@ export function jsx(
         // Writing the current textarea value can reset a browser selection.
         const current: unknown = Reflect.get(element, key)
         const target = accepted ?? (typeof current === "boolean" ? false : "")
-        if (!Object.is(current, target)) Reflect.set(element, key, target)
+        return !Object.is(current, target) && Reflect.set(element, key, target)
       }
       if (checks && (key === "value" || key === "checked")) checks.push(sync)
       apply(value, (next) => {
         transaction().writes.push(() => {
           accepted = next
-          sync()
+          const written = sync()
+          if (!rawBrowser && process.env.NODE_ENV !== "production" && !written && isBinding(value))
+            trace.unchanged(value[binding])
         })
       })
     } else {

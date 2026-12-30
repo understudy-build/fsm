@@ -1,7 +1,7 @@
 import type { EnvironmentModuleNode, Plugin } from "vite"
 
 import { coverage } from "./compiler/coverage.js"
-import { lower } from "./compiler/lower.js"
+import { compile } from "./compiler/lower.js"
 
 const runtime = "@understudy-build/fsm/dom"
 
@@ -62,7 +62,12 @@ export function fsm(): Plugin {
         if (diagnostic.level === "error") this.error(message, pos)
         this.warn(message, pos)
       }
-      return lower(code, { file, resources: analysis.resources(file) })
+      return compile(code, {
+        file,
+        resources: analysis.resources(file),
+        states: analysis.states(file),
+        ...(this.environment.mode === "dev" && { factories: analysis.factories(file) }),
+      })
     },
   }
 }

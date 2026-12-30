@@ -215,9 +215,9 @@ Each row measures a separate production bundle. The optional helper rows include
 | All `@understudy-build/fsm/compose` exports                                 |  28,178 B | 11,499 B | 10,455 B |
 | All `@understudy-build/fsm/activities` exports                              |  11,809 B |  5,315 B |  4,798 B |
 | All `@understudy-build/fsm/workflow` exports                                |   4,122 B |  1,948 B |  1,746 B |
-| All `@understudy-build/fsm/verify` exports                                  |  31,181 B | 12,507 B | 11,483 B |
+| All `@understudy-build/fsm/verify` exports                                  |  31,193 B | 12,514 B | 11,460 B |
 | All `@understudy-build/fsm/inspect` exports                                 |  33,494 B | 13,673 B | 12,521 B |
-| All `@understudy-build/fsm/visual` exports (incl. `inspect` and `verify`)   | 124,224 B | 48,456 B | 43,414 B |
+| All `@understudy-build/fsm/visual` exports (incl. `inspect` and `verify`)   | 124,236 B | 48,462 B | 43,304 B |
 | `@understudy-build/fsm/persist` `snapshot`                                  |   5,014 B |  2,087 B |  1,892 B |
 | `@understudy-build/fsm/persist` `snapshot` + `persister`                    |   7,790 B |  3,175 B |  2,886 B |
 | All `@understudy-build/fsm/persist` exports                                 |  15,587 B |  5,809 B |  5,297 B |
