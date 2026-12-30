@@ -1,9 +1,10 @@
 import * as fc from "fast-check"
-import { expect, it } from "vitest"
+import { it } from "vitest"
 
 import { simulate } from "../../src/verify.js"
 import { limit, runs } from "./budget.js"
 import { commands, members, Rig, settled, shape, type Handles } from "./rig.js"
+import { same } from "./same.js"
 import { swarm } from "./swarm.js"
 import { build, specs, World, type Tree } from "./work.js"
 
@@ -102,13 +103,14 @@ it(
             world.resume()
           }
           const now = read(sim)
-          expect(now.tree).toEqual(world.root.tree())
-          expect(now.next).toBe(world.next)
-          expect(now.pending.toSorted()).toEqual(
+          same(now.tree, world.root.tree())
+          same(now.next, world.next)
+          same(
+            now.pending.toSorted(),
             [...world.pending.values()].map(({ path, n }) => `${path} ${n}`).toSorted(),
           )
         }
-        expect(read(simulate(model, sim.trace) as unknown as Simulation)).toEqual(read(sim))
+        same(read(simulate(model, sim.trace) as unknown as Simulation), read(sim))
       }),
       runs(1_000),
     )
