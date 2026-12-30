@@ -2,7 +2,7 @@ import { resolve } from "node:path"
 
 import { svelte } from "@sveltejs/vite-plugin-svelte"
 import react from "@vitejs/plugin-react"
-import { defineConfig, type Plugin } from "vitest/config"
+import { configDefaults, defineConfig, type Plugin } from "vitest/config"
 
 /** `--mode dist` runs a test on the built files, whose private property names are shortened. */
 const built: Plugin = {
@@ -38,6 +38,8 @@ export default defineConfig(({ mode }) => ({
     ...(mode === "compiler" ? [compiler] : []),
   ],
   test: {
+    // Relay runs its HTTP and browser suites with node --test against the built package.
+    exclude: [...configDefaults.exclude, "desk/**"],
     server: { deps: { inline: [/solid-js/, /@solidjs/] } },
     ...(mode === "compiler" && {
       include: ["tests/*react*.test.tsx", "tests/{parallel-adapters,network/frameworks}.test.tsx"],

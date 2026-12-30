@@ -309,7 +309,7 @@ it("keeps owned machine setup fixed when its inputs change", () => {
     const { data } = machine(counter)
     return <Child initial={data} />
   }
-  expect(() => show(() => <Invalid />)).toThrow("stable inputs")
+  expect(() => show(() => <Invalid />)).toThrow(/stable inputs.*in setup of Child/)
   expect(screen.queryByRole("status")).toBeNull()
 })
 

@@ -205,6 +205,7 @@ startup and disposal. All entries below belong to `@understudy-build/fsm/dom` ex
 | `query(client, options)` from `@understudy-build/fsm/query` | Read a query result and follow changes to the key, options or client.                                                         |
 | `deferred(value)`                                           | Allow later values to wait while an expensive region prepares. Other values stay synchronous.                                 |
 | `batch(work)`                                               | Group synchronous DOM updates outside a native event handler. A returned promise ends the batch before the continuation.      |
+| `afterCommit()`                                             | Get a component-owned function to schedule a callback after the current batch updates the DOM.                                |
 | `onDispose(cleanup)`                                        | Release a browser resource with its owner, including when preparation is abandoned.                                           |
 
 Use ordinary functions for components and pure synchronous `const` expressions for derived values.
@@ -382,6 +383,12 @@ resetting the caret. Preserve the typed refusal reason for the application.
    replacements. Queue changes triggered during commit for the next pass.
 5. **Activate.** Run refs in registration order, then connect external subscriptions and start
    owned work. Recheck sources on connection so a synchronous update cannot get lost.
+
+Handlers and refs can use the function returned by `afterCommit()` to read the DOM once
+the batch settles, including controlled field corrections. Skip callbacks whose owner left
+or whose preparation failed. A callback registered during preparation belongs to that
+candidate and cannot run if the renderer discards it. A synchronous batch can finish while a
+separate `deferred` region still has work to do.
 
 Failed preparation leaves the last committed DOM, listeners and subscriptions usable. Report the
 error and retry affected bindings together on their next change. Discarded work must never start

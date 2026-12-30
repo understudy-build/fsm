@@ -133,6 +133,40 @@ export function children(node: t.Node) {
   return result.sort((a, b) => a.start - b.start)
 }
 
+// Index each declaration's runtime uses, plus one assignment if it has any.
+function usage(program: t.Program, binding: (id: Id) => Id | undefined) {
+  const uses = new Map<t.Node, Id[]>()
+  const writes = new Map<t.Node, Id>()
+  function assign(target: t.Node) {
+    if (target.type === "Identifier") {
+      const id = binding(target)
+      if (id) writes.set(id, target)
+    } else if (target.type === "AssignmentPattern") assign(target.left)
+    else if (target.type !== "MemberExpression") children(target).forEach(assign)
+  }
+  function visit(node: t.Node) {
+    if (node.type === "MetaProperty") return
+    if (node.type === "Identifier") {
+      const id = binding(node)
+      if (!id || id === node) return
+      const sites = uses.get(id)
+      if (sites) sites.push(node)
+      else uses.set(id, [node])
+      return
+    }
+    if (node.type === "AssignmentExpression") assign(node.left)
+    else if (node.type === "UpdateExpression") assign(node.argument)
+    else if (
+      (node.type === "ForInStatement" || node.type === "ForOfStatement") &&
+      node.left.type !== "VariableDeclaration"
+    )
+      assign(node.left)
+    children(node).forEach(visit)
+  }
+  visit(program)
+  return { uses, writes }
+}
+
 export function syntax(code: string, file: string) {
   function fail(at: { start: number }, message: string): never {
     const lines = code.slice(0, at.start).split("\n")
@@ -149,6 +183,10 @@ export function syntax(code: string, file: string) {
   const error = errors[0]
   if (error) fail(error.labels[0] ?? program, error.message)
   const { binding, fresh } = lexical(program)
+  let index: ReturnType<typeof usage> | undefined
+  function references() {
+    return (index ??= usage(program, binding))
+  }
   const edits = new Map<t.Node, string>()
   function text(node: t.Node) {
     return code.slice(node.start, node.end)
@@ -170,5 +208,5 @@ export function syntax(code: string, file: string) {
     }
     return result + code.slice(pos, node.end)
   }
-  return { program, fail, text, print, edits, binding, fresh, mark, finish }
+  return { program, fail, text, print, edits, binding, fresh, mark, finish, references }
 }

@@ -13,6 +13,7 @@ import type { Machine } from "./machine.js"
 import type { Event, Snapshot } from "./model.js"
 
 export { type Source } from "./binding.js"
+export { afterCommit } from "./dom/commit.js"
 export { onDispose } from "./dom/owner.js"
 export { Fragment } from "./dom/jsx-runtime.js"
 export { batch } from "./dom/transaction.js"

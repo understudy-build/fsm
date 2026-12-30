@@ -97,6 +97,10 @@ jobs:
           HOME: /root
       - if: matrix.browser == 'chromium'
         run: pnpm test:desk
+      - run: pnpm test:relay
+        env:
+          HOME: /root
+          RELAY_BROWSER: ${{ matrix.browser }}
 
   # The one check for branch protection to require.
   passed:

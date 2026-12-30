@@ -6,6 +6,7 @@ import { debug } from "./debug.js"
 import { edit } from "./edit.js"
 import { routes } from "./flow.js"
 import { patches } from "./patch.js"
+import { refs, type Read } from "./refs.js"
 import type { States } from "./states.js"
 import { callable, children, syntax, type Fn } from "./syntax.js"
 
@@ -21,7 +22,6 @@ type Options = {
   states?: ReadonlyMap<number, States>
   optimize?: boolean
 }
-type Read = { reader: string; field?: string }
 type Projection = Map<string, string>
 type List = { item: string; fields: Projection }
 
@@ -83,7 +83,10 @@ export function compile(
   code: string,
   { file, resources, states, optimize = true, factories, mappers, graph }: Options,
 ) {
-  const { program, binding, edits, fail, fresh, print, text, mark, finish } = syntax(code, file)
+  const { program, binding, edits, fail, fresh, print, text, mark, finish, references } = syntax(
+    code,
+    file,
+  )
   const dev = factories && debug(code, { file, name: fresh("dev"), factories, graph })
   dev?.collect(program)
   function inspect(node: t.Node, get: string) {
@@ -98,6 +101,7 @@ export function compile(
   const props = new Map<t.Node, { input: string; field: (name?: string) => Read }>()
   const setup = new Set<t.Node>()
   const projections = new Map<t.Node, Read>()
+  const stable = refs({ read, fail, text })
   const plans =
     optimize && states?.size ? patches({ states, binding, edits, print, fresh, helper }) : undefined
 
@@ -224,7 +228,7 @@ export function compile(
       prefix += `const ${name}=${current};`
     }
     const body = prefix ? `{${prefix}return (${expression})}` : `(${expression})`
-    return { get: "()=>" + body, live, expression, body }
+    return { get: "()=>" + body, live, expression, body, prefix }
   }
 
   function component(fn: Fn, parent?: t.Node) {
@@ -256,11 +260,15 @@ export function compile(
     const param = fn.params[0]
     if (!param) return
     const input = fresh("props")
+    const id = name
     edits.set(param, input)
     const fields = new Map<string | undefined, Read>()
     function field(name?: string) {
       let ref = fields.get(name)
-      if (!ref) fields.set(name, (ref = { reader: fresh(name ?? "snapshot") }))
+      if (!ref) {
+        fields.set(name, (ref = { reader: fresh(name ?? "snapshot") }))
+        if (id) stable.prop(ref.reader, { component: id, name })
+      }
       return ref
     }
     if (param.type === "Identifier") props.set(param, { input, field })
@@ -309,6 +317,7 @@ export function compile(
       return true
     }
     let value: string
+    const uses = stable.uses(init)
     const decision =
       init.type === "ConditionalExpression" ||
       init.type === "BinaryExpression" ||
@@ -331,12 +340,16 @@ export function compile(
       const fields = project(init)
       const result = selector(init)
       if (!result.live) return
+      named(init, { id: node.id, result })
       const plan = optimize
         ? aggregate(init, { selector, helper, fresh, text, fallback: result.get, site: dev?.site })
         : undefined
       value = withFields(plan ?? `${helper("derive")}(${result.get})`, fields)
     }
     const name = fresh("read")
+    if (kind && kind !== "onDispose") stable.source(name)
+    else stable.derive(name, { uses, callable: callable(init) })
+    ready(node.id, node)
     bind(node.id, name)
     if (kind === "machine" || kind === "actor") views.add(name)
     plans?.declare(node, name)
@@ -349,6 +362,61 @@ export function compile(
       // Append to the declaration, outside any parentheses around the call.
       edits.set(node, `${print(node)},${index}=${helper("fields")}(()=>${name}().data)`)
     }
+    return true
+  }
+
+  // A reactive declaration becomes a reader at its own position. Nothing
+  // above it can use that reader, even from a callback that runs later.
+  function ready(pattern: t.Node, declaration: t.Node) {
+    if (pattern.type === "ObjectPattern") {
+      for (const field of pattern.properties)
+        if (field.type === "Property") ready(field.value, declaration)
+      return
+    }
+    for (const use of references().uses.get(pattern) ?? [])
+      if (use.start < declaration.start)
+        fail(
+          use,
+          `Move the declaration of ${text(pattern)} above this use. It reads reactive values that are ready only from that point. If two handlers call each other, declare both in one const object`,
+        )
+  }
+
+  // Give recursive callbacks their original name inside the calculation.
+  function named(
+    init: t.Node,
+    { id, result }: { id: t.Node; result: ReturnType<typeof selector> },
+  ) {
+    if (id.type !== "Identifier") return
+    const recursive = references()
+      .uses.get(id)
+      ?.some((use) => use.start >= init.start && use.end <= init.end)
+    if (recursive)
+      result.get = `()=>{${result.prefix}const ${id.name}=${result.expression};return ${id.name}}`
+  }
+
+  // Match a const handler: capture the current inputs, keep the function's
+  // own receiver and arguments, and replace it only when an input changes.
+  function handler(node: t.Function, parent: t.Node) {
+    const { id } = node
+    if (!id || !node.body || hasMarkup(node.body)) return false
+    const uses = stable.uses(node)
+    if (!uses.length) return false
+    const { uses: sites, writes } = references()
+    const write = writes.get(id)
+    if (write)
+      fail(
+        write,
+        `Keep ${id.name} fixed. Choose between separately named handlers where you use it`,
+      )
+    ready(id, node)
+    if (parent.type === "SwitchCase")
+      for (const use of sites.get(id) ?? [])
+        if (use.end > parent.end)
+          fail(use, `Declare ${id.name} before the switch to use it in more than one case`)
+    const name = fresh("read")
+    edits.set(node, `const ${name}=${helper("derive")}(${selector(node).get});`)
+    stable.derive(name, { uses, callable: true })
+    reads.set(id, { reader: name })
     return true
   }
 
@@ -488,6 +556,7 @@ export function compile(
       return fail(key.expr, "Derive the key from the row, without an outer reactive value")
     const list: List = { item: fresh("item"), fields: new Map() }
     bind(param, list.item)
+    stable.source(list.item)
     const get = inspect(call.callee.object, selector(call.callee.object).get)
     const keyOfItem = `(${param.name})=>(${text(key.expr)})`
     const { name, attributes } = body.openingElement
@@ -561,9 +630,11 @@ export function compile(
   function match(call: t.CallExpression & { callee: t.StaticMemberExpression }) {
     const arms = call.arguments[0]
     if (arms?.type !== "ObjectExpression") return fail(call, "Write match arms inline")
+    const uses = stable.uses(call.callee.object)
     const view = selector(call.callee.object)
     if (!view.live) return false
     const current = fresh("view")
+    stable.derive(current, { uses, callable: false })
     for (const arm of arms.properties) {
       if (arm.type !== "Property" || arm.value.type !== "ArrowFunctionExpression")
         return fail(arm, "Use an arrow for each match arm")
@@ -758,6 +829,21 @@ export function compile(
     if (optimize && mappers?.has(pos)) edit(node, { binding, helper, edits, print, fields: true })
   }
 
+  // A component's props can reach a ref in its body, including one compiled
+  // later. Record the values before render() replaces them with readers.
+  function attribute(node: t.JSXAttribute, tag: t.JSXElementName) {
+    if (node.name.type !== "JSXIdentifier" || node.value?.type !== "JSXExpressionContainer") return
+    const value = node.value.expression
+    // keyOf() has already replaced a prop that repeats the stable key.
+    if (tag.type !== "JSXIdentifier" || edits.has(value) || hasMarkup(value)) return
+    const { name } = node.name
+    const component = /^[A-Z]/.test(tag.name) && binding(tag)
+    if (component) {
+      if (!references().writes.has(component)) stable.pass({ component, name, value })
+    } else if (/^[a-z]/.test(tag.name) && name === "ref") stable.attach(value)
+  }
+
+  let callback = false
   function transform(
     node: t.Node,
     { parent, list }: { parent?: t.Node; list?: List | undefined } = {},
@@ -771,8 +857,12 @@ export function compile(
       return
     }
     if (setup.has(node) && node.type === "BlockStatement") return statements(node)
+    if (node.type === "FunctionDeclaration" && parent && setup.has(parent) && handler(node, parent))
+      return
     if (callable(node)) {
       const finish = component(node, parent)
+      const outer = callback
+      callback = !finish && !setup.has(node.body ?? node)
       for (const child of children(node)) {
         if (
           child === node.body &&
@@ -783,6 +873,7 @@ export function compile(
           render(child)
         else transform(child, { parent: node })
       }
+      callback = outer
       finish?.()
       mapper(node)
       return
@@ -821,6 +912,8 @@ export function compile(
       if (id && (reads.has(id) || props.has(id)))
         fail(node, "Use a stable component and branch on the changing input")
     }
+    if (node.type === "JSXAttribute" && parent?.type === "JSXOpeningElement")
+      attribute(node, parent.name)
     if (node.type === "JSXExpressionContainer") return render(node.expression, list)
     if (node.type === "JSXElement") {
       // A single literal element costs less to build directly. Share larger
@@ -850,10 +943,17 @@ export function compile(
     )
       return render(node.argument)
     if (read(node))
-      return fail(node, "Read reactive values in a const declaration or directly in JSX")
+      return fail(
+        node,
+        "Read reactive values in a const declaration or directly in JSX" +
+          (callback
+            ? `. For an event handler, declare const submit = () => { … } in component setup and read ${text(node)} inside it`
+            : ""),
+      )
     for (const child of children(node)) transform(child, { parent: node, list })
   }
   transform(program)
+  stable.check()
   const declarations = plans?.definitions ?? []
   for (const [source, clone] of templates)
     declarations.push(`const ${clone}=/* @__PURE__ */ ${helper("template")}(()=>${source});`)

@@ -11,6 +11,9 @@
     "benchmarks/problems/*/{plain,xstate,xstate6,fsm,rules}.ts",
     "tests/package/batch.mjs",
     "tests/package/dom.mjs",
+    // Relay uses an independent Vite root and Node's test runner.
+    "desk/{index.html,serve.ts,vite.config.ts,*.mjs}",
+    "desk/**/*.test.ts",
     "tests/desk/demo.ts",
     "tests/desk/fixture.ts",
     "tests/unread.ts",

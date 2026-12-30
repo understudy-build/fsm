@@ -32,7 +32,7 @@ export function region() {
 }
 
 export function mount(root: Element, render: () => Node): () => void {
-  const target: Root = { pending: new Set(), closed: false }
+  const target: Root = { pending: new Set(), closed: false, failures: 0 }
   let mounted: Owner | undefined
   function prepare() {
     const { range, node, scope } = setup(() => {

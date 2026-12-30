@@ -29,7 +29,7 @@ write(
   "app.tsx",
   `
 import * as f from "@understudy-build/fsm"
-import { mount } from "@understudy-build/fsm/dom"
+import { afterCommit, mount } from "@understudy-build/fsm/dom"
 import { local } from "./ui.js"
 
 const count = f.machine({state:"active", data:0}, {
@@ -37,7 +37,16 @@ const count = f.machine({state:"active", data:0}, {
 })
 function Counter() {
   const { data, send } = local(count)
-  return <button onClick={send.add}>{data}</button>
+  const committed = afterCommit()
+  let next: HTMLInputElement | undefined
+  function increment() {
+    send.add()
+    committed(() => next?.focus())
+  }
+  return <>
+    <button onClick={increment}>{data}</button>
+    {data === 2 && <input aria-label="Next task" ref={input => { next = input }} />}
+  </>
 }
 export const close = mount(document.body, () => <Counter />)
 export const load = () => import("./save.js")
@@ -86,6 +95,7 @@ try {
   fireEvent.click(button)
   fireEvent.click(button)
   assert.equal(page.getByRole("button", { name: "2" }), button)
+  assert.equal(document.activeElement, page.getByRole("textbox", { name: "Next task" }))
   const saver = await counter.load()
   const status = page.getByRole("status")
   fireEvent.click(page.getByRole("button", { name: "Save" }))

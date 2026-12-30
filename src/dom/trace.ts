@@ -48,6 +48,7 @@ type Commit = {
 // No global history. Keeping a node alive permits inspecting its last
 // dependencies, even after its observer left. The root only keeps one commit.
 const cells = new WeakMap<Read, Cell>()
+const candidates = new WeakMap<Cell, Iterable<Cell>>()
 const origins = new WeakMap<Cell, Origin>()
 const incoming = new WeakMap<Cell, Iterable<Cell>>()
 const sites = new WeakMap<Read, Entry>()
@@ -57,6 +58,7 @@ const nodes = new WeakMap<Node, Set<Entry>>()
 const visits = new WeakMap<object, number>()
 const factories = new WeakMap<object, Location | null>()
 const providers = new WeakMap<Owner, Location>()
+const components = new WeakMap<Owner, string>()
 const latest = new WeakMap<Root, Commit>()
 const pending = new WeakMap<object, Commit>()
 let serial = 0
@@ -84,7 +86,8 @@ export function supply<T>(result: T, site: Location): T {
   return result
 }
 
-export function component(tag: object) {
+export function component(tag: { name: string }) {
+  components.set(owner(), tag.name)
   const factory = factories.get(tag)
   if (factory) providers.set(owner(), factory)
 }
@@ -105,6 +108,28 @@ export function resource<T extends Read>(read: T, site: Location & { kind: Kind 
     origins.set(cell, origin)
   }
   return read
+}
+
+// Setup can fail before commit publishes its inputs. Keep those separately
+// so an abandoned candidate never changes what inspect() reports.
+export function prepared(cell: Cell, inputs: Iterable<Cell>) {
+  candidates.set(cell, inputs)
+}
+
+/** Name the component in setup and the resources behind its changing inputs. */
+export function unstable(inputs: Iterable<Cell>) {
+  let name: string | undefined
+  for (let scope: Owner | undefined = owner(); scope && !name; scope = scope.parent)
+    name = components.get(scope)
+  const seen = new Set(inputs)
+  const reads: string[] = []
+  for (const cell of seen) {
+    const site = origins.get(cell)?.site
+    if (site) reads.push(`${site.expression} at ${site.file}:${site.line}:${site.column}`)
+    for (const parent of candidates.get(cell) ?? incoming.get(cell) ?? []) seen.add(parent)
+  }
+  const cause = reads.length ? ", which reads " + reads.join(" and ") : ""
+  return ` (in setup of ${name || "an anonymous component"}${cause})`
 }
 
 export function binding<T>(read: () => T, site: Location) {

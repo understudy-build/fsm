@@ -91,6 +91,14 @@ export function bindings(tree: ReturnType<typeof syntax>, { actors, resources }:
         fields.set(node.start, { name: node.property.name, end: node.end })
       }
     }
+    if (node.type === "FunctionDeclaration" && node.id && node.body) {
+      const deps = inputs(node.body)
+      if (deps.length)
+        values.set(
+          node.id,
+          deps.map((input) => ({ ...input, via: [...input.via, node.start] })),
+        )
+    }
     if (node.type === "VariableDeclaration" && node.kind === "const") {
       for (const decl of node.declarations) {
         if (!decl.init) continue

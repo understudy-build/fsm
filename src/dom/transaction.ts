@@ -63,11 +63,13 @@ type Job = {
 export type Root = {
   pending: Set<Binding>
   closed: boolean
+  failures: number
   job?: Job
 }
 
 const roots = new Set<Root>()
 const fields = new Set<Step>()
+let callbacks: Step[] = []
 let batching = false
 let current: Work | undefined
 
@@ -261,6 +263,7 @@ function flush(root: Root, errors: unknown[]) {
     if (!root.closed) roots.add(root)
   } catch (error) {
     errors.push(error)
+    root.failures++
     // Retry a failed group together, without blocking unrelated controls.
     for (const binding of dirty) binding.retry = dirty
   }
@@ -272,6 +275,40 @@ function flush(root: Root, errors: unknown[]) {
 // for the outermost batch, including any updates triggered by refs and work.
 export function restore(check: Step) {
   fields.add(check)
+}
+
+// Work scheduled during preparation belongs to that candidate. Elsewhere, wait
+// for the batch. A failed update must not run a callback that expects its DOM.
+export function queueCallback(root: Root, callback: Step) {
+  function queue() {
+    const { failures } = root
+    callbacks.push(() => {
+      if (root.failures === failures) callback()
+    })
+  }
+  if (current) current.effects.push(queue)
+  else batch(queue)
+}
+
+function settle(errors: unknown[]) {
+  let rounds = 0
+  while (roots.size || fields.size) {
+    if (++rounds > 100) {
+      for (const root of roots) root.pending.clear()
+      roots.clear()
+      fields.clear()
+      throw new Error("DOM updates did not settle")
+    }
+    if (!roots.size) {
+      const checks = [...fields]
+      fields.clear()
+      run(checks, errors)
+      continue
+    }
+    const ready = [...roots]
+    roots.clear()
+    for (const root of ready) flush(root, errors)
+  }
 }
 
 /** Group synchronous renderer updates. Actor transitions remain immediate. */
@@ -286,25 +323,19 @@ export function batch<T>(work: () => T): T {
     } catch (error) {
       errors.push(error)
     }
-    let rounds = 0
-    while (roots.size || fields.size) {
-      if (++rounds > 100) {
-        for (const root of roots) root.pending.clear()
-        roots.clear()
-        fields.clear()
-        throw new Error("DOM updates did not settle")
+    settle(errors)
+    // Settle after each callback, so the next one also sees committed DOM.
+    for (let rounds = 0; callbacks.length; rounds++) {
+      if (rounds === 100) throw new Error("DOM callbacks did not settle")
+      const ready = callbacks
+      callbacks = []
+      for (const callback of ready) {
+        run([callback], errors)
+        settle(errors)
       }
-      if (!roots.size) {
-        const checks = [...fields]
-        fields.clear()
-        run(checks, errors)
-        continue
-      }
-      const ready = [...roots]
-      roots.clear()
-      for (const root of ready) flush(root, errors)
     }
   } finally {
+    callbacks = []
     batching = false
   }
   report(errors)

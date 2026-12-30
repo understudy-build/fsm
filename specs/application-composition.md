@@ -141,6 +141,11 @@ is new to the application, also wire it at the boundary that owns its lifetime.
 
 ## Run the application checks
 
+Use [Relay](../desk/README.md) to work with persistent tickets over HTTP. Run `pnpm demo:relay`
+to try two browser sessions, live changes and offline delivery. Run `pnpm test:relay` to exercise
+the production build in Chromium. The [authoring audit](./support-desk-audit.md) covers the
+application code required to implement these workflows with the public API.
+
 Use the [multi-ticket desk](../tests/desk/demo.ts) to exercise account and delivery lifetimes.
 Run these commands from the repository root with dependencies installed.
 

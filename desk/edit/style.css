@@ -1,0 +1,212 @@
+.edit-tools {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+.edit-pick {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+}
+span.edit-pick:not(:has(select)) {
+  gap: 6px;
+  padding: 0 9px 0 7px;
+}
+.edit-pick:has(select) > .icon {
+  position: absolute;
+  left: 7px;
+  pointer-events: none;
+}
+.edit-pick:has(select) > select + .icon {
+  right: 5px;
+  left: auto;
+  color: var(--muted);
+  scale: 0.75;
+}
+.edit-pick:hover:has(select:enabled) {
+  border-color: color-mix(in srgb, var(--ink) 25%, var(--line));
+}
+.edit-pick:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.edit-pick select {
+  field-sizing: content;
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0 24px 0 28px;
+  border: 0;
+  outline: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  appearance: none;
+  cursor: pointer;
+}
+.edit-pick select:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.edit-pick > .icon:first-child {
+  color: var(--muted);
+}
+.edit-pick[data-value="urgent"] > .icon:first-child {
+  color: var(--accent);
+}
+.edit-pick[data-value="open"] > .icon:first-child {
+  color: #2f8a5b;
+}
+.edit-pick[data-value="pending"] > .icon:first-child {
+  color: #b7791f;
+}
+.edit-tools > :not(dialog) .edit-label,
+.edit-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* The text stays available to screen readers. A dot fits the narrow header. */
+.edit-tools:has(.edit-status:not(:empty))::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: edit-saving 1s ease-in-out infinite alternate;
+}
+@keyframes edit-saving {
+  to {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .edit-tools::after {
+    animation: none !important;
+  }
+}
+.edit-problem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 7%, #fffdfa);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.edit-problem > .icon {
+  flex: none;
+  color: var(--accent);
+}
+.edit-problem > span:not(.icon) {
+  flex: 1;
+}
+.edit-failure {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(420px, 100%);
+  box-shadow: 0 6px 20px rgb(40 30 20 / 12%);
+}
+.edit-dialog {
+  box-sizing: border-box;
+  width: min(480px, calc(100vw - 32px));
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fffdfa;
+  color: var(--ink);
+  font-size: 14px;
+  box-shadow: 0 20px 60px rgb(40 30 20 / 22%);
+}
+.edit-dialog::backdrop {
+  background: rgb(35 28 22 / 35%);
+}
+.edit-dialog form {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 18px 20px;
+}
+.edit-dialog header,
+.edit-dialog footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.edit-dialog footer {
+  justify-content: flex-end;
+  gap: 8px;
+}
+.edit-dialog h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.edit-dialog .edit-label,
+.edit-subject label {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.edit-dialog .edit-pick {
+  display: flex;
+  height: 34px;
+}
+.edit-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.edit-subject input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+.edit-subject input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.edit-subject input[aria-invalid="true"] {
+  border-color: #c0392b;
+}
+.edit-latest,
+.edit-invalid {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.edit-latest {
+  color: var(--muted);
+}
+.edit-invalid {
+  color: #b03024;
+}
+@media (max-width: 480px) {
+  .edit-choices {
+    grid-template-columns: 1fr;
+  }
+}

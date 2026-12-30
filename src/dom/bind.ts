@@ -292,6 +292,8 @@ export function derive<T>(compute: () => T) {
     const { value } = track(() => evaluate(inputs, committed), inputs)
     const next = { value, inputs }
     work.memo.set(read, next)
+    if (!rawBrowser && process.env.NODE_ENV !== "production")
+      trace.prepared(output, members(inputs.cells))
     work.writes.push(() => {
       committed = next
       output.connect(inputs.cells)
@@ -844,8 +846,12 @@ export function bind<T>(read: () => T, apply: (value: T) => void) {
 /** Owned work and lifecycle callbacks require stable inputs. */
 export function fixed<T>(read: () => T) {
   const { value, inputs } = track(read)
-  if (inputs.cells)
-    throw new Error("Use stable inputs for machine, ref and cleanup setup or key the component")
+  if (inputs.cells) {
+    let message = "Use stable inputs for machine, ref and cleanup setup or key the component"
+    if (!rawBrowser && process.env.NODE_ENV !== "production")
+      message += trace.unstable(members(inputs.cells))
+    throw new Error(message)
+  }
   return value
 }
 

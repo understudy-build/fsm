@@ -97,6 +97,9 @@ Use `<work.Editor id={id} />` when switching documents should discard a draft. W
 must continue through navigation, call `const note = work.open(id)` outside rendering.
 Mount `<note.Editor />` on any screen and call `note.close()` when the document closes.
 
+From the repository root, run `pnpm demo:relay` to try the full support desk. Each workspace
+keeps its drafts and query cache alive as you move between screens.
+
 ## Write reactive expressions
 
 Bind resources to `const` declarations in component setup. Keep derived expressions pure.
@@ -109,9 +112,60 @@ Native handlers batch synchronous changes. Outside a handler, wrap related sends
 `batch(() => { ... })`. An asynchronous continuation starts a separate batch. A handler
 keeps the [actions from its original visit](api.md#reject-stale-clicks) across an await.
 
+Declare a handler that reads changing props or machine state before its first use.
+A local `function submit() { … }` and a `const submit = () => { … }` capture the same
+values. An event dispatched after an update uses the new handler.
+
 Start browser work in a ref after insertion and register cleanup with `onDispose` during
 setup. Preparation can be abandoned before the ref runs, so cleanup must tolerate a missing
 resource. The renderer currently supports client-side HTML mounting. It has no hydration path.
+
+Refs run once per element. If a ref needs a ticket ID, mount a component with
+`<Ticket key={id} id={id} />` and use its stable `id` prop in the ref. Passing a whole
+ticket object would let the prop change while the element stays mounted. The compiler
+reports captures it can prove within a file. For other cases, the development runtime
+names the component and any traced sources behind the changing value.
+
+### Focus a field after validation
+
+Call `afterCommit()` once during setup. Use the returned function when a handler needs the
+DOM that results from its own update. For example, a parent can validate a title and set
+`invalid` synchronously while the form waits for the new `aria-invalid` attribute.
+
+```tsx
+/** @jsxImportSource @understudy-build/fsm/dom */
+import { afterCommit } from "@understudy-build/fsm/dom"
+
+function Title({ invalid, validate }: { invalid: boolean; validate: (value: string) => void }) {
+  const committed = afterCommit()
+  let title: HTMLInputElement
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        validate(title.value)
+        committed(() => {
+          if (title.ariaInvalid === "true") title.focus()
+        })
+      }}
+    >
+      <input
+        aria-label="Title"
+        aria-invalid={invalid ? "true" : "false"}
+        ref={(input) => {
+          title = input
+        }}
+      />
+      <button>Save</button>
+    </form>
+  )
+}
+```
+
+If saving removes the form, the renderer skips the callback. Read the updated DOM through
+the ref. The handler's captured props still describe the earlier view. Calls outside a batch
+run immediately. The callback does not wait for a network response, an independent `deferred`
+update or a browser paint.
 
 ## Trace a DOM update
 

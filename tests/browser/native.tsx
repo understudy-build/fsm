@@ -2,11 +2,31 @@
 import { QueryClient } from "@tanstack/query-core"
 import { fireEvent, within } from "@testing-library/dom"
 import * as f from "@understudy-build/fsm"
-import { actor, batch, deferred, machine, mount } from "@understudy-build/fsm/dom"
+import { actor, batch, deferred, machine, mount, source } from "@understudy-build/fsm/dom"
 import { inspect } from "@understudy-build/fsm/dom/inspect"
 import { expect, it, vi } from "vitest"
 
 import { documents } from "../../examples/auto-save-dom.js"
+
+it("names the component and the source of a ref capture only known at runtime", () => {
+  const selection = { get: () => 1042, subscribe: () => () => {} }
+  function Ticket({ pinned }: { pinned?: number }) {
+    const current = source(selection)
+    const id = pinned ?? current
+    return (
+      <p
+        ref={(node) => {
+          node.id = String(id)
+        }}
+      />
+    )
+  }
+  const close = mount(document.body, () => <Ticket pinned={1041} />)
+  close()
+  expect(() => mount(document.body, () => <Ticket />)).toThrow(
+    /setup of Ticket, which reads source\(selection\) at .*native\.tsx:\d+:\d+/,
+  )
+})
 
 it("preserves focus, selection and local edits when a focused row moves", () => {
   const title = f.machine(
