@@ -5,13 +5,17 @@ export default {
     "src/{work,scope,time,clock,child,inbox,send,actor,lifetime,mount,regions}.ts",
     "src/{tree,states,storage}.ts",
   ],
-  plugins: ["@stryker-mutator/vitest-runner", "@stryker-mutator/typescript-checker"],
+  plugins: [
+    "@stryker-mutator/vitest-runner",
+    "@stryker-mutator/typescript-checker",
+    "./tests/shard.mjs",
+  ],
   testRunner: "vitest",
   // Coverage names the tests that reach a change, so nothing has to guess them from the imports.
   vitest: { configFile: "vitest.mutation.config.ts", related: false },
   // A change that does not compile says nothing about the tests. With the tests in the project,
   // each check takes three seconds instead of a quarter of one.
-  checkers: ["typescript"],
+  checkers: ["shard", "typescript"],
   tsconfigFile: "tsconfig.build.json",
   // It adds a line on top of every file it covers, and tests read the lines of the examples.
   disableTypeChecks: "src/**/*.ts",

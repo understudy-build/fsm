@@ -8,7 +8,11 @@ on:
   workflow_dispatch:
   # A change to the run itself has to prove itself before it reaches main.
   pull_request:
-    paths: [.github/workflows/mutation.yml, stryker.config.mjs, vitest.mutation.config.ts]
+    paths:
+      - .github/workflows/mutation.yml
+      - stryker.config.mjs
+      - tests/shard.mjs
+      - vitest.mutation.config.ts
 
 permissions:
   contents: read
@@ -19,27 +23,19 @@ concurrency:
 
 jobs:
   mutation:
-    name: ${{ matrix.name }}
+    name: shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        # Each part takes about as long as the others.
-        include:
-          - name: work
-            mutate: src/work.ts,src/time.ts,src/clock.ts,src/inbox.ts,src/lifetime.ts
-          - name: child
-            mutate: src/child.ts,src/send.ts,src/mount.ts
-          - name: actor
-            mutate: src/actor.ts
-          - name: regions
-            mutate: src/regions.ts
-          - name: storage
-            mutate: src/tree.ts,src/states.ts,src/storage.ts,src/scope.ts
+        # Every shard starts with two minutes of unchanged tests, so many more would save little.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: pnpm test:mutate --mutate ${{ matrix.mutate }}
+      - run: pnpm test:mutate
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}

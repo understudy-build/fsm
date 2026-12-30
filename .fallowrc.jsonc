@@ -19,7 +19,8 @@
     "tests/browser/leaks.tsx",
     // vitest.nightly.config.ts names it as a setup file.
     "tests/properties/traceless.ts",
-    // stryker.config.mjs names the one, which loads the other.
+    // stryker.config.mjs names the first two, and the second loads the third.
+    "tests/shard.mjs",
     "vitest.mutation.config.ts",
     "tests/seed.ts",
     // The browser tests load it in place of intercept.ts.

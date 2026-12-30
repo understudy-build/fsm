@@ -69,7 +69,7 @@ A survivor is a question, not a bug. Read the code, then place it:
 - A difference that a user can see: write a test for that behavior through the public API, and run the module again to see it fail there.
 - A difference that nobody needs: the code can go.
 
-Do not aim for a score. Properties run with one fixed seed here (`tests/seed.ts`), so two runs try the same cases. The tests of the inspector (`tests/visual*.test.ts`) do not run, since they cover `src/visual/` and take as long as all the others together. The Mutation workflow checks every module each Sunday, in five jobs. A survivor never fails one, so read their logs.
+Do not aim for a score. Properties run with one fixed seed here (`tests/seed.ts`), so two runs try the same cases. The tests of the inspector (`tests/visual*.test.ts`) do not run, since they cover `src/visual/` and take as long as all the others together. The Mutation workflow checks every module each Sunday, and shares the changes among 16 jobs. A survivor never fails one, so read their logs. Each job counts the changes of the others under `errors`.
 
 After you add tests, `--incremental` keeps the results that they cannot change. Leave it out after a change in `src/`, where a kept result can be wrong.
 
