@@ -38,7 +38,15 @@ type Methods<
   ? Actions<S, E, K, R, A> & Partial<Actions<S, E, K, Present<R>, A>>
   : Actions<S, E, K, R, A>
 
-type Cases<S extends Snapshot, E extends Event, T, C extends Child, A = T> = {
+// Only the children are measured, since no send depends on them. Measuring any other parameter compares
+// every send of the machine.
+type Cases<
+  in out S extends Snapshot,
+  in out E extends Event,
+  in out T,
+  C extends Child,
+  in out A = T,
+> = {
   [V in S as V["state"]]: V & {
     /** One method per event of this state. They return stale once it is left or entered again. */
     readonly send: Methods<S, E, V["state"], T[V["state"] & keyof T], A>
