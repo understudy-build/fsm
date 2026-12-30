@@ -4,6 +4,7 @@ import { expect } from "vitest"
 import * as f from "../../src/index.js"
 import { tree } from "../../src/persist.js"
 import { virtualClock } from "../../src/verify.js"
+import { same } from "./same.js"
 import { build, events, World, type Settled, type Spec, type Tree } from "./work.js"
 
 // A live actor next to the interpreter of its description. Every command reaches the actor first,
@@ -173,13 +174,14 @@ export class Rig {
   /** The actor and the interpreter agree. */
   check() {
     const { app, calls, clock, started, world } = this
-    expect(shape(app)).toEqual(world.root.tree())
+    same(shape(app), world.root.tree())
     const running = calls.filter(({ signal }) => !signal.aborted)
-    expect(running.map(({ path, input }) => `${path} ${input.n}`).sort()).toEqual(
+    same(
+      running.map(({ path, input }) => `${path} ${input.n}`).sort(),
       [...world.pending.values()].map(({ path, n }) => `${flat(path)} ${n}`).sort(),
     )
-    expect(clock.next).toBe(world.next)
-    expect(started).toEqual(world.started.map(flat))
+    same(clock.next, world.next)
+    same(started, world.started.map(flat))
   }
 
   async run(next: Command) {

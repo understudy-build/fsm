@@ -1,19 +1,23 @@
+# The generated tests with many more cases, and what slows down with scale. The release runs this
+# before it publishes.
 name: Nightly
 
 on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
-  # A change to this file has to prove itself before it reaches main.
+  workflow_call:
+  # A change to the run itself has to prove itself before it reaches main.
   pull_request:
-    paths: [.github/workflows/nightly.yml]
+    paths: [.github/workflows/nightly.yml, vitest.nightly.config.ts]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A called workflow has the name of its caller, whose own group it must not join.
+  group: nightly-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   properties:
@@ -24,13 +28,16 @@ jobs:
       fail-fast: false
       matrix:
         # Every run draws its own seed, so more shards mean more machines.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm exec vitest run --config vitest.nightly.config.ts
+        env:
+          # Together the shards try 800 times as many cases as a pull request.
+          FSM_SCALE: 12.5
 
   scale:
     name: ${{ matrix.name }}

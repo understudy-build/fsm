@@ -41,7 +41,7 @@ The service worker that intercepts requests in a browser does not report aborts,
 
 A failed property prints a seed and the shortest case it found. Pass that `seed` and `path` to `fc.assert` to replay it, then add the case as an ordinary test before you fix the bug.
 
-Each property runs for a second or two on a pull request. `pnpm exec vitest run --config vitest.nightly.config.ts` tries 100 times as many cases, in four parts that keep every core busy. The nightly workflow shards that across parallel CI runners. Every part has its own seeds. Set `FSM_SCALE` to change how many cases a run tries.
+Each property runs for a second or two on a pull request. `pnpm exec vitest run --config vitest.nightly.config.ts` tries 100 times as many cases, in four parts that keep four cores busy. The nightly workflow shards that across parallel CI runners, for 800 times as many. Every part has its own seeds. To save time, both leave out stack traces: replay the failure with plain `vitest run` to see them. Set `FSM_SCALE` to change how many cases a run tries.
 
 ### Compare speed
 
@@ -66,7 +66,7 @@ To print the same report locally, build a checkout of `main`, then run `pnpm run
 
 ### Merge and release
 
-A pull request can merge once the `passed` check of CI succeeds. It needs every job in [`checks.yml`](https://github.com/understudy-build/fsm/blob/main/.github/workflows/checks.yml): those of `pnpm run check`, the three browsers and the oldest frameworks. A push to `main` runs the same jobs in the Release workflow, which publishes to npm only if they and `test:apps` pass on that commit.
+A pull request can merge once the `passed` check of CI succeeds. It needs every job in [`checks.yml`](https://github.com/understudy-build/fsm/blob/main/.github/workflows/checks.yml): those of `pnpm run check`, the three browsers and the oldest frameworks. A push to `main` runs the same jobs in the Release workflow, which publishes to npm only if they, `test:apps` and the nightly workflow pass on that commit.
 
 Release opens the "Version Packages" pull request and starts CI on its branch, which reports `passed` as a commit status. Ignore the banner that asks to approve workflows: those runs are duplicates. If `passed` never arrives, start CI again with `gh workflow run ci.yml --ref changeset-release/main`.
 
