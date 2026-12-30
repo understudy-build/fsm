@@ -366,8 +366,15 @@ try {
   // The consumer provides its own validators and optional framework peers.
   mkdirSync(join(dir, "node_modules/@types"), { recursive: true })
   mkdirSync(join(dir, "node_modules/@solidjs"), { recursive: true })
+  mkdirSync(join(dir, "node_modules/@tanstack"), { recursive: true })
+  mkdirSync(join(dir, "node_modules/@testing-library"), { recursive: true })
   for (const peer of [
+    "@testing-library/dom",
+    "happy-dom",
     "@solidjs/web",
+    "@tanstack/query-core",
+    "tsrs",
+    "vite",
     "react",
     "@types/react",
     "vue",
@@ -409,6 +416,8 @@ try {
   for (const name of readdirSync("examples").filter((name) => /\.tsx?$/.test(name))) {
     write(name, read(join(installed, "examples", name)))
   }
+  write("dom.mjs", read("tests/package/dom.mjs"))
+  run(process.execPath, ["dom.mjs"])
   mkdirSync(join(dir, "requests"))
   for (const name of readdirSync("tests/integration")) {
     if (/\.tsx?$/.test(name) && !name.includes(".test."))
@@ -416,6 +425,7 @@ try {
   }
   write("request.ts", read("benchmarks/request.ts"))
   write("contracts.ts", consumerSource("tests/contracts.ts"))
+  write("dom-contracts.tsx", consumerSource("tests/dom-contracts.tsx"))
   write("default-contracts.ts", consumerSource("tests/default-contracts.ts"))
   write("data-contracts.ts", consumerSource("tests/data-contracts.ts"))
   write("child-contracts.ts", consumerSource("tests/child-contracts.ts"))

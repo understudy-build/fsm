@@ -71,7 +71,7 @@ const internal = [
 rmSync("dist", { recursive: true, force: true })
 
 const tsrs = resolve("node_modules/.bin", process.platform === "win32" ? "tsrs.cmd" : "tsrs")
-for (const config of ["tsconfig.build.json", "tsconfig.tool.json"]) {
+for (const config of ["tsconfig.build.json", "tsconfig.tool.json", "tsconfig.compiler.json"]) {
   execFileSync(tsrs, ["-p", config], { stdio: "inherit" })
 }
 
@@ -109,7 +109,8 @@ const mangleCache = Object.fromEntries(
 )
 const mangleProps = new RegExp("^(" + internal.join("|") + ")$")
 for (const file of readdirSync("dist")) {
-  if (!file.endsWith(".js")) continue
+  // The plugin talks to Vite and tsrs using their own property names.
+  if (!file.endsWith(".js") || file === "vite.js") continue
   const path = "dist/" + file
   const { code } = transformSync(readFileSync(path, "utf8"), { mangleProps, mangleCache })
   writeFileSync(path, code)

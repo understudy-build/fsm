@@ -1,0 +1,105 @@
+import assert from "node:assert/strict"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { resolve } from "node:path"
+
+import { fireEvent, within } from "@testing-library/dom"
+import { fsm } from "@understudy-build/fsm/vite"
+import { Window } from "happy-dom"
+import { build } from "vite"
+
+// Run inside a fresh installation. Resolve the declarations, compiler and
+// runtime through the package's public exports, including in a lazy screen.
+const root = resolve("native")
+mkdirSync(root)
+const write = (name, source) => writeFileSync(resolve(root, name), source)
+write(
+  "tsconfig.json",
+  JSON.stringify({
+    compilerOptions: {
+      strict: true,
+      target: "ES2022",
+      module: "NodeNext",
+      jsx: "react-jsx",
+      jsxImportSource: "@understudy-build/fsm/dom",
+    },
+  }),
+)
+write("ui.ts", 'export { machine as local } from "@understudy-build/fsm/dom"')
+write(
+  "app.tsx",
+  `
+import * as f from "@understudy-build/fsm"
+import { mount } from "@understudy-build/fsm/dom"
+import { local } from "./ui.js"
+
+const count = f.machine({state:"active", data:0}, {
+  active: f.on(f.data<number>, { add: f.to("active", n => n+1) }),
+})
+function Counter() {
+  const { data, send } = local(count)
+  return <button onClick={send.add}>{data}</button>
+}
+export const close = mount(document.body, () => <Counter />)
+export const load = () => import("./save.js")
+`,
+)
+const retry = "{retry && <button onClick={retry}>Retry</button>}"
+const guide = readFileSync("node_modules/@understudy-build/fsm/docs/dom.md", "utf8")
+const screen = guide.match(/```tsx\n(\/\/ save\.tsx[\s\S]*?)```/)[1]
+assert.ok(screen.includes(retry))
+write("save.tsx", screen)
+function compile(entry) {
+  return build({
+    root,
+    plugins: [fsm()],
+    logLevel: "silent",
+    configFile: false,
+    define: { "process.env.NODE_ENV": '"production"' },
+    build: {
+      lib: { entry: resolve(root, entry), formats: ["es"], fileName: () => "app.js" },
+    },
+  })
+}
+const [app] = await compile("app.tsx")
+const entry = app.output.find((file) => file.isEntry)
+assert.equal(entry.dynamicImports.length, 1)
+assert.ok(!entry.code.includes("Retry"))
+for (const chunk of app.output) {
+  if (chunk.type !== "chunk") continue
+  for (const id of chunk.moduleIds) assert.doesNotMatch(id, /tanstack|tsrs|dist\/compiler\//)
+}
+
+const window = new Window()
+globalThis.document = window.document
+globalThis.Node = window.Node
+globalThis.window = window
+const page = within(document.body)
+try {
+  // Produced above in the temporary consumer directory.
+  const bundle = "./native/dist/app.js"
+  const counter = await import(bundle)
+  const button = page.getByRole("button", { name: "0" })
+  fireEvent.click(button)
+  fireEvent.click(button)
+  assert.equal(page.getByRole("button", { name: "2" }), button)
+  const saver = await counter.load()
+  const status = page.getByRole("status")
+  fireEvent.click(page.getByRole("button", { name: "Save" }))
+  fireEvent.click(await page.findByRole("button", { name: "Retry" }))
+  assert.equal(await page.findByText("Saved"), status)
+  saver.close()
+  counter.close()
+  assert.equal(document.body.childNodes.length, 0)
+  write("save.tsx", screen.replace(retry, ""))
+  await assert.rejects(compile("app.tsx"), /Save does not handle "failed"/)
+
+  // The packed, multi-module example uses file pragmas outside this app's tsconfig.
+  await compile("../dom-demo.tsx")
+  const notebook = await import(bundle + "?notebook")
+  assert.equal((await page.findByDisplayValue("Budget")).tagName, "TEXTAREA")
+  assert.equal(page.getByDisplayValue("Recipes").tagName, "TEXTAREA")
+  notebook.close()
+  assert.equal(document.body.childNodes.length, 0)
+} finally {
+  await window.happyDOM.close()
+}

@@ -79,6 +79,26 @@
     "./workflow": {
       "types": "./dist/workflow.d.ts",
       "default": "./dist/workflow.js"
+    },
+    "./dom": {
+      "types": "./dist/dom.d.ts",
+      "default": "./dist/dom.js"
+    },
+    "./dom/jsx-runtime": {
+      "types": "./dist/dom/jsx-runtime.d.ts",
+      "default": "./dist/dom/jsx-runtime.js"
+    },
+    "./dom/jsx-dev-runtime": {
+      "types": "./dist/dom/jsx-dev-runtime.d.ts",
+      "default": "./dist/dom/jsx-dev-runtime.js"
+    },
+    "./query": {
+      "types": "./dist/query.d.ts",
+      "default": "./dist/query.js"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "default": "./dist/vite.js"
     }
   },
   "publishConfig": {
@@ -104,13 +124,15 @@
     "bench:size": "pnpm build && node benchmarks/authoring.mjs && node benchmarks/size.mjs",
     "bench:growth": "pnpm build && node benchmarks/growth.mjs",
     "bench:editor": "pnpm build && node benchmarks/editor.mjs",
-    "bench:types": "pnpm build && node benchmarks/types.mjs"
+    "bench:types": "pnpm build && node benchmarks/types.mjs",
+    "demo:dom": "pnpm build && node scripts/dom.mjs"
   },
   "devDependencies": {
     "@changesets/changelog-github": "2.0.1",
     "@changesets/cli": "3.2.0",
     "@solidjs/web": "2.0.6",
     "@sveltejs/vite-plugin-svelte": "7.4.0",
+    "@tanstack/query-core": "5.108.11",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "@types/node": "26.6.12",
@@ -148,29 +170,41 @@
   },
   "peerDependencies": {
     "@solidjs/web": ">=2",
+    "@tanstack/query-core": "^5.108.11",
     "react": ">=18",
     "solid-js": ">=2",
     "svelte": ">=5.7",
+    "tsrs": "^7.1.0",
     "typescript": ">=5.9",
+    "vite": "^8.4.6",
     "vue": ">=3.3"
   },
   "peerDependenciesMeta": {
+    "@solidjs/web": {
+      "optional": true
+    },
+    "@tanstack/query-core": {
+      "optional": true
+    },
     "react": {
       "optional": true
     },
     "solid-js": {
       "optional": true
     },
-    "@solidjs/web": {
-      "optional": true
-    },
-    "vue": {
-      "optional": true
-    },
     "svelte": {
       "optional": true
     },
+    "tsrs": {
+      "optional": true
+    },
     "typescript": {
+      "optional": true
+    },
+    "vite": {
+      "optional": true
+    },
+    "vue": {
       "optional": true
     }
   },

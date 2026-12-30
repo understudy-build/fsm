@@ -17,8 +17,22 @@ const built: Plugin = {
 /** `--mode compiler` runs the React tests with their components compiled, as an application does. */
 const compiler = react({ include: /\/(tests|examples)\/.*\.tsx$/, compiler: true })
 
+// Runtime fixtures deliberately mount partial views to exercise a single binding.
+// The Vite integration tests build complete screens with coverage enabled.
+const native: Plugin = {
+  name: "test-native-views",
+  enforce: "pre",
+  async transform(code, id) {
+    if (id.endsWith(".tsx") && code.includes("@jsxImportSource @understudy-build/fsm/dom")) {
+      const { lower } = await import("./src/compiler/lower.js")
+      return lower(code, { file: id })
+    }
+  },
+}
+
 export default defineConfig(({ mode }) => ({
   plugins: [
+    native,
     svelte({ configFile: false }),
     ...(mode === "dist" ? [built] : []),
     ...(mode === "compiler" ? [compiler] : []),

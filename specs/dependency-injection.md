@@ -3,7 +3,7 @@
 Supply stable services once with `const { Editor, Preview } = documents({ client, store })`,
 then pass changing inputs as props, as in `<Editor id={id} />`.
 
-This proposal keeps the [native renderer's public API](./rendering-framework.md#public-api)
+This design keeps the [native renderer's public API](./rendering-framework.md#public-api)
 unchanged. Closures carry dependencies. TypeScript checks the arguments at the factory call.
 The renderer manages the actors and subscriptions each component creates.
 
@@ -16,18 +16,12 @@ they need.
 Both accounts have a document called `notes`. Each editor should update only its own preview,
 even though all four components share a single TanStack Query client.
 
-The example uses the native prototype. From a checkout that contains commit `46b5ebb`, create
-a disposable copy and install its dependencies.
+From the repository root, run `pnpm install --frozen-lockfile` and `pnpm demo:dom`. Open the
+printed URL for the [notebook](../examples/dom-demo.tsx) with its
+[document factory](../examples/auto-save-dom.tsx) and [preview](../examples/draft-preview.tsx).
 
-```sh
-demo=$(mktemp -d)
-git archive 46b5ebb | tar -x -C "$demo"
-cd "$demo"
-pnpm install --frozen-lockfile
-```
-
-Replace `examples/dom-demo.tsx` in that copy with this entry point. It uses the prototype's
-[autosave machine](../examples/auto-save.ts) and draft form.
+To try the variations below, save this single-file version as `examples/accounts.tsx`. It reuses
+the [autosave machine](../examples/auto-save.ts) and [draft form](../examples/draft-form.tsx).
 
 ```tsx
 /** @jsxImportSource @understudy-build/fsm/dom */
@@ -150,7 +144,7 @@ export function close() {
 }
 ```
 
-Run `pnpm demo:dom` and open the printed file URL. Change **Budget** to **Forecast**. After
+Run `pnpm demo:dom examples/accounts.tsx` and open the printed URL. Change **Budget** to **Forecast**. After
 1.5 seconds without another edit, the work preview should show **Forecast**. The home editor
 and preview should still show **Recipes**. Reloading resets both stores.
 
@@ -302,7 +296,7 @@ export function close() {
 }
 ```
 
-Run `pnpm demo:dom` again. Edit the text and press **Hide editor** before the debounce timer
+Run `pnpm demo:dom examples/accounts.tsx` again. Edit the text and press **Hide editor** before the debounce timer
 expires. Hiding the editor releases its query observer. The actor keeps the timer and draft.
 When the status reaches **saved**, press **Show editor** to read the same session. Calling
 `note.close()` ends the workflow and makes any remaining [captured sends stale](../docs/api.md#reject-stale-clicks).
@@ -322,8 +316,8 @@ The application owns the query client across all documents.
   `source` or `query`. A closure alone creates no subscription. Bind callbacks to the values
   and actor visit that produced them, including across an `await`.
 - **Diagnostics.** TypeScript checks missing and incompatible service arguments at factory calls.
-  The proposed [compiler](./rendering-framework.md#compile-component-factories-and-lazy-routes)
-  should flag known resource starts during preparation. The [development inspector](./rendering-framework.md#explain-a-commit)
+  The [compiler](./rendering-framework.md#compile-component-factories-and-lazy-routes)
+  flags direct calls to `QueryClient.mount()` during preparation. The [development inspector](./rendering-framework.md#explain-a-commit)
   should distinguish the supplying factory from the owner that releases the resource.
 
 ## Acceptance criteria

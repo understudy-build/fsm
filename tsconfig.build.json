@@ -10,5 +10,5 @@
     "types": []
   },
   "include": ["src"],
-  "exclude": ["src/visual/source"]
+  "exclude": ["src/visual/source", "src/vite.ts", "src/compiler"]
 }

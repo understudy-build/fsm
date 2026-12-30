@@ -10,15 +10,18 @@
     "benchmarks/problems/{check,load}.ts",
     "benchmarks/problems/*/{plain,xstate,xstate6,fsm,rules}.ts",
     "tests/package/batch.mjs",
+    "tests/package/dom.mjs",
     "tests/unread.ts",
     // check.mjs copies it into each app.
     "tests/apps/places.ts",
-    // vitest.browser.config.ts names it for Chromium only.
+    // vitest.browser.config.ts includes these outside the node suite.
     "tests/browser/leaks.tsx",
+    "tests/browser/native.tsx",
     // The browser tests load it in place of intercept.ts.
     "tests/network/intercept.browser.ts",
     // Checked by the compiler and copied into the package check, never imported here.
     "tests/*contracts.ts",
+    "tests/*contracts.tsx",
     "tests/compatibility.ts",
   ],
   // Projects of their own, which install the packed library outside this repository.
@@ -38,13 +41,15 @@
     "zones": [
       { "name": "source", "patterns": ["src/visual/source/**"] },
       { "name": "panel", "patterns": ["src/visual/*.ts"] },
-      { "name": "library", "patterns": ["src/*.ts"] },
+      { "name": "compiler", "patterns": ["src/vite.ts", "src/compiler/**"] },
+      { "name": "library", "patterns": ["src/*.ts", "src/dom/**"] },
     ],
     "rules": [
       { "from": "library", "allow": [], "allowTypeOnly": ["panel"] },
       { "from": "panel", "allow": ["library"] },
       // fsm-visual runs in Node. The panel runs in the page and reaches it over HTTP.
       { "from": "source", "allow": [], "allowTypeOnly": ["panel"] },
+      { "from": "compiler", "allow": [] },
     ],
   },
 }

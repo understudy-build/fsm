@@ -9,7 +9,7 @@ const { peerDependencies } = JSON.parse(readFileSync("package.json", "utf8"))
 // The package check covers every TypeScript version.
 const { typescript: _, ...frameworks } = peerDependencies
 const oldest = (name) => {
-  const [major, minor = 0, patch = 0] = frameworks[name].replace(">=", "").split(".")
+  const [major, minor = 0, patch = 0] = frameworks[name].replace(/^(?:>=|\^)/, "").split(".")
   return [major, minor, patch].join(".")
 }
 const react = (version) => {

@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.tool.json",
+  "compilerOptions": { "declaration": true },
+  "include": ["src/vite.ts", "src/compiler"]
+}

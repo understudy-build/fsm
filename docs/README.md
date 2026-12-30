@@ -16,6 +16,7 @@
 | ------------------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------- |
 | Fetch data, cancel a request or [await several results](work.md#choose-what-to-await) | [Tasks](work.md)                                          | `@understudy-build/fsm`            |
 | Validate a form and show a field error                                                | [Schemas](persistence.md#validate-state-fields)           | `@understudy-build/fsm`            |
+| Render native TSX with Vite                                                           | [Native rendering](dom.md)                                | `@understudy-build/fsm/dom`        |
 | Queue edits behind a save                                                             | [Timers and auto-save](timing.md)                         | `@understudy-build/fsm`            |
 | Debounce, subscribe to a stream, run a batch or release a resource                    | [Activities](activities.md)                               | `@understudy-build/fsm/activities` |
 | Follow a payment across states, skip a state or emit an output                        | [Workflows](workflows.md)                                 | `@understudy-build/fsm/workflow`   |

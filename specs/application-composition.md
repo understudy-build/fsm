@@ -10,15 +10,7 @@ In this example, the inbox can queue or undo a reply. Reports can only read its 
 accounts use ticket 1042. A five-second timer simulates successful delivery for one ticket per
 account.
 
-Use the [native renderer prototype](./rendering-framework.md#run-a-save-and-retry). From a
-checkout containing `46b5ebb`, create a disposable copy.
-
-```sh
-demo=$(mktemp -d)
-git archive 46b5ebb | tar -x -C "$demo"
-cd "$demo"
-pnpm install --frozen-lockfile
-```
+Run `pnpm install --frozen-lockfile` from the repository root.
 
 Create `examples/reports.tsx`. The module takes a [source](./rendering-framework.md#public-api)
 and has no dependency on the inbox or its actor.
@@ -35,7 +27,7 @@ export function reports({ status }: { status: Source<string> }) {
 }
 ```
 
-Replace `examples/dom-demo.tsx` with this entry point.
+Save this entry point as `examples/desk.tsx`.
 
 ```tsx
 /** @jsxImportSource @understudy-build/fsm/dom */
@@ -122,7 +114,7 @@ export function stop() {
 }
 ```
 
-Run `pnpm demo:dom` and open the printed file URL. In Aster, press **Queue reply** and then
+Run `pnpm demo:dom examples/desk.tsx` and open the printed file URL. In Aster, press **Queue reply** and then
 **Reports**. The report changes from **held** to **sent** while the inbox is absent. Switch to
 **Fern**. Its ticket still reads **idle**. Return to **Aster** to see **sent**.
 

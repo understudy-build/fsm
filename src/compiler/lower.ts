@@ -1,0 +1,635 @@
+import type { ESTree as t } from "vite"
+
+import { callable, children, syntax, type Fn } from "./syntax.js"
+
+const dom = "@understudy-build/fsm/dom"
+const query = "@understudy-build/fsm/query"
+type Options = { file: string; resources?: ReadonlyMap<number, string> }
+type Read = { reader: string; field?: string }
+type Projection = Map<string, string>
+type List = { item: string; fields: Projection }
+
+function markup(node: t.Node) {
+  return node.type === "JSXElement" || node.type === "JSXFragment"
+}
+
+function hasMarkup(node: t.Node): boolean {
+  return markup(node) || children(node).some(hasMarkup)
+}
+
+function method(
+  node: t.Node,
+  name: string,
+): node is t.CallExpression & { callee: t.StaticMemberExpression } {
+  return (
+    node.type === "CallExpression" &&
+    node.callee.type === "MemberExpression" &&
+    !node.callee.computed &&
+    node.callee.property.name === name
+  )
+}
+
+function withFields(call: string, fields: Projection) {
+  return fields.size
+    ? `((${[...fields.values()].join(",")})=>${call})(${[...fields.keys()].join(",")})`
+    : call
+}
+
+/** Lower bindings on the original TSX. Vite strips the types and emits the
+ * automatic JSX calls after this pass. Application code never runs here. */
+export function lower(code: string, { file, resources }: Options): string {
+  const { program, binding, edits, fail, fresh, print, text } = syntax(code, file)
+  const helpers = new Map<string, string>()
+  const imports = new Map<t.Node, { module: string; name?: string }>()
+  const reads = new Map<t.Node, Read>()
+  const props = new Map<t.Node, { input: string; field: (name?: string) => Read }>()
+  const setup = new Set<t.Node>()
+  const projections = new Map<t.Node, Read>()
+
+  for (const statement of program.body) {
+    if (statement.type !== "ImportDeclaration" || statement.importKind === "type") continue
+    const module = statement.source.value
+    if (module !== dom && module !== query) continue
+    for (const spec of statement.specifiers) {
+      if (spec.type === "ImportNamespaceSpecifier") imports.set(spec.local, { module })
+      if (
+        spec.type === "ImportSpecifier" &&
+        spec.imported.type === "Identifier" &&
+        spec.importKind !== "type"
+      )
+        imports.set(spec.local, { module, name: spec.imported.name })
+    }
+  }
+
+  function helper(name: string) {
+    let id = helpers.get(name)
+    if (!id) helpers.set(name, (id = fresh(name)))
+    return id
+  }
+
+  function resource(call: t.CallExpression) {
+    const known = resources?.get(call.start)
+    if (known) return known
+    const callee = call.callee
+    const id = callee.type === "MemberExpression" && !callee.computed ? callee.object : callee
+    if (id.type !== "Identifier") return
+    const entry = imports.get(binding(id) ?? id)
+    if (!entry) return
+    const member = callee.type === "MemberExpression" && !callee.computed
+    if (member === !!entry.name) return
+    const name = member ? callee.property.name : entry.name
+    if (entry.module === query) return name === "query" ? name : undefined
+    if (name && ["machine", "actor", "source", "deferred", "onDispose"].includes(name)) return name
+    return undefined
+  }
+
+  function register(
+    pattern: t.Node,
+    { read, context }: { read: (name?: string) => Read; context: string },
+  ) {
+    if (pattern.type === "Identifier") {
+      reads.set(pattern, read())
+      return
+    }
+    if (pattern.type !== "ObjectPattern")
+      return fail(pattern, "Use an identifier or destructure its fields")
+    for (const field of pattern.properties) {
+      if (
+        field.type !== "Property" ||
+        field.computed ||
+        field.key.type !== "Identifier" ||
+        field.value.type !== "Identifier"
+      )
+        return fail(field, "Use simple " + context + " or bind the whole object")
+      reads.set(field.value, read(field.key.name))
+    }
+  }
+
+  function bind(pattern: t.Node, reader: string) {
+    register(pattern, {
+      read: (field) => (field ? { reader, field } : { reader }),
+      context: "view fields",
+    })
+  }
+
+  function read(node: t.Node): Read | undefined {
+    if (projections.has(node)) return projections.get(node)
+    if (node.type === "MemberExpression" && !node.computed && node.object.type === "Identifier") {
+      return props.get(binding(node.object) ?? node.object)?.field(node.property.name)
+    }
+    if (node.type !== "Identifier") return
+    const id = binding(node)
+    if (!id || id === node) return
+    return reads.get(id) ?? props.get(id)?.field()
+  }
+
+  // Capture a callback's inputs during preparation. Looking them up on click
+  // would send to a later actor visit or to a different account after an await.
+  function selector(node: t.Node, mode: "value" | "fixed" | "condition" = "value") {
+    const captures = new Map<string, string>()
+    let live = false
+    function visit(part: t.Node, capture: boolean) {
+      if (markup(part)) return
+      const value = read(part)
+      if (value) {
+        live = true
+        const { reader, field } = value
+        let input = reader + "()"
+        if (capture) {
+          input = captures.get(reader) ?? fresh("value")
+          captures.set(reader, input)
+        }
+        edits.set(part, field ? input + "." + field : input)
+        return
+      }
+      if (edits.has(part)) return
+      if (part.type === "CallExpression" && resource(part))
+        fail(part, "Bind resources to a const in component setup")
+      for (const child of children(part)) visit(child, capture || callable(part))
+    }
+    visit(node, mode === "fixed")
+    let expression = print(node)
+    if (mode === "condition") expression = "!!(" + expression + ")"
+    let prefix = ""
+    for (const [reader, name] of captures) {
+      const current = mode === "fixed" ? `${helper("fixed")}(${reader})` : reader + "()"
+      prefix += `const ${name}=${current};`
+    }
+    const body = prefix ? `{${prefix}return (${expression})}` : `(${expression})`
+    return { get: "()=>" + body, live, expression, body }
+  }
+
+  function component(fn: Fn, parent?: t.Node) {
+    if (!fn.body) return
+    let name: t.Node | null = fn.id
+    if (parent?.type === "VariableDeclarator") name = parent.id
+    if (parent?.type === "Property" && !parent.computed) name = parent.key
+    const anonymous =
+      !name &&
+      (parent?.type === "ReturnStatement" ||
+        parent?.type === "ExportDefaultDeclaration" ||
+        parent?.type === "ArrowFunctionExpression")
+    if (!anonymous && (name?.type !== "Identifier" || !/^[A-Z]/.test(name.name))) {
+      if (
+        fn.body.type === "BlockStatement" &&
+        fn.body.body.some(
+          (statement) =>
+            statement.type === "VariableDeclaration" &&
+            statement.declarations.some(
+              (decl) => decl.init?.type === "CallExpression" && resource(decl.init),
+            ),
+        )
+      )
+        setup.add(fn.body)
+      return
+    }
+    if (!hasMarkup(fn.body)) return
+    setup.add(fn.body)
+    const param = fn.params[0]
+    if (!param) return
+    const input = fresh("props")
+    edits.set(param, input)
+    const fields = new Map<string | undefined, Read>()
+    function field(name?: string) {
+      let ref = fields.get(name)
+      if (!ref) fields.set(name, (ref = { reader: fresh(name ?? "snapshot") }))
+      return ref
+    }
+    if (param.type === "Identifier") props.set(param, { input, field })
+    else register(param, { read: field, context: "component props" })
+    return () => {
+      if (!fn.body || !fields.size) return
+      let prefix = ""
+      for (const [name, { reader }] of fields) {
+        const get = name ? `()=>${input}.${name}` : `${helper("derive")}(()=>({...${input}}))`
+        prefix += `const ${reader}=${get};`
+      }
+      const body = print(fn.body)
+      edits.set(
+        fn.body,
+        fn.body.type === "BlockStatement"
+          ? "{" + prefix + body.slice(1)
+          : `(()=>{${prefix}return (${body})})()`,
+      )
+    }
+  }
+
+  function declaration(node: t.VariableDeclarator, local: boolean) {
+    const init = node.init
+    if (!init || !local) return
+    if (hasMarkup(init)) {
+      if (
+        method(init, "match") ||
+        method(init, "map") ||
+        init.type === "ConditionalExpression" ||
+        init.type === "LogicalExpression"
+      ) {
+        render(init)
+        return true
+      }
+      return
+    }
+    const kind = init.type === "CallExpression" && resource(init)
+    // Copying props into a derived object here would subscribe an otherwise
+    // stable setup input to every prop, including unrelated changing fields.
+    const alias = init.type === "Identifier" && props.get(binding(init) ?? init)
+    if (alias) {
+      if (node.id.type === "Identifier") props.set(node.id, alias)
+      else register(node.id, { read: alias.field, context: "component props" })
+      edits.set(node.id, fresh("alias"))
+      edits.set(init, alias.input)
+      return true
+    }
+    let value: string
+    if (kind && kind !== "onDispose" && init.type === "CallExpression") {
+      const args = init.arguments.map((arg) => {
+        if (arg.type === "SpreadElement") return fail(arg, "Pass resource inputs explicitly")
+        if (kind !== "machine") return selector(arg).get
+        const fixed = selector(arg, "fixed")
+        return fixed.live ? `(${fixed.get})()` : fixed.expression
+      })
+      value = `${text(init.callee)}.live(${args.join(",")})`
+    } else {
+      // Reuse a derived result while the inputs to its calls are identical.
+      // Selecting a row, for example, need not refilter an unchanged array.
+      const fields = project(init)
+      const result = selector(init)
+      if (!result.live) return
+      value = withFields(`${helper("derive")}(${result.get})`, fields)
+    }
+    const name = fresh("read")
+    bind(node.id, name)
+    edits.set(node.id, name)
+    edits.set(init, value)
+    return true
+  }
+
+  function disposal(call: t.CallExpression) {
+    const fn = call.arguments[0]
+    if (!fn) return
+    const result = selector(fn, "fixed")
+    if (result.live) edits.set(fn, `(${result.get})()`)
+  }
+
+  function dependency(node: t.Node, item?: string): "shared" | "item" | undefined {
+    const ref = read(node)
+    if (ref) return ref.reader === item ? "item" : "shared"
+    if (node.type === "TSNonNullExpression" || node.type === "TSAsExpression")
+      return dependency(node.expression, item)
+    if (node.type !== "MemberExpression") return
+    const base = dependency(node.object, item)
+    if (!base || !node.computed || node.property.type === "Literal") return base
+    const key = dependency(node.property, item)
+    return key === "shared" ? base : key
+  }
+
+  // Hoist reads shared by every row before creating the list. Keep the final
+  // property of a method call on its receiver, and leave optional chains intact.
+  function project(expr: t.Node, list?: List) {
+    const fields = list?.fields ?? new Map<string, string>()
+    function field(node: t.Node, kind: "derive" | "lookup") {
+      const init = `${helper(kind)}(${selector(node).get})`
+      let reader = fields.get(init)
+      if (!reader) fields.set(init, (reader = fresh("field")))
+      return reader
+    }
+    function visit(node: t.Node, input: boolean) {
+      if (node.type === "TSNonNullExpression" || node.type === "TSAsExpression")
+        return visit(node.expression, input)
+      if (
+        node.type === "ChainExpression" &&
+        node.expression.type === "MemberExpression" &&
+        !node.expression.computed
+      )
+        return visit(node.expression.object, input)
+      if (node.type === "CallExpression") {
+        if (node.callee.type === "MemberExpression") visit(node.callee.object, true)
+        for (const arg of node.arguments) visit(arg, true)
+        return
+      }
+      if (
+        node.type === "LogicalExpression" ||
+        node.type === "BinaryExpression" ||
+        node.type === "ConditionalExpression" ||
+        node.type === "TemplateLiteral"
+      ) {
+        for (const child of children(node)) visit(child, input)
+        return
+      }
+      if (!input) return
+      const from = dependency(node, list?.item)
+      if (list && from === "item" && node.type === "MemberExpression") {
+        if (dependency(node.object, list.item) === "item") visit(node.object, true)
+        else if (node.computed) {
+          const index = field(node.object, "lookup")
+          const key = selector(node.property).expression
+          projections.set(node, { reader: `(()=>${index}(${key}))` })
+        }
+      } else if (from === "shared" && (!read(node) || read(node)?.field)) {
+        projections.set(node, { reader: field(node, "derive") })
+      }
+    }
+    visit(expr, !!list)
+    return fields
+  }
+
+  function keyOf(element: t.JSXElement) {
+    for (const attr of element.openingElement.attributes) {
+      if (attr.type !== "JSXAttribute" || attr.name.name !== "key") continue
+      const expr =
+        attr.value?.type === "JSXExpressionContainer" ? attr.value.expression : attr.value
+      if (!expr || expr.type === "JSXEmptyExpression")
+        return fail(attr, "Supply a string or number key")
+      edits.set(attr, "")
+      const id = fresh("key")
+      const keyText = text(expr)
+      // Reusing the key as a prop is a stable setup input even when the
+      // surrounding selection changes. A nested callback can shadow its name.
+      function replace(node: t.Node) {
+        if (node === attr || callable(node)) return
+        if (node.type === "JSXExpressionContainer" && text(node.expression) === keyText) {
+          edits.set(node.expression, id)
+          return
+        }
+        for (const child of children(node)) replace(child)
+      }
+      replace(element)
+      return { id, expr }
+    }
+    return undefined
+  }
+
+  function keyed(call: t.CallExpression & { callee: t.StaticMemberExpression }) {
+    const row = call.arguments[0]
+    if (row?.type !== "ArrowFunctionExpression" || call.arguments.length !== 1)
+      return fail(call, "Map one item to a keyed element or component")
+    const body = row.body
+    if (body.type === "JSXFragment")
+      return fail(body, "Use <Fragment key={item.id}> for a keyed fragment")
+    if (body.type !== "JSXElement")
+      return fail(body, "Map one item to a keyed element or component")
+    const param = row.params[0]
+    if (param?.type !== "Identifier" || row.params.length !== 1)
+      return fail(row, "Map one item to a keyed element or component")
+    const key = keyOf(body)
+    if (!key) return fail(row, "Add a stable key={item.id} to each row")
+    if (selector(key.expr).live)
+      return fail(key.expr, "Derive the key from the row, without an outer reactive value")
+    const list: List = { item: fresh("item"), fields: new Map() }
+    bind(param, list.item)
+    const get = selector(call.callee.object).get
+    const keyOfItem = `(${param.name})=>(${text(key.expr)})`
+    const { name, attributes } = body.openingElement
+    const tag =
+      name.type === "JSXIdentifier" && /^[a-z][a-z0-9]*$/.test(name.name)
+        ? JSON.stringify(name.name)
+        : undefined
+    const attrs: [string, string][] = []
+    for (const attr of attributes) {
+      if (edits.has(attr)) continue
+      if (
+        attr.type !== "JSXAttribute" ||
+        attr.name.type !== "JSXIdentifier" ||
+        !/^(role|class|(?:aria|data)-[a-z0-9-]+)$/.test(attr.name.name) ||
+        attr.value?.type !== "Literal" ||
+        /[\r\n&]/.test(attr.value.value)
+      )
+        break
+      attrs.push([attr.name.name, attr.value.value])
+    }
+    const visible = body.children.filter(
+      (child) => child.type !== "JSXText" || !/^[\s]*[\r\n]\s*$/.test(child.value),
+    )
+    const only =
+      visible.length === 1 && visible[0]?.type === "JSXExpressionContainer"
+        ? visible[0].expression
+        : undefined
+    let leaf = only
+    while (
+      leaf &&
+      (leaf.type === "TSNonNullExpression" ||
+        leaf.type === "TSAsExpression" ||
+        (leaf.type === "MemberExpression" && !leaf.computed))
+    ) {
+      leaf = leaf.type === "MemberExpression" ? leaf.object : leaf.expression
+    }
+    const direct = leaf && read(leaf)?.reader === list.item
+    let render: string
+    if (tag && attrs.length + 1 === attributes.length && only && (direct || edits.has(only))) {
+      render = "text:" + tag
+      if (attrs.length) render += ",attrs:" + JSON.stringify(attrs)
+      if (!edits.has(only)) render += `,label:${param.name}=>(${text(only)})`
+    } else if (
+      tag &&
+      attributes.length === 1 &&
+      only &&
+      !hasMarkup(only) &&
+      uses(only, list.item)
+    ) {
+      project(only, list)
+      const { body } = selector(only)
+      render = `binding:${helper("textRow")}(${tag},(${list.item})=>${body})`
+    } else {
+      const item = uses(body, list.item)
+      for (const child of children(body)) transform(child, { parent: body, list })
+      render = item
+        ? `render:(${list.item},${key.id})=>(${print(body)})`
+        : `renderKey:${key.id}=>(${print(body)})`
+    }
+    const result = `${helper("keyed")}(${get},{key:${keyOfItem},${render}})`
+    edits.set(call, withFields(result, list.fields))
+  }
+
+  function uses(node: t.Node, reader: string): boolean {
+    if (edits.has(node)) return false
+    return read(node)?.reader === reader || children(node).some((part) => uses(part, reader))
+  }
+
+  function match(call: t.CallExpression & { callee: t.StaticMemberExpression }) {
+    const arms = call.arguments[0]
+    if (arms?.type !== "ObjectExpression") return fail(call, "Write match arms inline")
+    const view = selector(call.callee.object)
+    if (!view.live) return false
+    const current = fresh("view")
+    for (const arm of arms.properties) {
+      if (arm.type !== "Property" || arm.value.type !== "ArrowFunctionExpression")
+        return fail(arm, "Use an arrow for each match arm")
+      const param = arm.value.params[0]
+      if (param) bind(param, current)
+      setup.add(arm.value.body)
+      transform(arm.value, { parent: arm })
+    }
+    edits.set(call.callee.object, current + "()")
+    edits.set(
+      call,
+      `((${current})=>${helper("branch")}(()=>${current}().state,()=>${print(call)}))(${view.get})`,
+    )
+    return true
+  }
+
+  function render(expr: t.Node, list?: List) {
+    if (edits.has(expr)) return
+    if (markup(expr)) return transform(expr, { list })
+    if (method(expr, "map") && hasMarkup(expr)) return keyed(expr)
+    if (hasMarkup(expr)) {
+      if (method(expr, "match")) {
+        if (!match(expr)) for (const child of children(expr)) transform(child, { parent: expr })
+        return
+      }
+      if (
+        expr.type === "ConditionalExpression" ||
+        (expr.type === "LogicalExpression" && expr.operator === "&&")
+      ) {
+        const test = expr.type === "ConditionalExpression" ? expr.test : expr.left
+        if (list) project(test, list)
+        const key = selector(test, "condition")
+        const yes = expr.type === "ConditionalExpression" ? expr.consequent : expr.right
+        const no = expr.type === "ConditionalExpression" ? expr.alternate : undefined
+        render(yes, list)
+        if (no) render(no, list)
+        if (key.live) {
+          const show = fresh("show")
+          function arm(value: t.Node) {
+            return hasMarkup(value) ? print(value) : `<>{${print(value)}}</>`
+          }
+          edits.set(
+            expr,
+            `${helper("branch")}(${key.get},${show}=>${show}?(${arm(yes)}):(${no ? arm(no) : "null"}))`,
+          )
+        }
+        return
+      }
+      fail(expr, "Use view.match, a JSX conditional or a keyed map for changing nodes")
+    }
+    const fields = project(expr, list)
+    const result = selector(expr)
+    if (result.live) {
+      const binding = `${helper("dynamic")}(${result.get})`
+      edits.set(expr, list ? binding : withFields(binding, fields))
+    }
+  }
+
+  // Each test controls the lifetime of the remaining statements, including
+  // a fallback after an early return. A same-state update keeps the existing
+  // subtree and its local actors. Values in that subtree still have readers.
+  function control(statement: t.IfStatement | t.SwitchStatement) {
+    const isGuard = statement.type === "IfStatement"
+    const test = isGuard ? statement.test : statement.discriminant
+    const choice = selector(test, isGuard ? "condition" : "value")
+    if (choice.live) {
+      const current = fresh("choice")
+      edits.set(test, current)
+      return `return ${helper("branch")}(${choice.get},${current}=>{`
+    }
+    return ""
+  }
+
+  function statements(container: t.BlockStatement | t.FunctionBody | t.SwitchCase) {
+    const entries = container.type === "SwitchCase" ? container.consequent : container.body
+    let close = ""
+    for (const entry of entries) {
+      let prefix = ""
+      if (entry.type === "IfStatement" || entry.type === "SwitchStatement") {
+        prefix = control(entry)
+        setup.add(entry)
+      }
+      transform(entry, { parent: container })
+      if (prefix) {
+        edits.set(entry, prefix + print(entry))
+        close += "});"
+      }
+    }
+    const last = entries.at(-1)
+    if (close && last) edits.set(last, print(last) + "\n" + close)
+  }
+
+  function transform(
+    node: t.Node,
+    { parent, list }: { parent?: t.Node; list?: List | undefined } = {},
+  ): void {
+    if (edits.has(node)) return
+    if (
+      parent &&
+      setup.has(parent) &&
+      (node.type === "BlockStatement" || node.type === "SwitchCase")
+    )
+      setup.add(node)
+    if (setup.has(node) && (node.type === "BlockStatement" || node.type === "SwitchCase")) {
+      if (node.type === "SwitchCase" && node.test) transform(node.test, { parent: node })
+      return statements(node)
+    }
+    if (parent?.type === "IfStatement" && setup.has(parent) && node.type === "IfStatement") {
+      const prefix = control(node)
+      setup.add(node)
+      for (const child of children(node)) transform(child, { parent: node })
+      if (prefix) edits.set(node, `{${prefix}${print(node)}\n});}`)
+      return
+    }
+    if (callable(node)) {
+      const finish = component(node, parent)
+      for (const child of children(node)) {
+        if (
+          child === node.body &&
+          child.type !== "BlockStatement" &&
+          hasMarkup(child) &&
+          setup.has(child)
+        )
+          render(child)
+        else transform(child, { parent: node })
+      }
+      finish?.()
+      return
+    }
+    if (node.type === "VariableDeclaration" && node.kind === "const") {
+      for (const decl of node.declarations) {
+        if (!declaration(decl, !!parent && setup.has(parent)))
+          transform(decl, { parent: node, list })
+      }
+      return
+    }
+    if (node.type === "CallExpression") {
+      const kind = resource(node)
+      if (kind === "onDispose") return disposal(node)
+      if (kind) return fail(node, `Bind ${kind} to a const in component setup`)
+    }
+    if (node.type === "JSXSpreadAttribute") fail(node, "Write JSX attributes explicitly")
+    if (
+      node.type === "JSXIdentifier" &&
+      ((parent?.type === "JSXOpeningElement" && /^[A-Z]/.test(node.name)) ||
+        (parent?.type === "JSXMemberExpression" && parent.object === node))
+    ) {
+      const id = binding(node)
+      if (id && (reads.has(id) || props.has(id)))
+        fail(node, "Use a stable component and branch on the changing input")
+    }
+    if (node.type === "JSXExpressionContainer") return render(node.expression, list)
+    if (node.type === "JSXElement") {
+      const key = keyOf(node)
+      const get = key && selector(key.expr).get
+      for (const child of children(node)) transform(child, { parent: node, list })
+      if (key) {
+        const wrapped = `${helper("branch")}(${get},${key.id}=>(${print(node)}))`
+        edits.set(node, parent && markup(parent) ? "{" + wrapped + "}" : wrapped)
+      }
+      return
+    }
+    if (
+      node.type === "ReturnStatement" &&
+      node.argument &&
+      hasMarkup(node.argument) &&
+      parent &&
+      setup.has(parent)
+    )
+      return render(node.argument)
+    if (read(node))
+      return fail(node, "Read reactive values in a const declaration or directly in JSX")
+    for (const child of children(node)) transform(child, { parent: node, list })
+  }
+  transform(program)
+  const names = [...helpers].map(([key, id]) => key + " as " + id)
+  const header = names.length ? `import {${names.join(",")}} from "${dom}/jsx-runtime";` : ""
+  const pragma = /@jsxImportSource\s+@understudy-build\/fsm\/dom\b/.test(code)
+    ? ""
+    : `/** @jsxImportSource ${dom} */\n`
+  return pragma + print(program) + "\n" + header
+}

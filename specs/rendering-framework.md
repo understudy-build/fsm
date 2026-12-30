@@ -3,25 +3,14 @@
 The renderer compiles ordinary TSX into targeted DOM updates and reports machine states that a
 screen forgets to handle.
 
-**Proposed design.** Use one build-time compiler for state coverage and DOM updates. Run every
-update through the native renderer's prepare and commit phases. The [current package](../package.json)
-ships the FSM core and framework adapters. The compiler, runtime and checks still live in separate
-experiments.
+The [implementation guide](../docs/dom.md) covers the Vite compiler, native runtime and optional
+Query adapter. This spec also describes work ahead, including transition-specific patch plans,
+the development inspector and behavioral exploration.
 
 ## Run a save and retry
 
-With the native prototype commit `46b5ebb` available locally, run these commands from the repository
-root to make a disposable copy.
-
-```sh
-demo=$(mktemp -d)
-git archive 46b5ebb | tar -x -C "$demo"
-cd "$demo"
-pnpm install --frozen-lockfile
-```
-
-In that copy, replace `examples/dom-demo.tsx` with the following entry point. The simulated service
-rejects the first write so the failure path is reproducible.
+Run `pnpm install --frozen-lockfile` from the repository root. Save this entry point as
+`examples/save.tsx`. The simulated service rejects the first write so you can test retry.
 
 ```tsx
 /** @jsxImportSource @understudy-build/fsm/dom */
@@ -57,15 +46,14 @@ function Save() {
 export const dispose = mount(document.body, () => <Save />)
 ```
 
-Run `pnpm demo:dom` and open the printed file URL. Press **Save**, then **Retry**. The heading and
-output element stay mounted. The second attempt ends with **Saved**. Calling `dispose()` removes
-the view and stops its actor.
+Run `pnpm demo:dom examples/save.tsx` and open the printed file URL. Press **Save**, then **Retry**.
+The heading and output stay mounted. The second attempt ends with **Saved**. Calling
+`demo.dispose()` removes the view and stops its actor.
 
-## Configure the proposed compiler
+## Configure the compiler
 
-One Vite plugin should compile native views and check state coverage in development and production.
-The prototype above uses an esbuild plugin and Babel. The separate `fsm()` plugin currently checks
-React views. Combining the two behaviors is the first implementation step.
+One [Vite plugin](../src/vite.ts) compiles native views and checks state coverage in development
+and production. Oxc parses TSX and tsrs resolves symbols and types.
 
 ```ts
 // vite.config.ts
