@@ -8,6 +8,8 @@ Use the [examples](examples.md) shipped with the app’s installed version of `@
 2. Start with plain rows. A direct transition takes its payload type from the destination. Use `f.on(f.data<T>, handlers)` when an inline mapper needs a type. Parse untrusted input with `f.schema` on entry.
 3. Keep mappers pure. Return the complete next value, `f.skip` to try another branch or `f.refuse(reason)` to reject the event. Use `f.stay` to keep a visit and `f.to("sameState")` to start a new one.
 4. Declare work on the state that owns it. `f.run` binds a service. `f.task` requires the caller to supply one. Pass the task’s `signal` to cancellable I/O. Task and timer replies are private.
+5. Return [expected failures as tagged values](work.md#route-expected-failures-with-match) when each needs its own transition. Use `fail` for throws and rejected promises.
+6. [Release watch handles in cleanup](activities.md#keep-live-handles-out-of-state). A pause can end the watch while the state visit continues.
 
 ## Send an event
 
