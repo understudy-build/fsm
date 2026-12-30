@@ -1,5 +1,5 @@
 import * as fc from "fast-check"
-import { expect, it } from "vitest"
+import { it } from "vitest"
 
 import { position } from "../../src/compose.js"
 import * as f from "../../src/index.js"
@@ -8,6 +8,7 @@ import { virtualClock } from "../../src/verify.js"
 import { limit, runs } from "./budget.js"
 import { build, events, services, specs, type Model, type Release, type Spec } from "./resume.js"
 import { flush } from "./rig.js"
+import { same } from "./same.js"
 import { swarm } from "./swarm.js"
 
 // Two actors take the same steps on the same machine. The first one never stops. The second one is
@@ -178,8 +179,11 @@ it(
           const [steady, moving] = [new Line(spec, model), new Line(spec, model)]
           const lines = [steady, moving]
           function check() {
-            expect(moving.seen()).toEqual(steady.seen())
-            expect(lines.flatMap(({ errors }) => errors)).toEqual([])
+            same(moving.seen(), steady.seen())
+            same(
+              lines.flatMap(({ errors }) => errors),
+              [],
+            )
           }
           check()
           for (const step of steps) {

@@ -13,6 +13,7 @@ Use Node 24.11 or later and pnpm 12. Run `pnpm install --frozen-lockfile` from t
 | `pnpm run test:package` | Checks the installed package, its CLI, guides, examples and declaration emit across the configured TypeScript versions.                                                                                            |
 | `pnpm run test:apps`    | Installs the packed library in an app on Next.js, TanStack Start (React and Solid), Nuxt and SvelteKit, then builds and uses each one in Chromium. Name an app, such as `next`, to run only that one.              |
 | `pnpm run test:peers`   | Runs the tests on the oldest React, Vue, Solid and Svelte that `peerDependencies` accepts, then the React tests on React 19.0, in a temporary copy.                                                                |
+| `pnpm run test:mutate`  | Breaks the runtime in one place at a time and reports the changes that [no test notices](#find-what-the-tests-miss). Takes half an hour. Add `--mutate src/work.ts` to check one module.                           |
 | `pnpm run test:browser` | Runs the framework tests in Chromium, Firefox and WebKit, and the leak tests in Chromium. Run `pnpm exec playwright install --only-shell chromium firefox webkit` once first. Add `--project firefox` to pick one. |
 | `pnpm run bench:size`   | Measures [bundle sizes](design.md#bundle-costs) against their budgets, checks tree-shaking in esbuild and Vite, and runs the minified consumer bundles.                                                            |
 | `pnpm run bench:types`  | Counts [type instantiations](design.md#type-checking-cost) against their budgets on each compiler.                                                                                                                 |
@@ -47,6 +48,30 @@ The service worker that intercepts requests in a browser does not report aborts,
 A failed property prints a seed and the shortest case it found. Pass that `seed` and `path` to `fc.assert` to replay it, then add the case as an ordinary test before you fix the bug.
 
 Each property runs for a second or two on a pull request. `pnpm exec vitest run --config vitest.nightly.config.ts` tries 100 times as many cases, in four parts that keep four cores busy. The nightly workflow shards that across parallel CI runners, for 800 times as many. Every part has its own seeds. To save time, both leave out stack traces: replay the failure with plain `vitest run` to see them. Set `FSM_SCALE` to change how many cases a run tries.
+
+### Find what the tests miss
+
+`pnpm run test:mutate --mutate src/storage.ts` copies the repository and changes the module in one place at a time: it removes a statement, flips a condition or empties a string. [Stryker](https://stryker-mutator.io) then runs the tests that reach the change, from the fastest file on, and stops at the first failure. `src/` itself never changes. Without `--mutate`, it checks the 14 modules of the runtime that `stryker.config.mjs` lists. The unchanged code runs first and takes a minute.
+
+The log prints each change that survived, then a table. `artifacts/mutation/report.html` shows the same changes inside the source.
+
+| Result     | Meaning                                                                                                    |
+| ---------- | ---------------------------------------------------------------------------------------------------------- |
+| `killed`   | A test failed. `Test timed out` as the reason means that it waited for something that the change prevents. |
+| `timeout`  | The run never ended, usually in a loop. The tests noticed that too.                                        |
+| `survived` | Every test that reaches the change passed.                                                                 |
+| `no cov`   | No test reaches the code. Most are the texts of errors.                                                    |
+| `errors`   | The change does not compile, so it says nothing about the tests. The score leaves it out.                  |
+
+A survivor is a question, not a bug. Read the code, then place it:
+
+- No difference: another check gives the same result, or the change only repeats work or keeps memory for longer. Leave it. Every `NODE_ENV` check leaves a few of these.
+- A difference that a user can see: write a test for that behavior through the public API, and run the module again to see it fail there.
+- A difference that nobody needs: the code can go.
+
+Do not aim for a score. Properties run with one fixed seed here (`tests/seed.ts`), so two runs try the same cases. The tests of the inspector (`tests/visual*.test.ts`) do not run, since they cover `src/visual/` and take as long as all the others together. The Mutation workflow checks every module each Sunday, in five jobs. A survivor never fails one, so read their logs.
+
+After you add tests, `--incremental` keeps the results that they cannot change. Leave it out after a change in `src/`, where a kept result can be wrong.
 
 ### Compare speed
 
