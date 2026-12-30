@@ -64,6 +64,12 @@ CI comments on each pull request with the bundle sizes, type instantiations, mem
 
 To print the same report locally, build a checkout of `main`, then run `pnpm run bench:size && node benchmarks/report.mjs /path/to/that/checkout main`.
 
+### Merge and release
+
+A pull request can merge once the `passed` check of CI succeeds. It needs every job in [`checks.yml`](https://github.com/understudy-build/fsm/blob/main/.github/workflows/checks.yml): those of `pnpm run check`, the three browsers and the oldest frameworks. A push to `main` runs the same jobs in the Release workflow, which publishes to npm only if they and `test:apps` pass on that commit.
+
+Release opens the "Version Packages" pull request and starts CI on its branch, which reports `passed` as a commit status. Ignore the banner that asks to approve workflows: those runs are duplicates. If `passed` never arrives, start CI again with `gh workflow run ci.yml --ref changeset-release/main`.
+
 ### Work on the inspector
 
 `src/visual/` is the panel, which runs in the page. `src/visual/source/` is `fsm-visual`, which runs in Node and is the only code that reads or writes TypeScript. The library imports neither at runtime, and the two share only types. `.fallowrc.jsonc` states these boundaries. The panel and `explain` both read `src/facts.ts`. A simulation in the panel is `reproduce` on the recording of the actor, cut at the step on screen.
