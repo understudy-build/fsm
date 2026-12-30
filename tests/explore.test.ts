@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
 
-import { batch, deadline, debounce, resource, watch } from "../src/activities.js"
+import { batch, deadline, debounce, acquire, watch } from "../src/activities.js"
 import { child, group, join, parallel } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { explore } from "../src/verify.js"
@@ -147,7 +147,7 @@ const cases: Record<string, { model: object; depth: number; options: object }> =
     depth: 6,
     model: f.machine("free", {
       free: { take: "held" },
-      held: { drop: "free", lock: resource<string>()({ done: f.stay(), fail: "free" }) },
+      held: { drop: "free", lock: acquire<string>()({ done: f.stay(), fail: "free" }) },
     }),
     options: {
       events: ["take", "drop"],

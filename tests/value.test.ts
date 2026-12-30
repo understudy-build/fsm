@@ -1,6 +1,6 @@
 import { expect, expectTypeOf, test } from "vitest"
 
-import { resource } from "../src/activities.js"
+import { acquire } from "../src/activities.js"
 import * as compose from "../src/compose.js"
 import * as f from "../src/index.js"
 import { simulate, replay } from "../src/verify.js"
@@ -189,7 +189,7 @@ test("a getter that throws takes the fail route", async () => {
   const cart = f.machine("open", {
     open: { pay: f.to("paying", () => new Cart()), book: f.to("booking", () => new Cart()) },
     paying: f.on(f.data<Cart>, { charge: f.task(work) }),
-    booking: f.on(f.data<Cart>, { hold: resource<void>()(work) }),
+    booking: f.on(f.data<Cart>, { hold: acquire<void>()(work) }),
   })
   const done = async () => {}
   const app = f.actor(cart, { tasks: { charge: done, hold: done, "hold.release": done } })

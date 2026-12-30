@@ -15,12 +15,12 @@ A **visit** is one stay in a state, from the moment it is entered until it is le
 
 `@understudy-build/fsm` holds what an app needs to build one async screen. The test for an export: the [examples](../examples) and guides use it while solving some other problem. `schema` passes, because auto-save and payment both parse a form. `group` does not: every example that uses it is about sharing states.
 
-| Import                             | Holds                                                                                                                    | The reader's problem                            |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
-| `@understudy-build/fsm`            | `machine`, `data`, `returns`, `discard`, `on`, `schema`, `to`, `stay`, `refuse`, `skip`, `run`, `task`, `after`, `actor` | Build a screen that loads and saves             |
-| `@understudy-build/fsm/activities` | `watch`, `batch`, `resource`, `deadline`, `debounce`                                                                     | Run work that `task` and `after` do not cover   |
-| `@understudy-build/fsm/workflow`   | `when`, `waitFor`, `emit`, `match`                                                                                       | Follow work across several states, or report it |
-| `@understudy-build/fsm/compose`    | `group`, `nest`, `history`, `child`, `join`, `parallel`, `position`, `observe`                                           | Build a machine from states or machines         |
+| Import                             | Holds                                                                                                                                                         | The reader's problem                            |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `@understudy-build/fsm`            | `machine`, `data`, `returns`, `discard`, `on`, `schema`, `to`, `stay`, `refuse`, `skip`, `run`, `task`, `after`, `resource`, `call`, `start`, `slot`, `actor` | Build a screen that loads and saves             |
+| `@understudy-build/fsm/activities` | `watch`, `batch`, `acquire`, `deadline`, `debounce`                                                                                                           | Run work that `task` and `after` do not cover   |
+| `@understudy-build/fsm/workflow`   | `when`, `waitFor`, `emit`, `match`                                                                                                                            | Follow work across several states, or report it |
+| `@understudy-build/fsm/compose`    | `group`, `nest`, `history`, `child`, `join`, `parallel`, `position`, `observe`                                                                                | Build a machine from states or machines         |
 
 An error lives beside the function that raises it: `ValidationError` and `FeedbackLoop` in the core, `ReleaseFailed` in `activities`, `Stopped` in `workflow`. The core exports the type `Emission` although `emit` is in `workflow`, because every step names it and a module that exports an actor must be able to write its declarations.
 
@@ -34,17 +34,19 @@ Tasks, timers, watches and children reserve private reply names (`<name>.done`, 
 
 ### One shape per concept
 
-| Concept                               | Shape                                                                                   |
-| ------------------------------------- | --------------------------------------------------------------------------------------- |
-| State                                 | `{ state, data }`, plus `history` when a machine uses `history`                         |
-| Event, in a step, a trace or a sample | `{ type, data }`, or the bare name when there is no data                                |
-| Step                                  | The new state with `status`, `kind` and `outputs`, or `{ status, reason }` when refused |
-| Task result                           | `{ status, value }`, `{ status, error }` or `{ status }`                                |
-| Codec or storage result               | `{ status, value }` or a failure `status` with its details                              |
+| Concept                               | Shape                                                                                                      |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| State                                 | `{ state, data }`, plus `history` when a machine uses `history`                                            |
+| Event, in a step, a trace or a sample | `{ type, data }`, or the bare name when there is no data                                                   |
+| Step                                  | The new state with `status`, `kind`, `outputs` and optional `starts`, or `{ status, reason }` when refused |
+| Task result                           | `{ status, value }`, `{ status, error }` or `{ status }`                                                   |
+| Codec or storage result               | `{ status, value }` or a failure `status` with its details                                                 |
 
-The name and the data never share an object, so a state's data can be a string, a list or a class instance, and no field name is reserved. The library never looks inside your data to decide what it is (the data of a state with regions is its own record of their snapshots): `f.refuse`, `f.skip` and `emit` return values carrying a private symbol. A task result that no mapper touched is stored as data even if the service returned one of those values.
+The name and the data never share an object, so a state's data can be a string, a list or a class instance, and no field name is reserved. The library never looks inside your data to decide what it is (the data of a state with regions is its own record of their snapshots): `f.refuse`, `f.skip`, `f.start` and `emit` return values carrying a private symbol. A task result that no mapper touched is stored as data even if the service returned one of those values.
 
-A discriminant inside your data is yours. `match` and a task's `match` read the field named by `by`, and there is no default, because the library cannot tell a tag from an ordinary string field.
+`match(decide, cases)` evaluates the decision once per step, including for a private task reply. It routes by the result's `kind` and exposes every route to the inspector.
+
+`match(value, cases)` handles a value immediately by its `kind`. Use `match(value, { by, match })` for another field. A task's own `match` still requires `by` for tagged objects.
 
 ### Declare data once
 
@@ -80,8 +82,10 @@ The accepted step carries the path of its `when` rules under a private symbol, s
 - One selection decides what a committed state runs, for tasks, timers, watches and children alike. It compares the declarations of the state with what runs, by key. A run or child that stays keeps the same object, so that object is also the proof that a late reply still counts.
 - `after`, `deadline` and `debounce` share one timer scheduler.
 - `batch` runs under one `AbortController` instead of `AbortSignal.any`, which older browsers lack.
-- `resource` releases on a separate `AbortSignal`, because the visit that acquired the receipt has already been aborted.
-- `task`, `resource` and a replying `watch` [need `input` or `key`](work.md#declare-input-or-key-when-the-data-can-change) when another edge can change their data. The type check runs only for activities that omit both, which keeps it cheap for the others.
+- `f.resource` declares a dependency. A supply publishes the current value and tells borrowers when it changes. The scheduler checks that publication again before it accepts a reply. Only the DOM supply waits for the renderer.
+- A step describes its calls in `starts`. A later automatic entry cancels calls from the visit it leaves. Calls sharing a name and key replace each other before delivery. A resource call can check `when` against the latest committed data.
+- `acquire` releases on a separate `AbortSignal`, because the visit that acquired the receipt has already been aborted.
+- `task`, `acquire` and a replying `watch` [need `input` or `key`](work.md#declare-input-or-key-when-the-data-can-change) when another edge can change their data. The type check runs only for activities that omit both, which keeps it cheap for the others.
 
 | Input while active              | Visit effect         | Work effect                                                                                                           |
 | ------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -177,50 +181,52 @@ Each row measures a separate production bundle. The optional helper rows include
 
 | Import or workload                                                          |  Minified |     Gzip |   Brotli |
 | --------------------------------------------------------------------------- | --------: | -------: | -------: |
-| `machine`                                                                   |   2,655 B |  1,340 B |  1,223 B |
-| `machine`, `actor`                                                          |   7,582 B |  3,536 B |  3,217 B |
-| `machine`, `actor`, `data`, `on`                                            |   7,833 B |  3,647 B |  3,320 B |
-| `machine`, `actor`, `schema` (validator excluded)                           |   9,377 B |  4,235 B |  3,842 B |
-| `machine`, `actor`, `task`                                                  |  12,970 B |  5,985 B |  5,445 B |
-| `machine`, `actor`, `task`, `after`                                         |  14,695 B |  6,706 B |  6,128 B |
-| `machine`, `actor`, `waitFor` from `@understudy-build/fsm/workflow`         |   9,087 B |  4,186 B |  3,784 B |
-| `machine`, `actor`, `emit` from `@understudy-build/fsm/workflow`            |   7,833 B |  3,628 B |  3,312 B |
-| `machine`, `actor`, `task`, `waitFor` from `@understudy-build/fsm/workflow` |  14,468 B |  6,608 B |  6,032 B |
-| `machine`, `actor`, `watch` from `@understudy-build/fsm/activities`         |  13,896 B |  6,350 B |  5,805 B |
-| `machine`, `actor`, `batch` from `@understudy-build/fsm/activities`         |  13,559 B |  6,252 B |  5,722 B |
-| Toggle                                                                      |   2,754 B |  1,392 B |  1,272 B |
-| Toggle with actor                                                           |   7,690 B |  3,595 B |  3,274 B |
-| `benchmarks/request.ts`                                                     |  13,249 B |  6,108 B |  5,580 B |
-| Lookup via `run` with an inferred result                                    |  13,146 B |  6,076 B |  5,511 B |
-| Flat player with `group`                                                    |   9,284 B |  4,360 B |  3,978 B |
-| Nested player with `nest`                                                   |  11,028 B |  5,078 B |  4,623 B |
-| Review child via `position`                                                 |  15,382 B |  6,585 B |  6,012 B |
-| Review child via `actor`                                                    |  15,635 B |  6,882 B |  6,285 B |
-| Review child via both APIs                                                  |  19,938 B |  8,474 B |  7,758 B |
-| `machine` with `parallel` from `@understudy-build/fsm/compose`              |  13,464 B |  5,947 B |  5,422 B |
-| Two regions with a timer via `actor`                                        |  21,699 B |  9,614 B |  8,755 B |
+| `machine`                                                                   |   2,727 B |  1,374 B |  1,259 B |
+| `machine`, `actor`                                                          |   7,696 B |  3,584 B |  3,271 B |
+| `machine`, `actor`, `data`, `on`                                            |   7,951 B |  3,701 B |  3,370 B |
+| `machine`, `actor`, `schema` (validator excluded)                           |   9,497 B |  4,283 B |  3,902 B |
+| `machine`, `actor`, `resource`                                              |  20,841 B |  9,120 B |  8,318 B |
+| `machine`, `actor`, `call`                                                  |  14,499 B |  6,651 B |  6,124 B |
+| `machine`, `actor`, `task`                                                  |  14,029 B |  6,475 B |  5,895 B |
+| `machine`, `actor`, `task`, `after`                                         |  15,753 B |  7,188 B |  6,570 B |
+| `machine`, `actor`, `waitFor` from `@understudy-build/fsm/workflow`         |   9,209 B |  4,242 B |  3,838 B |
+| `machine`, `actor`, `emit` from `@understudy-build/fsm/workflow`            |   7,951 B |  3,676 B |  3,361 B |
+| `machine`, `actor`, `task`, `waitFor` from `@understudy-build/fsm/workflow` |  15,527 B |  7,091 B |  6,483 B |
+| `machine`, `actor`, `watch` from `@understudy-build/fsm/activities`         |  14,879 B |  6,787 B |  6,214 B |
+| `machine`, `actor`, `batch` from `@understudy-build/fsm/activities`         |  14,515 B |  6,678 B |  6,099 B |
+| Toggle                                                                      |   2,828 B |  1,424 B |  1,302 B |
+| Toggle with actor                                                           |   7,804 B |  3,641 B |  3,325 B |
+| `benchmarks/request.ts`                                                     |  14,308 B |  6,597 B |  6,017 B |
+| Lookup via `run` with an inferred result                                    |  14,205 B |  6,561 B |  5,970 B |
+| Flat player with `group`                                                    |  10,009 B |  4,703 B |  4,291 B |
+| Nested player with `nest`                                                   |  11,757 B |  5,428 B |  4,947 B |
+| Review child via `position`                                                 |  15,751 B |  6,712 B |  6,136 B |
+| Review child via `actor`                                                    |  16,052 B |  7,039 B |  6,443 B |
+| Review child via both APIs                                                  |  20,357 B |  8,626 B |  7,896 B |
+| `machine` with `parallel` from `@understudy-build/fsm/compose`              |  13,594 B |  6,025 B |  5,490 B |
+| Two regions with a timer via `actor`                                        |  22,517 B | 10,002 B |  9,104 B |
 | React `useActor`                                                            |     522 B |    326 B |    285 B |
 | Solid `useActor`                                                            |     527 B |    324 B |    288 B |
 | Svelte `useActor`                                                           |     686 B |    389 B |    347 B |
 | Vue `useActor`                                                              |     659 B |    397 B |    345 B |
-| Solid `machine` + `useMachine`                                              |   7,823 B |  3,643 B |  3,320 B |
-| Svelte `machine` + `useMachine`                                             |   7,891 B |  3,666 B |  3,356 B |
-| Vue `machine` + `useMachine`                                                |   7,958 B |  3,706 B |  3,377 B |
-| React `machine` + `useMachine`                                              |   8,842 B |  4,063 B |  3,690 B |
-| `examples/auto-save.ts` (incl. Valibot)                                     |  19,963 B |  8,620 B |  7,867 B |
-| `examples/payment.ts` (incl. Valibot)                                       |  20,331 B |  8,800 B |  7,991 B |
-| React autosave editor (incl. Valibot)                                       |  22,137 B |  9,551 B |  8,688 B |
-| React editor with child (incl. Valibot)                                     |  30,495 B | 12,725 B | 11,563 B |
-| All `@understudy-build/fsm` exports                                         |  17,134 B |  7,599 B |  6,928 B |
-| All `@understudy-build/fsm/compose` exports                                 |  28,178 B | 11,499 B | 10,455 B |
-| All `@understudy-build/fsm/activities` exports                              |  11,809 B |  5,315 B |  4,798 B |
-| All `@understudy-build/fsm/workflow` exports                                |   4,122 B |  1,948 B |  1,746 B |
-| All `@understudy-build/fsm/verify` exports                                  |  31,193 B | 12,514 B | 11,460 B |
-| All `@understudy-build/fsm/inspect` exports                                 |  33,494 B | 13,673 B | 12,521 B |
-| All `@understudy-build/fsm/visual` exports (incl. `inspect` and `verify`)   | 124,236 B | 48,462 B | 43,304 B |
-| `@understudy-build/fsm/persist` `snapshot`                                  |   5,014 B |  2,087 B |  1,892 B |
-| `@understudy-build/fsm/persist` `snapshot` + `persister`                    |   7,790 B |  3,175 B |  2,886 B |
-| All `@understudy-build/fsm/persist` exports                                 |  15,587 B |  5,809 B |  5,297 B |
+| Solid `machine` + `useMachine`                                              |   7,943 B |  3,692 B |  3,360 B |
+| Svelte `machine` + `useMachine`                                             |   8,009 B |  3,715 B |  3,385 B |
+| Vue `machine` + `useMachine`                                                |   8,082 B |  3,761 B |  3,431 B |
+| React `machine` + `useMachine`                                              |   8,960 B |  4,116 B |  3,748 B |
+| `examples/auto-save.ts` (incl. Valibot)                                     |  21,020 B |  9,107 B |  8,298 B |
+| `examples/payment.ts` (incl. Valibot)                                       |  21,660 B |  9,375 B |  8,564 B |
+| React autosave editor (incl. Valibot)                                       |  23,195 B | 10,031 B |  9,123 B |
+| React editor with child (incl. Valibot)                                     |  31,762 B | 13,266 B | 12,073 B |
+| All `@understudy-build/fsm` exports                                         |  25,134 B | 10,707 B |  9,745 B |
+| All `@understudy-build/fsm/compose` exports                                 |  28,607 B | 11,681 B | 10,606 B |
+| All `@understudy-build/fsm/activities` exports                              |  12,799 B |  5,731 B |  5,178 B |
+| All `@understudy-build/fsm/workflow` exports                                |   4,486 B |  2,085 B |  1,876 B |
+| All `@understudy-build/fsm/verify` exports                                  |  32,112 B | 12,847 B | 11,768 B |
+| All `@understudy-build/fsm/inspect` exports                                 |  33,724 B | 13,753 B | 12,589 B |
+| All `@understudy-build/fsm/visual` exports (incl. `inspect` and `verify`)   | 125,375 B | 48,861 B | 43,685 B |
+| `@understudy-build/fsm/persist` `snapshot`                                  |   5,014 B |  2,085 B |  1,892 B |
+| `@understudy-build/fsm/persist` `snapshot` + `persister`                    |   7,790 B |  3,175 B |  2,885 B |
+| All `@understudy-build/fsm/persist` exports                                 |  15,597 B |  5,818 B |  5,303 B |
 
 The [review child fixture](https://github.com/understudy-build/fsm/blob/main/benchmarks/size.mjs) finishes one child and reads the resulting parent state. `benchmarks/size.mjs` enforces gzip budgets for each entry point, child API combination, and consumer workload.
 
@@ -228,20 +234,20 @@ The nested player declares the same machine as the flat one, so the difference i
 
 ### What each import includes
 
-| Consumer                         | Included modules and boundaries                                                                                                                                                                                      |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `machine` (no activities)        | Compiled rows and bound `next` steps; omits scheduler, validation, groups, children, and actors.                                                                                                                     |
-| `machine` + `actor` (sync)       | Adds queue, subscriptions, visit checks and the live view; omits the async scheduler.                                                                                                                                |
-| `machine` with `task` or `after` | Both use the scheduler. Only `task` adds automatic promise tracking.                                                                                                                                                 |
-| Trusted `data<Fields>`           | Separate from `schema`; keeps Standard Schema adapter and `ValidationError` out of trusted bundles.                                                                                                                  |
-| Core and its subpaths            | `@understudy-build/fsm` never loads [`compose`](composition.md), [`activities`](activities.md) or [`workflow`](workflows.md). Each helper in a subpath tree-shakes on its own, so `batch` does not bring in `watch`. |
-| `child` with `position`          | Includes child declarations, the live adapter and view helpers. A child-only tree omits the actor session and task scheduler.                                                                                        |
-| `parallel`                       | Adds `parallel.js`, the region adapter `regions.js` and the view. Bundles that use only the core, `group` or `child` contain neither file, which `benchmarks/size.mjs` checks in esbuild and Vite.                   |
-| Framework `useActor`             | Observes an existing actor without pulling in actor creation or work scheduling.                                                                                                                                     |
-| React `useMachine`               | Adds committed-render callback forwarding (`follow.js`); Vue, Svelte, and Solid omit it.                                                                                                                             |
-| `@understudy-build/fsm/inspect`  | Brings `journal.js` into production bundles, as does `visual`. `verify` reads recordings without the journal. `benchmarks/size.mjs` checks these boundaries.                                                         |
-| `@understudy-build/fsm/visual`   | One bundled file with the panel, its styles and the drawing code of `figure`. It shares the other modules with the app. `fsm-visual` never enters a page. No other import loads it.                                  |
-| `@understudy-build/fsm/persist`  | `snapshot`, `tree`, `persister`, `asyncPersister`, and `decode` each tree-shake independently; framework adapters never import `persist.js`.                                                                         |
+| Consumer                         | Included modules and boundaries                                                                                                                                                                                                                                                            |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `machine` (no activities)        | Compiled rows and bound `next` steps; omits scheduler, validation, groups, children, and actors.                                                                                                                                                                                           |
+| `machine` + `actor` (sync)       | Adds queue, subscriptions, visit checks and the live view; omits the async scheduler.                                                                                                                                                                                                      |
+| `machine` with `task` or `after` | Both use the scheduler. Only `task` adds automatic promise tracking. Both omit the borrowing runtime, slots and DOM bindings.                                                                                                                                                              |
+| Trusted `data<Fields>`           | Separate from `schema`; keeps Standard Schema adapter and `ValidationError` out of trusted bundles.                                                                                                                                                                                        |
+| Core and its subpaths            | `@understudy-build/fsm` never loads [`compose`](composition.md), [`activities`](activities.md) or [`workflow`](workflows.md), apart from the subscription code that `resource` shares with `watch`. Each helper in a subpath tree-shakes on its own, so `batch` does not bring in `watch`. |
+| `child` with `position`          | Includes child declarations, the live adapter and view helpers. A child-only tree omits the actor session and task scheduler.                                                                                                                                                              |
+| `parallel`                       | Adds `parallel.js`, the region adapter `regions.js` and the view. Bundles that use only the core, `group` or `child` contain neither file, which `benchmarks/size.mjs` checks in esbuild and Vite.                                                                                         |
+| Framework `useActor`             | Observes an existing actor without pulling in actor creation or work scheduling.                                                                                                                                                                                                           |
+| React `useMachine`               | Adds committed-render callback forwarding (`follow.js`); Vue, Svelte, and Solid omit it.                                                                                                                                                                                                   |
+| `@understudy-build/fsm/inspect`  | Brings `journal.js` into production bundles, as does `visual`. `verify` reads recordings without the journal. `benchmarks/size.mjs` checks these boundaries.                                                                                                                               |
+| `@understudy-build/fsm/visual`   | One bundled file with the panel, its styles and the drawing code of `figure`. It shares the other modules with the app. `fsm-visual` never enters a page. No other import loads it.                                                                                                        |
+| `@understudy-build/fsm/persist`  | `snapshot`, `tree`, `persister`, `asyncPersister`, and `decode` each tree-shake independently; framework adapters never import `persist.js`.                                                                                                                                               |
 
 ### Authoring cost
 
@@ -253,9 +259,9 @@ The nested player declares the same machine as the flat one, so the difference i
 
 | Compiler       | Current | Budget |
 | -------------- | ------: | -----: |
-| TypeScript 5.9 |  16,401 | 16,550 |
-| TypeScript 6.0 |  16,483 | 16,650 |
-| TypeScript 7.1 |  16,512 | 16,700 |
+| TypeScript 5.9 |  17,231 | 17,400 |
+| TypeScript 6.0 |  17,313 | 17,500 |
+| TypeScript 7.1 |  17,351 | 17,550 |
 
 TypeScript compares every member of a generic type twice per parameter to learn how it varies. Without variance modifiers, checking `Machine` expands the `next` cursor for machines no app declares. `Machine`, `Next`, `Actor` and `Actions` carry variance modifiers and leave one cheap parameter measured. That parameter keeps the comparison inconclusive, so assigning a machine or actor to a wider type still compares members. `observe` and the `useActor` hooks infer from the type of `actor.view` alone, which spares the compiler from taking the whole actor type apart to rebuild the same view.
 

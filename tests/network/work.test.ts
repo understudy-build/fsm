@@ -2,7 +2,7 @@ import { HttpResponse } from "msw/http"
 import { expect, it } from "vitest"
 
 import { drafts } from "../../examples/auto-save.js"
-import { batch, resource, ReleaseFailed } from "../../src/activities.js"
+import { batch, acquire, ReleaseFailed } from "../../src/activities.js"
 import * as f from "../../src/index.js"
 import { snapshot } from "../../src/persist.js"
 import { virtualClock } from "../../src/verify.js"
@@ -21,7 +21,7 @@ const booking = f.machine("browsing", {
   browsing: { book: "holding" },
   holding: f.on(f.data<{ room: string; receipt?: string }>, {
     leave: "browsing",
-    hold: resource<string>()({
+    hold: acquire<string>()({
       input: "room",
       done: f.stay(({ room }, receipt) => ({ room, receipt })),
       fail: "browsing",

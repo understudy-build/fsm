@@ -1,4 +1,4 @@
-import { afterCommit, machine, onDispose, source } from "@understudy-build/fsm/dom"
+import { element, machine, onDispose, source, type ElementRef } from "@understudy-build/fsm/dom"
 import * as v from "valibot"
 
 import { Assignee, Priority, Status, type Problem, type Ticket, type User } from "../domain.ts"
@@ -116,15 +116,24 @@ type FormProps = {
   draft: Draft
   notice: Notice | undefined
   saving: boolean
+  subject: ElementRef<HTMLInputElement>
   onChange: (change: Change) => void
   onSubmit: () => void
   onReload: () => void
   onClose: () => void
 }
-function Form({ ticket, draft, notice, saving, onChange, onSubmit, onReload, onClose }: FormProps) {
-  const committed = afterCommit()
+function Form({
+  ticket,
+  draft,
+  notice,
+  saving,
+  subject,
+  onChange,
+  onSubmit,
+  onReload,
+  onClose,
+}: FormProps) {
   let modal: HTMLDialogElement | undefined
-  let subject: HTMLInputElement | undefined
   // A native close returns focus to the button that opened the dialog.
   onDispose(() => modal?.close())
   const values = saving ? draft.values : merge(draft, ticket).values
@@ -138,7 +147,6 @@ function Form({ ticket, draft, notice, saving, onChange, onSubmit, onReload, onC
       ref={(node) => {
         modal = node
         node.showModal()
-        subject?.focus()
       }}
       onCancel={(event) => {
         // The native close event arrives late. Until then a click on Edit ticket would be lost.
@@ -151,9 +159,6 @@ function Form({ ticket, draft, notice, saving, onChange, onSubmit, onReload, onC
         onSubmit={(event) => {
           event.preventDefault()
           onSubmit()
-          committed(() => {
-            if (subject?.ariaInvalid === "true") subject.focus()
-          })
         }}
       >
         <header>
@@ -172,9 +177,7 @@ function Form({ ticket, draft, notice, saving, onChange, onSubmit, onReload, onC
             aria-invalid={invalid ? "true" : "false"}
             aria-describedby={invalid ? "edit-invalid" : undefined}
             onInput={(event) => onChange({ subject: event.currentTarget.value })}
-            ref={(node) => {
-              subject = node
-            }}
+            ref={subject}
           />
           {invalid && (
             <small id="edit-invalid" class="edit-invalid" role="alert">
@@ -219,7 +222,9 @@ export function editing({ user, ...service }: Options) {
   const jobs = saves(service)
 
   function Editor({ ticket }: { ticket: Ticket }) {
+    const subject = element<HTMLInputElement>()
     const view = machine(dialog, {
+      resources: { subject },
       tasks: { save: ({ ticket, change }) => jobs.save(ticket, change) },
     })
     const activity = source(jobs.activity(ticket.id))
@@ -274,6 +279,7 @@ export function editing({ user, ...service }: Options) {
             draft={view.data.draft}
             notice={notice}
             saving={view.state === "saving"}
+            subject={subject}
             onChange={(next) => change?.(next)}
             onSubmit={() => submit?.(ticket)}
             onReload={() => {

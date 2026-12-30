@@ -2,11 +2,22 @@
 import { QueryClient } from "@tanstack/query-core"
 import { fireEvent, within } from "@testing-library/dom"
 import * as f from "@understudy-build/fsm"
-import { actor, batch, deferred, machine, mount, source } from "@understudy-build/fsm/dom"
+import {
+  actor,
+  batch,
+  deferred,
+  element,
+  elements,
+  machine,
+  mount,
+  source,
+} from "@understudy-build/fsm/dom"
 import { inspect } from "@understudy-build/fsm/dom/inspect"
 import { expect, it, vi } from "vitest"
 
 import { documents } from "../../examples/auto-save-dom.js"
+import { layout } from "../../examples/panel.js"
+import { results, type Hits } from "../../examples/rows.js"
 
 it("names the component and the source of a ref capture only known at runtime", () => {
   const selection = { get: () => 1042, subscribe: () => () => {} }
@@ -586,5 +597,94 @@ it("keeps every row handler through a one-key edit and renews them on re-entry",
   } finally {
     close()
     box.stop()
+  }
+})
+
+it("observes size and presses on one real element while the state wants them", async () => {
+  const panel = element<HTMLElement>()
+  const session = f.actor(layout, { resources: { panel } })
+  let width = 300
+  const listeners = new Set<() => void>()
+  const size = {
+    get: () => width,
+    subscribe(notify: () => void) {
+      listeners.add(notify)
+      return () => listeners.delete(notify)
+    },
+  }
+  function resize(next: number) {
+    width = next
+    for (const notify of listeners) notify()
+  }
+  function Panel() {
+    const view = actor(session)
+    const wide = source(size)
+    return (
+      <main>
+        <output>
+          {view.state === "open" ? `${view.data.width} / ${view.data.pressed}` : "closed"}
+        </output>
+        <section aria-label="Panel" ref={panel} style={`height: 10px; width: ${wide}px`} />
+      </main>
+    )
+  }
+  session.attempt("open")
+  const close = mount(document.body, () => <Panel />)
+  const page = within(document.body)
+  await expect.poll(() => page.getByRole("status").textContent).toBe("300 / 0")
+  fireEvent.pointerDown(page.getByRole("region", { name: "Panel" }))
+  resize(200)
+  await expect.poll(() => page.getByRole("status").textContent).toBe("200 / 1")
+  session.attempt("close")
+  fireEvent.pointerDown(page.getByRole("region", { name: "Panel" }))
+  resize(300)
+  await new Promise(requestAnimationFrame)
+  expect(page.getByRole("status").textContent).toBe("closed")
+  close()
+  session.stop()
+})
+
+it("moves real focus to a row once the slow list shows the requested result", async () => {
+  const rows = elements<HTMLButtonElement, Hits>()
+  const session = f.actor(results, { resources: { row: rows } })
+  const hits = (search: string): Hits =>
+    Array.from({ length: 2_000 }, (_, i) => ({ id: String(i), title: search + i }))
+  function List() {
+    const view = actor(session)
+    const shown = deferred(view.data.hits)
+    return (
+      <main>
+        <output>
+          {view.match({
+            listed: ({ data }) => (data.missed === undefined ? "" : "Missing " + data.missed),
+            revealing: () => "Looking",
+          })}
+        </output>
+        <ul lend={rows.of(shown)}>
+          {shown.map((hit) => (
+            <li key={hit.id}>
+              <button lend={rows.at(hit.id)}>{hit.title}</button>
+            </li>
+          ))}
+        </ul>
+      </main>
+    )
+  }
+  const close = mount(document.body, () => <List />)
+  try {
+    session.attempt("arrive", hits("old "))
+    session.attempt("reveal", "7")
+    session.attempt("arrive", hits("new "))
+    session.attempt("reveal", "1999")
+    expect(document.activeElement).toBe(document.body)
+    await expect.poll(() => document.activeElement?.textContent).toBe("new 1999")
+    session.attempt("arrive", hits("later ").slice(0, 5))
+    session.attempt("reveal", "1999")
+    await expect
+      .poll(() => within(document.body).getByRole("status").textContent)
+      .toBe("Missing 1999")
+  } finally {
+    close()
+    session.stop()
   }
 })

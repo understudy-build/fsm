@@ -128,44 +128,74 @@ names the component and any traced sources behind the changing value.
 
 ### Focus a field after validation
 
-Call `afterCommit()` once during setup. Use the returned function when a handler needs the
-DOM that results from its own update. For example, a parent can validate a title and set
-`invalid` synchronously while the form waits for the new `aria-invalid` attribute.
+The machine decides when to focus. The renderer publishes the committed node through a stable
+`ref`. Each rejected submit requests focus, even if the text of the error stays the same.
 
 ```tsx
 /** @jsxImportSource @understudy-build/fsm/dom */
-import { afterCommit } from "@understudy-build/fsm/dom"
+import * as f from "@understudy-build/fsm"
+import { element, machine } from "@understudy-build/fsm/dom"
+import { match } from "@understudy-build/fsm/workflow"
 
-function Title({ invalid, validate }: { invalid: boolean; validate: (value: string) => void }) {
-  const committed = afterCommit()
-  let title: HTMLInputElement
-  return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault()
-        validate(title.value)
-        committed(() => {
-          if (title.ariaInvalid === "true") title.focus()
-        })
-      }}
-    >
-      <input
-        aria-label="Title"
-        aria-invalid={invalid ? "true" : "false"}
-        ref={(input) => {
-          title = input
+type Draft = { text: string; error?: string }
+const title = f.resource("title", f.data<{ focus(): void }>)
+function validate({ text }: Draft) {
+  return text.trim()
+    ? ({ kind: "valid", value: text.trim() } as const)
+    : ({ kind: "invalid", message: "Enter a title." } as const)
+}
+
+const form = f.machine(
+  { state: "editing", data: { text: "" } },
+  {
+    editing: f.on(f.data<Draft>, {
+      change: f.stay((_, text: string) => ({ text })),
+      submit: match(validate, {
+        valid: f.to("saved", (_, { value }) => value),
+        invalid: f.stay(({ text }, { message }) => f.start("focus", { text, error: message })),
+      }),
+      focus: title.call((field) => field.focus(), { when: (draft) => !!draft.error }),
+    }),
+    saved: f.data<string>,
+  },
+)
+
+export function Title() {
+  const input = element<HTMLInputElement>()
+  const view = machine(form, { resources: { title: input } })
+  return view.match({
+    editing: ({ data, send }) => (
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          send.submit()
         }}
-      />
-      <button>Save</button>
-    </form>
-  )
+      >
+        <input
+          ref={input}
+          aria-label="Title"
+          value={data.text}
+          aria-invalid={data.error ? "true" : "false"}
+          aria-describedby={data.error ? "title-error" : undefined}
+          onInput={(event) => send.change(event.currentTarget.value)}
+        />
+        {data.error && <small id="title-error">{data.error}</small>}
+        <button>Save</button>
+      </form>
+    ),
+    saved: ({ data }) => <p>{data}</p>,
+  })
 }
 ```
 
-If saving removes the form, the renderer skips the callback. Read the updated DOM through
-the ref. The handler's captured props still describe the earlier view. Calls outside a batch
-run immediately. The callback does not wait for a network response, an independent `deferred`
-update or a browser paint.
+The call runs after the update commits, including the accessible description and controlled input
+corrections. The `when` check drops the request if a later edit clears the error in the same batch.
+An abandoned render or removed form cannot replay the request.
+
+- Pass `input.map(node => ...)` to `resources` to expose a smaller interface. The renderer keeps the same mapped value for the lifetime of that node.
+- For a deferred list, create `const rows = elements<HTMLButtonElement, Results>()`. Bind the container with `lend={rows.of(shown)}` and each button with `lend={rows.at(id)}`. Unlike a stable ref, a binding can change while its element stays mounted.
+- Address a row by `{ result, id }`. Give each result its own identity, even when it shares records with an earlier search. A [state-owned run](../examples/rows.ts) waits for that result. Once it commits, the run receives the button or `null` if the row is absent. Leave the state on a new search, Escape or focus moving elsewhere.
+- For work that only the view knows about, such as measuring a popover, call `afterCommit()` during setup. It returns a function that runs a callback after the handler's updates, unless the component leaves first.
 
 ## Trace a DOM update
 

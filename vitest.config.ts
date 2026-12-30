@@ -23,7 +23,10 @@ const native: Plugin = {
   name: "test-native-views",
   enforce: "pre",
   async transform(code, id) {
-    if (id.endsWith(".tsx") && code.includes("@jsxImportSource @understudy-build/fsm/dom")) {
+    // Relay sets the pragma in a TypeScript project of its own.
+    const native =
+      id.includes("/desk/") || code.includes("@jsxImportSource @understudy-build/fsm/dom")
+    if (id.endsWith(".tsx") && native) {
       const { compile } = await import("./src/compiler/lower.js")
       return compile(code, { file: id })
     }
@@ -39,7 +42,7 @@ export default defineConfig(({ mode }) => ({
   ],
   test: {
     // Relay runs its HTTP and browser suites with node --test against the built package.
-    exclude: [...configDefaults.exclude, "desk/**"],
+    exclude: [...configDefaults.exclude, "desk/**/*.test.ts"],
     server: { deps: { inline: [/solid-js/, /@solidjs/] } },
     ...(mode === "compiler" && {
       include: ["tests/*react*.test.tsx", "tests/{parallel-adapters,network/frameworks}.test.tsx"],

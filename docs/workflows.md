@@ -4,11 +4,56 @@ To wait for a single task, await [`step.tasks.<name>`](work.md). Import from `@u
 
 | What you need                                                     | Helper                                                            |
 | ----------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Decide once and route by the result                               | [`match(decide, cases)`](#route-a-decision)                       |
 | Follow one send through several states                            | [`waitFor(step, states)`](#follow-a-payment-through-confirmation) |
 | Wait until an actor reaches a state (regardless of who sent it)   | [`waitFor(actor, state)`](#observe-a-state-reached-elsewhere)     |
 | Leave a state immediately on entry when a condition already holds | [`when(predicate, next)`](#skip-a-state-that-has-nothing-to-do)   |
 | Emit a typed event from a transition (e.g. a timer expiry)        | [`emit(data, output)`](#report-a-transition-without-a-caller)     |
-| Exhaustively handle every member of a tagged union                | [`match(value, { by, match })`](#handle-each-kind-of-output)      |
+| Exhaustively handle every member of a tagged union                | [`match(value, cases)`](#handle-each-kind-of-output)              |
+
+## Route a decision
+
+Use `match` from `@understudy-build/fsm/workflow` when a single check determines several possible
+destinations. It calls your decision function once with the current data and event payload. Provide a
+route for each `kind` it returns. A mapper receives the current data and the matching result. A state
+name alone enters that state without storing the result.
+
+```ts
+import * as f from "@understudy-build/fsm"
+import { match } from "@understudy-build/fsm/workflow"
+
+type Draft = { title: string; error?: string }
+function validate({ title }: Draft) {
+  return title.trim()
+    ? ({ kind: "valid", value: title.trim() } as const)
+    : ({ kind: "invalid", message: "Enter a title." } as const)
+}
+
+const form = f.machine(
+  { state: "editing", data: { title: "" } },
+  {
+    editing: f.on(f.data<Draft>, {
+      submit: match(validate, {
+        valid: f.to("saving", (_, result) => result.value),
+        invalid: f.stay((draft, result) => ({ ...draft, error: result.message })),
+      }),
+    }),
+    saving: f.data<string>,
+  },
+)
+
+const hint = match(validate({ title: "" }), {
+  valid: ({ value }) => value,
+  invalid: ({ message }) => message,
+})
+console.log(hint) // Enter a title.
+
+const next = form.next.submit()
+if (next.state === "editing") console.log(next.data.error) // Enter a title.
+```
+
+See the [complete form](dom.md#focus-a-field-after-validation). For independent checks that should
+stop at the first successful route, keep an ordered list with `f.skip`.
 
 ## Follow a payment through confirmation
 
@@ -162,7 +207,7 @@ app.stop()
 
 ### Handle each kind of output
 
-`match` is an exhaustive switch for any tagged union (such as outputs in `onOutput` or plain `{ state, data }` snapshots). `by` names the discriminant field; TypeScript errors if any variant is missing:
+Pass a value to `match` to run a handler immediately. TypeScript checks that you cover every case. The short form uses `kind`. For another field, such as `state` on a snapshot, name it with `by`.
 
 ```ts
 import { match } from "@understudy-build/fsm/workflow"

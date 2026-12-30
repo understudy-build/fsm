@@ -9,6 +9,7 @@ import {
   TextRow,
   type RowContext,
 } from "./bind.js"
+import { isPlace, occupy, type Place } from "./element.js"
 import { onDispose, owner, setup } from "./owner.js"
 import { populate } from "./structure.js"
 import { content, scalar } from "./text.js"
@@ -85,7 +86,10 @@ export namespace JSX {
         role?: string
         style?: string
         children?: Child
-        ref?: (node: HTMLElementTagNameMap[K]) => void
+        /** A callback, or an `element()`. It stays the same for as long as the element exists. */
+        ref?: ((node: HTMLElementTagNameMap[K]) => void) | Place<HTMLElementTagNameMap[K]>
+        /** Like `ref`, for a place that can change while the element stays: a row of `elements()`. */
+        lend?: Place<HTMLElementTagNameMap[K]> | undefined
         [attribute: `aria-${string}` | `data-${string}`]: Scalar
       }
   }
@@ -205,7 +209,9 @@ export function jsx(
     if (!rawBrowser && process.env.NODE_ENV !== "production") {
       if (isBinding(value)) trace.target(value[binding], { node: element, property: key })
     }
-    if (key.startsWith("on")) {
+    if (key === "lend") {
+      apply(value, occupy(element))
+    } else if (key.startsWith("on")) {
       listen(element, { event: key.slice(2).toLowerCase(), value, checks })
     } else if (
       typeof value === "string" &&
@@ -243,7 +249,8 @@ export function jsx(
     }
   }
   const ref = isBinding(props.ref) ? fixed(props.ref[binding]) : props.ref
-  queueRef(ref, element)
+  if (isPlace(ref)) occupy(element)(ref)
+  else queueRef(ref, element)
   return element
 }
 

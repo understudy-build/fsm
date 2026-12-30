@@ -14,6 +14,13 @@ import type { Event, Snapshot } from "./model.js"
 
 export { type Source } from "./binding.js"
 export { afterCommit } from "./dom/commit.js"
+export {
+  element,
+  elements,
+  type Address,
+  type ElementRef,
+  type ElementRefs,
+} from "./dom/element.js"
 export { onDispose } from "./dom/owner.js"
 export { Fragment } from "./dom/jsx-runtime.js"
 export { batch } from "./dom/transaction.js"

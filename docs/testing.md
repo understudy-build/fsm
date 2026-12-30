@@ -6,6 +6,12 @@ Use `simulate` to choose which request finishes first. Use a [live actor](#check
 
 `simulate(machine)` uses a virtual clock and gives you control of every pending task. Even with `f.run`, the simulator never calls the service.
 
+A simulated resource starts available. Use `sim.withdraw("connection")` to disconnect and
+`sim.lend("connection")` to reconnect or replace it. Pass a second argument to affect one key.
+Each simulated child owns its own supply. Use `sim.job("write")` for a pending call and
+`sim.watch("feed")` for a subscription. Both availability changes and replies appear in the trace.
+See the [room machine](../examples/room.ts) for the corresponding calls and subscription.
+
 ```ts
 import * as f from "@understudy-build/fsm"
 import * as check from "@understudy-build/fsm/verify"

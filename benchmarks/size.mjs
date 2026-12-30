@@ -19,32 +19,34 @@ const budgets = new Map(
     machine: 1522,
     actor: 2590,
     "machine,actor": 3640,
-    "machine,after": 3790,
-    "machine,task": 4060,
-    "machine,task,after": 4680,
-    "machine,actor,after": 6030,
-    "machine,actor,task": 6160,
-    "machine,after,task,actor": 6910,
+    "machine,after": 4200,
+    "machine,task": 4500,
+    "machine,task,after": 5250,
+    "machine,actor,after": 6350,
+    "machine,actor,task": 6620,
+    "machine,after,task,actor": 7340,
+    "machine,actor,resource": 9350,
+    "machine,actor,call": 6800,
     "machine,actor,child": 7041,
-    "machine,actor,group,child": 7246,
+    "machine,actor,group,child": 7550,
     "pure child": 6780,
     "live child": 7090,
     "pure + live child": 8730,
     "machine,parallel": 6130,
-    "live parallel": 9900,
-    core: 7830,
+    "live parallel": 10200,
+    core: 10950,
     compose: 11840,
-    activities: 5390,
-    workflow: 1975,
-    verify: 12730,
+    activities: 5850,
+    workflow: 2100,
+    verify: 13100,
     persist: 5960,
     inspect: 13900,
     visual: 49590,
     "toggle consumer": 1576,
     "actor consumer": 3700,
-    "request consumer": 6290,
-    "native collections": 15600,
-    "native budget 2": 8650,
+    "request consumer": 6750,
+    "native collections": 16100,
+    "native budget 2": 8820,
     "native budget 128": 14560,
   }),
 )
@@ -161,7 +163,11 @@ for (const names of ["machine", "machine,after", "machine,task", "machine,task,a
   const contents = "export {" + names + '} from "@understudy-build/fsm"'
   const { code, modules } = await measure(names, contents)
   assert(
-    !modules.includes("group.js") &&
+    !modules.includes("lending.js") &&
+      !modules.includes("borrow.js") &&
+      !modules.includes("slot.js") &&
+      !modules.includes("match.js") &&
+      !modules.includes("group.js") &&
       !modules.includes("child.js") &&
       !modules.includes("scope.js") &&
       !modules.includes("position.js"),
@@ -179,7 +185,7 @@ console.log("Activity bundles passed in esbuild and Vite (Rolldown", rolldownVer
 // A declaration imports only the compiler and runner that implement it.
 const subpaths = {
   compose: ["group", "nest", "history", "child", "join", "parallel", "position", "observe"],
-  activities: ["watch", "batch", "resource", "deadline", "debounce"],
+  activities: ["watch", "batch", "acquire", "deadline", "debounce"],
   workflow: ["when", "waitFor", "emit", "match"],
 }
 function exportsFor(names) {
@@ -195,7 +201,7 @@ const optional = {
   when: "automatic.js",
   deadline: "time.js",
   debounce: "time.js",
-  resource: "resource.js",
+  acquire: "acquire.js",
   batch: "batch.js",
   watch: "watch.js",
 }
@@ -496,10 +502,17 @@ for (const code of [nested.code, await roll('export { player } from "./examples/
   assert.equal(current.state, "active.playing")
   assert.equal(current.next.pause().state, "paused")
 }
+for (const names of ["machine,actor,call", "machine,actor,resource"]) {
+  const { modules } = await measure(names, exportsFor(names))
+  assert(modules.includes("lending.js"), names)
+  assert.equal(modules.includes("watch.js"), names.endsWith("resource"))
+  assert(!modules.some((id) => id.startsWith("dom/")), names)
+}
 const core = await measure("core", 'export * from "@understudy-build/fsm"')
 for (const id of ["group.js", "scope.js", "child.js", "position.js", "wait.js"])
   assert(!core.modules.includes(id), "core pulled in " + id)
-for (const file of Object.values(optional))
+// A resource can be watched, so taking all of the core takes the watch too.
+for (const file of Object.values(optional).filter((file) => file !== optional.watch))
   assert(!core.modules.includes(file), "core pulled in " + file)
 for (const name of [...Object.keys(subpaths), "verify", "persist", "inspect"])
   await measure(name, 'export * from "@understudy-build/fsm/' + name + '"')
@@ -704,6 +717,8 @@ const documented = {
   "`machine`, `actor`": "machine,actor",
   "`machine`, `actor`, `data`, `on`": "machine,actor,data,on",
   "`machine`, `actor`, `schema` (validator excluded)": "machine,actor,schema",
+  "`machine`, `actor`, `resource`": "machine,actor,resource",
+  "`machine`, `actor`, `call`": "machine,actor,call",
   "`machine`, `actor`, `task`": "machine,actor,task",
   "`machine`, `actor`, `task`, `after`": "machine,after,task,actor",
   "`machine`, `actor`, `waitFor` from `@understudy-build/fsm/workflow`": "machine,actor,waitFor",

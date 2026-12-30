@@ -64,12 +64,15 @@ export type Root = {
   pending: Set<Binding>
   closed: boolean
   failures: number
+  /** The last group that failed to prepare, and who waits until none of it does. */
+  failed?: Set<Binding>
+  recovered?: Set<Step>
   job?: Job
 }
 
 const roots = new Set<Root>()
 const fields = new Set<Step>()
-let callbacks: Step[] = []
+let callbacks = new Set<Step>()
 let batching = false
 let current: Work | undefined
 
@@ -223,7 +226,13 @@ function prepare(work: Work, deadline = Infinity) {
 function commit(work: Work, errors: unknown[]) {
   run(work.writes, errors)
   attach(work, errors)
-  if (!work.root.closed) run(work.effects, errors)
+  const { root } = work
+  if (root.closed) return
+  run(work.effects, errors)
+  if (!root.recovered) return
+  for (const binding of root.failed ?? []) if (binding.retry) return
+  for (const step of root.recovered) callbacks.add(step)
+  delete root.recovered
 }
 
 function interrupt(root: Root, errors: unknown[]) {
@@ -266,6 +275,7 @@ function flush(root: Root, errors: unknown[]) {
     root.failures++
     // Retry a failed group together, without blocking unrelated controls.
     for (const binding of dirty) binding.retry = dirty
+    root.failed = dirty
   }
   if (roots.has(root)) for (const binding of dirty) root.pending.add(binding)
   run(work.discard.reverse(), errors)
@@ -278,16 +288,42 @@ export function restore(check: Step) {
 }
 
 // Work scheduled during preparation belongs to that candidate. Elsewhere, wait
-// for the batch. A failed update must not run a callback that expects its DOM.
-export function queueCallback(root: Root, callback: Step) {
-  function queue() {
-    const { failures } = root
-    callbacks.push(() => {
-      if (root.failures === failures) callback()
-    })
-  }
+// for the batch.
+function defer(queue: Step) {
   if (current) current.effects.push(queue)
   else batch(queue)
+}
+
+/** Run once after the batch, however often this step is queued in it. */
+export function queueOnce(step: Step) {
+  defer(() => callbacks.add(step))
+}
+
+// A failed update must not run a callback that expects its DOM.
+export function queueCallback(root: Root, callback: Step) {
+  queueSettled(root, {
+    use(ok) {
+      if (ok) callback()
+    },
+  })
+}
+
+type Settled = {
+  readonly use: (ok: boolean) => void
+  /** After a failure: the page has caught up. */
+  readonly recovered?: Step
+}
+
+/** Say whether pending updates reached the DOM. Without a root there is nothing that can fail. */
+export function queueSettled(root: Root | undefined, { use, recovered }: Settled) {
+  defer(() => {
+    const failures = root?.failures
+    callbacks.add(() => {
+      const ok = root?.failures === failures
+      if (!ok && recovered) (root!.recovered ??= new Set()).add(recovered)
+      use(ok)
+    })
+  })
 }
 
 function settle(errors: unknown[]) {
@@ -325,17 +361,17 @@ export function batch<T>(work: () => T): T {
     }
     settle(errors)
     // Settle after each callback, so the next one also sees committed DOM.
-    for (let rounds = 0; callbacks.length; rounds++) {
+    for (let rounds = 0; callbacks.size; rounds++) {
       if (rounds === 100) throw new Error("DOM callbacks did not settle")
       const ready = callbacks
-      callbacks = []
+      callbacks = new Set()
       for (const callback of ready) {
         run([callback], errors)
         settle(errors)
       }
     }
   } finally {
-    callbacks = []
+    callbacks = new Set()
     batching = false
   }
   report(errors)

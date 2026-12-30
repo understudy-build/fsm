@@ -10,6 +10,7 @@
 `@understudy-build/fsm` is a TypeScript state machine library inspired by [XState](https://github.com/statelyai/xstate).
 
 - [Type inference](docs/reference/types.md) derives state data, event payloads, task results and refusal reasons from your machine and its services. Once you [narrow the state](docs/api.md#narrow-a-live-view), TypeScript only lets you send events that state handles.
+- [Resources](docs/activities.md#borrow-what-the-app-owns) let a machine act on a socket, player or DOM element while its owner manages availability.
 - [Composition](docs/composition.md) lets you share work across states and run independent machines together.
 - [Verification](docs/testing.md) helps you find async races and replay the sequence of events that violated an invariant.
 - [Standard Schema integration](docs/persistence.md#validate-state-fields) lets you validate untrusted data before it enters a state.

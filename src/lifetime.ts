@@ -1,4 +1,5 @@
 import type { Plan, Services } from "./activity.js"
+import type { Start } from "./edge.js"
 import { began, ended, late, settled, spent } from "./journal.js"
 import {
   bind,
@@ -29,7 +30,7 @@ export type Run = {
   readonly plan: Job
   readonly key: unknown
   /** Present once the service started. */
-  controller?: AbortController
+  controller?: AbortController | undefined
   outcome?: ReturnType<typeof deferred> | undefined
   /** Services see it as `runId`. A save writes it down, so the run keeps it in another process. */
   id?: string | undefined
@@ -37,8 +38,18 @@ export type Run = {
   due?: number | undefined
   /** Its place among all that started. Timers that are due together fire in this order. */
   turn?: number
-  /** It replied, so it does not run again during this visit. */
+  /** It replied, or its moment passed, so it does not run again during this visit. */
   done?: true | undefined
+  /** What the step gave to the call that it started. */
+  readonly input?: unknown
+  /** What it borrows while it runs. */
+  held?:
+    | { readonly key: unknown; readonly value: unknown; readonly publication: unknown }
+    | undefined
+  /** Its service has not returned yet, so a loss waits. */
+  opening?: true | undefined
+  /** Its failure is on the way, or the cleanup of its last loan runs. It does not start meanwhile. */
+  lost?: true | undefined
   /** A later commit dropped it, so its replies count for nothing. */
   over?: true
 }
@@ -82,7 +93,10 @@ export type Host = {
 }
 /** A region leaves with the state that runs it. Its own machine does not move. */
 export type Change = Path &
-  Snapshot & { readonly kind: "enter" | "stay" | "leave" | "pause" | "stop" }
+  Snapshot & {
+    readonly kind: "enter" | "stay" | "leave" | "pause" | "stop"
+    readonly starts?: readonly Start[]
+  }
 /** Stop and reserve work now. Whatever calls anyone outside goes on the list, to run once all of it is done. */
 export type Commit = (after: (() => void)[]) => void
 export type Work = {
@@ -127,57 +141,85 @@ export function manage(plans: readonly Job[], host: Host): Work {
   // The timers of a save, in the order in which they started then.
   const resumed: Run[] = []
   const ready = () => running() && !waiting() && !control?.idle
+  const pending = (run: Run) => !run.controller && !run.done && !run.over && !run.lost && ready()
   function each(visit: (run: Run) => void) {
     runs.forEach((family) => family.forEach(visit))
   }
 
+  // The declaration of work that borrows, or of a call, brings the code for it.
+  const scheduler = { host, each, pending, launch, deliver }
+  const lending = plans.find(({ needs }) => needs)?.needs?.lend(plans, scheduler)
+  const calls = plans.find(({ asked }) => asked)?.asked
+
   function begin(run: Run) {
-    if (run.controller || run.done || run.over || !ready()) return
+    if (!pending(run)) return
+    if (run.plan.needs) lending!.begin(run)
+    else launch(run)
+  }
+
+  // Mail can wait behind a key change or cancellation. Only one delivery
+  // consumes a task or timer, while streams and progress can send many times.
+  function deliver(run: Run, event: Event, stream?: true) {
+    const { plan, controller } = run
+    if (run.over) {
+      if (!production && !stream) late(handles, event)
+      return
+    }
+    // A supply replaces a loan at once and tells each borrower in turn. No old loan speaks in between.
+    const gone = () => run.held && lending!.gone(run, stream)
+    if (gone()) return
+    try {
+      host.send({
+        event,
+        outcome: stream ? undefined : run.outcome,
+        commit(step) {
+          step[fault]?.(report)
+        },
+        accept() {
+          if (run.over || run.done || run.controller !== controller || gone()) return false
+          if (!stream) {
+            if (plan.onUnsubscribe) run.done = true
+            if (!production) settled(handles, run)
+            // Completing the service and accepting its transition are independent.
+            run.outcome?.complete(
+              event.type === plan.name + ".done"
+                ? { status: "done", value: event.data }
+                : { status: "failed", error: event.data },
+            )
+          }
+          // Every failure ends in the private reply that its declaration reserves.
+          if (event.type.endsWith(".fail")) report(event.data, { routed: true })
+          return true
+        },
+      })
+    } catch (cause) {
+      // A timer or a source has no caller that could catch the step limit.
+      report(cause)
+    }
+  }
+
+  function launch(run: Run) {
     const { plan } = run
     run.turn = ++turns
-    const { signal } = (run.controller = new AbortController())
+    const controller = (run.controller = new AbortController())
+    const { signal } = controller
     if (plan.kind === "task") run.outcome ??= deferred(host.receipt)
     control?.began(run)
     if (!production) began(handles, run)
-    // Mail can wait behind a key change or cancellation. Only one delivery
-    // consumes a task or timer, while streams and progress can send many times.
     try {
       launchers[plans.indexOf(plan)]!(get().data, {
         run,
         signal,
         send(event, stream) {
-          if (run.over) {
-            if (!production && !stream) late(handles, event)
-            return
-          }
-          try {
-            host.send({
-              event,
-              outcome: stream ? undefined : run.outcome,
-              commit(step) {
-                step[fault]?.(report)
-              },
-              accept() {
-                if (run.over || run.done) return false
-                if (!stream) {
-                  if (plan.onUnsubscribe) run.done = true
-                  if (!production) settled(handles, run)
-                  // Completing the service and accepting its transition are independent.
-                  run.outcome?.complete(
-                    event.type === plan.name + ".done"
-                      ? { status: "done", value: event.data }
-                      : { status: "failed", error: event.data },
-                  )
-                }
-                // Every failure ends in the private reply that its declaration reserves.
-                if (event.type.endsWith(".fail")) report(event.data, { routed: true })
-                return true
-              },
-            })
-          } catch (cause) {
-            // A timer or a source has no caller that could catch the step limit.
-            report(cause)
-          }
+          // What a service returns at once has happened, whatever it did to its loan.
+          if (run.opening && !stream) run.held = undefined
+          if (run.over || run.controller === controller) deliver(run, event, stream)
+        },
+        end() {
+          if (run.controller !== controller) return
+          run.done = true
+          if (plan.needs) lending!.release()
+          if (!production) settled(handles, run)
         },
       })
     } catch (cause) {
@@ -200,6 +242,11 @@ export function manage(plans: readonly Job[], host: Host): Work {
             open: ({ plan, key }) => ({ plan, key }),
           })
         : new Map()
+    // A pause keeps the calls that started, since no subscriber could start them again.
+    const expire =
+      (live || kind === "pause") && !idle && !closing
+        ? calls?.(next, { plans, change, runs: fresh ? undefined : runs, scheduler })
+        : undefined
 
     return (after) => {
       // Revoke every run before firing any abort listener. Listeners can resubscribe.
@@ -209,7 +256,8 @@ export function manage(plans: readonly Job[], host: Host): Work {
           family.forEach((run, key) => {
             if (
               kind === "pause" &&
-              (run.done || (run.controller && plan.onUnsubscribe === "finish"))
+              !plan.asked &&
+              (run.done || run.lost || (run.controller && plan.onUnsubscribe === "finish"))
             )
               next.set(plan, new Map([[key, run]]))
             else if (kept?.get(key) !== run) {
@@ -223,6 +271,8 @@ export function manage(plans: readonly Job[], host: Host): Work {
           })
       })
       runs = next
+      lending?.release(after)
+      expire?.(after)
       selected = live
       cold ||= !live
       // Reserve the selected run before a subscriber can enqueue another edit. Without a
@@ -293,6 +343,7 @@ export function manage(plans: readonly Job[], host: Host): Work {
     interrupt() {
       each((run) => {
         if (run.controller) return
+        if (run.plan.asked) run.done = true
         run.outcome?.complete(cancelled)
         run.outcome = undefined
       })

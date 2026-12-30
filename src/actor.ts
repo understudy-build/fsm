@@ -1,4 +1,5 @@
 import type { MachineView } from "./binding.js"
+import type { LoanOptions } from "./borrow.js"
 import type { ChildRef, Children, Checked, Omitted } from "./child.js"
 import type { Deliver, Send, Ways } from "./direct.js"
 import { deliver, type Batch, type Delivery } from "./edge.js"
@@ -51,6 +52,7 @@ interface Origin<S extends Snapshot, T> {
 }
 // Errors print the members in this order and cut off the rest, so what a machine needs comes first.
 export type Options<S extends Snapshot, E extends Event, O, T> = NoInfer<ServiceOptions<S, E, T>> &
+  NoInfer<LoanOptions<T>> &
   (IsNever<T, O> extends true
     ? { readonly onOutput?: never }
     : NoInfer<{ readonly onOutput: Delivery<O> }>) &
@@ -245,7 +247,7 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
     (rawBrowser ? "production" : process.env.NODE_ENV) !== "production" &&
     !work &&
     opts &&
-    Object.keys({ ...opts.children, ...opts.tasks, ...opts.watch }).length
+    Object.keys({ ...opts.children, ...opts.tasks, ...opts.watch, ...opts.resources }).length
   )
     invalid("Unknown binding")
   if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production") placed(handles)
@@ -343,6 +345,8 @@ export function session<S extends Snapshot, E extends Event, O, R, T, I, P exten
       if (entry) {
         const initial = entry
         entry = undefined
+        // Fresh automatic rules can ask for work. A restored snapshot holds no pending calls.
+        if (initial.starts && !opts?.restore) flush(work?.prepare({ ...initial, kind: "stay" }))()
         emit(initial, inbox.lifetime)
       }
       do {

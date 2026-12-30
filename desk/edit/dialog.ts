@@ -1,4 +1,5 @@
 import * as f from "@understudy-build/fsm"
+import { match } from "@understudy-build/fsm/workflow"
 
 import type { Problem, Ticket } from "../domain.ts"
 import { decide, merge, open, type Change, type Draft } from "./draft.ts"
@@ -7,6 +8,8 @@ import type { Outcome } from "./saves.ts"
 export type Notice = { kind: "invalid"; message: string } | { kind: "problem"; problem: Problem }
 type Editing = { draft: Draft; notice?: Notice }
 type Saving = { draft: Draft; ticket: Ticket; change: Change }
+
+const subject = f.resource("subject", f.data<{ focus: () => void }>)
 
 const conflict: Notice = {
   kind: "problem",
@@ -17,32 +20,31 @@ const conflict: Notice = {
 function attempt({ draft, notice }: Editing, ticket: Ticket) {
   const seen = notice?.kind === "problem" && notice.problem.code === "conflict"
   const current = seen ? merge(draft, ticket) : draft
-  return { draft: current, decision: decide(current, ticket) }
+  return { ...decide(current, ticket), draft: current, ticket }
 }
 
 export const dialog = f.machine("closed", {
-  closed: { edit: f.to("editing", (_, ticket: Ticket) => ({ draft: open(ticket) })) },
+  closed: {
+    edit: f.to("editing", (_, ticket: Ticket) => f.start("openSubject", { draft: open(ticket) })),
+  },
   editing: f.on(f.data<Editing>, {
+    openSubject: subject.call((field) => field.focus()),
+    focusSubject: subject.call((field) => field.focus(), {
+      when: ({ notice }) => notice?.kind === "invalid",
+    }),
     change: f.stay(({ draft, notice }, change: Change) => ({
       draft: { ...draft, values: { ...draft.values, ...change } },
       ...(notice?.kind === "problem" && { notice }),
     })),
     reload: f.stay((_, ticket: Ticket) => ({ draft: open(ticket) })),
-    submit: [
-      f.to("closed", (data, ticket: Ticket) =>
-        attempt(data, ticket).decision.kind === "unchanged" ? undefined : f.skip,
+    submit: match(attempt, {
+      unchanged: "closed",
+      ready: f.to("saving", (_, { draft, ticket, change }) => ({ draft, ticket, change })),
+      conflict: f.stay((_, { draft }) => ({ draft, notice: conflict })),
+      invalid: f.stay((_, { draft, message }) =>
+        f.start("focusSubject", { draft, notice: { kind: "invalid", message } }),
       ),
-      f.to("saving", (data, ticket: Ticket) => {
-        const { draft, decision } = attempt(data, ticket)
-        return decision.kind === "ready" ? { draft, ticket, change: decision.change } : f.skip
-      }),
-      f.stay((data, ticket: Ticket) => {
-        const { draft, decision } = attempt(data, ticket)
-        const notice: Notice =
-          decision.kind === "invalid" ? { kind: "invalid", message: decision.message } : conflict
-        return { draft, notice }
-      }),
-    ],
+    }),
     cancel: "closed",
   }),
   saving: f.on(f.data<Saving>, {

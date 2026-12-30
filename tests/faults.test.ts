@@ -1,7 +1,7 @@
 import { expect, it } from "vitest"
 import { z } from "zod"
 
-import { resource, watch } from "../src/activities.js"
+import { acquire, watch } from "../src/activities.js"
 import { child } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { persister, tree } from "../src/persist.js"
@@ -77,7 +77,7 @@ async function visit({ name, at }: { name?: Name; at?: number } = {}) {
         key: () => 0,
         each: f.stay((data) => ({ ...data, heard: data.heard + 1 })),
       }),
-      seat: resource<string>()({
+      seat: acquire<string>()({
         input: "room",
         done: f.stay((data, seat) => ({ ...data, seat })),
         fail: f.stay((data) => data),

@@ -203,6 +203,23 @@ void test("the modal validates its subject, restores focus and keeps the draft a
   await save.click()
   await modal.getByText("Enter a subject.").waitFor()
   assert.ok(await subject.evaluate((el) => el === document.activeElement))
+  // The same rejection sends the user back again, once its message describes the field.
+  await subject.evaluate((el) => {
+    window.focused = []
+    el.addEventListener("focus", () => {
+      const message = document.getElementById(el.getAttribute("aria-describedby") ?? "")
+      window.focused.push([el.getAttribute("aria-invalid"), message?.textContent, el.value])
+    })
+  })
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await button(modal, "Cancel").focus()
+    await save.click()
+    await page.waitForFunction((count) => window.focused.length === count, attempt + 1)
+  }
+  assert.deepEqual(
+    await page.evaluate(() => window.focused),
+    [1, 2].map(() => ["true", "Enter a subject.", " "]),
+  )
   await page.keyboard.press("Escape")
   await modal.waitFor({ state: "hidden" })
   assert.ok(await edit.evaluate((el) => el === document.activeElement))

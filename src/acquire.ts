@@ -2,14 +2,15 @@ import {
   invoke,
   request,
   takeTask,
-  select,
   type Choice,
   type Provider,
+  type Replying,
   type Request,
   type Spec,
   type TaskPlan,
 } from "./activity.js"
 import { idOf } from "./id.js"
+import { select } from "./loan.js"
 import { message } from "./model.js"
 import type { Host, Launcher } from "./work.js"
 
@@ -38,9 +39,9 @@ export class ReleaseFailed extends Error {
 }
 
 /** Bind acquisition as tasks[name] and compensation as tasks[name + ".release"]. */
-export function resource<R>(): Declare<R>
-export function resource(): unknown {
-  function bind(this: TaskPlan, host: Host): Launcher {
+export function acquire<R>(): Declare<R>
+export function acquire(): unknown {
+  function bind(this: TaskPlan & Replying, host: Host): Launcher {
     const { control, report } = host
     const { name, done, fail, release, input } = this
     const acquire = control ? undefined : takeTask(host, this)
@@ -75,11 +76,10 @@ export function resource(): unknown {
               reject,
             })
           else
-            void invoke(
-              () => refund!(receipt, { signal: independent, runId }),
-              () => {},
+            void invoke(() => refund!(receipt, { signal: independent, runId }), {
+              resolve: () => {},
               reject,
-            )
+            })
         }
         if (signal.aborted) return releaseReceipt()
         signal.addEventListener("abort", releaseReceipt, { once: true })
@@ -97,7 +97,9 @@ export function resource(): unknown {
           reject,
           detached: true,
         })
-      void invoke(() => acquire!(read(), { signal, runId }), acquired, reject).catch(report)
+      void invoke(() => acquire!(read(), { signal, runId }), { resolve: acquired, reject }).catch(
+        report,
+      )
     }
   }
   return (spec: object) => request(spec, { bind, release: true })

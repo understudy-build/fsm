@@ -223,6 +223,7 @@ void test("the same ticket number in another account is untouched", (t) => {
 function form(t: TestContext) {
   const page = desk(t)
   const session = f.actor(dialog, {
+    resources: { subject: f.slot({ focus() {} }) },
     tasks: { save: ({ ticket, change }) => page.jobs.save(ticket, change) },
   })
   t.after(() => session.stop())

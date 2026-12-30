@@ -566,7 +566,7 @@ app.stop()
 
 If a state can change its data via `f.stay` while a task is running, omitting both `input` and `key` is a compile error: `Declare input or key at loading.lookup. Its state can change while it runs`. This prevents a response for an older input from landing on newer data by accident.
 
-The check considers every edge that can change the state's data: `f.stay` on the state, its group or parents, sibling task/timer/watch/child replies, and (for group-level tasks) moves between states in the group. It also applies to [`resource`](activities.md#compensating-resource-cleanup) and single [`watch`](activities.md#streams-and-subscriptions) subscriptions (a watch reading latest state via `get()` can pass `key: () => 0`).
+The check considers every edge that can change the state's data: `f.stay` on the state, its group or parents, sibling task/timer/watch/child replies, and (for group-level tasks) moves between states in the group. It also applies to [`acquire`](activities.md#compensating-resource-cleanup) and single [`watch`](activities.md#streams-and-subscriptions) subscriptions (a watch reading latest state via `get()` can pass `key: () => 0`).
 
 ### Reuse a running task
 

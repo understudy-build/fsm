@@ -29,6 +29,7 @@ export type Result = Step<Snapshot, unknown, unknown>
 type Dispatch = (state: Snapshot, payload?: unknown) => Result
 
 export const expand = Symbol()
+export const read = Symbol()
 export const compound = Symbol()
 export type Definition = {
   initial: string | Snapshot
@@ -51,7 +52,11 @@ export type Target = {
   carries?: boolean | undefined
   to: string | null
   automatic?: true
-  map?: ((data: unknown, payload: unknown) => unknown) | undefined
+  map?:
+    | (((data: unknown, payload: unknown) => unknown) & {
+        readonly [read]?: (data: unknown, payload: unknown) => unknown
+      })
+    | undefined
   /** Take the leaf that this group remembers, if it matches the destination. */
   resume?: string
 }
@@ -150,13 +155,19 @@ export function compile(
     state: Snapshot,
     { event: { type, data }, targets }: { event: Event; targets: Targets },
   ): Result {
+    let input = data
+    let previous
     for (const { to, map, resume, carries = true } of targets.pick?.(data) ?? targets) {
       const name = to ?? state.state
       const leaf = resume ? state.history?.[resume] : undefined
       if (resume && leaf?.state !== name) continue
       const fields = rowFor(name)[shape]
+      if (map?.[read] !== previous) {
+        previous = map?.[read]
+        input = previous ? previous(state.data, data) : data
+      }
       const value = map
-        ? map(state.data, data)
+        ? map(state.data, input)
         : fields || (carries && inferred.has(name))
           ? data
           : undefined
@@ -171,7 +182,12 @@ export function compile(
       // Only a mapper can make a decision. A payload is always data.
       const act =
         map && (value as { [decision]?: (accept: typeof enter) => Result } | null)?.[decision]
-      const step = act?.(enter) ?? enter(value)
+      const step: Result = act?.(enter) ?? enter(value)
+      if (!production && "state" in step) {
+        for (const { name: call } of step.starts ?? [])
+          if (!jobs.some((job) => "asked" in job && job.name === call && job.from.has(name)))
+            invalid(`"${name}" has no call "${call}" for ${state.state}.${type} to start`)
+      }
       // History already contains parsed data.
       return !leaf && "state" in step ? (fields?.parse?.(step, state) ?? step) : step
     }

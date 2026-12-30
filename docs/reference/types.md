@@ -119,7 +119,7 @@ TypeScript checks the machine once while `T` is still generic (catching typos, m
 | `f.ReasonOf<M>`                  | Union of domain refusals and schema validation reasons.                                                                                    |
 | `f.ViewOf<M, K>`                 | Live view type (omit `K` for all states).                                                                                                  |
 | `f.ActorOf<M>`                   | Actor type returned by `f.actor(machine, ...)`.                                                                                            |
-| `f.TasksOf<M>`, `f.TaskOf<M, N>` | Object of all task functions, or one task by name. A [`resource`](../activities.md#compensating-resource-cleanup) adds `"<name>.release"`. |
+| `f.TasksOf<M>`, `f.TaskOf<M, N>` | Object of all task functions, or one task by name. An [`acquire`](../activities.md#compensating-resource-cleanup) adds `"<name>.release"`. |
 
 Subpath helper types:
 
