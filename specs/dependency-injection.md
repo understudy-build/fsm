@@ -7,6 +7,10 @@ This proposal keeps the [native renderer's public API](./rendering-framework.md#
 unchanged. Closures carry dependencies. TypeScript checks the arguments at the factory call.
 The renderer manages the actors and subscriptions each component creates.
 
+For an application with several teams, [compose features by domain](./application-composition.md).
+The shell chooses the account and route. Each domain supplies its own screens with the operations
+they need.
+
 ## Run two accounts side by side
 
 Both accounts have a document called `notes`. Each editor should update only its own preview,
@@ -162,7 +166,8 @@ and preview should still show **Recipes**. Reloading resets both stores.
 
 Call the factory once per configuration. Two mounts of `work.Editor` share services and retain
 independent actors. Moving either editor under another layout preserves its storage choice.
-A layout that only arranges children needs no service arguments.
+A layout that only arranges children needs no service arguments. A feature that uses only props
+can export its component directly.
 
 ### Keep reads and writes on the same document
 
@@ -206,8 +211,8 @@ An edit should stay visible after the write fails. The preview keeps the last co
 
 ### Split a feature across modules
 
-Keep `documents` as the function the application calls. Move each component into its own factory
-when the feature grows. Supply the smallest contract that each factory needs.
+Keep `documents` as the function the application calls. Extract a factory when a group of
+components needs its own dependencies. The consuming module declares its input type.
 
 ```text
 documents({ client, store })
@@ -215,14 +220,22 @@ documents({ client, store })
 └── preview({ client, read })  → Preview
 ```
 
-Here `read(id)` returns `file(id).read`. The preview can observe the cache without receiving
-the store's write method. A parent can pass `<work.Editor id="notes" />` through a layout slot
-without passing `client` or `store` through that layout.
+Here `read(id)` returns `file(id).read`. Pass `preview({ client, read })` a new object with just
+those fields. TypeScript allows objects with extra properties, so narrowing the parameter type
+alone would still pass the original object at runtime. The preview has no storage write method.
+The store remains responsible for authorization.
+
+For a new requirement, change the consumer's input type first. If the domain already owns the
+operation, supply it at the factory call. An operation shared by several domains belongs at
+their nearest common owner. For example, [closing a ticket](./application-composition.md#coordinate-delivery-and-closing-a-ticket)
+needs a way to flush pending replies. It can borrow that operation without owning the outbox.
 
 ## Keep a session across screens
 
 Use a session when a second screen must see unsaved changes or a draft must survive navigation.
-The page that opens the document owns the actor. Each mounted reader borrows it.
+The owner must outlive every screen that needs the session. In this example the page owns
+the actor and the editor can disappear. If the page itself can disappear during a save, move
+`open` and `close` to the [account or workflow owner](./application-composition.md#assign-an-owner-to-every-resource).
 
 Start from the original demo. Change `import type * as f` to `import * as f`. Add `actor` to the
 import from `@understudy-build/fsm/dom`. Inside `documents`, replace `return { Editor, Preview }`
@@ -309,9 +322,9 @@ The application owns the query client across all documents.
   `source` or `query`. A closure alone creates no subscription. Bind callbacks to the values
   and actor visit that produced them, including across an `await`.
 - **Diagnostics.** TypeScript checks missing and incompatible service arguments at factory calls.
-  The proposed compiler should flag known eager starts such as `client.mount()` during render
-  preparation and identify the source expression. It must preserve ordinary calls when it cannot
-  prove what a factory captures.
+  The proposed [compiler](./rendering-framework.md#compile-component-factories-and-lazy-routes)
+  should flag known resource starts during preparation. The [development inspector](./rendering-framework.md#explain-a-commit)
+  should distinguish the supplying factory from the owner that releases the resource.
 
 ## Acceptance criteria
 
@@ -324,8 +337,10 @@ The application owns the query client across all documents.
 | Hide and remount a borrowed editor during debounce                 | The status follows one actor and the write runs once. Closing the document stops the actor.  |
 | Abandon a prepared subtree                                         | It starts no tasks or fetches and leaves the committed readers intact.                       |
 | Extract both components into separate modules                      | The same interactions pass. Unmounting every reader leaves zero query observers.             |
+| Require an existing account operation in one lazy screen           | The error and fix stay at the domain's factory call. Other screens remain unchanged.         |
 
-The tradeoff is explicit assembly. An independently loaded plugin needs its dependencies passed
-at its entry point. Reconsider a compiler-managed environment if real plugin or nested layout
-code repeatedly has to forward services through unrelated factories. The initial renderer adds
-no provider syntax, dependency registry or runtime lookup.
+The tradeoff is explicit assembly. An independently loaded plugin needs its dependencies at its
+entry point. Start by binding shared tools such as formatting and localization in a UI factory.
+Pass a changing locale through `source`. Reconsider a compiler-managed environment if unrelated
+factories still have to forward the same services. The initial renderer adds no provider syntax,
+dependency registry or runtime lookup.

@@ -87,6 +87,10 @@ work must survive navigation or appear in several places. Both return the existi
 [typed view](../docs/api.md#narrow-a-live-view). A direct event binding such as
 `onClick={retry}` sends no payload. Use a native handler to construct a payload from the event.
 
+For work that can finish with no screen mounted, [choose an owner outside the route](./application-composition.md#assign-an-owner-to-every-resource).
+For example, an account's outbox owns a reply until delivery or cancellation. The inbox and
+the delivery report can each release their subscriptions without ending the undo window.
+
 ### Keep a draft through a background refresh
 
 This component borrows a document session. Save it beside the [autosave machine](../examples/auto-save.ts).
@@ -242,9 +246,25 @@ and known transition writes. Connect source reads through derived values to text
 listeners, branches and keyed rows. Each binding carries its owner, active states and source
 location. Analyze independent actors separately to avoid enumerating every combination of states.
 
-Share code across equivalent components. Keep nodes, caches, handlers and subscriptions private
-to each mount. A component with complex control flow can reevaluate its pure expressions while
-retaining its owner. Extracting a child must preserve the behavior of the inline version.
+### Compile component factories and lazy routes
+
+Follow [component factories](./dependency-injection.md#split-a-feature-across-modules) through
+imports, return values and property access such as `work.Editor`. Share generated instructions
+across calls. Preserve the identity of each captured service, including intentional sharing.
+Each mount owns its DOM nodes, calculation results, handlers and subscriptions. Two mounts can
+read the same query cache while owning separate observers.
+
+A component with complex control flow can reevaluate its pure expressions while retaining its
+owner. Extracting a child must preserve the behavior of the inline version.
+
+Track dynamic imports as lazy edges in the graph. Analyze statically resolvable targets without
+turning them into eager imports. Loading a module once must still allow its factory to run with
+different accounts. If the target or its captures are opaque, preserve the original call,
+use conservative updates and report any unproven coverage as unknown.
+
+Flag known resource starts during preparation, such as a TanStack Query client's `mount()` in
+a component body. Identify the operation by its symbol and point to the source expression.
+The same call in application startup is valid.
 
 ### Compile control states to patches
 
@@ -340,6 +360,11 @@ tasks, watches or query fetches. Cleanup runs once in reverse registration order
 after a failure. The renderer cannot roll back actor transitions, external effects or errors during
 DOM writes, refs or startup.
 
+An asynchronous route import happens before the renderer receives the new page. The
+[navigation owner](./application-composition.md#load-domains-and-screens-independently) must
+discard stale results and errors before calling `mount`. Calling the previous root's disposer
+ends its lifetime. A failed mount cannot restore a root the application already disposed.
+
 ### Reconcile and interrupt large lists
 
 Require stable, unique string or number keys within each list. Reject duplicates before publishing
@@ -371,8 +396,10 @@ Save does not handle "failed".
 ```
 
 Track each `machine()` or `actor()` binding by its origin. Follow aliases, props and imported
-children that receive that view. Combine evidence only for a proven shared origin. Two document
-sessions can have identical types while only one offers a retry button.
+children that receive that view. Combine evidence only for a proven shared origin within the
+same screen. A retry button on a different route cannot satisfy the current screen's obligation,
+even when both borrow the same actor. Two document sessions can have identical types while
+only one offers a retry button.
 
 | Result  | Build behavior                                                                                                                                  |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -404,7 +431,12 @@ covers the supplied data and schedules. Use browser tests for focus, hit testing
 The development inspector should connect a DOM node to its component, source expression, actor
 visit and last committed snapshot. Show which bindings ran, which values changed and which DOM
 writes followed. For a full refresh, explain why the compiler or runtime could not use a narrower
-plan. Keep this metadata out of the production runtime.
+plan.
+
+For a captured dependency, show the supplying factory call, the component that observes it
+and the resource owner when known. Distinguish an observer leaving from an actor stopping.
+If ownership lies outside the analyzed code, label it external. Keep this metadata out of
+the production runtime.
 
 ## Implementation plan
 
@@ -416,11 +448,17 @@ actor state and attaching to existing nodes.
 | Slice                               | Acceptance test                                                                                                                                                           |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1. Native compilation and coverage  | Compile a counter, `Save` and autosave with the Vite plugin. Removing Retry fails the build even when another session handles failure. A refused edit restores the input. |
-| 2. Composition and ownership        | Extract a child into another module. Preserve narrowing, input selection and local actors. Re-entry makes captured sends stale.                                           |
+| 2. Composition and ownership        | Extract a child into another module. Preserve narrowing, input selection and local actors. Keep two factory calls isolated. Re-entry makes captured sends stale.          |
 | 3. Query and transactions           | Share a request between editor and preview. Preserve an empty draft through a refetch. Abandoning a replacement starts no work.                                           |
 | 4. Transition and collection plans  | Toggle a Fieldnotes row without refiltering. Edit one Roastery quantity and update the line and dependent totals. Reordering retains row identity.                        |
 | 5. Interruptible preparation        | Replace 30,000 search results while typing and playing video. Publish only current results and let unrelated playback updates proceed.                                    |
-| 6. Inspection and behavioral checks | Trace a text write to its source. Reproduce a miswired Retry control and a checkout with no exit.                                                                         |
+| 6. Inspection and behavioral checks | Trace a text write to its source and a borrowed service to its owner. Reproduce a miswired Retry control and a checkout with no exit.                                     |
+
+Run the [application composition checks](./application-composition.md#what-the-prototypes-established)
+against a split production build. Delay a route import and navigate elsewhere. A late success
+or failure must leave the new page intact. Repeat after shutdown and verify that no page mounts.
+Verify that the initial bundle excludes unopened screens and that coverage still checks their
+statically resolvable bindings.
 
 Run the same interactions against conservative and optimized builds. Compare visible output,
 enabled controls, node identity, focus, selection, task starts and cleanup. Exercise both source
