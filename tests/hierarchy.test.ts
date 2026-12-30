@@ -278,6 +278,37 @@ test("history is stored beside the data, so a mapper and a schema only see their
   expect(idle.next.resume().state).toBe("open.edit")
 })
 
+test("history of one group survives a visit to another", () => {
+  const pages = { first: { turn: "second" }, second: {} } as const
+  const desk = f.machine("away", {
+    away: { mail: history("mail"), notes: history("notes") },
+    mail: nest("first", pages)({ leave: "away" }),
+    notes: nest("first", pages)({ leave: "away" }),
+  })
+  const app = f.actor(desk)
+  for (const event of ["mail", "turn", "leave", "notes", "leave", "mail"])
+    expect(app.attempt(event as never)).toMatchObject({ status: "accepted" })
+  expect(app.get()).toMatchObject({
+    state: "mail.second",
+    history: { mail: { state: "mail.second" }, notes: { state: "notes.first" } },
+  })
+  app.stop()
+})
+
+test("a group names the state or the row that it cannot use", () => {
+  const start = (states: object, initial = "x") =>
+    f.machine("active", { active: nest(initial as "x", states as { x: {} })() })
+  expect(() => start({ x: {} }, "y")).toThrow("Unknown group initial state y")
+  expect(() => start({ x: {}, "y.z": {} })).toThrow("Expected a single state name: y.z")
+  expect(() => start({ x: {}, "": {} })).toThrow("Expected a single state name: ")
+  expect(() => start({ x: [] })).toThrow('Expected an event table for "active.x"')
+  expect(() => f.machine("active", { active: nest("x", { x: {} })([] as never) })).toThrow(
+    'Expected an event table for "active"',
+  )
+  const lost = { active: nest("x", { x: {} })({ go: history("gone") }) }
+  expect(() => f.machine("active", lost as never)).toThrow("Unknown history group gone")
+})
+
 test("malformed nested handlers identify the failing row", () => {
   // @ts-expect-error a null branch is invalid JavaScript input
   expect(() => f.machine("active", { active: nest("x", { x: { go: null } })() })).toThrow(

@@ -99,9 +99,14 @@ export type Actions<
   >
 }
 
+declare const measured: unique symbol
+// Measuring any parameter but the output compares the whole view. The optional member is always empty.
+// It only marks that measurement as unreliable, so that handles with different arguments are still
+// compared member by member.
 /** A borrowed actor can receive events but only its owner controls its lifetime. */
-export interface ActorRef<out S extends Snapshot, E extends Event, in out T, out O, out R>
+export interface ActorRef<out S extends Snapshot, in out E extends Event, in out T, O, out R>
   extends Readable<S>, Receiver<E> {
+  readonly [measured]?: { readonly [K in keyof O & ""]?: unknown }
   /** The current state with its sends. A send of an older state returns stale. */
   readonly view: MachineView<S, E, T>
   /** Deliver a message from outside, such as a socket or a queue. Use view.send for known events. */
@@ -116,9 +121,9 @@ export interface Observable<S> {
 
 export interface Actor<
   out S extends Snapshot,
-  E extends Event,
+  in out E extends Event,
   in out T,
-  out O,
+  O,
   out R,
 > extends ChildRef<S, E, T, O, R> {
   /** End the actor: cancel work, drop subscriptions and pending events. The last state survives. */

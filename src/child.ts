@@ -43,7 +43,7 @@ import type {
 } from "./work.js"
 
 /** Borrowed handles expose declared children at every depth. */
-export interface ChildRef<out S extends Snapshot, E extends Event, in out T, out O, out R>
+export interface ChildRef<out S extends Snapshot, in out E extends Event, in out T, O, out R>
   extends ActorRef<S, E, T, O, R>, Observable<S> {
   readonly children: Children<T>
 }

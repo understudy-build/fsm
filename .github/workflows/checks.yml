@@ -1,0 +1,98 @@
+# What has to pass before a merge and before a release. CI and Release call it.
+name: Checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: static
+            run: pnpm format:check && pnpm lint && pnpm fallow && pnpm typecheck
+          - name: unit 1/3
+            run: pnpm test:unit --shard=1/3
+          - name: unit 2/3
+            run: pnpm test:unit --shard=2/3
+          - name: unit 3/3
+            run: pnpm test:unit --shard=3/3
+          - name: built files 1/3
+            run: pnpm test:dist --shard=1/3
+          - name: built files 2/3
+            run: pnpm test:dist --shard=2/3
+          - name: built files 3/3
+            run: pnpm test:dist --shard=3/3
+          - name: compiled components
+            run: pnpm test:compiler
+          - name: scheduler model
+            run: pnpm test:model
+          - name: budgets
+            run: pnpm bench:size && pnpm bench:types
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: ${{ matrix.run }}
+
+  package:
+    name: package (${{ matrix.compiler }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The aliases in package.json: TypeScript 5.9, 6.0 and 7.1.
+        compiler: [ts5, ts6, typescript]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm test:package ${{ matrix.compiler }}
+
+  peers:
+    name: oldest frameworks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm test:peers
+
+  browser:
+    name: ${{ matrix.browser }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    # The image holds the browsers and their system packages, which apt can take minutes to fetch. Keep
+    # its version equal to the one of playwright in package.json.
+    container: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm test:browser --project ${{ matrix.browser }}
+        env:
+          # Firefox refuses a home directory that belongs to another user.
+          HOME: /root
+      - if: matrix.browser == 'chromium'
+        run: pnpm test:desk
+      - run: pnpm test:relay
+        env:
+          HOME: /root
+          RELAY_BROWSER: ${{ matrix.browser }}

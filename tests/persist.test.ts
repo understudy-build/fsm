@@ -356,6 +356,31 @@ it("requires per-state overrides for f.data and entry-transforming f.schema rows
   expect(migrated).toEqual({ status: "ok", value: { state: "scheduled", data: { at } } })
 })
 
+it("rejects what a machine without history or data does not save", () => {
+  const light = f.machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
+  const restore = (value: unknown) => snapshot(light).restore(file(value))
+  expect(restore({ state: "off", color: "red" })).toMatchObject({
+    status: "invalid",
+    issues: [{ path: ["color"], message: "Unexpected field" }],
+  })
+  expect(restore({ state: "off", data: 1 })).toMatchObject({
+    status: "invalid",
+    issues: [{ path: ["data"], message: 'Unexpected data for "off"' }],
+  })
+  expect(restore({ state: "off", history: {} })).toMatchObject({
+    status: "invalid",
+    issues: [{ path: ["history"], message: "Unexpected field" }],
+  })
+})
+
+it("names a state schema that it cannot use", () => {
+  const field = f.machine({ state: "open", data: "" }, { open: f.data<string> })
+  const withState = (open: unknown) => () => snapshot(field, { states: { open } } as never)
+  expect(withState({ schema: z.string() })).toThrow('Expected an encode function for state "open"')
+  expect(withState({ encode: String })).toThrow("Expected Standard Schema v1")
+  expect(withState(null)).toThrow("Expected Standard Schema v1")
+})
+
 it("automatically validates and normalizes history on nested history machines", () => {
   const pageSchema = z.strictObject({ page: z.number().int().min(1) })
   const book = f.machine("closed", {
@@ -381,6 +406,7 @@ it("automatically validates and normalizes history on nested history machines", 
     status: "invalid",
     issues: [{ path: ["history", "unknown"] }],
   })
+  expect(closedWith([])).toMatchObject({ status: "invalid", issues: [{ path: ["history"] }] })
   expect(closedWith({ open: { state: "closed" } })).toMatchObject({
     status: "invalid",
     issues: [{ path: ["history", "open", "state"] }],
@@ -531,7 +557,8 @@ it("asyncPersister serializes concurrent writes, coalesces throttled edits, and 
     },
   }
 
-  expect(() => asyncPersister(storage, codec, { throttleMs: -1 })).toThrow(RangeError)
+  for (const throttleMs of [-1, NaN, Infinity, "50" as never])
+    expect(() => asyncPersister(storage, codec, { throttleMs })).toThrow(RangeError)
   const store = asyncPersister(storage, codec, { throttleMs: 50 })
   expect(await store.load("doc")).toEqual({ status: "missing" })
 
@@ -688,6 +715,86 @@ describe("changes to one async entry", () => {
     expect(disk.entries.get("draft")).toBe(text("b"))
   })
 
+  it("starts no write while an explicit save is still on its way", async () => {
+    const disk = slowStorage()
+    const store = asyncPersister(disk.storage, snapshot(note))
+    const app = editor("a")
+    const binding = store.attach(app, "draft")
+    const saved = store.save("draft", { state: "editing", data: "b" })
+    disk.land()
+    await vi.waitFor(() => expect(disk.writing).toBe(1))
+    app.view.send.type("c")
+    expect(disk.writing).toBe(1)
+    disk.land()
+    await saved
+    await vi.waitFor(() => expect(disk.writing).toBe(1))
+    disk.land()
+    await binding.flush()
+    expect(disk.entries.get("draft")).toBe(text("c"))
+  })
+
+  it("follows the actor of a component only until it unmounts", async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    const { map, storage } = memorySyncStorage()
+    const app = editor("a")
+    const unmount = asyncPersister(storage, snapshot(note))
+      .bind("draft")
+      .attach(app, { moved: false })
+    app.view.send.type("b")
+    unmount()
+    app.view.send.type("c")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(map.get("draft")).toBe(text("b"))
+  })
+
+  it.each(["save", "flush"] as const)(
+    "a %s during the throttle keeps the next write waiting, however slow it lands",
+    async (way) => {
+      vi.useFakeTimers()
+      onTestFinished(() => void vi.useRealTimers())
+      const disk = slowStorage()
+      const store = asyncPersister(disk.storage, snapshot(note), { throttleMs: 250 })
+      const app = editor("a")
+      const binding = store.attach(app, "draft")
+      disk.land()
+      await vi.advanceTimersByTimeAsync(10)
+      app.view.send.type("b")
+      const early = way === "flush" ? binding.flush() : store.save("draft", app.get())
+      expect(disk.writing).toBe(1)
+      await vi.advanceTimersByTimeAsync(1000)
+      app.view.send.type("c")
+      expect(disk.writing).toBe(1)
+      disk.land()
+      await vi.advanceTimersByTimeAsync(250)
+      disk.land()
+      await early
+      expect(disk.entries.get("draft")).toBe(text("c"))
+    },
+  )
+
+  it("flushes a change that waits for its turn, and spaces the writes after it again", async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    const { map, storage } = memorySyncStorage()
+    const app = editor("a")
+    const store = asyncPersister(storage, snapshot(note), { throttleMs: 250 })
+    const binding = store.attach(app, "draft")
+    await vi.advanceTimersByTimeAsync(10)
+    app.view.send.type("b")
+    expect(map.get("draft")).toBe(text("a"))
+    await binding.flush()
+    expect(map.get("draft")).toBe(text("b"))
+
+    app.view.send.type("c")
+    await vi.advanceTimersByTimeAsync(10)
+    app.view.send.type("d")
+    await vi.advanceTimersByTimeAsync(200)
+    expect(map.get("draft")).toBe(text("c"))
+    await vi.advanceTimersByTimeAsync(50)
+    expect(map.get("draft")).toBe(text("d"))
+  })
+
   it("spaces writes by throttleMs even when each one lands before the next edit", async () => {
     vi.useFakeTimers()
     onTestFinished(() => void vi.useRealTimers())
@@ -717,6 +824,15 @@ describe("changes to one async entry", () => {
       [250, text("10")],
     ])
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+it("reads undefined as a missing entry, as a plain map answers", async () => {
+  const light = f.machine("off", { off: { toggle: "on" }, on: { toggle: "off" } })
+  const storage = { getItem: () => undefined, setItem() {} } as unknown as SyncStorage
+  expect(persister(storage, snapshot(light)).load("light")).toEqual({ status: "missing" })
+  expect(await asyncPersister(storage, snapshot(light)).load("light")).toEqual({
+    status: "missing",
   })
 })
 

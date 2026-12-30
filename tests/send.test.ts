@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { expect, expectTypeOf, it } from "vitest"
 import { reactive } from "vue"
 
-import { observe } from "../src/compose.js"
+import { child, observe } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { simulate, virtualClock } from "../src/verify.js"
 import { emit, waitFor, when } from "../src/workflow.js"
@@ -609,5 +609,55 @@ it("the results of a send and of its tasks are strictly equal to plain records",
     equal(late, { status: "stale" })
   }
   expect(Object.keys(step!)).toEqual(["status", "kind", "state", "outputs"])
+  app.stop()
+})
+
+it("keeps following a task that runs when a later send exceeds the step limit", async () => {
+  const save = Promise.withResolvers<number>()
+  const form = f.machine("draft", {
+    draft: { submit: "saving" },
+    saving: { bump: f.stay(), save: f.task(f.data<number>, { done: "saved", fail: "draft" }) },
+    saved: {},
+  })
+  const app = f.actor(form, { tasks: { save: () => save.promise }, maxSteps: 8 })
+  const step = app.view.send.submit!()
+  const leave = app.subscribe(() => app.attempt("bump"))
+  expect(() => app.attempt("bump")).toThrow("exceeded 8 synchronous steps")
+  leave()
+  save.resolve(7)
+  expect(await step.tasks.save).toEqual({ status: "done", value: 7 })
+  expect(app.get()).toEqual({ state: "saved", data: 7 })
+})
+
+it("follows a task whose name another state gives to a timer", async () => {
+  const trip = f.machine("home", {
+    home: {
+      go: [f.to("waiting", (_, now: boolean) => (now ? f.skip : undefined)), "driving"],
+    },
+    waiting: { ride: f.after(1_000, "home") },
+    driving: { ride: f.task({ done: "home", fail: "home" }) },
+  })
+  const app = f.actor(trip, { tasks: { ride: async () => {} }, clock: virtualClock() })
+  expect(await app.view.send.go!(true).tasks.ride).toEqual({ status: "done", value: undefined })
+  expect(await app.view.send.go!(false).tasks.ride).toEqual({ status: "skipped" })
+  app.stop()
+})
+
+it("cancels a task that the step limit kept from starting, beside a child", async () => {
+  const lamp = f.machine("off", { off: { flip: "on" }, on: {} })
+  const form = f.machine("draft", {
+    draft: { check: f.stay(), submit: "saving" },
+    saving: { bump: f.stay(), save: f.task({ done: "draft", fail: "draft" }), lamp: child(lamp) },
+  })
+  const app = f.actor(form, { tasks: { save: async () => {} }, maxSteps: 8 })
+  const saves: Promise<unknown>[] = []
+  const leave = app.subscribe(() => {
+    const { view } = app
+    if (view.is("draft")) saves.push(view.send.submit().tasks.save)
+    else app.attempt("bump")
+  })
+  expect(() => app.attempt("check")).toThrow("exceeded 8 synchronous steps")
+  leave()
+  expect(await Promise.all(saves)).toEqual([{ status: "cancelled" }])
   app.stop()
 })

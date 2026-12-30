@@ -481,6 +481,31 @@ test("an attached store learns of work that starts with the first subscriber", (
   app.stop()
 })
 
+test("an attached store writes once for each commit", () => {
+  const { entries, saved } = shelf()
+  let writes = 0
+  const storage: persist.SyncStorage = {
+    getItem: () => null,
+    setItem(key, value) {
+      writes++
+      entries.set(key, value)
+    },
+  }
+  const clock = clockAt(0)
+  const app = f.actor(session, { clock })
+  persist.persister(storage, persist.tree(session)).attach(app, "k")
+  expect(writes).toBe(1)
+  app.view.send.touch!()
+  expect(writes).toBe(2)
+  app.view.send.leave!()
+  expect(writes).toBe(3)
+  clock.advance(5)
+  app.view.send.back!()
+  expect(writes).toBe(4)
+  expect(saved()).toEqual([{ name: "expiry", due: 105 }])
+  app.stop()
+})
+
 test("a recording that starts beside a running timer reproduces it", () => {
   const model = f.machine("on", {
     on: { ping: f.stay(), limit: f.after(100, "off") },

@@ -442,7 +442,7 @@ second.app.stop()
 | `deadline`                              | Keeps its timestamp                                                                               |
 | A call started with `f.start`           | Never replayed. Reconcile any unanswered write with its server.                                   |
 | A resource's `run`                      | Waits for the new supply and resumes unfinished work with its saved `runId`.                      |
-| `acquire`, `watch`                      | Starts again, since a receipt or connection belongs to the old process                            |
+| `acquire`, `watch`                      | Reacquires resources and [restarts watches](activities.md#keep-live-handles-out-of-state)         |
 | Work of children and regions            | Follows the same rules                                                                            |
 
 - The task itself starts from the beginning, so a write can reach the server twice. `runId` lets the server recognize it: the ID stays the same for one run and differs for a retry that enters the state again. Every item of a `batch` gets the ID of the batch, so combine it with `id`.

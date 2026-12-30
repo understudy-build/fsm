@@ -41,6 +41,13 @@ children.keyed?.get("a")?.view.send.rename?.()
 void children.single?.size
 // @ts-expect-error each key has its own child
 void children.keyed?.view
+// Listing keyed children infers from each handle or view, and must keep its exact type.
+const tabs = children.keyed ?? new Map<never, never>()
+const listed = [...tabs].map(([key, item]) => ({ key, item }))
+same<typeof listed, { key: "a" | "b"; item: ChildOf<typeof tab> }[]>(true)
+for (const { item } of listed) item.view.send.rename?.()
+// @ts-expect-error a listed child sends only the events of its machine
+for (const { item } of listed) item.view.send.hide?.()
 f.actor(grouped).children.shared?.view.send.hide?.()
 f.actor(nested).children.player?.children.single?.view.send.hide?.()
 
@@ -52,6 +59,11 @@ export function usePlayer() {
   keyed?.get("a")?.send.rename?.()
   same<NonNullable<typeof single>, f.ViewOf<typeof panel>>(true)
   same<NonNullable<typeof keyed>, Each<f.ViewOf<typeof tab>>>(true)
+  const shown = [...(keyed ?? [])].map(([key, item]) => ({ key, item }))
+  same<typeof shown, { key: "a" | "b"; item: f.ViewOf<typeof tab> }[]>(true)
+  for (const { item } of shown) if (item.is("edited")) item.send.save()
+  // @ts-expect-error a listed view must be narrowed before an event of one state
+  for (const { item } of shown) item.send.save()
   // @ts-expect-error a single child is not a map
   void single?.size
   // @ts-expect-error each key has its own child

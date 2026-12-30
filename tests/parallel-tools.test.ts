@@ -14,6 +14,7 @@ import {
   verify,
   virtualClock,
 } from "../src/verify.js"
+import { emit } from "../src/workflow.js"
 
 const upload = f.machine("idle", {
   idle: { start: "sending" },
@@ -220,4 +221,26 @@ it("writes each commit of a region through a persister", () => {
   expect(store.load("desk")).toEqual({ status: "ok", value: app.get() })
   leave()
   app.stop()
+})
+
+it("collects the outputs of every region in a simulation", () => {
+  const bell = f.machine("off", {
+    off: { press: f.to("on", () => emit(undefined, "ding")) },
+    on: {},
+  })
+  const buzzer = f.machine("off", {
+    off: { press: f.to("on", () => emit(undefined, "bzz")) },
+    on: {},
+  })
+  const sim = simulate(
+    f.machine("door", {
+      door: parallel({ bell, buzzer })({
+        reset: f.stay(() => ({ bell: { state: "off" }, buzzer: { state: "off" } })),
+      }),
+    }),
+  )
+  sim.send("press")
+  sim.send("reset")
+  expect(sim.outputs).toEqual(["ding", "bzz"])
+  expect(sim.children.bell!.outputs).toEqual(["ding"])
 })

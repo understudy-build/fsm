@@ -4,14 +4,25 @@ import { expect } from "vitest"
 import * as f from "../../src/index.js"
 import { tree } from "../../src/persist.js"
 import { virtualClock } from "../../src/verify.js"
-import { build, events, World, type Settled, type Spec, type Tree } from "./work.js"
+import { same } from "./same.js"
+import {
+  build,
+  events,
+  isPair,
+  pair,
+  World,
+  type Pair,
+  type Settled,
+  type Spec,
+  type Tree,
+} from "./work.js"
 
 // A live actor next to the interpreter of its description. Every command reaches the actor first,
 // so a command that throws leaves the interpreter where it was.
 
 export type Command =
   | { kind: "send"; at: number; event: string }
-  | { kind: "stale"; event: string }
+  | { kind: "stale"; at: number; event: string }
   | { kind: "settle"; at: number; value: number | "error" }
   | { kind: "advance"; ms: number }
   | { kind: "pause" | "resume" | "restart" }
@@ -29,7 +40,10 @@ export const commands: readonly fc.WeightedArbitrary<Command>[] = [
   { weight: 11, arbitrary: settle(fc.constantFrom(0, 1, 2)) },
   { weight: 4, arbitrary: settle(fc.constant("error")) },
   { weight: 9, arbitrary: fc.record({ kind: kind("advance"), ms: fc.constantFrom(5, 10, 25) }) },
-  { weight: 3, arbitrary: fc.record({ kind: kind("stale"), event: fc.constantFrom(...events) }) },
+  {
+    weight: 3,
+    arbitrary: fc.record({ kind: kind("stale"), at, event: fc.constantFrom(...events) }),
+  },
   ...(["pause", "resume", "restart"] as const).map((name) => ({
     weight: 2,
     arbitrary: fc.record({ kind: kind(name) }),
@@ -78,7 +92,14 @@ type Desk = {
   /** Every call, in order, with the number that it received. */
   readonly started: string[]
 }
-function services(spec: Spec, { path = "", ...desk }: Desk & { path?: string }): object {
+function services(spec: Spec | Pair, { path = "", ...desk }: Desk & { path?: string }): object {
+  if (isPair(spec))
+    return {
+      children: {
+        one: services(spec.one, { ...desk, path: "one/" }),
+        two: services(spec.two, { ...desk, path: "two/" }),
+      },
+    }
   const { calls, started } = desk
   const all = [...Object.values(spec.rows), spec.common].flatMap(({ work }) => work)
   const tasks = all.flatMap((found) =>
@@ -118,7 +139,7 @@ export const settled = (value: number | "error"): Settled =>
     : { status: "done", value: { n: value } }
 const flat = (path: string) => path.replaceAll(/\[\w\]/g, "")
 /** Let replies cross the promises between a service and its actor. */
-const flush = () => new Promise((resolve) => setImmediate(resolve))
+export const flush = () => new Promise((resolve) => setImmediate(resolve))
 
 type Step = { status: string; tasks: Record<string, Promise<unknown>> }
 type Sends = Record<string, () => Step>
@@ -136,14 +157,22 @@ export class Rig {
   private before
 
   constructor(
-    private readonly spec: Spec,
+    private readonly spec: Spec | Pair,
     private readonly options: { strike?: () => void; onError?: (cause: unknown) => void } = {},
   ) {
-    this.model = build(spec, options.strike)
+    this.model = isPair(spec) ? pair(spec, options.strike) : build(spec, options.strike)
     this.world = new World(spec)
     this.app = this.actor()
     this.leave = this.subscribe(this.app)
-    this.before = { view: this.app.view, visit: this.world.root.visit }
+    this.before = this.views()
+  }
+  /** What a caller can hold on to: the view of each open actor, and the visit that it belongs to. */
+  private views() {
+    const visits = this.visits()
+    return [...open(this.app)].map(([path, { view }]) => ({ path, view, visit: visits.get(path) }))
+  }
+  private visits() {
+    return new Map([...this.world.root.open()].map(({ path, visit }) => [path, visit]))
   }
   private actor(restore?: object) {
     const { clock, calls, started, spec } = this
@@ -173,13 +202,14 @@ export class Rig {
   /** The actor and the interpreter agree. */
   check() {
     const { app, calls, clock, started, world } = this
-    expect(shape(app)).toEqual(world.root.tree())
+    same(shape(app), world.root.tree())
     const running = calls.filter(({ signal }) => !signal.aborted)
-    expect(running.map(({ path, input }) => `${path} ${input.n}`).sort()).toEqual(
+    same(
+      running.map(({ path, input }) => `${path} ${input.n}`).sort(),
       [...world.pending.values()].map(({ path, n }) => `${flat(path)} ${n}`).sort(),
     )
-    expect(clock.next).toBe(world.next)
-    expect(started).toEqual(world.started.map(flat))
+    same(clock.next, world.next)
+    same(started, world.started.map(flat))
   }
 
   async run(next: Command) {
@@ -187,7 +217,7 @@ export class Rig {
       case "send":
         return this.send(next)
       case "stale":
-        return this.late(next.event)
+        return this.late(next)
       case "settle":
         return this.settle(next)
       case "advance":
@@ -222,11 +252,11 @@ export class Rig {
     }
   }
   /** Send through a view from an earlier check. */
-  private late(event: string) {
-    const { app, before, world } = this
-    const send = (before.view.send as unknown as Sends)[event]
-    if (send && before.visit !== world.root.visit) expect(send().status).toBe("stale")
-    this.before = { view: app.view, visit: world.root.visit }
+  private late({ at, event }: { at: number; event: string }) {
+    const { path, view, visit } = this.before[at % this.before.length]!
+    const send = (view.send as unknown as Sends)[event]
+    if (send && visit !== this.visits().get(path)) expect(send().status).toBe("stale")
+    this.before = this.views()
   }
   private async settle({ at, value }: { at: number; value: number | "error" }) {
     const pending = [...this.world.pending.values()]
@@ -262,7 +292,7 @@ export class Rig {
     this.app = next
     this.leave = leave
     this.world.restart()
-    this.before = { view: this.app.view, visit: this.world.root.visit }
+    this.before = this.views()
   }
 
   /** Every open actor still decides events. */

@@ -109,3 +109,33 @@ it.skipIf(!Activity)(
     expect(screen.getByRole("button").textContent).toBe("paused pinned")
   },
 )
+
+it.skipIf(!Activity)("answers the sends of a region again once a hidden tree is back", async () => {
+  const clock = virtualClock()
+  const steps: unknown[] = []
+  function Play() {
+    const { children } = react.useMachine(player, { clock })
+    const { playback } = children
+    return (
+      <button
+        onClick={() =>
+          steps.push((playback.is("paused") ? playback.send.play() : playback.send.pause()).status)
+        }
+      >
+        {playback.state}
+      </button>
+    )
+  }
+  const tree = (mode: "visible" | "hidden") => (
+    <Activity mode={mode}>
+      <Play />
+    </Activity>
+  )
+  const { rerender } = render(tree("visible"))
+  await act(async () => rerender(tree("hidden")))
+  await act(async () => rerender(tree("visible")))
+  fireEvent.click(screen.getByRole("button", { name: "paused" }))
+  fireEvent.click(screen.getByRole("button", { name: "playing" }))
+  expect(steps).toEqual(["accepted", "accepted"])
+  expect(screen.getByRole("button").textContent).toBe("paused")
+})

@@ -936,3 +936,49 @@ test("startup and retention reuse each guard decision for the selected state", (
   expect(events).toEqual(["start", "stop"])
   app.stop()
 })
+
+test("an error that nobody handles reaches the host, and the actor goes on", () => {
+  vi.useFakeTimers({ toFake: ["queueMicrotask"] })
+  const app = actor(reader)
+  const seen: string[] = []
+  const failure = Error("observer")
+  app.subscribe(() => {
+    throw failure
+  })
+  app.subscribe(({ state }) => seen.push(state))
+  app.attempt("open")
+  expect(seen).toEqual(["loading"])
+  expect(() => vi.runAllTicks()).toThrow(failure)
+  app.stop()
+})
+
+test.each(["leaves", "stops the actor"])(
+  "a subscriber that %s keeps the later ones from hearing of the same commit",
+  (what) => {
+    const app = actor(reader)
+    const seen: string[] = []
+    let leave = () => {}
+    app.subscribe(() => (what === "leaves" ? leave() : app.stop()))
+    leave = app.subscribe(({ state }) => seen.push(state))
+    expect(app.attempt("open")).toMatchObject({ status: "accepted", state: "loading" })
+    expect(seen).toEqual([])
+    app.stop()
+  },
+)
+
+test("a send of an ended visit is stale at once, even while another event is being delivered", () => {
+  const app = actor(reader)
+  const { view } = app
+  const steps: unknown[] = []
+  app.subscribe(() => steps.push(view.send.open!()))
+  app.attempt("open")
+  expect(steps).toEqual([{ status: "stale" }])
+  app.stop()
+})
+
+test.each([0, -1, 1.5, NaN, Infinity])(
+  "a limit of %d synchronous steps is rejected",
+  (maxSteps) => {
+    expect(() => actor(reader, { maxSteps })).toThrow(RangeError)
+  },
+)

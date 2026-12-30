@@ -180,6 +180,13 @@ declare const varRef: ActorRef<VarSA, VarEAB, {}, VarOA, "r1">
 const _varRefS: ActorRef<VarSAB, VarEAB, {}, VarOA, "r1"> = varRef
 const _varRefE: ActorRef<VarSA, VarEA, {}, VarOA, "r1"> = varRef
 const _varRefOR: ActorRef<VarSA, VarEAB, {}, VarOA | VarOB, "r1" | "r2"> = varRef
+// Fewer events force a comparison of the members, which must still accept any wider output.
+const _varRefAny: ActorRef<VarSAB, VarEA, {}, unknown, unknown> = varRef
+declare const varRefSmall: ActorRef<VarSA, VarEA, {}, VarOA | VarOB, "r1">
+// @ts-expect-error an actor cannot gain an event
+const _varRefMoreE: ActorRef<VarSA, VarEAB, {}, VarOA | VarOB, "r1"> = varRefSmall
+// @ts-expect-error an actor cannot lose an output
+const _varRefLessO: ActorRef<VarSA, VarEA, {}, VarOA, "r1"> = varRefSmall
 declare const varChild: ChildRef<VarSA, VarEAB, {}, VarOA, "r1">
 const _varChildS: ChildRef<VarSAB, VarEAB, {}, VarOA, "r1"> = varChild
 const _varChildE: ChildRef<VarSA, VarEA, {}, VarOA, "r1"> = varChild
@@ -202,6 +209,9 @@ void [
   _varRefS,
   _varRefE,
   _varRefOR,
+  _varRefAny,
+  _varRefMoreE,
+  _varRefLessO,
   _varChildS,
   _varChildE,
   _varActorE,

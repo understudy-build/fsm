@@ -19,9 +19,17 @@
     "tests/unread.ts",
     // check.mjs copies it into each app.
     "tests/apps/places.ts",
+    // test:model lists them with a pattern.
+    "tests/model/*.tla.ts",
     // vitest.browser.config.ts includes these outside the node suite.
     "tests/browser/leaks.tsx",
     "tests/browser/native.tsx",
+    // vitest.nightly.config.ts names it as a setup file.
+    "tests/properties/traceless.ts",
+    // stryker.config.mjs names the first two, and the second loads the third.
+    "tests/shard.mjs",
+    "vitest.mutation.config.ts",
+    "tests/seed.ts",
     // The browser tests load it in place of intercept.ts.
     "tests/network/intercept.browser.ts",
     // Checked by the compiler and copied into the package check, never imported here.
@@ -32,6 +40,8 @@
   // Projects of their own, which install the packed library outside this repository.
   "ignorePatterns": ["tests/apps/*/**"],
   "ignoreDependencies": [
+    // test:model runs it through xargs.
+    "tla",
     // The package check runs these compilers by path.
     "ts5",
     "ts6",

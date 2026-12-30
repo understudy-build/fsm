@@ -515,6 +515,56 @@ describe("visits and work", () => {
   })
 })
 
+describe("a handle of a region", () => {
+  it("keeps its sends through a pause", () => {
+    const app = f.actor(player, { clock: virtualClock(), run: "observed" })
+    const leave = app.subscribe(() => {})
+    const { send } = app.children.playback!.view
+    leave()
+    app.subscribe(() => {})
+    expect(send.play!().status).toBe("accepted")
+    expect(app.get().data.playback.state).toBe("playing")
+    app.stop()
+  })
+
+  it("comes and goes in the view with the state that runs the region", () => {
+    const { app } = openVault()
+    const shown = () => Object.keys(app.view.children)
+    expect(shown()).toEqual(["download", "lock"])
+    app.view.send.close?.()
+    expect(shown()).toEqual([])
+    app.view.send.open?.()
+    expect(shown()).toEqual(["download", "lock"])
+    app.stop()
+  })
+
+  it("stops telling a subscriber that left, even within the same commit", () => {
+    const { app } = openVault()
+    const region = app.children.lock!
+    const seen: string[] = []
+    const tell = (name: string) => () => void seen.push(name)
+    let leave = () => {}
+    region.subscribe(() => leave())
+    leave = region.subscribe(tell("second"))
+    const done = region.subscribe(tell("third"))
+    app.view.send.shut?.()
+    done()
+    app.view.send.free?.()
+    expect(seen).toEqual(["third"])
+    app.stop()
+  })
+
+  it("tells nobody else once a subscriber stops the actor", () => {
+    const { app } = openVault()
+    const region = app.children.lock!
+    const seen: unknown[] = []
+    region.subscribe(() => app.stop())
+    region.subscribe((state) => seen.push(state))
+    expect(app.attempt("shut").status).toBe("accepted")
+    expect(seen).toEqual([])
+  })
+})
+
 describe("a declared contract", () => {
   it("checks the regions against it", () => {
     const door = f.machine("open", { open: { shut: "shut" }, shut: { lift: "open" } })
@@ -573,6 +623,33 @@ describe("the parent state", () => {
     expect(app.children.download!.get()).toEqual({ state: "idle" })
     expect(app.get().data).toMatchObject({ lock: { data: { uses: 1 } } })
     expect(send.shut!().status).toBe("accepted")
+    app.stop()
+  })
+
+  it("starts the work that a region shares between its states over with a new visit", () => {
+    const signals: AbortSignal[] = []
+    const feed = f.machine("quiet", {
+      live: group(
+        { quiet: { say: "loud" }, loud: { hush: "quiet" } },
+        { poll: f.task({ done: "quiet", fail: "quiet" }) },
+      ),
+    })
+    const app = f.actor(f.machine("on", { on: parallel({ feed })({ again: f.to("on") }) }), {
+      children: {
+        feed: {
+          tasks: {
+            poll(_, { signal }) {
+              signals.push(signal)
+              return new Promise(() => {})
+            },
+          },
+        },
+      },
+    })
+    app.view.send.say?.()
+    expect(signals).toHaveLength(1)
+    app.view.send.again?.()
+    expect(signals.map(({ aborted }) => aborted)).toEqual([true, false])
     app.stop()
   })
 

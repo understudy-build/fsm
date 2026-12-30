@@ -1,6 +1,6 @@
 {
   "name": "@understudy-build/fsm",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Typed TypeScript state machines with visit-bound actions, scoped work, and React, Vue, Solid and Svelte adapters.",
   "keywords": [
     "fsm",
@@ -119,7 +119,8 @@
     "test:unit": "pnpm build && vitest run",
     "test:dist": "pnpm build && vitest run --mode dist",
     "test:compiler": "vitest run --mode compiler",
-    "test:model": "tla tests/model/scheduler.tla.ts -workers 4",
+    "test:model": "ls tests/model/*.tla.ts | xargs -P 3 -n 1 tla -workers 1",
+    "test:mutate": "stryker run",
     "build:relay": "pnpm build && tsrs --noEmit -p desk && vite build --config desk/vite.config.ts",
     "demo:relay": "pnpm build:relay && node desk/serve.ts",
     "test:relay": "pnpm build:relay && node --test \"desk/**/*.test.ts\" desk/check.mjs",
@@ -147,6 +148,9 @@
     "@changesets/cli": "3.2.0",
     "@jridgewell/sourcemap-codec": "1.6.0",
     "@solidjs/web": "2.0.6",
+    "@stryker-mutator/core": "10.3.0",
+    "@stryker-mutator/typescript-checker": "10.3.0",
+    "@stryker-mutator/vitest-runner": "10.3.0",
     "@sveltejs/vite-plugin-svelte": "7.4.0",
     "@tanstack/query-core": "5.108.11",
     "@testing-library/dom": "10.4.2",

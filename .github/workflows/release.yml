@@ -11,8 +11,15 @@ permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
+  # By default a newer push cancels the run that waits, and a cancelled publish may never run again.
+  queue: max
 
 jobs:
+  checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/checks.yml
+
   select-mode:
     runs-on: ubuntu-latest
     outputs:
@@ -55,6 +62,20 @@ jobs:
           # @changesets/changelog-github reads it to link each entry's pull request.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # GitHub holds the pull_request runs of a branch pushed with GITHUB_TOKEN until someone approves
+  # them. A dispatched run starts at once, and reports to the pull request with a commit status.
+  dispatch:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run ci.yml --ref changeset-release/main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
   pack:
     if: needs.select-mode.outputs.mode == 'publish'
     needs: select-mode
@@ -73,7 +94,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      - run: pnpm build
       - id: pack
         uses: changesets/action/pack@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
@@ -86,8 +107,15 @@ jobs:
       contents: read
     uses: ./.github/workflows/apps.yml
 
+  nightly:
+    if: needs.select-mode.outputs.mode == 'publish'
+    needs: select-mode
+    permissions:
+      contents: read
+    uses: ./.github/workflows/nightly.yml
+
   publish:
-    needs: [pack, apps]
+    needs: [checks, pack, apps, nightly]
     runs-on: ubuntu-latest
     environment: prod
     permissions:
