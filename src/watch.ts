@@ -1,21 +1,25 @@
 import {
+  activation,
   home,
+  keyOf,
   reply,
-  select,
   takeWatch,
   type Choice,
   type Context,
   type Field,
   type Match,
+  type Need,
   type Outcome,
   type Provider,
   type Spec,
   type WatchPlan,
+  implementation,
 } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { BatchFailure, Item } from "./batch.js"
 import { expand } from "./graph.js"
 import { manage } from "./lifetime.js"
+import { select, take } from "./loan.js"
 import { bind, runtime, invalid, message, type IsVoid } from "./model.js"
 import { perKey } from "./select.js"
 import { schedule, type Host, type Launch, type Launcher } from "./work.js"
@@ -124,14 +128,12 @@ function attachCleanup(
     signal,
     report,
     notify,
-    current,
-    onError,
+    fail,
   }: {
     signal: AbortSignal
     report: (cause: unknown) => void
     notify: <A>(handle: (value: A) => void, value: A) => void
-    current: () => boolean
-    onError: (cause: unknown) => void
+    fail: (cause: unknown) => void
   },
 ) {
   function settle(value: unknown) {
@@ -146,11 +148,7 @@ function attachCleanup(
     "then" in result &&
     typeof result.then === "function"
   ) {
-    void Promise.resolve(result)
-      .then(settle, (cause: unknown) => {
-        if (current()) onError(cause)
-      })
-      .catch(report)
+    void Promise.resolve(result).then(settle, fail).catch(report)
   } else settle(result)
 }
 
@@ -176,10 +174,15 @@ function startWatch(
   const { host, launch, id, push, reject } = options
   const { signal, run } = launch
   const { opts, get, report, notify } = host
-  const current = () => !run.over
+  const current = () => !run.over && !signal.aborted
+  // Without a route for it, a failure goes to `onError`.
+  const fail = (cause: unknown) => {
+    if (current()) (reject ?? report)(cause)
+  }
   const channel: Record<string, unknown> = {
     ...(id !== undefined && { id }),
     signal,
+    fail,
     get: readVisit(signal, current, () => get().data),
   }
   if (push) {
@@ -187,30 +190,29 @@ function startWatch(
     channel.after = (ms: number, value?: unknown) =>
       schedule(ms, { signal, clock: opts?.clock, fire: () => push(value) })
   }
-  if (reject) channel.fail = reject
-  const onError = reject ?? report
+  // Borrowed work finds what it holds here.
+  Object.defineProperty(channel, activation, { value: run })
   try {
     attachCleanup(fn(input, channel), {
       signal,
       report,
       notify,
-      current,
-      onError,
+      fail,
     })
   } catch (cause) {
-    if (current()) onError(cause)
+    fail(cause)
   }
 }
 
 function bindWatch(this: WatchPlan, host: Host): Launcher {
   const { control } = host
-  const { name, input, keys, each, fail } = this
-  const fn = control ? undefined : takeWatch(host, name)
+  const { name, keys, each, fail } = this
+  const fn = control ? undefined : takeWatch(host, this)
   return (data, launch) => {
     const { signal, send, run } = launch
     // A keyed watch runs once per key, and tags its replies with it.
     const id = keys && (run.key as Key)
-    const arg = keys ? id : input === undefined ? data : select(data, input)
+    const arg = keys ? id : take(this, data)
     const push = each
       ? (value?: unknown) => {
           if (!run.over) send(message(each, keys ? { id, value } : value), true)
@@ -269,6 +271,15 @@ export function watch<S, const I extends KeysArg<S>, const R>(
 >
 export function watch(first?: unknown, second?: unknown): unknown {
   if (first === undefined) return watch
+  return stream(first, second)
+}
+
+/** A watch that brings its own runner takes what it borrows with it. */
+export function stream(
+  first: unknown,
+  second?: unknown,
+  own?: { readonly runner: unknown; readonly needs: Need },
+) {
   const keyed = typeof first === "string" || typeof first === "function"
   const keys =
     typeof first === "string"
@@ -307,11 +318,7 @@ export function watch(first?: unknown, second?: unknown): unknown {
       }
       if (fail) reply(context, { event: fail, carries: false, choice: job.fail! })
       if (scope?.size) return
-      const {
-        input,
-        when,
-        key = input === undefined ? undefined : (data: unknown) => select(data, input),
-      } = job
+      const { input, when } = job
       jobs.push(
         Object.freeze({
           ...home(context),
@@ -320,8 +327,9 @@ export function watch(first?: unknown, second?: unknown): unknown {
           kind: "watch",
           [runtime]: manage,
           [bind]: bindWatch,
+          ...(own && { needs: own.needs, [implementation]: own.runner }),
           input,
-          key,
+          key: keyOf(job, own?.needs.at),
           when,
           keys,
           each,

@@ -15,6 +15,7 @@ import type {
   Valid,
 } from "./author.js"
 import type { Rule } from "./automatic.js"
+import type { Call } from "./borrow.js"
 import type { Child, Join, DeclarationOf } from "./child.js"
 import type { Direct, Route } from "./edge.js"
 import type { compound } from "./graph.js"
@@ -216,19 +217,21 @@ type Cell<B, A, G> = B extends string
             ? B extends Stream<infer S, infer V, infer J>
               ? Stream<S, V, Spec<J, A, G>>
               : B
-            : B extends { readonly kind: "when" }
-              ? B extends Rule<infer C, infer S>
-                ? Rule<Branch<C, A, G>, S>
-                : B
-              : B extends { readonly kind: "timer" }
-                ? B extends Timer<infer C, infer S>
-                  ? Timer<Branch<C, A, G>, S>
+            : B extends Call<infer S, infer I, infer V, infer J>
+              ? Call<S, I, V, Spec<J, A, G>>
+              : B extends { readonly kind: "when" }
+                ? B extends Rule<infer C, infer S>
+                  ? Rule<Branch<C, A, G>, S>
                   : B
-                : B extends Child<infer M, infer D, infer S, infer K, infer Cond>
-                  ? Child<M, { [L in keyof D]: Branch<D[L], A, G> }, S, K, Cond>
-                  : B extends Join<infer M, infer D>
-                    ? Join<M, Target<D, A, G> & string>
+                : B extends { readonly kind: "timer" }
+                  ? B extends Timer<infer C, infer S>
+                    ? Timer<Branch<C, A, G>, S>
                     : B
+                  : B extends Child<infer M, infer D, infer S, infer K, infer Cond>
+                    ? Child<M, { [L in keyof D]: Branch<D[L], A, G> }, S, K, Cond>
+                    : B extends Join<infer M, infer D>
+                      ? Join<M, Target<D, A, G> & string>
+                      : B
         : Branch<B, A, G>
 
 // A shared declaration becomes a private event on each leaf, with a single service binding.

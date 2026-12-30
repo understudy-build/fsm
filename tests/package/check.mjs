@@ -101,7 +101,7 @@ const mistakes = {
     { only: unknownField },
   [`f.machine("a", { a: { go: "b" }, c: {}, b: f.on(${city}, { load: watch<number>()({ input: "cty", each: "c" }) }) })`]:
     { only: unknownField },
-  [`f.machine("a", { a: f.on(f.discard, { go: "b" }), b: f.on(${city}, { load: resource<number>()({ input: "cty", done: "a", fail: "a" }) }) })`]:
+  [`f.machine("a", { a: f.on(f.discard, { go: "b" }), b: f.on(${city}, { load: acquire<number>()({ input: "cty", done: "a", fail: "a" }) }) })`]:
     { only: unknownField },
   [`group({ b: f.on(${city}, { load: f.task({ input: "cty", done: "a", fail: "a" }) }) })`]: {
     only: unknownField,
@@ -423,6 +423,9 @@ try {
   write("adapter-contracts.ts", consumerSource("tests/adapter-contracts.ts"))
   write("inline-contracts.ts", consumerSource("tests/inline-contracts.ts"))
   write("work-contracts.ts", consumerSource("tests/work-contracts.ts"))
+  write("borrow-contracts.ts", consumerSource("tests/borrow-contracts.ts"))
+  write("match-contracts.ts", consumerSource("tests/match-contracts.ts"))
+  write("start-contracts.ts", consumerSource("tests/start-contracts.ts"))
   write("generic-contracts.ts", consumerSource("tests/generic-contracts.ts"))
   write("parallel-contracts.ts", consumerSource("tests/parallel-contracts.ts"))
   const inference = consumerSource("tests/inference-contracts.ts")
@@ -822,7 +825,7 @@ try {
   const setup = `
     import * as f from "@understudy-build/fsm"
     import { child, group, history, parallel } from "@understudy-build/fsm/compose"
-    import { resource, watch } from "@understudy-build/fsm/activities"
+    import { acquire, watch } from "@understudy-build/fsm/activities"
     import { emit, when } from "@understudy-build/fsm/workflow"
     import * as react from "@understudy-build/fsm/react"
     import * as vue from "@understudy-build/fsm/vue"

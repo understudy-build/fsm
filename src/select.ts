@@ -57,6 +57,16 @@ export function keeps({ group, from }: Home, state: string) {
   return group && from.has(state)
 }
 
+type Moved = Path & Snapshot & { readonly kind?: string }
+/** Only a group visited throughout an automatic path can keep its work across an entry. */
+function inside({ group, from }: Home, step: Moved) {
+  return group && !step[trail]?.path.some((edge) => !from.has(edge.from))
+}
+/** Whether the visit that owns the plan goes on after the step. */
+export function survives(plan: Home, step: Moved) {
+  return plan.from.has(step.state) && (step.kind !== "enter" || inside(plan, step))
+}
+
 /** Whether the map holds exactly these keys, in this order. */
 function listed(family: ReadonlyMap<unknown, unknown>, keys: readonly unknown[]) {
   if (family.size !== keys.length) return false
@@ -71,16 +81,14 @@ export function select<P extends Exclude<Plan, { kind: "parallel" }>, T>(
   { step, previous, input, closing, open }: Selection<P, T>,
 ): Runs<P, T> {
   const { state, data } = step
-  const path = step[trail]?.path
   const next: Runs<P, T> = new Map()
   for (const plan of plans) {
-    if (!plan.from.has(state)) continue
-    // Only a group visited throughout an automatic path can keep its work across an entry.
-    const inside = plan.group && !path?.some(({ from }) => !plan.from.has(from))
-    const kept = (step.kind !== "enter" || inside) && !(input && plan.debounce)
+    // A step starts a call. No state can select one.
+    if (!plan.from.has(state) || plan.asked) continue
+    const kept = survives(plan, step) && !(input && plan.debounce)
     const prior = kept ? previous?.get(plan) : undefined
     if (closing) {
-      if (prior && inside) next.set(plan, prior)
+      if (prior && inside(plan, step)) next.set(plan, prior)
     } else if (!plan.when || plan.when(data)) {
       const keys = plan.items?.(data) ?? [plan.key?.(data)]
       // Most commits keep every run of a plan. They keep its map too, so nothing compares runs.

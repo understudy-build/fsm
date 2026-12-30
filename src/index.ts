@@ -14,16 +14,29 @@ export {
   type Outcomes,
 } from "./author.js"
 export { after, task, run, type Request, type Timer, type Provider } from "./activity.js"
+export {
+  call,
+  resource,
+  type Call,
+  type CallFault,
+  type Fault,
+  type Needed,
+  type Resource,
+} from "./borrow.js"
+export { slot, type Slot, type Supply } from "./slot.js"
 export { machine, type Machine, type Next } from "./machine.js"
 export {
   refuse,
   skip,
+  start,
   stay,
   to,
   type Direct,
   type Route,
   type Refusal,
   type Emission,
+  type Start,
+  type Started,
 } from "./edge.js"
 export type {
   Bare,

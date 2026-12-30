@@ -52,7 +52,7 @@ export async function instantiations(file, { compiler, root = "." }) {
 }
 
 if (import.meta.main) {
-  const budgets = { ts5: 16550, ts6: 16650, typescript: 16700 }
+  const budgets = { ts5: 17400, ts6: 17500, typescript: 17550 }
   const rows = {}
   for (const [compiler, label] of Object.entries(compilers)) {
     const count = await instantiations("benchmarks/types.ts", { compiler })

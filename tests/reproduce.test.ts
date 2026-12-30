@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest"
 
-import { batch, deadline, debounce, resource, watch } from "../src/activities.js"
+import { batch, deadline, debounce, acquire, watch } from "../src/activities.js"
 import { own } from "../src/binding.js"
 import { child, history, nest, parallel } from "../src/compose.js"
 import * as f from "../src/index.js"
@@ -153,7 +153,7 @@ const all = f.machine("idle", {
     more: f.stay((ids) => (ids.length < 4 ? [...ids, ids.length + 1] : ids)),
   }),
   held: f.on(f.data<string>, {
-    lock: resource<string>()({
+    lock: acquire<string>()({
       key: () => 0,
       done: f.stay((text, receipt) => [text, receipt].join(":")),
       fail: "idle",

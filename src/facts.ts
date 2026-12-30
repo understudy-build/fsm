@@ -1,6 +1,6 @@
 import { choose, start, type Branches, type Slot } from "./branches.js"
 import { decision, skip } from "./edge.js"
-import type { Targets } from "./graph.js"
+import { read, type Targets } from "./graph.js"
 import {
   finished,
   label,
@@ -558,6 +558,8 @@ function branches(scope: Scope, event: Event): Choice[] {
   const rows: Choice["rows"][number][] = []
   let decided = false
   let selected: readonly Targets[number][] | undefined
+  let input = event.data
+  let previous
   for (const target of targets) {
     const { to, map, resume } = target
     const name = to === null ? "stay" : `to ${to}`
@@ -574,7 +576,11 @@ function branches(scope: Scope, event: Event): Choice[] {
           rows.push({ name, result: "skipped: the result belongs to another branch" })
           continue
         }
-        const value = map?.(data, event.data)
+        if (map?.[read] !== previous) {
+          previous = map?.[read]
+          input = previous ? previous(data, event.data) : event.data
+        }
+        const value = map?.(data, input)
         const verdict = (value as { [decision]?: unknown } | null | undefined)?.[decision]
         decided = value !== skip
         result = !decided

@@ -71,6 +71,35 @@ export function emit<const D, const O extends readonly [unknown, ...unknown[]]>(
   }
 }
 
+/** A call that a step starts in the state it leads to. It is a description, so a pure step shows it. */
+export type Start = { readonly name: string; readonly input?: unknown }
+export type Started<D, C> = Emission<D, never> & { readonly calls: C }
+
+/**
+ * Start a call by name or pass inputs as `{ name: input }`. The second argument is the new state data.
+ * The actor runs the calls once the step commits.
+ */
+export function start<const N extends string, const D>(
+  call: N,
+  data: D,
+): Started<D, { readonly [K in N]: undefined }>
+export function start<const C extends Readonly<Record<string, unknown>>, const D>(
+  calls: C,
+  data: D,
+): Started<D, C>
+export function start(calls: string | Readonly<Record<string, unknown>>, data: unknown): unknown {
+  const starts: Start[] =
+    typeof calls === "string"
+      ? [{ name: calls }]
+      : Object.entries(calls).map(([name, input]) => ({ name, input }))
+  return {
+    data,
+    calls,
+    outputs: [],
+    [decision]: (enter: (data: unknown) => object) => ({ ...enter(data), starts }),
+  }
+}
+
 export type Route<S, E, K extends string | null, D> = {
   readonly to: K
   readonly map: (data: S, payload: E) => D

@@ -7,7 +7,9 @@ Start with one task per request. Choose the declaration by how the work ends and
 | One promise with a default service                          | [`f.run`](work.md#infer-state-data-from-a-service)                    | `@understudy-build/fsm`            |
 | One promise with a required implementation                  | [`f.task`](work.md#read-a-task-outcome)                               | `@understudy-build/fsm`            |
 | The same request for a changing list of IDs                 | [`batch`](#batches)                                                   | `@understudy-build/fsm/activities` |
-| An acquisition that needs cleanup even after a late success | [`resource`](#compensating-resource-cleanup)                          | `@understudy-build/fsm/activities` |
+| An acquisition that needs cleanup even after a late success | [`acquire`](#compensating-resource-cleanup)                           | `@understudy-build/fsm/activities` |
+| Work on a socket, a node or a player that the app owns      | [`f.resource`](#borrow-what-the-app-owns)                             | `@understudy-build/fsm`            |
+| A one-off effect that a step starts                         | [`f.call`](#borrow-what-the-app-owns)                                 | `@understudy-build/fsm`            |
 | A stream or subscription with repeated updates              | [`watch`](#streams-and-subscriptions)                                 | `@understudy-build/fsm/activities` |
 | A fixed expiry or a quiet period                            | [`deadline` or `debounce`](timing.md#absolute-deadlines-and-debounce) | `@understudy-build/fsm/activities` |
 
@@ -81,11 +83,11 @@ export const checks = f.machine("idle", {
 
 ## Compensating resource cleanup
 
-With a plain `f.task`, leaving a state aborts the `AbortSignal`, but if the remote server already committed a reservation before seeing the abort, that receipt is lost. `resource<Receipt>()` pairs acquisition with a guaranteed release — even when the acquisition resolves **after** the user left:
+With a plain `f.task`, leaving a state aborts the `AbortSignal`, but if the remote server already committed a reservation before seeing the abort, that receipt is lost. `acquire<Receipt>()` pairs acquisition with a guaranteed release — even when the acquisition resolves **after** the user left:
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { resource } from "@understudy-build/fsm/activities"
+import { acquire } from "@understudy-build/fsm/activities"
 import * as check from "@understudy-build/fsm/verify"
 
 const booking = f.machine("idle", {
@@ -93,7 +95,7 @@ const booking = f.machine("idle", {
   open: f.on(f.data<{ room: string; receipt?: string }>, {
     close: "idle",
     // Acquires via `tasks.reserve`, releases via `tasks["reserve.release"]` on exit, key change, pause, or stop.
-    reserve: resource<string>()({
+    reserve: acquire<string>()({
       input: "room",
       done: f.stay(({ room }, receipt) => ({ room, receipt })),
       fail: "idle",
@@ -118,6 +120,79 @@ release.resolve()
 - If release throws or rejects, `onError` receives a `ReleaseFailed` error with `resource`, `receipt`, `cause`, and a one-shot `retry()` method.
 - Receipts live in memory only. If cleanup must survive a page reload or process crash, persist the receipt yourself.
 - Resuming a paused (`run: "observed"`) actor acquires the resource again.
+
+## Borrow what the app owns
+
+A room can stay joined while its socket disconnects and reconnects. Declare the connection with
+`f.resource` and give the actor a slot. The room decides what to do. The connection manager decides
+when a socket is available and remains responsible for closing it.
+
+```ts
+import * as f from "@understudy-build/fsm"
+
+type Link = {
+  join: (room: string, hear: (text: string) => void) => () => void
+  post: (text: string) => Promise<number>
+}
+type Room = { room: string; heard: readonly string[]; problem?: string }
+const link = f.resource("link", f.data<Link>)
+
+const chat = f.machine(
+  { state: "joined", data: { room: "lobby", heard: [] } },
+  {
+    joined: f.on(f.data<Room>, {
+      // Lasts as long as the state. Each new connection gets a subscription of its own.
+      feed: link.watch<string>()((wire, { input, push }) => wire.join(input, push), {
+        input: "room",
+        each: f.stay((room, text) => ({ ...room, heard: [...room.heard, text] })),
+      }),
+      // Happens once, when a step starts it.
+      say: f.stay((room, text: string) => f.start({ write: text }, room)),
+      write: link.call((wire, { input }) => wire.post(input), {
+        input: f.data<string>,
+        fail: f.stay((room, { kind, input }) => ({ ...room, problem: `${kind}: ${input}` })),
+      }),
+    }),
+  },
+)
+
+const connection = f.slot<Link>()
+const app = f.actor(chat, { resources: { link: connection } })
+app.attempt("say", "Hello")
+console.log(app.get().data.problem) // unavailable: Hello
+
+const detach = connection.attach({
+  join(room, hear) {
+    hear("Welcome to " + room)
+    return () => {}
+  },
+  post: () => new Promise(() => {}),
+})
+app.attempt("say", "Hi")
+detach()
+console.log(app.get().data.heard) // [ 'Welcome to lobby' ]
+console.log(app.get().data.problem) // lost: Hi
+app.stop()
+```
+
+| Declare                              | Starts                     | With nothing to borrow | When the resource goes                                  |
+| ------------------------------------ | -------------------------- | ---------------------- | ------------------------------------------------------- |
+| `link.watch<Value>()(run, { each })` | with the state             | waits                  | ends, and starts again on the next one                  |
+| `link.run(run, { done, fail })`      | with the state             | waits                  | fails as `lost`, or runs again with `onLoss: "restart"` |
+| `link.call(run, { done, fail })`     | when a step says `f.start` | fails as `unavailable` | fails as `lost`                                         |
+
+- Each `attach` returns a function that withdraws only that publication. An old detach cannot remove a newer connection, even if the manager offers the same socket again.
+- Use `f.start("focus", data)` for a call without input or `f.start({ write: text }, data)` to pass input. The second argument is the new state data.
+- A call receives the resource first. Its second argument holds `input`, `signal` and `runId`. A call can return a value or a promise. Check `when` against current state data before delivery. Use `unavailable: "ignore"` for ephemeral signals such as typing hints.
+- After `lost`, the server may already have acted. A run can opt into `onLoss: "restart"` for repeatable work. A restored run starts again with its saved `runId`. Use a call for a write that should expire on disconnect, and reconcile uncertain writes with the server.
+- See the [room machine](../examples/room.ts) for concurrent posts and the [connection manager](../examples/link.ts) for reconnects.
+- Calls belong to the visit of the state that the step leads to. Leaving it aborts them. Calls with the same `key` are one intent, so the latest replaces the others. By default all calls of a declaration share one.
+- A call without `fail` reports its failure to `onError`. If a borrowed call has no observer to start it, it expires as `unavailable`. A call already in flight can finish while paused. Stopping the actor aborts it.
+- An observed actor stops its watches on pause. A borrowed run with the default loss policy finishes its outstanding request, since repeating it might duplicate a write.
+- Declare many things under one name with `f.resource("row", { key: f.data<Key>, value: f.data<Value> })`. Each piece of work then says which one with `at`.
+- `f.call(run, options)` is a call that borrows nothing.
+- A pure step lists its calls in `step.starts` and runs none of them. `simulate(machine)` lends a stand-in, which `sim.withdraw("link")` and `sim.lend("link")` take and give back.
+- The borrower never closes a resource. Honour `signal`, because a reference that outlives its loan still works.
 
 ## Streams and subscriptions
 

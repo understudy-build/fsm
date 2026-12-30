@@ -46,10 +46,10 @@ const ignored = Object.freeze({ status: "ignored" } as const)
 const stale = Object.freeze({ status: "stale" } as const)
 const none = new Map<never, never>()
 
-function unused({ tasks, watch, children }: Services) {
+function unused({ tasks, watch, children, resources }: Services) {
   if (
     (rawBrowser ? "production" : process.env.NODE_ENV) !== "production" &&
-    Object.keys({ ...tasks, ...watch, ...children }).length
+    Object.keys({ ...tasks, ...watch, ...children, ...resources }).length
   )
     invalid("Unknown binding")
 }
@@ -65,6 +65,8 @@ function region(
   const handles: Handles = Object.create(bare)
   const internal = internals(model)
   let current: ReturnType<typeof visit> | undefined
+  // Only a new visit may act on its entry. Resuming the same snapshot must not replay it.
+  let initial: Snapshot | undefined
   if ((rawBrowser ? "production" : process.env.NODE_ENV) !== "production")
     follow(handles, { parent: host.handles, name, model, get: () => current!.app.get() })
   const control = host.control?.child(name, {
@@ -240,11 +242,15 @@ function region(
     view: () => current!.app.view(),
     get: () => current!.app.get(),
     open(state: Snapshot) {
+      initial = origins.get(state)?.step
       open(state)
       work?.open?.(state)
     },
     enter(state: Snapshot, mail: Part): Commit {
-      const commit = work?.prepare({ kind: "enter", ...state }, { ...mail, fresh: true })
+      const commit = work?.prepare(
+        { ...(origins.get(state)?.step ?? state), kind: "enter" },
+        { ...mail, fresh: true },
+      )
       return (after) => {
         open(state)
         commit?.(after)
@@ -273,7 +279,10 @@ function region(
     },
     working: () => handles[jobs],
     adopt: (...args: Parameters<Working["adopt"]>) => handles[jobs]?.adopt(...args),
-    prime: () => work?.prime?.(current!.app.get()),
+    prime() {
+      work?.prime?.(initial ?? current!.app.get())
+      initial = undefined
+    },
     start: () => work?.start(current!.app.get()),
     interrupt() {
       work?.interrupt()

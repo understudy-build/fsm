@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest"
 
-import { resource, watch } from "../src/activities.js"
+import { acquire, watch } from "../src/activities.js"
 import { child, group, join, parallel } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { explain, record } from "../src/inspect.js"
@@ -213,7 +213,7 @@ test("an acquired resource has replied, although its owner still holds it", asyn
     {
       open: f.on(f.data<{ room: string; receipt?: string }>, {
         close: "idle",
-        reserve: resource<string>()({
+        reserve: acquire<string>()({
           input: "room",
           done: f.stay(({ room }, receipt) => ({ room, receipt })),
           fail: "idle",

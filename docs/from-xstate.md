@@ -148,7 +148,7 @@ Keep transition functions pure so you can test and replay them without repeating
 
 | Side effect in XState                                | Pattern in `@understudy-build/fsm`                                                                                                     |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Fetch data, start a timer, or subscribe on `entry`   | `f.run`, `f.task`, `f.after`, `watch` or `resource` on the state                                                                       |
+| Fetch data, start a timer, or subscribe on `entry`   | `f.run`, `f.task`, `f.after`, `watch` or `acquire` on the state                                                                        |
 | Navigate, close a modal, or toast after a click      | `const res = await view.send.submit().tasks.save; if (res.status === "done") ...`                                                      |
 | Notify the app when a timer or background task fires | `emit(nextData, event)` inside a transition + `onOutput` on `f.actor` ([workflows](workflows.md#report-a-transition-without-a-caller)) |
 | Update UI state on `entry`                           | Compute the target state's `data` inside `f.to("next", (prev, input) => ...)`                                                          |

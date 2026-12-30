@@ -1,3 +1,5 @@
+import type { Start } from "./edge.js"
+
 declare const process: { env: { NODE_ENV?: string } }
 
 // A browser bundler can replace process.env.NODE_ENV without defining process.
@@ -196,6 +198,8 @@ export type Accepted<S extends Snapshot, O> = S extends unknown
       readonly status: "accepted"
       readonly kind: "enter" | "stay"
       readonly outputs: readonly O[]
+      /** The calls that this step starts, in order. */
+      readonly starts?: readonly Start[]
     }
   : never
 
@@ -225,7 +229,7 @@ export const startup = Symbol()
 export type Path = {
   [trail]?: { path: Edge<Snapshot, Event>[]; kind: Edge<Snapshot, Event>["kind"] }
 }
-export type Entry<S> = S & Path
+export type Entry<S> = S & Path & { readonly starts?: readonly Start[] }
 
 /** Reject union arguments where a single literal name is required for sound narrowing. */
 export type Single<K, All = K> = K extends unknown ? ([All] extends [K] ? K : never) : never
@@ -328,23 +332,3 @@ export type Case<V, By, K> = V extends unknown
       : never
     : never
   : never
-type Label<V, By> = V extends unknown ? (By extends keyof V ? V[By] & string : never) : never
-type Handler = (value: never) => unknown
-type Choice<V, A> = {
-  [By in Discriminant<V>]: {
-    readonly by: By
-    readonly match: { readonly [K in Label<V, By>]: (value: Case<V, By, K>) => unknown } & {
-      readonly [K in Exclude<keyof A, Label<V, By>>]: never
-    }
-  }
-}[Discriminant<V>]
-
-/** Handle every member of your own union. `by` names the field that tells them apart. */
-export function match<V extends object, const A extends object>(
-  value: V,
-  { by, match }: { readonly by: Discriminant<V>; readonly match: A } & Choice<V, A>,
-): ReturnType<Extract<A[keyof A], Handler>> {
-  const label = value[by] as string
-  if (!Object.hasOwn(match, label)) throw new TypeError(`Missing handler for "${label}"`)
-  return (match as Record<string, (value: V) => never>)[label]!(value)
-}
