@@ -1,5 +1,15 @@
 # @understudy-build/fsm
 
+## 0.3.1
+
+### Patch Changes
+
+- [#38](https://github.com/understudy-build/fsm/pull/38) [`4bad50b`](https://github.com/understudy-build/fsm/commit/4bad50bc9896268a3691d99b1da1118c136172fc) Thanks [@nicolastoulemont](https://github.com/nicolastoulemont)! - End borrowed work as soon as its resource is detached, even when the same step ends the lender. A child that lent a connection and was declared before its borrower closed it first, so a last message such as `unlock` was lost.
+
+- [#38](https://github.com/understudy-build/fsm/pull/38) [`4bad50b`](https://github.com/understudy-build/fsm/commit/4bad50bc9896268a3691d99b1da1118c136172fc) Thanks [@nicolastoulemont](https://github.com/nicolastoulemont)! - Run `f.call` and borrowed `f.run` work in React's `useMachine`. In development, a component with either threw "Unknown task binding".
+
+- [#40](https://github.com/understudy-build/fsm/pull/40) [`d81c89d`](https://github.com/understudy-build/fsm/commit/d81c89d9d735625012769e6ce5699adab7e48cc4) Thanks [@nicolastoulemont](https://github.com/nicolastoulemont)! - Say in the timer guide what each timer does when a paused `run: "observed"` actor resumes. `f.after` and `f.debounce` start their full delay again, and `f.deadline` keeps its timestamp.
+
 ## 0.3.0
 
 ### Minor Changes
