@@ -22,10 +22,10 @@ export const playback = f.machine(
         paused: f.on(f.data<Position>, {
           play: f.to("starting", same),
           // A video that is not there does not play either.
-          halt: f.resourceCall(video)((video) => video.pause(), { unavailable: "ignore" }),
+          halt: f.call(video)((video) => video.pause(), { unavailable: "ignore" }),
         }),
         starting: f.on(f.data<Position>, {
-          begin: f.resourceRun(video)(
+          begin: f.run(video)(
             (video, { input }) => {
               // The user can seek before there is a video.
               video.currentTime = input.at
@@ -45,7 +45,7 @@ export const playback = f.machine(
       },
       {
         seek: f.stay((_: Position, at: number) => f.start({ jump: at }, { at })),
-        jump: f.resourceCall(video)((video, { input }) => void (video.currentTime = input), {
+        jump: f.call(video)((video, { input }) => void (video.currentTime = input), {
           input: f.data<number>,
           unavailable: "ignore",
         }),

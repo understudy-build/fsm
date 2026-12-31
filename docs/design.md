@@ -21,7 +21,7 @@ Only the [framework adapters](frameworks.md) and [visual editor](visual.md) have
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | Machine and actor                                   | `machine`, `actor`, `data`, `returns`, `discard`, `on`, `schema`, `to`, `stay`, `refuse`, `skip`, `run`, `task`, `after`, `start` |
 | [Activities](activities.md)                         | `call`, `watch`, `batch`, `acquire`, `deadline`, `debounce`                                                                       |
-| [Resources](activities.md#borrow-what-the-app-owns) | `resource`, `slot`, `resourceCall`, `resourceRun`, `resourceWatch`                                                                |
+| [Resources](activities.md#borrow-what-the-app-owns) | `resource`, `slot`, `call`, `run`, `watch`                                                                                        |
 | [Workflow](workflows.md)                            | `when`, `waitFor`, `emit`, `match`                                                                                                |
 | [Composition](composition.md)                       | `group`, `nest`, `history`, `child`, `join`, `parallel`, `position`, `observe`                                                    |
 | [Persistence](persistence.md)                       | `decode`, `snapshot`, `tree`, `persister`, `asyncPersister`                                                                       |
@@ -191,22 +191,22 @@ Each row measures a separate production bundle. The flat authoring row retains t
 | `machine`, `actor`                                                        |   7,641 B |  3,562 B |  3,230 B |
 | `machine`, `actor`, `data`, `on`                                          |   7,890 B |  3,679 B |  3,336 B |
 | `machine`, `actor`, `schema` (validator excluded)                         |   9,441 B |  4,289 B |  3,888 B |
-| Call on a borrowed connection                                             |  17,278 B |  7,745 B |  7,076 B |
-| Run on a borrowed connection                                              |  16,995 B |  7,647 B |  6,979 B |
-| Watch on a borrowed connection                                            |  17,538 B |  7,901 B |  7,219 B |
-| Resource helpers together                                                 |  14,528 B |  6,411 B |  5,866 B |
-| `machine`, `actor`, `call`                                                |  13,002 B |  6,000 B |  5,489 B |
+| Call on a borrowed connection                                             |  17,900 B |  7,960 B |  7,281 B |
+| Run on a borrowed connection                                              |  17,702 B |  7,927 B |  7,276 B |
+| Watch on a borrowed connection                                            |  18,471 B |  8,230 B |  7,549 B |
+| Resource helpers together                                                 |  15,149 B |  6,665 B |  6,105 B |
+| `machine`, `actor`, `call`                                                |  13,132 B |  6,061 B |  5,536 B |
 | `machine`, `actor`, `task`                                                |  13,324 B |  6,127 B |  5,567 B |
 | `machine`, `actor`, `task`, `after`                                       |  15,048 B |  6,870 B |  6,268 B |
 | `machine`, `actor`, `waitFor`                                             |   9,146 B |  4,219 B |  3,810 B |
 | `machine`, `actor`, `emit`                                                |   7,893 B |  3,656 B |  3,319 B |
 | `machine`, `actor`, `task`, `waitFor`                                     |  14,824 B |  6,757 B |  6,163 B |
-| `machine`, `actor`, `watch`                                               |  14,047 B |  6,419 B |  5,833 B |
+| `machine`, `actor`, `watch`                                               |  14,174 B |  6,470 B |  5,916 B |
 | `machine`, `actor`, `batch`                                               |  13,912 B |  6,378 B |  5,795 B |
 | Toggle                                                                    |   2,766 B |  1,394 B |  1,287 B |
 | Toggle with actor                                                         |   7,749 B |  3,623 B |  3,296 B |
 | `benchmarks/request.ts`                                                   |  13,603 B |  6,249 B |  5,692 B |
-| Lookup via `run` with an inferred result                                  |  13,500 B |  6,218 B |  5,638 B |
+| Lookup via `run` with an inferred result                                  |  13,563 B |  6,255 B |  5,715 B |
 | Flat player with `group`                                                  |   9,343 B |  4,380 B |  3,990 B |
 | Nested player with `nest`                                                 |  11,085 B |  5,101 B |  4,654 B |
 | Review child via `position`                                               |  15,609 B |  6,677 B |  6,115 B |
@@ -226,10 +226,10 @@ Each row measures a separate production bundle. The flat authoring row retains t
 | `examples/payment.ts` (incl. Valibot)                                     |  21,116 B |  9,134 B |  8,323 B |
 | React autosave editor (incl. Valibot)                                     |  22,488 B |  9,704 B |  8,808 B |
 | React editor with child (incl. Valibot)                                   |  31,036 B | 12,957 B | 11,785 B |
-| Flat machine authoring and actor APIs                                     |  17,793 B |  7,918 B |  7,179 B |
-| All `@understudy-build/fsm` exports                                       | 124,452 B | 47,927 B | 42,912 B |
+| Flat machine authoring and actor APIs                                     |  17,858 B |  7,944 B |  7,247 B |
+| All `@understudy-build/fsm` exports                                       | 124,719 B | 48,081 B | 43,019 B |
 | Composition helpers together                                              |  28,461 B | 11,627 B | 10,580 B |
-| Activity helpers together                                                 |  13,838 B |  6,105 B |  5,535 B |
+| Activity helpers together                                                 |  14,022 B |  6,186 B |  5,610 B |
 | Workflow helpers together                                                 |   4,563 B |  2,134 B |  1,928 B |
 | Verification helpers together                                             |  32,132 B | 12,853 B | 11,765 B |
 | Inspection helpers together                                               |  33,571 B | 13,714 B | 12,546 B |
@@ -249,6 +249,7 @@ The nested player declares the same machine as the flat one, so the difference i
 | `machine` (no activities)        | Compiled rows and bound `next` steps; omits scheduler, validation, groups, children, and actors.                                                                                                                      |
 | `machine` + `actor` (sync)       | Adds queue, subscriptions, visit checks and the live view; omits the async scheduler.                                                                                                                                 |
 | `machine` with `task` or `after` | Both use the scheduler. Only `task` adds automatic promise tracking. Both omit the borrowing runtime and slots.                                                                                                       |
+| `call`, `run` or `watch`         | Each operation brings its own runner. Passing a resource adds the borrowing runtime through `resource`. A call on a socket can omit the request and stream runners.                                                   |
 | Trusted `data<Fields>`           | Separate from `schema`; keeps Standard Schema adapter and `ValidationError` out of trusted bundles.                                                                                                                   |
 | Core imports                     | Bundlers can drop unused exports for both `f.machine` and `import { machine }`. Passing the entire namespace to another function can retain every export. Native ESM without a bundler evaluates the full core graph. |
 | `child` with `position`          | Includes child declarations, the live adapter and view helpers. A child-only tree omits the actor session and task scheduler.                                                                                         |

@@ -1,10 +1,11 @@
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, resolve } from "node:path"
 import { brotliCompressSync, gzipSync } from "node:zlib"
 
 import { build } from "esbuild"
 
+const groupedResources = new Map()
 const peers = ["react", "vue", "solid-js", "svelte", "@solidjs/web"]
 export const target = "es2022"
 
@@ -19,17 +20,29 @@ export function baseline(root) {
     cpSync(resolve(root, part), resolve(dir, part), { recursive: true })
   const groups = ["activities", "compose", "workflow", "persist", "verify", "inspect"]
   const imports = groups.map((name) => `export * from "./${name}.js"`)
-  if (exports["./resources"])
+  if (exports["./resources"]) {
+    // These fixtures use call, run and watch exclusively on resources. Route them
+    // to the old resource operators, not the ordinary functions of the same name.
+    const entry = resolve(dir, "dist/borrowed-entry.js")
+    writeFileSync(
+      entry,
+      'export * from "./index.js"\nexport { call, run, watch } from "./resources.js"\n',
+    )
+    groupedResources.set(dir, entry)
     imports.push(
       'export { resource, slot, call as resourceCall, run as resourceRun, watch as resourceWatch } from "./resources.js"',
     )
+  }
   for (const ext of ["js", "d.ts"])
     appendFileSync(resolve(dir, "dist/index." + ext), "\n" + imports.join("\n") + "\n")
   return dir
 }
 
 /** Bundle a consumer of the package that is built in `root`, here or in another checkout. */
-export async function bundle(contents, { loader = "js", mode = "production", root = "." } = {}) {
+export async function bundle(
+  contents,
+  { loader = "js", mode = "production", root = ".", borrowed = false } = {},
+) {
   const result = await build({
     stdin: { contents, resolveDir: process.cwd(), loader },
     // Ignore the path aliases of the repository, which lead to the sources.
@@ -52,6 +65,10 @@ export async function bundle(contents, { loader = "js", mode = "production", roo
       {
         name: "built-package",
         setup(builder) {
+          if (borrowed && groupedResources.has(root))
+            builder.onResolve({ filter: /^@understudy-build\/fsm$/ }, () => ({
+              path: groupedResources.get(root),
+            }))
           // A package resolves its own name through its `exports`.
           builder.onResolve({ filter: /^@understudy-build\/fsm(\/|$)/ }, (args) => {
             if (args.pluginData === builder) return

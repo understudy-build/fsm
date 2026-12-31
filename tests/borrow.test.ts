@@ -27,7 +27,7 @@ function device(name = "one") {
 type Device = ReturnType<typeof device>
 const tool = f.resource("tool", f.data<Device>)
 const scoped = ({ signal }: { signal: AbortSignal }) => ({ signal, runId: "" })
-const act = f.resourceCall(tool)((tool, scope) => tool.use(scope.input, scope), {
+const act = f.call(tool)((tool, scope) => tool.use(scope.input, scope), {
   input: f.data<string>,
 })
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -38,7 +38,7 @@ const upload = (onLoss?: "fail" | "restart") =>
     idle: { save: f.to("saving", (_, file: string) => file) },
     saving: f.on(f.data<string>, {
       cancel: "idle",
-      send: f.resourceRun(tool)((tool, scope) => tool.use(scope.input, scope), {
+      send: f.run(tool)((tool, scope) => tool.use(scope.input, scope), {
         ...(onLoss && { onLoss }),
         done: f.to("saved", (_, receipt) => receipt),
         fail: f.to("failed", (_, fault) => ({ fault })),
@@ -98,7 +98,7 @@ it("keeps work that a group shares while its pages change, and ends it with the 
     pages: group(
       { list: { open: "detail" }, detail: { back: "list", close: "done" } },
       {
-        follow: f.resourceWatch(tool)((tool, scope) => void tool.use("follow", scoped(scope)), {}),
+        follow: f.watch(tool)((tool, scope) => void tool.use("follow", scoped(scope)), {}),
         ping: f.stay((_, text: string) => f.start({ beat: text }, undefined)),
         beat: act,
       },
@@ -123,7 +123,7 @@ it("lets the latest call win, and keeps calls with different keys apart", async 
     {
       on: f.on(f.data<readonly string[]>, {
         go: f.stay((log, text: string) => f.start({ act: text }, log)),
-        act: f.resourceCall(tool)((tool, scope) => tool.use(scope.input, scope), {
+        act: f.call(tool)((tool, scope) => tool.use(scope.input, scope), {
           input: f.data<string>,
           key: (text) => text[0],
           done: f.stay((log, value) => [...log, value]),
@@ -162,7 +162,7 @@ it("reports a call that nothing can take when the machine has no answer to it", 
   const machine = f.machine("on", {
     on: {
       go: f.stay(() => f.start("act", undefined)),
-      act: f.resourceCall(tool)((tool) => tool.name),
+      act: f.call(tool)((tool) => tool.name),
     },
   })
   const app = f.actor(machine, { onError, resources: { tool: f.slot<Device>() } })
@@ -177,7 +177,7 @@ it("does not lose a call that finished before the resource went", () => {
     {
       on: f.on(f.data<string>, {
         go: f.stay((name) => f.start("read", name)),
-        read: f.resourceCall(tool)((tool) => tool.name, { done: f.stay((_, name) => name) }),
+        read: f.call(tool)((tool) => tool.name, { done: f.stay((_, name) => name) }),
       }),
     },
   )
@@ -216,7 +216,7 @@ it("resumes the work of a state and never repeats a call", () => {
     on: {
       go: f.stay(() => f.start({ act: "call" }, undefined)),
       act,
-      hold: f.resourceRun(tool)((tool, scope) => tool.use("hold", scope), {
+      hold: f.run(tool)((tool, scope) => tool.use("hold", scope), {
         done: f.to("off", () => undefined),
         fail: f.to("off", () => undefined),
       }),
@@ -240,7 +240,7 @@ it("resumes the work of a state and never repeats a call", () => {
 
 it("lends one supply to a parent, its child and each of its regions", () => {
   const listen = (name: string) =>
-    f.resourceWatch(tool)((tool, scope) => void tool.use(name, scoped(scope)), {})
+    f.watch(tool)((tool, scope) => void tool.use(name, scoped(scope)), {})
   const leaf = f.machine("on", { on: { hear: listen("child") } })
   const left = f.machine("on", { on: { left: listen("left") } })
   const right = f.machine("on", { on: { right: listen("right") } })

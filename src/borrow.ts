@@ -1,7 +1,7 @@
 import type { Branches, CellValues, Choice, Field, Kinds, Provider } from "./activity.js"
 import type { Call } from "./call.js"
 import type { Fits, Say } from "./model.js"
-import type { Needed } from "./resource.js"
+import type { Needed, Resource } from "./resource.js"
 import type { Supply } from "./slot.js"
 import type { Route } from "./to.js"
 
@@ -85,3 +85,10 @@ export type CheckStarts<T> = [StartsOf<Branches<CellValues<T>, true>, never>] ex
     : {
         readonly [F in keyof T as [RowFault<T, F>] extends [never] ? never : F]: Say<RowFault<T, F>>
       }
+
+export const loan = Symbol()
+
+/** Distinguish a resource from an ordinary watch spec, including an empty one. */
+export function isResource(value: unknown): value is Resource<string, unknown, unknown> {
+  return typeof value === "object" && value !== null && loan in value
+}

@@ -35,7 +35,7 @@ export const room = f.machine("away", {
   joined: f.on(f.data<Room>, {
     leave: "away",
     // As long as the user is here: listen on each connection in turn.
-    feed: f.resourceWatch(connection, f.data<Message>)(
+    feed: f.watch(connection, f.data<Message>)(
       (wire, { input, push }) => wire.listen(input, push),
       {
         input: "room",
@@ -44,7 +44,7 @@ export const room = f.machine("away", {
     ),
     // One moment: worthless later, so nobody misses it while offline.
     type: f.stay((room) => f.start({ hint: room.room }, room)),
-    hint: f.resourceCall(connection)((wire, { input }) => wire.typing(input), {
+    hint: f.call(connection)((wire, { input }) => wire.typing(input), {
       input: f.data<string>,
       unavailable: "ignore",
     }),
@@ -57,7 +57,7 @@ export const room = f.machine("away", {
         { ...room, posts: [...others, { id, text, status: "sending" }] },
       )
     }),
-    write: f.resourceCall(connection)((wire, { input, signal }) => wire.post(input, { signal }), {
+    write: f.call(connection)((wire, { input, signal }) => wire.post(input, { signal }), {
       input: f.data<Outgoing>,
       key: ({ id }) => id,
       done: f.stay(mark),

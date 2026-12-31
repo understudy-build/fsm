@@ -122,7 +122,12 @@ A room can stay joined while its socket disconnects and reconnects. Declare the 
 `f.resource` and give the actor a slot. The room decides what to do. The connection manager decides
 when a socket is available and remains responsible for closing it.
 
-Share the resource declaration across states. Choose `f.resourceCall`, `f.resourceRun` or `f.resourceWatch` for each operation. A bundle that only uses `f.resourceCall` can omit the watch runner.
+Pass the resource first, then supply the work and its options. For example, `f.call(link)(write, options)`
+gives `write` the current connection and a scope with the call's input. An ordinary
+`f.call(write, options)` gives `write` the input directly.
+
+The room watches for messages as long as it stays joined. It sends a message only when a step
+requests a write. Both operations share the same `link`.
 
 ```ts
 import * as f from "@understudy-build/fsm"
@@ -139,16 +144,13 @@ const chat = f.machine(
   {
     joined: f.on(f.data<Room>, {
       // Lasts as long as the state. Each new connection gets a subscription of its own.
-      feed: f.resourceWatch(link, f.data<string>)(
-        (wire, { input, push }) => wire.join(input, push),
-        {
-          input: "room",
-          each: f.stay((room, text) => ({ ...room, heard: [...room.heard, text] })),
-        },
-      ),
+      feed: f.watch(link, f.data<string>)((wire, { input, push }) => wire.join(input, push), {
+        input: "room",
+        each: f.stay((room, text) => ({ ...room, heard: [...room.heard, text] })),
+      }),
       // Happens once, when a step starts it.
       say: f.stay((room, text: string) => f.start({ write: text }, room)),
-      write: f.resourceCall(link)((wire, { input }) => wire.post(input), {
+      write: f.call(link)((wire, { input }) => wire.post(input), {
         input: f.data<string>,
         fail: f.stay((room, { kind, input }) => ({ ...room, problem: `${kind}: ${input}` })),
       }),
@@ -175,11 +177,16 @@ console.log(app.get().data.problem) // lost: Hi
 app.stop()
 ```
 
-| Declare                                               | Starts                     | With nothing to borrow | When the resource goes                                  |
-| ----------------------------------------------------- | -------------------------- | ---------------------- | ------------------------------------------------------- |
-| `f.resourceWatch(link, f.data<Value>)(run, { each })` | with the state             | waits                  | ends, and starts again on the next one                  |
-| `f.resourceRun(link)(run, { done, fail })`            | with the state             | waits                  | fails as `lost`, or runs again with `onLoss: "restart"` |
-| `f.resourceCall(link)(run, { done, fail })`           | when a step says `f.start` | fails as `unavailable` | fails as `lost`                                         |
+| Declare                                       | Starts                     | With nothing to borrow | When the resource goes                                  |
+| --------------------------------------------- | -------------------------- | ---------------------- | ------------------------------------------------------- |
+| `f.watch(link, f.data<Value>)(run, { each })` | with the state             | waits                  | ends, and starts again on the next one                  |
+| `f.run(link)(run, { done, fail })`            | with the state             | waits                  | fails as `lost`, or runs again with `onLoss: "restart"` |
+| `f.call(link)(run, { done, fail })`           | when a step says `f.start` | fails as `unavailable` | fails as `lost`                                         |
+
+Use `f.run(video)(play, options)` when entering a state should start a single request.
+The [playback machine](../examples/playback.ts) waits for a video element, then calls `play()` and
+moves to `playing` or `blocked` when the promise settles. A pause uses `f.call(video)` because it
+only matters at the moment the user asks.
 
 - Each `attach` returns a function that withdraws only that publication. An old detach cannot remove a newer connection, even if the manager offers the same socket again.
 - Use `f.start("focus", data)` for a call without input or `f.start({ write: text }, data)` to pass input. The second argument is the new state data.
@@ -190,7 +197,6 @@ app.stop()
 - A call without `fail` reports its failure to `onError`. If a borrowed call has no observer to start it, it expires as `unavailable`. A call already in flight can finish while paused. Stopping the actor aborts it.
 - An observed actor stops its watches on pause. A borrowed run with the default loss policy finishes its outstanding request, since repeating it might duplicate a write.
 - Declare many things under one name with `f.resource("row", { key: f.data<Key>, value: f.data<Value> })`. Each piece of work then says which one with `at`.
-- For a call that borrows nothing, use `f.call(run, options)`.
 - A pure step lists its calls in `step.starts` and runs none of them. `simulate(machine)` lends a stand-in, which `sim.withdraw("link")` and `sim.lend("link")` take and give back.
 - The borrower never closes a resource. Honour `signal`, because a reference that outlives its loan still works.
 

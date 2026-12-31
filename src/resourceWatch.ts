@@ -1,10 +1,8 @@
 import type { Choice, Provider, Field, Spec } from "./activity.js"
 import type { With, InputOf, Key, Input } from "./borrow.js"
-import type { DataType } from "./data.js"
 import { type Spec as LoanSpec, keyed, borrow, working } from "./lending.js"
 import { bind } from "./model.js"
-import type { Needed, Resource } from "./resource.js"
-import { stream, bindWatch } from "./stream.js"
+import type { Needed } from "./resource.js"
 import type { Stream, WatchChannel } from "./watch.js"
 
 type WatchSpec<S> = {
@@ -45,12 +43,13 @@ type Holding<N extends string, V, K> = <S, const R, const F extends Field<S> = n
   spec: Spec<WatchSpec<S> & { readonly each?: never } & Key<K, InputOf<S, F>>, R> & Input<S, F>,
 ) => Watched<S, void, R, false, Needed<N, V, K>>
 
+export type Watching<N extends string, V, K, Value> = Hearing<N, V, K, Value> &
+  ([Value] extends [void] ? Holding<N, V, K> : unknown)
+
+type Runner = Pick<typeof import("./stream.js"), "stream" | "bindWatch">
+
 /** Keep a subscription while this state and the resource are both present. */
-export function resourceWatch<N extends string, V, K, Value = void>(
-  source: Resource<N, V, K>,
-  event?: DataType<Value>,
-): Hearing<N, V, K, Value> & ([Value] extends [void] ? Holding<N, V, K> : unknown)
-export function resourceWatch({ name }: Resource<string, unknown, unknown>): unknown {
+export function resourceWatch(name: string, { stream, bindWatch }: Runner) {
   return (work: unknown, spec: LoanSpec): unknown =>
     stream(keyed(spec), {
       needs: { name, at: spec.at },

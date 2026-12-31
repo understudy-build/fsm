@@ -69,7 +69,7 @@ async function measure(name, contents, options) {
   const { minified, gzip, brotli } = result
   measured.set(name, { contents, options, minified, gzip, brotli })
   checkRegions(result.modules, contents)
-  if (contents !== root && !/\bresource(Call|Run|Watch)\b/.test(contents))
+  if (contents !== root && !options?.borrowed)
     for (const id of ["lending.js", "slot.js"])
       assert(!result.modules.includes(id), name + " / " + id)
   // Development builds remember events for `explain`. No other bundle pays for it.
@@ -491,12 +491,19 @@ for (const code of [nested.code, await roll('export { player } from "./examples/
   assert.equal(current.state, "active.playing")
   assert.equal(current.next.pause().state, "paused")
 }
+// Only the resource carries the borrowing logic. Check ordinary overloads in both bundlers.
+for (const operation of ["call", "run", "watch"]) {
+  const contents = exportsFor("machine,actor," + operation)
+  const check = (modules) => assert(!modules.includes("lending.js"), operation)
+  check((await bundle(contents)).modules)
+  await roll(contents, check)
+}
+
 // A resource shared by several declarations must not force a one-operation consumer to ship all three.
 const borrowed = {
-  call: "say: f.stay((_, text) => f.start({write: text}, undefined)), write: f.resourceCall(link)((wire, {input}) => wire.send(input), {input: f.data})",
-  run: 'read: f.resourceRun(link)(wire => wire.read(), {done: "on", fail: "on"})',
-  watch:
-    "feed: f.resourceWatch(link, f.data)((wire, {push}) => wire.listen(push), {each:f.stay()})",
+  call: "say: f.stay((_, text) => f.start({write: text}, undefined)), write: f.call(link)((wire, {input}) => wire.send(input), {input: f.data})",
+  run: 'read: f.run(link)(wire => wire.read(), {done: "on", fail: "on"})',
+  watch: "feed: f.watch(link, f.data)((wire, {push}) => wire.listen(push), {each:f.stay()})",
 }
 for (const [operation, declaration] of Object.entries(borrowed)) {
   const contents = `
@@ -505,9 +512,10 @@ for (const [operation, declaration] of Object.entries(borrowed)) {
     const model = f.machine("on", {on: {${declaration}}})
     export const open = wire => f.actor(model, {resources:{link:f.slot(wire)}})
   `
-  const { code, modules } = await measure("resource " + operation, contents)
+  const { code, modules } = await measure("resource " + operation, contents, { borrowed: true })
   function check(included) {
     assert(included.includes("lending.js"))
+    assert.equal(included.includes("request.js"), operation === "run")
     assert.equal(included.includes("stream.js"), operation === "watch")
     assert.equal(included.includes("ask.js"), operation === "call")
   }
@@ -550,12 +558,12 @@ for (const [name, operations] of Object.entries({
   compose: "group,nest,history,child,join,parallel,position,observe",
   activities: "watch,batch,acquire,ReleaseFailed,deadline,debounce,call",
   workflow: "when,waitFor,Stopped,emit,match",
-  resources: "resourceCall,resourceRun,resourceWatch,resource,slot",
   verify: "verify,analyze,replay,mermaid,interleave,virtualClock,simulate,explore,reproduce",
   persist: "decode,tree,snapshot,asyncPersister,persister",
   inspect: "explain,record",
 }))
   await measure(name, exportsFor(operations))
+await measure("resources", exportsFor("call,run,watch,resource,slot"), { borrowed: true })
 await measure("snapshot", exportsFor("snapshot"))
 await measure("snapshot,persister", exportsFor("snapshot,persister"))
 // The inspector counts everything that it needs, with the parts it shares with the app.
