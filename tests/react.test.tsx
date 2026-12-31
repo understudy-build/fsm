@@ -13,6 +13,7 @@ import { watch } from "../src/activities.js"
 // @vitest-environment happy-dom
 import { child, group } from "../src/compose.js"
 import { actor, after, on, data, task, run, to, machine, stay, type ViewOf } from "../src/index.js"
+import * as f from "../src/index.js"
 import { useActor, useMachine } from "../src/react.js"
 import { virtualClock } from "../src/verify.js"
 import { emit, match as matchOutput } from "../src/workflow.js"
@@ -940,5 +941,64 @@ it("a child task takes an override that arrives after the first render", async (
   screen.rerender(<Page read={async () => "custom"} />)
   await act(async () => void fireEvent.click(screen.getByRole("button")))
   expect(screen.getByRole("status").textContent).toBe("custom")
+  screen.unmount()
+})
+
+it("a component runs the borrowed work of its machine and of a child", async () => {
+  const api = f.resource("api", f.data<{ load(): Promise<string>; like(): void }>)
+  const badge = machine("loading", {
+    loading: { load: run(api)((api) => api.load(), { done: "ready", fail: "failed" }) },
+    ready: data<string>,
+    failed: {},
+  })
+  const post = machine("loading", {
+    loading: {
+      load: run(api)((api) => api.load(), { done: "ready", fail: "failed" }),
+    },
+    ready: on(data<string>, {
+      like: stay((text) => f.start("send", text)),
+      send: f.call(api)((api) => api.like()),
+      badge: child(badge),
+    }),
+    failed: {},
+  })
+  const like = vi.fn()
+  const resources = { api: f.slot({ load: async () => "Hello", like }) }
+  function Post() {
+    const view = useMachine(post, { resources, children: { badge: { resources } } })
+    if (!view.is("ready")) return <output>{view.state}</output>
+    const { badge: inner } = view.children
+    return (
+      <>
+        <button onClick={() => view.send.like()}>Like {view.data}</button>
+        <output>{inner?.is("ready") ? `Badge ${inner.data}` : "No badge"}</output>
+      </>
+    )
+  }
+  const screen = render(
+    <StrictMode>
+      <Post />
+    </StrictMode>,
+  )
+  fireEvent.click(await screen.findByRole("button", { name: "Like Hello" }))
+  expect(like).toHaveBeenCalledOnce()
+  expect(await screen.findByText("Badge Hello")).toBeDefined()
+  screen.unmount()
+})
+
+it("a component starts a call that needs no resource", () => {
+  const sounds: string[] = []
+  const door = machine("closed", {
+    closed: { open: to("open", () => f.start("creak", undefined)) },
+    open: { creak: f.call(() => void sounds.push("creak")) },
+  })
+  function Door() {
+    const view = useMachine(door)
+    return <button onClick={() => view.send.open?.()}>{view.state}</button>
+  }
+  const screen = render(<Door />)
+  fireEvent.click(screen.getByRole("button", { name: "closed" }))
+  expect(screen.getByRole("button", { name: "open" })).toBeDefined()
+  expect(sounds).toEqual(["creak"])
   screen.unmount()
 })

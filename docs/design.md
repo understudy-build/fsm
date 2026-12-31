@@ -221,11 +221,11 @@ Each row measures a separate production bundle. The flat authoring row retains t
 | Solid `machine` + `useMachine`                                            |   7,882 B |  3,668 B |  3,353 B |
 | Svelte `machine` + `useMachine`                                           |   7,948 B |  3,690 B |  3,371 B |
 | Vue `machine` + `useMachine`                                              |   8,019 B |  3,732 B |  3,398 B |
-| React `machine` + `useMachine`                                            |   8,899 B |  4,087 B |  3,711 B |
+| React `machine` + `useMachine`                                            |   8,917 B |  4,098 B |  3,721 B |
 | `examples/auto-save.ts` (incl. Valibot)                                   |  20,315 B |  8,793 B |  8,026 B |
 | `examples/payment.ts` (incl. Valibot)                                     |  21,116 B |  9,134 B |  8,323 B |
-| React autosave editor (incl. Valibot)                                     |  22,488 B |  9,704 B |  8,808 B |
-| React editor with child (incl. Valibot)                                   |  31,089 B | 12,969 B | 11,810 B |
+| React autosave editor (incl. Valibot)                                     |  22,508 B |  9,713 B |  8,788 B |
+| React editor with child (incl. Valibot)                                   |  31,109 B | 12,977 B | 11,803 B |
 | Flat machine authoring and actor APIs                                     |  17,913 B |  7,968 B |  7,264 B |
 | All `@understudy-build/fsm` exports                                       | 124,774 B | 48,101 B | 43,044 B |
 | Composition helpers together                                              |  28,461 B | 11,627 B | 10,580 B |

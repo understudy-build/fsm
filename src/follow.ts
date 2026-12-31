@@ -26,9 +26,12 @@ const at = <A>(table: Readonly<Record<string, A>> | undefined, name: string) =>
 export function callbacks({ plans }: Model, read: () => Settings | undefined): Settings {
   const children = new Map(members(plans))
   // A task with a service of its own can gain and lose its override between renders.
+  // Calls and borrowed runs always bring theirs.
   const defaults = new Map(
     plans.flatMap((plan) =>
-      plan.kind === "task" ? [[plan.name, plan[implementation] as Callback | undefined]] : [],
+      plan.kind === "task" && !plan.asked && !plan.needs
+        ? [[plan.name, plan[implementation] as Callback | undefined]]
+        : [],
     ),
   )
   function table(kind: "tasks" | "watch", own?: typeof defaults) {
