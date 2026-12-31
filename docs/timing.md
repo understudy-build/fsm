@@ -123,11 +123,11 @@ export function draftWork(id: string): f.TasksOf<typeof drafts> {
 
 Use `f.deadline` for a fixed timestamp. Use `f.debounce` to restart the timer on every accepted public event that stays in the same state.
 
-| Timer                | Fires                                     | Resets on `f.stay` when                                                                                    |
-| -------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `f.after(ms, next)`  | `ms` milliseconds after state entry       | Never, unless you pass `f.after(ms, { key, when, next })` and `key` or `when` changes                      |
-| `deadline(at, next)` | At the epoch timestamp `at(data)` returns | The returned timestamp changes                                                                             |
-| `debounce(ms, next)` | After `ms` with no accepted user events   | Any accepted public event arrives (even if data is unchanged). Internal task/timer replies do not reset it |
+| Timer                | Fires                                     | Resets on `f.stay` when                                                                                    | After a pause                                             |
+| -------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `f.after(ms, next)`  | `ms` milliseconds after state entry       | Never, unless you pass `f.after(ms, { key, when, next })` and `key` or `when` changes                      | Starts its full delay again                               |
+| `deadline(at, next)` | At the epoch timestamp `at(data)` returns | The returned timestamp changes                                                                             | Keeps its timestamp, and fires at once if that has passed |
+| `debounce(ms, next)` | After `ms` with no accepted user events   | Any accepted public event arrives (even if data is unchanged). Internal task/timer replies do not reset it | Starts its full delay again                               |
 
 Here a quote expires at a fixed deadline (`400 ms`) even though typing keeps postponing the `300 ms` debounced submit:
 
@@ -158,4 +158,4 @@ console.log(page.get().state) // closed
 - An invalid deadline throws `RangeError` before the transition commits, leaving current timers untouched.
 - An already-past deadline fires on the next clock turn (with `virtualClock`, call `advance(0)`).
 - A timer saved with [`f.tree`](persistence.md#continue-running-work-after-a-restart) fires at its original time after a reload, or at once if that has passed.
-- When a `run: "observed"` actor resumes after pausing, `after` and `debounce` restart with their full delay, while `deadline` keeps its absolute timestamp.
+- Only a `run: "observed"` actor [pauses](frameworks.md#choose-what-survives-unmount): its timers stop when the last subscriber leaves and start again when one returns. A timer that already fired does not start again on resume. To count the time spent paused, store the end time in state and use `f.deadline`.

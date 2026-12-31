@@ -279,7 +279,7 @@ The [auto-save machine](timing.md#auto-save-while-the-user-keeps-typing) goes a 
 | `useActor(session)`                                | Keeps running: finishes `A` and immediately starts `C`, even with zero readers.                 |
 | `useActor(session)` created with `run: "observed"` | Finishes in-flight `A` (`onUnsubscribe: "finish"`), then pauses until a reader returns for `C`. |
 
-- With `run: "observed"`, the last unsubscribe pauses the actor. Captured views and child handles stay valid, but [watches restart](activities.md#keep-live-handles-out-of-state) when a subscriber returns.
+- With `run: "observed"`, the last unsubscribe pauses the actor. Captured views and child handles stay valid, but when a subscriber returns, [watches restart](activities.md#keep-live-handles-out-of-state) and [`f.after` and `f.debounce` start their full delay again](timing.md#absolute-deadlines-and-debounce).
 - `session.stop()` is permanent and aborts even `"finish"` tasks. `session.get()` still holds the final snapshot if you want to resume later with `f.actor(drafts, { initial: session.get(), tasks })`.
 - See [`examples/auto-save-react.tsx`](../examples/auto-save-react.tsx) for restoring textarea text across remounts, or [bind a persister](persistence.md#persist-in-ui-frameworks) to survive page reloads.
 
