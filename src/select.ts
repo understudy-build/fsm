@@ -1,5 +1,6 @@
 import type { Home, Plan } from "./activity.js"
 import type { Key } from "./actor.js"
+import type { Start } from "./edge.js"
 import { invalid, trail, type Path, type Snapshot } from "./model.js"
 import { notes } from "./note.js"
 
@@ -44,6 +45,8 @@ type Selection<P, T> = {
   /** A saved position enters nothing, unless an automatic rule leaves it at once. */
   readonly step: Path & Snapshot & { readonly kind?: string }
   readonly previous?: Runs<P, T> | undefined
+  /** The calls that the step asks for. A restored position asks for none. */
+  readonly starts?: readonly Start[] | undefined
   /** A caller sent the event, which restarts a debounce. */
   readonly input?: boolean | undefined
   /** A child reached its exit. It keeps what a group still shares and starts nothing. */
@@ -68,7 +71,7 @@ function listed(family: ReadonlyMap<unknown, unknown>, keys: readonly unknown[])
 /** Decide what stays and what starts, before anything stops. Guards and keys can throw here. */
 export function select<P extends Exclude<Plan, { kind: "parallel" }>, T>(
   plans: readonly P[],
-  { step, previous, input, closing, open }: Selection<P, T>,
+  { step, starts, previous, input, closing, open }: Selection<P, T>,
 ): Runs<P, T> {
   const { state, data } = step
   const path = step[trail]?.path
@@ -82,7 +85,7 @@ export function select<P extends Exclude<Plan, { kind: "parallel" }>, T>(
     if (closing) {
       if (prior && inside) next.set(plan, prior)
     } else if (!plan.when || plan.when(data)) {
-      const keys = plan.items?.(data) ?? [plan.key?.(data)]
+      const keys = plan.items?.(data, { starts, prior }) ?? [plan.key?.(data)]
       // Most commits keep every run of a plan. They keep its map too, so nothing compares runs.
       if (prior && (plan.items ? listed(prior, keys) : prior.has(keys[0]))) next.set(plan, prior)
       else

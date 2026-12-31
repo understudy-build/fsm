@@ -1,5 +1,7 @@
 import type { Plan, Services } from "./activity.js"
 import { observers, session as createSession, type Key, type Options } from "./actor.js"
+import type { Loans } from "./borrow.js"
+import type { Ask } from "./call.js"
 import type { ChildKey, ChildKeyed, ChildNames, Member } from "./child.js"
 import { virtualClock } from "./clock.js"
 import type { Deliver, Ways } from "./direct.js"
@@ -69,6 +71,9 @@ type StreamCommand<W extends Streams> = {
     ? never
     : { readonly kind: "watch"; readonly name: K; readonly id: number } & StreamAnswer<W[K]>
 }[Name<W>]
+type LoanCommand<T, N extends string = Loans<T>> = [N] extends [never]
+  ? never
+  : { readonly kind: "lend" | "withdraw"; readonly name: N; readonly key?: unknown }
 type Advance = { readonly kind: "advance"; readonly ms: number; readonly through?: number }
 type Lifecycle = "pause" | "resume" | "stop"
 type Local<E extends Event, J extends Jobs, W extends Streams, T> =
@@ -76,6 +81,7 @@ type Local<E extends Event, J extends Jobs, W extends Streams, T> =
   | Settlement<J>
   | Progress<J>
   | StreamCommand<W>
+  | LoanCommand<T>
   | {
       [N in ChildNames<T>]: {
         readonly kind: "child"
@@ -204,6 +210,10 @@ type Branch<
       ) => Extract<StreamHandle<W>, { name: K }> &
         (A extends [infer I] ? { readonly input: I; readonly item: I } : {})
       readonly send: Deliver<Exclude<E, { type: P }>, Ways<T>, void>
+      /** Lend a resource again, as another thing. All of them are lent at first. */
+      readonly lend: (name: Loans<T>, key?: unknown) => void
+      /** Take a resource back, or one key of it. */
+      readonly withdraw: (name: Loans<T>, key?: unknown) => void
     })
 
 type Time = { readonly now: number; readonly next: number | undefined }
@@ -231,7 +241,11 @@ type Action =
   | { kind: "progress"; name: string; id: number; value: unknown }
   | { kind: "watch"; name: string; id: number; value?: unknown; error?: unknown }
   | { kind: "child"; name: string; item?: Key; id: number; command: Action }
+  | Loan
+/** The owner lends a resource again, as another thing under the same name, or takes it back. */
+type Loan = { readonly kind: "lend" | "withdraw"; readonly name: string; readonly key?: unknown }
 type SamplesTree = {
+  resources?: readonly string[]
   events: readonly (Event | string)[]
   tasks: Record<string, readonly Answer<unknown>[]>
   progress?: Record<string, readonly unknown[]>
@@ -251,6 +265,41 @@ type RuntimeStream = {
   readonly signal: AbortSignal
   readonly push?: (value?: unknown) => boolean
   readonly fail?: (error: unknown) => boolean
+}
+
+/** Everything is lent at first. The machine only sees whether it is there, and when it is another. */
+function standIn() {
+  let lent = true
+  // A command for one key counts until the next one for all of them.
+  const things = new Map<unknown, object | undefined>()
+  const listeners = new Set<{ notify: () => void }>()
+  function change(key: unknown, there: boolean) {
+    if (key === undefined) {
+      lent = there
+      things.clear()
+    } else things.set(key, there ? {} : undefined)
+    for (const entry of Array.from(listeners)) if (listeners.has(entry)) entry.notify()
+  }
+  return {
+    supply: {
+      get(key: unknown) {
+        if (lent && !things.has(key)) things.set(key, {})
+        return things.get(key)
+      },
+      subscribe(notify: () => void) {
+        const entry = { notify }
+        listeners.add(entry)
+        return () => void listeners.delete(entry)
+      },
+    },
+    /** What decides whether the next borrower finds something. */
+    lent: () => ({
+      all: lent,
+      except: [...things].flatMap(([key, thing]) => (!thing === lent ? [key] : [])),
+    }),
+    lend: (key: unknown) => change(key, true),
+    withdraw: (key: unknown) => change(key, false),
+  }
 }
 
 // Let `explain` recognize the simulation of a child.
@@ -286,6 +335,7 @@ function branch(
   const outputs: unknown[] = []
   const steps: Transition<Snapshot, Event, unknown, unknown>[] = []
   let runs: Run[] = []
+  const loans = new Map<string, ReturnType<typeof standIn>>()
   const answers: { name: string; item: unknown; value: unknown; signal: AbortSignal }[] = []
   const control: Control = {
     get idle() {
@@ -302,6 +352,11 @@ function branch(
       outputs.push(output)
     },
     onError: (cause, event) => session.fail({ cause, event }),
+    supply(name) {
+      const loan = loans.get(name) ?? standIn()
+      loans.set(name, loan)
+      return loan.supply
+    },
     child(name, child, item) {
       const id = session.serial()
       const below = (path: Path = []): Path => [
@@ -462,6 +517,12 @@ function branch(
       }
       return
     }
+    if (action.kind !== "send") {
+      const loan = loans.get(action.name)
+      if (!loan) throw new RangeError(`Nothing borrows "${action.name}"`)
+      session.record(action)
+      return loan[action.kind](action.key)
+    }
     const event = toEvent(action.event)
     active().attempt(event)
     session.record({ kind: "send", event })
@@ -474,6 +535,10 @@ function branch(
       const { type } = toEvent(event)
       if (source.edges.some((edge) => edge.from === current && edge.event === type))
         add({ kind: "send", event })
+    }
+    for (const name of samples.resources ?? []) {
+      const loan = loans.get(name)
+      if (loan) add({ kind: loan.lent().all ? "withdraw" : "lend", name })
     }
     for (const job of pending.values()) {
       for (const answer of samples.tasks[job.name]!) add(settlement<Jobs>(job, answer))
@@ -532,6 +597,8 @@ function branch(
       if (!found) throw new RangeError(`No active watch "${name}"`)
       return found
     },
+    lend: (name: string, key?: unknown) => run({ kind: "lend", name, key }),
+    withdraw: (name: string, key?: unknown) => run({ kind: "withdraw", name, key }),
     send: (input: Event | string, data?: unknown) =>
       run({ kind: "send", event: toEvent(input, data) }),
   }
@@ -550,6 +617,7 @@ function branch(
       answers: answers
         .filter(({ name, signal }) => !signal.aborted && waits(name))
         .map(({ name, item, value }) => ({ name, item, value })),
+      loans: [...loans].map(([name, loan]) => ({ name, ...loan.lent() })),
       children: [...open()].map(({ name, item, node }) => ({
         name,
         item,
@@ -695,6 +763,8 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
       action.kind === "settle" ||
       action.kind === "progress" ||
       action.kind === "watch" ||
+      action.kind === "lend" ||
+      action.kind === "withdraw" ||
       action.kind === "child"
     )
       return root.run(action)
@@ -740,13 +810,16 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
       runs: root
         .live()
         .sort((a, b) => a.run.turn! - b.run.turn!)
-        .map(({ run: { plan, key, done, due }, path }) => ({
-          path,
-          name: plan.name,
-          // The data decides any other key.
-          key: Object(key) === key ? key : undefined,
-          left: done || due === undefined ? undefined : due - clock.now,
-        })),
+        .map(({ run: { plan, key, done, due }, path }) => {
+          const own = plan.asked ? (key as Ask).key : key
+          return {
+            path,
+            name: plan.name,
+            // The data decides any other key.
+            key: Object(own) === own ? own : undefined,
+            left: done || due === undefined ? undefined : due - clock.now,
+          }
+        }),
       subscribed: !!leave,
       stopped: !session[observers].lifetime,
     }),
@@ -806,6 +879,8 @@ type ChildSamples<M> =
 type Inputs<E extends Event, J extends Jobs, W extends Streams, T> = {
   readonly events: readonly Input<E>[]
   readonly tasks: Samples<J>
+  /** Also explore losing each of these at any moment, and getting another one. */
+  readonly resources?: readonly Loans<T>[]
 } & ([keyof ProgressTasks<J>] extends [never]
   ? { readonly progress?: never }
   : { readonly progress: ProgressTasks<J> }) &
@@ -815,6 +890,12 @@ type Inputs<E extends Event, J extends Jobs, W extends Streams, T> = {
   ([ChildNames<T>] extends [never]
     ? {}
     : { readonly children: { readonly [N in ChildNames<T>]: ChildSamples<Member<T, N>> } })
+type SampleOf<S extends Snapshot, E extends Event, T, P extends string> = Command<
+  Exclude<E, { type: P }>,
+  Tasks<S, E, T>,
+  Watches<S, T>,
+  T
+>
 type Exploration<A> = { readonly schedules: number } & (
   | { readonly status: "checked" }
   | { readonly status: "limited"; readonly reason: "depth" | "maxSchedules" }
@@ -854,13 +935,11 @@ export function explore<S extends Snapshot, E extends Event, O, R, T, I, P exten
       readonly maxSchedules?: number
     }
   >,
-): Exploration<Command<Exclude<E, { type: P }>, Tasks<S, E, T>, Watches<S, T>, T>> {
+): Exploration<SampleOf<S, E, T, P>> {
   const { depth = 8, maxSchedules = 10000 } = options
   for (const n of [depth, maxSchedules])
     if (!Number.isSafeInteger(n) || n < 0) throw new RangeError("Invalid exploration bound")
-  type J = Tasks<S, E, T>
-  type W = Watches<S, T>
-  type Sample = Command<Exclude<E, { type: P }>, J, W, T>
+  type Sample = SampleOf<S, E, T, P>
   const invariants = Object.entries(options.invariants)
   const timed = absolute((model as unknown as { plans: readonly Plan[] }).plans)
   /** What the invariants read so far, beyond the situation itself. */

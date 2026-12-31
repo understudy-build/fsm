@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
 
-import { ReleaseFailed, resource } from "../src/activities.js"
+import { ReleaseFailed, acquire } from "../src/activities.js"
 import * as f from "../src/index.js"
 import { simulate } from "../src/verify.js"
 
@@ -9,7 +9,7 @@ const rooms = f.machine("idle", {
   open: f.on(f.data<{ room: string; receipt?: string }>, {
     close: "idle",
     move: f.stay((_, { room }: { room: string }) => ({ room })),
-    reserve: resource<string>()({
+    reserve: acquire<string>()({
       input: "room",
       done: f.stay(({ room }, receipt) => ({ room, receipt })),
       fail: "failed",

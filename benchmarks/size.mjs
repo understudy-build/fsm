@@ -18,30 +18,35 @@ const budgets = new Map(
     machine: 1522,
     actor: 2590,
     "machine,actor": 3640,
-    "machine,after": 3790,
+    "machine,after": 3950,
     "machine,task": 4060,
-    "machine,task,after": 4680,
+    "machine,task,after": 4850,
     "machine,actor,after": 6030,
     "machine,actor,task": 6160,
     "machine,after,task,actor": 6910,
     "machine,actor,child": 7041,
-    "machine,actor,group,child": 7246,
+    "machine,actor,group,child": 7450,
     "pure child": 6780,
     "live child": 7090,
     "pure + live child": 8730,
     "machine,parallel": 6130,
     "live parallel": 9900,
-    core: 7830,
+    core: 7950,
     compose: 11840,
-    activities: 5390,
-    workflow: 1975,
-    verify: 12730,
+    activities: 6200,
+    workflow: 2200,
+    verify: 13000,
     persist: 5960,
     inspect: 13900,
     visual: 49590,
     "toggle consumer": 1576,
     "actor consumer": 3700,
     "request consumer": 6290,
+    "machine,actor,call": 6250,
+    "resource call": 8100,
+    "resource run": 8150,
+    "resource watch": 8500,
+    resources: 6750,
   }),
 )
 
@@ -61,6 +66,9 @@ async function measure(name, contents, options) {
   const { minified, gzip, brotli } = result
   measured.set(name, { contents, options, minified, gzip, brotli })
   checkRegions(result.modules, contents)
+  if (!contents.includes("/resources"))
+    for (const id of ["lending.js", "slot.js"])
+      assert(!result.modules.includes(id), name + " / " + id)
   // Development builds remember events for `explain`. No other bundle pays for it.
   const inspects = /@understudy-build\/fsm\/(inspect|visual)/.test(contents)
   for (const id of ["journal.js", "facts.js"])
@@ -77,7 +85,7 @@ async function measure(name, contents, options) {
   return result
 }
 
-async function roll(contents) {
+async function roll(contents, check) {
   const input = resolve("bundle-entry.ts")
   const bundle = await vite({
     configFile: false,
@@ -101,12 +109,11 @@ async function roll(contents) {
     },
   })
   const [{ code, modules }] = bundle.output
-  checkRegions(
-    Object.keys(modules)
-      .filter((id) => modules[id].renderedLength)
-      .map((id) => basename(id)),
-    contents,
-  )
+  const included = Object.keys(modules)
+    .filter((id) => modules[id].renderedLength)
+    .map((id) => basename(id))
+  checkRegions(included, contents)
+  check?.(included)
   return code
 }
 
@@ -153,7 +160,12 @@ for (const names of ["machine", "machine,after", "machine,task", "machine,task,a
   const contents = "export {" + names + '} from "@understudy-build/fsm"'
   const { code, modules } = await measure(names, contents)
   assert(
-    !modules.includes("group.js") &&
+    !modules.includes("lending.js") &&
+      !modules.includes("call.js") &&
+      !modules.includes("borrow.js") &&
+      !modules.includes("slot.js") &&
+      !modules.includes("match.js") &&
+      !modules.includes("group.js") &&
       !modules.includes("child.js") &&
       !modules.includes("scope.js") &&
       !modules.includes("position.js"),
@@ -171,7 +183,7 @@ console.log("Activity bundles passed in esbuild and Vite (Rolldown", rolldownVer
 // A declaration imports only the compiler and runner that implement it.
 const subpaths = {
   compose: ["group", "nest", "history", "child", "join", "parallel", "position", "observe"],
-  activities: ["watch", "batch", "resource", "deadline", "debounce"],
+  activities: ["call", "watch", "batch", "acquire", "deadline", "debounce"],
   workflow: ["when", "waitFor", "emit", "match"],
 }
 function exportsFor(names) {
@@ -187,9 +199,10 @@ const optional = {
   when: "automatic.js",
   deadline: "time.js",
   debounce: "time.js",
-  resource: "resource.js",
+  acquire: "acquire.js",
   batch: "batch.js",
   watch: "watch.js",
+  call: "call.js",
 }
 for (const [feature, file] of Object.entries(optional)) {
   const names = "machine,actor," + feature
@@ -488,12 +501,57 @@ for (const code of [nested.code, await roll('export { player } from "./examples/
   assert.equal(current.state, "active.playing")
   assert.equal(current.next.pause().state, "paused")
 }
+// A resource shared by several declarations must not force a one-operation consumer to ship all three.
+const borrowed = {
+  call: "say: f.stay((_, text) => f.start({write: text}, undefined)), write: r.call(link)((wire, {input}) => wire.send(input), {input: f.data})",
+  run: 'read: r.run(link)(wire => wire.read(), {done: "on", fail: "on"})',
+  watch: "feed: r.watch(link, f.data)((wire, {push}) => wire.listen(push), {each:f.stay()})",
+}
+for (const [operation, declaration] of Object.entries(borrowed)) {
+  const contents = `
+    import * as f from "@understudy-build/fsm"
+    import * as r from "@understudy-build/fsm/resources"
+    const link = r.resource("link", f.data)
+    const model = f.machine("on", {on: {${declaration}}})
+    export const open = wire => f.actor(model, {resources:{link:r.slot(wire)}})
+  `
+  const { code, modules } = await measure("resource " + operation, contents)
+  function check(included) {
+    assert(included.includes("lending.js"))
+    assert.equal(included.includes("watch.js"), operation === "watch")
+    assert.equal(included.includes("call.js"), operation === "call")
+  }
+  check(modules)
+  const rolled = await roll(contents, check)
+  if (operation === "call")
+    for (const source of [code, rolled]) {
+      const { open } = await import(
+        "data:text/javascript;base64," + Buffer.from(source).toString("base64")
+      )
+      const sent = []
+      const app = open({ send: (text) => sent.push(text) })
+      app.attempt("say", "hello")
+      app.attempt("say", "hello")
+      app.stop()
+      assert.deepEqual(sent, ["hello", "hello"])
+    }
+}
+const missing = `
+  import * as f from "@understudy-build/fsm"
+  export const model = f.machine("on", {on: {go: f.stay(() => f.start("typo", undefined))}})
+`
+for (const source of [(await bundle(missing)).code, await roll(missing)]) {
+  const { model } = await import(
+    "data:text/javascript;base64," + Buffer.from(source).toString("base64")
+  )
+  assert.throws(() => model.next.go(), /has no call "typo"/)
+}
 const core = await measure("core", 'export * from "@understudy-build/fsm"')
 for (const id of ["group.js", "scope.js", "child.js", "position.js", "wait.js"])
   assert(!core.modules.includes(id), "core pulled in " + id)
 for (const file of Object.values(optional))
   assert(!core.modules.includes(file), "core pulled in " + file)
-for (const name of [...Object.keys(subpaths), "verify", "persist", "inspect"])
+for (const name of [...Object.keys(subpaths), "resources", "verify", "persist", "inspect"])
   await measure(name, 'export * from "@understudy-build/fsm/' + name + '"')
 await measure("snapshot", 'export { snapshot } from "@understudy-build/fsm/persist"')
 await measure(
@@ -688,6 +746,11 @@ const documented = {
   "`machine`, `actor`": "machine,actor",
   "`machine`, `actor`, `data`, `on`": "machine,actor,data,on",
   "`machine`, `actor`, `schema` (validator excluded)": "machine,actor,schema",
+  "Call on a borrowed connection": "resource call",
+  "Run on a borrowed connection": "resource run",
+  "Watch on a borrowed connection": "resource watch",
+  "All `@understudy-build/fsm/resources` exports": "resources",
+  "`machine`, `actor`, `call` from `@understudy-build/fsm/activities`": "machine,actor,call",
   "`machine`, `actor`, `task`": "machine,actor,task",
   "`machine`, `actor`, `task`, `after`": "machine,after,task,actor",
   "`machine`, `actor`, `waitFor` from `@understudy-build/fsm/workflow`": "machine,actor,waitFor",

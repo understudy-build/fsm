@@ -15,6 +15,7 @@ import {
 } from "./activity.js"
 import type { Observable, ActorRef, Key } from "./actor.js"
 import type { Item } from "./batch.js"
+import type { LoanOptions, Loans } from "./borrow.js"
 import type { Delivery, Emission, Refusal } from "./edge.js"
 import { choices, expand } from "./graph.js"
 import type { Machine, RuntimeModel } from "./machine.js"
@@ -32,7 +33,14 @@ import {
 import { mount } from "./mount.js"
 import { perKey } from "./select.js"
 import type { Node } from "./tree.js"
-import type { CheckOptions, OptionKeys, TaskOptions, RequiredTasks, Watches } from "./work.js"
+import type {
+  CheckOptions,
+  OptionKeys,
+  TaskOptions,
+  RequiredTasks,
+  RequiredWatches,
+  WatchOptions,
+} from "./work.js"
 
 /** Borrowed handles expose declared children at every depth. */
 export interface ChildRef<out S extends Snapshot, in out E extends Event, in out T, O, out R>
@@ -214,12 +222,11 @@ type ChildSettings<M, Source> =
       ? ([K] extends [never]
           ? { readonly tasks?: never; readonly watch?: never; readonly children?: never }
           : ("task" extends K ? TaskOptions<CS, CE, CT> : { readonly tasks?: never }) &
-              ("watch" extends K
-                ? { readonly watch: Watches<CS, CT> }
-                : { readonly watch?: never }) &
+              ("watch" extends K ? WatchOptions<CS, CT> : { readonly watch?: never }) &
               ([Extract<K, "child" | "join" | "parallel">] extends [never]
                 ? { readonly children?: never }
                 : Bindings<CT, CS, RawChildNames<CT>>)) &
+          LoanOptions<CT> &
           ([Source] extends [never]
             ? { readonly onOutput?: never; readonly initial?: never; readonly onError?: never }
             : (IsNever<M, CO> extends true
@@ -253,7 +260,7 @@ type ChildrenName<T> =
   None<RequiredChildNames<T, RawChildNames<T>>> extends true ? never : "children"
 type ServiceNames<T> = {
   task: None<RequiredTasks<T>> extends true ? never : "tasks"
-  watch: "watch"
+  watch: None<RequiredWatches<T>> extends true ? never : "watch"
   child: ChildrenName<T>
   join: ChildrenName<T>
   parallel: ChildrenName<T>
@@ -261,6 +268,7 @@ type ServiceNames<T> = {
 /** The options a machine cannot start without. */
 type NeededNames<T, O> =
   | ServiceNames<T>[ServiceKinds<T>]
+  | (None<Loans<T>> extends true ? never : "resources")
   | (IsNever<T, O> extends true ? never : "onOutput")
 /**
  * The options parameter for an argument C, which is never until it is inferred. When C lacks a

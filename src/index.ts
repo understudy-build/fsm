@@ -18,12 +18,15 @@ export { machine, type Machine, type Next } from "./machine.js"
 export {
   refuse,
   skip,
+  start,
   stay,
   to,
   type Direct,
   type Route,
   type Refusal,
   type Emission,
+  type Start,
+  type Started,
 } from "./edge.js"
 export type {
   Bare,

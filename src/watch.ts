@@ -176,7 +176,8 @@ function startWatch(
   const { host, launch, id, push, reject } = options
   const { signal, run } = launch
   const { opts, get, report, notify } = host
-  const current = () => !run.over
+  // A run that borrows outlasts its loans, and each of them has a signal of its own.
+  const current = () => !run.over && !signal.aborted
   const channel: Record<string, unknown> = {
     ...(id !== undefined && { id }),
     signal,
@@ -202,7 +203,7 @@ function startWatch(
   }
 }
 
-function bindWatch(this: WatchPlan, host: Host): Launcher {
+export const bindWatch = function (this: WatchPlan, host: Host): Launcher {
   const { control } = host
   const { name, input, keys, each, fail } = this
   const fn = control ? undefined : takeWatch(host, name)
@@ -276,7 +277,11 @@ export function watch(first?: unknown, second?: unknown): unknown {
       : typeof first === "function"
         ? (first as (data: unknown) => Iterable<Key>)
         : undefined
-  const spec = keyed ? second : first
+  return stream(keyed ? second : first, { keys, [bind]: bindWatch })
+}
+
+export function stream(spec: unknown, binding: Pick<WatchPlan, "keys" | "needs" | typeof bind>) {
+  const { keys } = binding
   const job = spec as {
     when?: (data: unknown) => boolean
     key?: (data: unknown) => unknown
@@ -287,7 +292,7 @@ export function watch(first?: unknown, second?: unknown): unknown {
     fail?: Outcome
   }
   if (!job || typeof job !== "object") invalid("Watch needs a configuration object")
-  if (keyed && ("input" in job || "key" in job || "match" in job))
+  if (keys && ("input" in job || "key" in job || "match" in job))
     invalid("Keyed watches accept only when, each and fail")
   if (job.each !== undefined && job.match !== undefined)
     invalid("Watch accepts either each or match, not both")
@@ -319,11 +324,10 @@ export function watch(first?: unknown, second?: unknown): unknown {
           name,
           kind: "watch",
           [runtime]: manage,
-          [bind]: bindWatch,
+          ...binding,
           input,
           key,
           when,
-          keys,
           each,
           fail,
         }),

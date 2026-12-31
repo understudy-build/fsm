@@ -1,8 +1,8 @@
 import {
   invoke,
   request,
-  takeTask,
   select,
+  takeTask,
   type Choice,
   type Provider,
   type Request,
@@ -38,8 +38,8 @@ export class ReleaseFailed extends Error {
 }
 
 /** Bind acquisition as tasks[name] and compensation as tasks[name + ".release"]. */
-export function resource<R>(): Declare<R>
-export function resource(): unknown {
+export function acquire<R>(): Declare<R>
+export function acquire(): unknown {
   function bind(this: TaskPlan, host: Host): Launcher {
     const { control, report } = host
     const { name, done, fail, release, input } = this

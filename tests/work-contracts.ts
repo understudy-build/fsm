@@ -3,7 +3,7 @@ import {
   deadline,
   debounce,
   type Item,
-  resource,
+  acquire,
   watch,
   type WatchOf,
 } from "../src/activities.js"
@@ -65,7 +65,7 @@ export const booking = f.machine("idle", {
   idle: { book: "reserving" },
   reserving: f.on(f.data<{ expires: number; receipt?: string }>, {
     timeout: deadline(({ expires }) => expires, "idle"),
-    room: resource<string>()({
+    room: acquire<string>()({
       done: f.stay(({ expires }, receipt) => ({ expires, receipt })),
       fail: "idle",
     }),
@@ -90,7 +90,7 @@ deadline(() => "tomorrow", "idle")
 f.machine("idle", {
   idle: {
     // @ts-expect-error a release binding cannot shadow a task
-    room: resource<string>()({ done: "closed", fail: "idle" }),
+    room: acquire<string>()({ done: "closed", fail: "idle" }),
     "room.release": f.task({ done: "idle", fail: "idle" }),
   },
   closed: {},
@@ -98,7 +98,7 @@ f.machine("idle", {
 // @ts-expect-error batches receive one ID per item
 batch(["a"], { input: "ignored", done: "idle", fail: "idle" })
 // @ts-expect-error resources compensate on unsubscribe
-resource<number>()({ onUnsubscribe: "finish", done: "idle", fail: "idle" })
+acquire<number>()({ onUnsubscribe: "finish", done: "idle", fail: "idle" })
 const saved = f.machine("idle", {
   idle: { resume: history("open") },
   open: nest("form", { form: { close: "idle" } })(),
@@ -342,7 +342,7 @@ f.machine("idle", {
 f.machine("idle", {
   idle: { search: "loading" },
   // @ts-expect-error a resource keeps the receipt for its first query
-  loading: f.on(query, { search: typing, room: resource<string>()({ done: same, fail: "idle" }) }),
+  loading: f.on(query, { search: typing, room: acquire<string>()({ done: same, fail: "idle" }) }),
 })
 f.machine("idle", {
   idle: { search: "loading" },

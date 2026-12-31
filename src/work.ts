@@ -10,9 +10,11 @@ import type {
   Services,
 } from "./activity.js"
 import type { Key } from "./actor.js"
+import type { Call, Loans } from "./borrow.js"
 import type { Bindings, ChildNames, Member, RawChildNames } from "./child.js"
 import type { CheckFields, Known, StartFault, Stores } from "./direct.js"
-import type { Run } from "./lifetime.js"
+import type { Start } from "./edge.js"
+import type { Job, Run } from "./lifetime.js"
 import type { Machine } from "./machine.js"
 import type {
   CheckNames,
@@ -26,7 +28,9 @@ import type {
   Transition,
   Variant,
 } from "./model.js"
-import type { Live } from "./tree.js"
+import type { Runs } from "./select.js"
+import type { Supply } from "./slot.js"
+import type { Handles, Live } from "./tree.js"
 import type { WatchRunner } from "./watch.js"
 
 export type Notify = <A>(listener: (value: A) => void, value: A) => void
@@ -83,28 +87,40 @@ type TasksFor<S extends Snapshot, E extends Event, T, N extends string> = [N] ex
   : { readonly [K in N]: TaskFn<S, T, K> } & ([ReleaseNames<T, N>] extends [never]
       ? {}
       : { readonly [K in ReleaseNames<T, N> as `${K}.release`]: Task<Value<E, K>, void> })
-export type Tasks<S extends Snapshot, E extends Event, T> = TasksFor<S, E, T, Names<T>>
+export type Tasks<S extends Snapshot, E extends Event, T> = TasksFor<S, E, T, Names<T>> & Calls<T>
+type Calls<T, N extends string = Names<T, "call">> = [N] extends [never]
+  ? {}
+  : {
+      readonly [K in N]: Service<T, K, "call"> extends Call<never, infer I, infer V>
+        ? (input: I, scope: TaskScope) => Promise<V>
+        : never
+    }
 // Service types stay total for simulation and named lookups. Only the actor's
 // options make a method with a built-in implementation optional.
 type Bound<T, N extends string> = Provided<T, N, { bound: true }>
 export type RequiredTasks<T, N extends string = Names<T>> = [Bound<T, N>] extends [never]
   ? N
   : Exclude<N, Bound<T, N>>
+type Injectable<T, N extends string = Names<T>> = [Loans<T>] extends [never]
+  ? N
+  : Exclude<N, Provided<T, N, { needs: unknown }>>
 export type TaskOptions<
   S extends Snapshot,
   E extends Event,
   T,
-  N extends string = Names<T>,
+  N extends string = Injectable<T>,
   B extends string = Bound<T, N>,
-> = [B] extends [never]
-  ? { readonly tasks: TasksFor<S, E, T, N> }
-  : [N] extends [B]
-    ? { readonly tasks?: { readonly [K in B]?: TaskFn<S, T, K> | undefined } }
-    : {
-        readonly tasks: TasksFor<S, E, T, Exclude<N, B>> & {
-          readonly [K in B]?: TaskFn<S, T, K> | undefined
+> = [N] extends [never]
+  ? { readonly tasks?: never }
+  : [B] extends [never]
+    ? { readonly tasks: TasksFor<S, E, T, N> }
+    : [N] extends [B]
+      ? { readonly tasks?: { readonly [K in B]?: TaskFn<S, T, K> | undefined } }
+      : {
+          readonly tasks: TasksFor<S, E, T, Exclude<N, B>> & {
+            readonly [K in B]?: TaskFn<S, T, K> | undefined
+          }
         }
-      }
 export type TasksOf<M> =
   M extends Machine<infer S, infer E, infer _O, infer _R, infer T, infer _I, infer _P>
     ? Tasks<S, E, T>
@@ -137,6 +153,16 @@ type WatchesFor<S extends Snapshot, T, N extends string> = [N] extends [never]
   ? {}
   : { readonly [K in N]: WatchFn<S, T, K> }
 export type Watches<S extends Snapshot, T> = WatchesFor<S, T, Names<T, "watch">>
+export type RequiredWatches<T, N extends string = Names<T, "watch">> = [N] extends [never]
+  ? never
+  : {
+      [K in N]: Service<T, K, "watch"> extends { spec: Provider<{ bound: true }> } ? never : K
+    }[N]
+export type WatchOptions<S extends Snapshot, T, N extends string = RequiredWatches<T>> = [
+  N,
+] extends [never]
+  ? { readonly watch?: never }
+  : { readonly watch: WatchesFor<S, T, N> }
 export type WatchesOf<M> =
   M extends Machine<infer S, infer _E, infer _O, infer _R, infer T, infer _I, infer _P>
     ? Watches<S, T>
@@ -149,12 +175,20 @@ export type OptionKeys =
   | "onError"
   | "initial"
   | "restore"
+  | "resources"
   | "tasks"
   | "watch"
   | "children"
   | "onOutput"
-type ChildOptionKeys = "tasks" | "watch" | "onOutput" | "children" | "initial" | "onError"
-type TaskKeyNames<T, N extends string = Names<T>> = [N] extends [never]
+type ChildOptionKeys =
+  | "resources"
+  | "tasks"
+  | "watch"
+  | "onOutput"
+  | "children"
+  | "initial"
+  | "onError"
+type TaskKeyNames<T, N extends string = Injectable<T>> = [N] extends [never]
   ? never
   : N | `${ReleaseNames<T, N>}.release`
 type CheckKeyProp<C, K extends keyof C, Allowed extends string> = {
@@ -183,7 +217,10 @@ type CheckNested<C, S extends Snapshot, T, Allowed extends string> = [keyof C] e
       ("tasks" extends keyof C
         ? CheckKeyProp<C, "tasks", TaskKeyNames<T>> & CheckResults<NonNullable<C["tasks"]>, T>
         : unknown) &
-      ("watch" extends keyof C ? CheckKeyProp<C, "watch", Names<T, "watch">> : unknown) &
+      ("watch" extends keyof C ? CheckKeyProp<C, "watch", RequiredWatches<T>> : unknown) &
+      ("resources" extends keyof C
+        ? { readonly resources?: CheckNames<NonNullable<C["resources"]>, "resource", Loans<T>> }
+        : unknown) &
       ("children" extends keyof C ? CheckChildrenProp<C, T> : unknown) &
       ("initial" extends keyof C ? CheckInitial<StartFault<S, T, C["initial"]>> : unknown)
 // A bare `done` stores what the service returns, so that value follows the rule for a mapper's result.
@@ -237,9 +274,7 @@ export type ServiceOptions<
         readonly children?: never
       }
     : ("task" extends K ? TaskOptions<S, E, T> : { readonly tasks?: Empty }) &
-        ("watch" extends K
-          ? { readonly watch: WatchesFor<S, T, Names<T, "watch">> }
-          : { readonly watch?: never }) &
+        ("watch" extends K ? WatchOptions<S, T> : { readonly watch?: never }) &
         ([Extract<K, "child" | "join" | "parallel">] extends [never]
           ? { readonly children?: never }
           : Bindings<T, S, RawChildNames<T>>)
@@ -251,6 +286,16 @@ export interface Host {
   readonly control: Control | undefined
   readonly report: (cause: unknown) => void
   readonly notify: Notify
+  readonly handles: Handles
+  readonly running: () => boolean
+}
+
+/** What work may ask of the scheduler that runs it. */
+export interface Scheduler {
+  /** Start a run, unless it started, ended or has to wait for its turn. */
+  readonly begin: (run: Run) => void
+  /** Deliver for a run. Once `stale`, even a reply that waits for its turn counts for nothing. */
+  readonly replies: (run: Run, stale?: (stream?: true) => boolean) => Launch["send"]
 }
 
 export interface Launch {
@@ -258,9 +303,22 @@ export interface Launch {
   readonly signal: AbortSignal
   /** A stream can reply many times. Any other reply spends the run. */
   readonly send: (event: Event, stream?: true) => void
+  /** Hears that the run is spent without a reply. */
+  readonly end?: () => void
 }
+/** Hears of each commit once it replaced the runs. They start in the order of the map. */
+export type Commit = {
+  readonly after: (() => void)[]
+  readonly runs: Runs<Job, Run>
+  readonly starts: readonly Start[] | undefined
+}
+export type Binding = { readonly host: Host; readonly scheduler: Scheduler }
 /** Start one run of a job. */
-export type Launcher = (data: unknown, launch: Launch) => void
+export type Launcher = ((data: unknown, launch: Launch) => void) & {
+  /** Whether the run cannot start yet. Whoever holds it back begins it again. */
+  readonly hold?: (run: Run) => boolean
+  readonly committed?: (commit: Commit) => void
+}
 
 export interface Control {
   /** Keep the actor from beginning any work of its own. */
@@ -277,6 +335,8 @@ export interface Control {
   onOutput(output: unknown): void
   /** A run started. The object keeps telling how far it is. */
   began(run: Run): void
+  /** Lend a stand-in for what the machine names. */
+  supply(name: string): Supply<unknown, unknown>
   /** What the machine threw, and the event that it cancelled. */
   onError(cause: unknown, event?: Event): void
   task(operation: {

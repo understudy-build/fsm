@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest"
 import * as z from "zod"
 
-import { batch, deadline, debounce, resource, watch } from "../src/activities.js"
+import { batch, deadline, debounce, acquire, watch } from "../src/activities.js"
 import { child, group, parallel, position } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { explain, record } from "../src/inspect.js"
@@ -235,7 +235,7 @@ test("every operation of a batch shares the ID of its run", () => {
 
 test("a resource is acquired again, because its receipt belongs to the old process", () => {
   const model = f.machine("locked", {
-    locked: { leave: "free", lock: resource<string>()({ done: f.stay(), fail: "free" }) },
+    locked: { leave: "free", lock: acquire<string>()({ done: f.stay(), fail: "free" }) },
     free: {},
   })
   const codec = persist.tree(model)
@@ -705,7 +705,7 @@ test("a save cannot stop work that never finishes, or name what every object has
   const model = f.machine("on", {
     on: {
       feed: watch({ each: f.stay() }),
-      hold: resource<string>()({ done: f.stay(), fail: "off" }),
+      hold: acquire<string>()({ done: f.stay(), fail: "off" }),
       constructor: f.after(10, "off"),
     },
     off: {},

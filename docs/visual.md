@@ -71,7 +71,7 @@ Each card is a state. Labeled arrows show transitions to other states; lines ins
 | ---- | ----------------------------------------------------------------------- |
 | `·`  | `f.stay` — updates data in place without leaving the state.             |
 | `↺`  | `f.to(same)` — re-enters the same state and restarts its work.          |
-| `↻`  | `f.task` (or `batch` / `resource`).                                     |
+| `↻`  | `f.task` (or `batch` / `acquire`).                                      |
 | `◷`  | Timer (`f.after`, `deadline`, or `debounce`); active state counts down. |
 | `≈`  | `watch` stream/subscription.                                            |
 | `◫`  | `child` machine (also appears under **Actors**).                        |

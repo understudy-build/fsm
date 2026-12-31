@@ -66,11 +66,14 @@ function settle(flow: Flow, step: Success): Success {
       break
     }
     if (!next) break
-    const combined: Success = {
+    const combined: Success & { starts?: Success["starts"] } = {
       ...next,
       kind: current.kind === "enter" ? "enter" : next.kind,
       outputs: [...current.outputs, ...next.outputs],
     }
+    // A call belongs to the visit it was started in, which an automatic entry ends.
+    if (next.kind === "stay" && current.starts)
+      combined.starts = [...current.starts, ...(next.starts ?? [])]
     const send = current[deliver] ?? next[deliver]
     if (send) Object.defineProperty(combined, deliver, { value: send })
     current = combined

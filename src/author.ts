@@ -22,6 +22,7 @@ import type {
   ChildModel,
 } from "./activity.js"
 import type { Rule } from "./automatic.js"
+import type { Call, CheckStarts } from "./borrow.js"
 import type {
   Child,
   ChildNames,
@@ -544,17 +545,19 @@ type Arrivals<C, Sent> =
     ? Replied<J, V, P, "(data, result)">
     : C extends Stream<infer _S, infer V, infer J>
       ? Replied<J, V, V, "(data, value)">
-      : C extends Timer<infer D> | Rule<infer D>
-        ? Arrival<void, D, "(data)", "input">
-        : C extends Child<infer M, infer D, infer _S, infer KeyType, boolean>
-          ? {
-              [K in keyof D & string]: Arrival<Exit<M, K, KeyType>, D[K], "(data, result)">
-            }[keyof D & string]
-          : C extends Join<infer P, infer D>
-            ? Arrival<{ readonly [N in keyof P]: Results<P>[N] }, D, "(data, result)">
-            : C extends Declaration
-              ? never
-              : Arrival<Sent, C, "(data, payload)", "input">
+      : C extends Call<infer _S, never, infer V, infer J>
+        ? Replied<J, V, never, "(data, result)">
+        : C extends Timer<infer D> | Rule<infer D>
+          ? Arrival<void, D, "(data)", "input">
+          : C extends Child<infer M, infer D, infer _S, infer KeyType, boolean>
+            ? {
+                [K in keyof D & string]: Arrival<Exit<M, K, KeyType>, D[K], "(data, result)">
+              }[keyof D & string]
+            : C extends Join<infer P, infer D>
+              ? Arrival<{ readonly [N in keyof P]: Results<P>[N] }, D, "(data, result)">
+              : C extends Declaration
+                ? never
+                : Arrival<Sent, C, "(data, payload)", "input">
 type Replied<J, V, P, Reads extends string> =
   | (J extends { done: infer D }
       ? Arrival<V, D, Reads, J extends Provider<{ infer: true }> ? "input" : "value">
@@ -622,15 +625,17 @@ type Explain<
 type Unread = string | Unmapped<null>
 // It replaces a whole row in the same way, and then reports what is wrong in that row by itself.
 type UnreadRow = Unread | { readonly kind: "parallel" }
-type Usage<X extends Spot> = X["kind"] extends "task"
-  ? `done and fail at ${X["at"]} take a state, to(state, (data, result) => ...) or a list of them. To read the result, declare it: task(data<Result>, { ... })`
-  : X["kind"] extends "event"
-    ? `${X["at"]} takes a state, to(state, (data, payload) => ...), a list of them, or work such as task(data<Result>, { ... })`
-    : X["kind"] extends "when"
-      ? `${X["at"]} takes a state or to(state, (data) => ...)`
-      : X["kind"] extends "watch"
-        ? `each and fail at ${X["at"]} take a state, to(state, (data, value) => ...) or a list of them`
-        : `${X["at"]} takes a state, to(state, (data) => ...) or a list of them`
+type Usage<X extends Spot> = X["kind"] extends "call"
+  ? `done and fail at ${X["at"]} take a state, a mapped route or a list of routes`
+  : X["kind"] extends "task"
+    ? `done and fail at ${X["at"]} take a state, to(state, (data, result) => ...) or a list of them. To read the result, declare it: task(data<Result>, { ... })`
+    : X["kind"] extends "event"
+      ? `${X["at"]} takes a state, to(state, (data, payload) => ...), a list of them, or work such as task(data<Result>, { ... })`
+      : X["kind"] extends "when"
+        ? `${X["at"]} takes a state or to(state, (data) => ...)`
+        : X["kind"] extends "watch"
+          ? `each and fail at ${X["at"]} take a state, to(state, (data, value) => ...) or a list of them`
+          : `${X["at"]} takes a state, to(state, (data) => ...) or a list of them`
 /** Every problem of a union at once. */
 type Together<U> = [U] extends [never]
   ? never
@@ -661,7 +666,7 @@ type SourceOf<C> =
     ? S
     : C extends Stream<infer S, infer _V, infer _J>
       ? S
-      : C extends Timer<infer _D, infer S> | Rule<infer _D, infer S>
+      : C extends Timer<infer _D, infer S> | Rule<infer _D, infer S> | Call<infer S, never, unknown>
         ? S
         : C extends Child<infer _M, infer _D, infer S, infer _K, boolean>
           ? S
@@ -810,7 +815,7 @@ type ValidWith<
   Pub,
   Rep extends string,
   Invalid = TableInvalid<T, Map, N, Pub, Rep>,
-> = [Invalid] extends [never] ? CheckReach<T, I> : Diagnose<T, Map, N, Pub, Rep>
+> = [Invalid] extends [never] ? CheckReach<T, I> & CheckStarts<N> : Diagnose<T, Map, N, Pub, Rep>
 // A cell of a wide type can name any state.
 type Leads<R> = R extends unknown
   ? Branches<R[keyof R & string], true> extends infer B
@@ -917,7 +922,7 @@ export type Exact<
   R,
   N = Normal<T>,
   Map = ExplicitMap<T, S>,
-> = {
+> = CheckStarts<N> & {
   [F in keyof T]: F extends S["state"] & keyof N
     ? string extends keyof T[F]
       ? unknown

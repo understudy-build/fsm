@@ -10,6 +10,7 @@ import { choose, complete, start, type Branches, type Slot } from "./branches.js
 import type { ChildRef } from "./child.js"
 import { adopt } from "./journal.js"
 import type { Host, Job, Owner, Work } from "./lifetime.js"
+import { takeSupply } from "./loan.js"
 import type { RuntimeModel } from "./machine.js"
 import { fault, invalid, runtime, rawBrowser, type Event, type Snapshot } from "./model.js"
 import { checkNames } from "./names.js"
@@ -22,20 +23,21 @@ declare const process: { env: { NODE_ENV?: string } }
 type RuntimeRef = ChildRef<Snapshot, Event, {}, unknown, unknown>
 
 // Fail before any parent work starts, including for currently inactive descendants.
-function validate(plans: readonly Plan[], host: Pick<Host, "opts">) {
+function validate(plans: readonly Plan[], host: Pick<Host, "opts" | "control">) {
   const children: Record<string, Bound | undefined> = Object.assign(
     Object.create(null),
     host.opts?.children,
   )
   for (const plan of plans) {
-    if (plan.kind === "task") {
+    if ("needs" in plan && plan.needs) takeSupply(host, plan.needs.name)
+    else if (plan.kind === "task") {
       takeTask(host, plan)
       if (plan.release) takeTask(host, { name: plan.release })
     } else if (plan.kind === "watch") {
       takeWatch(host, plan.name)
     } else if ("members" in plan) {
       for (const { model, name } of plan.members) {
-        validate(model.plans, { opts: children[name] })
+        validate(model.plans, { opts: children[name], control: undefined })
         delete children[name]
       }
     }

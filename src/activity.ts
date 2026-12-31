@@ -1,11 +1,14 @@
 import type { Key } from "./actor.js"
 import type { Shape, State, DataType } from "./author.js"
 import type { Rule, Flow } from "./automatic.js"
+import type { Call } from "./borrow.js"
+import type { Asked } from "./call.js"
 import type { Child, Exit, Join, Completions, Parallel, RegionReplies, Results } from "./child.js"
 import type { Capture } from "./direct.js"
 import type {
   shape,
   Direct,
+  Start,
   ChoiceOk,
   Keys as UnionKeys,
   Late,
@@ -16,6 +19,7 @@ import type {
 } from "./edge.js"
 import { expand, choices, type Target } from "./graph.js"
 import { idOf } from "./id.js"
+import type { Need } from "./lending.js"
 import { manage, type Run } from "./lifetime.js"
 import {
   bind,
@@ -40,9 +44,18 @@ import {
 } from "./model.js"
 import type { History } from "./scope.js"
 import { install } from "./send.js"
+import type { Supply } from "./slot.js"
 import type { Node } from "./tree.js"
 import type { Stream, KeyedWatchKeys } from "./watch.js"
-import { catchUp, now, schedule, type Launcher, type Host, type Task } from "./work.js"
+import {
+  catchUp,
+  now,
+  schedule,
+  type Launcher,
+  type Host,
+  type Scheduler,
+  type Task,
+} from "./work.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
@@ -144,11 +157,13 @@ export interface Timer<C, S = never> {
   readonly next: C
 }
 export type Declaration = {
-  readonly kind: "task" | "timer" | "watch" | "child" | "join" | "when" | "parallel"
+  readonly kind: "task" | "call" | "timer" | "watch" | "child" | "join" | "when" | "parallel"
 }
 export type Scheduled<S> =
   | Request<S, unknown, unknown, unknown>
   | Stream<S, unknown>
+  // Name neither the input nor the result, or the table would supply them before the function does.
+  | { readonly kind: "call"; readonly source?: (state: S) => void }
   | Timer<unknown, S>
   | Rule<unknown, S>
 // Check the source strictly, while letting the caller annotate the payload.
@@ -188,7 +203,16 @@ type WatchSuccess<T> = T extends { match: infer M }
   : T extends { each: infer D }
     ? D
     : never
-type OperationKeys =
+/** Only work that borrows says which one, and what its loss means. */
+type LoanKeys<J> = J extends Provider<{ needs: unknown }> ? "at" | "onLoss" : never
+type CallKeys<J> =
+  | (J extends Provider<{ needs: unknown }> ? "when" | "input" | "at" | "unavailable" : never)
+  | "key"
+  | "done"
+  | "fail"
+  | typeof service
+type OperationKeys<J> =
+  | LoanKeys<J>
   | "when"
   | "key"
   | "input"
@@ -200,6 +224,7 @@ type OperationKeys =
   | "match"
   | typeof service
 type WatchKeys<J> =
+  | Exclude<LoanKeys<J>, "onLoss">
   | KeyedWatchKeys
   | typeof service
   | (J extends Provider<{ key: never }> ? "key" | "input" | "by" | "match" : never)
@@ -227,7 +252,7 @@ type MatchOk<Map, F extends string, From, J, V, O, R, M> = [ExtraLabel<J, V>] ex
  */
 type Lost<J> = [keyof J & string] extends [never] ? true : false
 type OperationOk<Map, F extends string, From, J, V, P, O, R> = J extends { fail: infer X }
-  ? [Exclude<keyof J, OperationKeys>] extends [never]
+  ? [Exclude<keyof J, OperationKeys<J>>] extends [never]
     ? ChoiceOk<Map, F, From, Failure<J>, O, R, X, "signal"> extends true
       ? (
           J extends { each: infer Ep }
@@ -278,16 +303,26 @@ export type ActivityOk<Map, F extends string, From, C, O, R> =
       ? Misnames<F, From, J> extends true
         ? false
         : WatchOk<Map, F, From, J, V, O, R>
-      : C extends Timer<infer D, From> | Rule<infer D, From>
-        ? ChoiceOk<Map, F, From, void, O, R, D>
-        : false
-/** What is wrong with the options of a task or a watch, apart from where they lead. */
+      : C extends Call<From, never, infer V, infer J>
+        ? All<
+            | ([Exclude<keyof J, CallKeys<J>>] extends [never] ? true : false)
+            | (J extends { done: infer D } ? ChoiceOk<Map, F, From, V, O, R, D> : true)
+            | (J extends { fail: infer X }
+                ? ChoiceOk<Map, F, From, Failure<J>, O, R, X, "signal">
+                : true)
+          >
+        : C extends Timer<infer D, From> | Rule<infer D, From>
+          ? ChoiceOk<Map, F, From, void, O, R, D>
+          : false
+/** What is wrong with the options of a task, a watch or a call, apart from where they lead. */
 export type OptionFault<F extends string, From, At extends string, C> =
   C extends Request<infer _S, infer V, infer J, infer _P>
-    ? SpecFault<F, From, At, J, V, OperationKeys>
+    ? SpecFault<F, From, At, J, V, OperationKeys<J>>
     : C extends Stream<infer _S, infer V, infer J>
       ? SpecFault<F, From, At, J, V, WatchKeys<J>>
-      : never
+      : C extends Call<infer _S, never, infer V, infer J>
+        ? SpecFault<F, From, At, J, V, CallKeys<J>>
+        : never
 type SpecFault<F extends string, From, At extends string, J, V, Known> =
   | Say<`Unknown option '${Exclude<keyof J, Known> & string}' at ${At}`>
   | Say<`Unknown outcome '${ExtraLabel<J, V> & string}' in match at ${At}`>
@@ -307,7 +342,7 @@ export type KindOf<Row> = Row extends unknown
     : never
   : never
 export type Kinds<T> = KindOf<T[keyof T]>
-export type ServiceKinds<T> = Exclude<Kinds<T>, "timer" | "when">
+export type ServiceKinds<T> = Exclude<Kinds<T>, "timer" | "when" | "call">
 
 export type Keys<Row, Kind extends string> = {
   [K in keyof Row & string]: Row[K] extends { readonly kind: Kind } ? K : never
@@ -342,15 +377,18 @@ export type RowReplies<Row> = [HasDecl<Row>] extends [never]
                       ? EventAt<`${K}.each`, V>
                       : never)
                   | (J extends { fail: unknown } ? EventAt<`${K}.fail`, Failure<J>> : never)
-                : Row[K] extends Child<infer M, infer D, infer _S, infer KBox, boolean>
-                  ? {
-                      [L in keyof D & string]: EventAt<`${K}.done.${L}`, Exit<M, L, KBox>>
-                    }[keyof D & string]
-                  : Row[K] extends Join<infer P, infer _D>
-                    ? EventAt<`${K}.done`, Results<P>>
-                    : Row[K] extends Parallel<infer P, unknown>
-                      ? RegionReplies<P>
-                      : never
+                : Row[K] extends Call<infer _S, never, infer V, infer J>
+                  ? | (J extends { done: unknown } ? EventAt<`${K}.done`, V> : never)
+                    | (J extends { fail: unknown } ? EventAt<`${K}.fail`, Failure<J>> : never)
+                  : Row[K] extends Child<infer M, infer D, infer _S, infer KBox, boolean>
+                    ? {
+                        [L in keyof D & string]: EventAt<`${K}.done.${L}`, Exit<M, L, KBox>>
+                      }[keyof D & string]
+                    : Row[K] extends Join<infer P, infer _D>
+                      ? EventAt<`${K}.done`, Results<P>>
+                      : Row[K] extends Parallel<infer P, unknown>
+                        ? RegionReplies<P>
+                        : never
         : never
     }[keyof Row & string]
 type RowReplyNames<Row> = [HasDecl<Row>] extends [never]
@@ -370,13 +408,16 @@ type RowReplyNames<Row> = [HasDecl<Row>] extends [never]
                       ? `${K}.each`
                       : never)
                   | (J extends { readonly fail: unknown } ? `${K}.fail` : never)
-                : Row[K] extends { readonly kind: "child"; readonly done: infer D }
-                  ? `${K}.done.${keyof D & string}`
-                  : Row[K] extends { readonly kind: "join" }
-                    ? `${K}.done`
-                    : Row[K] extends Parallel<infer P, unknown>
-                      ? RegionReplies<P>["type"]
-                      : never
+                : Row[K] extends { readonly kind: "call"; readonly spec: infer J }
+                  ? | (J extends { readonly done: unknown } ? `${K}.done` : never)
+                    | (J extends { readonly fail: unknown } ? `${K}.fail` : never)
+                  : Row[K] extends { readonly kind: "child"; readonly done: infer D }
+                    ? `${K}.done.${keyof D & string}`
+                    : Row[K] extends { readonly kind: "join" }
+                      ? `${K}.done`
+                      : Row[K] extends Parallel<infer P, unknown>
+                        ? RegionReplies<P>["type"]
+                        : never
         : never
     }[keyof Row & string]
 export type ReplyNames<T> = [Kinds<T>] extends [never]
@@ -412,6 +453,17 @@ type WatchReplies<R, N extends string = Keys<R, "watch">> = [N] extends [never]
         ? X
         : never
     }
+type CallReplies<R, N extends string = Keys<R, "call">> = {
+  [K in N as R[K & keyof R] extends { spec: { done: unknown } } ? `${K}.done` : never]: R[K &
+    keyof R] extends { spec: { done: infer D } }
+    ? D
+    : never
+} & {
+  [K in N as R[K & keyof R] extends { spec: { fail: unknown } } ? `${K}.fail` : never]: R[K &
+    keyof R] extends { spec: { fail: infer X } }
+    ? X
+    : never
+}
 type TimerReplies<R, N extends string = Keys<R, "timer">> = [N] extends [never]
   ? unknown
   : { [K in N as `${K}.after`]: R[K & keyof R] extends Timer<infer C> ? C : never }
@@ -434,6 +486,7 @@ export type RowOf<R> =
           ([Extract<D["kind"], "child" | "join">] extends [never] ? unknown : ChildReplies<R>) &
           ("task" extends D["kind"] ? TaskReplies<R> : unknown) &
           ("watch" extends D["kind"] ? WatchReplies<R> : unknown) &
+          ("call" extends D["kind"] ? CallReplies<R> : unknown) &
           ("timer" extends D["kind"] ? TimerReplies<R> : unknown) &
           ("when" extends D["kind"] ? WhenReplies<R> : unknown) &
           ("parallel" extends D["kind"] ? RegionRoutes<R> : unknown)
@@ -448,17 +501,19 @@ export type Branches<C, IncludeWhen extends boolean> = One<
       | (Lost<J> extends true ? string : never)
     : C extends { readonly kind: "watch"; readonly spec: infer J }
       ? WatchSuccess<J> | (J extends { fail: infer X } ? X : never)
-      : C extends { readonly kind: "timer"; readonly next: infer D }
-        ? D
-        : C extends { readonly kind: "when"; readonly next: infer D }
-          ? IncludeWhen extends true
-            ? D
-            : never
-          : C extends { readonly kind: "child"; readonly done: infer D }
-            ? D[keyof D]
-            : C extends { readonly kind: "join"; readonly done: infer D }
+      : C extends { readonly kind: "call"; readonly spec: infer J }
+        ? (J extends { done: infer D } ? D : never) | (J extends { fail: infer X } ? X : never)
+        : C extends { readonly kind: "timer"; readonly next: infer D }
+          ? D
+          : C extends { readonly kind: "when"; readonly next: infer D }
+            ? IncludeWhen extends true
               ? D
-              : C
+              : never
+            : C extends { readonly kind: "child"; readonly done: infer D }
+              ? D[keyof D]
+              : C extends { readonly kind: "join"; readonly done: infer D }
+                ? D
+                : C
 >
 export type AllBranches<T, IncludeWhen extends boolean> = Branches<CellValues<T>, IncludeWhen>
 // A rejected rule tries the next rule. Only dispatched edges can refuse the input.
@@ -480,23 +535,30 @@ export type Select<Row, E, Fallback> = E extends {
     ? Selected<Row, N, "watch", V, Fallback>
     : Fallback
 
+/** What a selection knows apart from the data: the calls of its step, and the runs that can go on. */
+export type Asking = {
+  readonly starts: readonly Start[] | undefined
+  readonly prior: ReadonlyMap<unknown, unknown> | undefined
+}
 /** Where work runs, and how often. A group keeps it for as long as the machine stays inside. */
 export type Home = {
   readonly from: ReadonlySet<string>
   /** All of these states share it. Otherwise it belongs to one visit of one state. */
   readonly group: boolean
   /** One run for each of these. Without it a single run has the key of the plan. */
-  readonly items?: ((data: unknown) => readonly unknown[]) | undefined
+  readonly items?: ((data: unknown, at: Asking) => readonly unknown[]) | undefined
   /** An event from a caller starts it again. */
   readonly debounce?: true
 }
 type Job = Home & {
   readonly [runtime]: typeof manage
-  readonly [bind]: (host: Host) => Launcher
+  readonly [bind]: (host: Host, scheduler: Scheduler) => Launcher
   readonly name: string
   readonly key: ((data: unknown) => unknown) | undefined
   readonly when?: ((data: unknown) => boolean) | undefined
   readonly keys?: ((data: unknown) => Iterable<Key>) | undefined
+  /** What it borrows from the owner of the actor. */
+  readonly needs?: Need | undefined
   /** What the last subscriber leaving does. A run without it also survives its own reply. */
   readonly onUnsubscribe?: Lifetime | undefined
 }
@@ -509,17 +571,31 @@ export type TaskPlan = Job & {
   readonly done: string
   readonly fail: string
   readonly each?: string | undefined
+  readonly asked?: never
+}
+/** A step starts it, and not the state. It can leave out either reply. */
+export type CallPlan = Job & {
+  readonly [implementation]: unknown
+  readonly kind: "task"
+  readonly asked: Asked
+  readonly done: string | undefined
+  readonly fail: string | undefined
+  readonly release?: never
+  readonly input?: never
+  readonly each?: never
 }
 export type WatchPlan = Job & {
   readonly kind: "watch"
   readonly input: string | undefined
   readonly each: string | undefined
   readonly fail: string | undefined
+  readonly asked?: never
 }
 export type TimerPlan = Job & {
   readonly kind: "timer"
   readonly ms?: number
   readonly event: string
+  readonly asked?: never
 }
 export type ChildModel = { readonly plans: readonly Plan[]; readonly states: readonly string[] }
 export type ChildPlan = Home & {
@@ -531,6 +607,7 @@ export type ChildPlan = Home & {
   readonly when?: ((data: unknown) => boolean) | undefined
   readonly keys?: ((data: unknown) => Iterable<Key>) | undefined
   readonly key?: never
+  readonly asked?: never
   readonly kind: "child"
   readonly replies: readonly string[]
   readonly finish: (results: Record<string, Node>, key?: Key) => Event
@@ -544,7 +621,7 @@ export type ParallelPlan = {
   readonly members: readonly { readonly name: string; readonly model: ChildModel }[]
   readonly [runtime]?: never
 }
-export type Plan = TaskPlan | WatchPlan | TimerPlan | ChildPlan | ParallelPlan
+export type Plan = TaskPlan | CallPlan | WatchPlan | TimerPlan | ChildPlan | ParallelPlan
 
 export type Outcome = Choice<unknown, unknown>
 export type Row = Record<
@@ -575,7 +652,7 @@ export type Context = {
   state: string
   name: string
   timers: TimerPlan[]
-  jobs: (TaskPlan | WatchPlan | ChildPlan | ParallelPlan)[]
+  jobs: (TaskPlan | CallPlan | WatchPlan | ChildPlan | ParallelPlan)[]
   replies: Map<string, object>
   resolve?: (name: string) => string
 }
@@ -641,7 +718,7 @@ export function select(data: unknown, input: string): unknown {
 // Keep literals on valid specs. An invalid input or key must not intersect
 // its expected type to never and make every valid sibling fail with it.
 type Settings<S, R> = Capture<
-  [Exclude<keyof R, OperationKeys>] extends [never]
+  [Exclude<keyof R, OperationKeys<R>>] extends [never]
     ? Fits<
         R,
         R,
@@ -768,7 +845,7 @@ export function request(
   options: {
     bind: TaskPlan[typeof bind]
     release?: true
-    service?: Pick<TaskPlan, typeof implementation>
+    service?: Pick<TaskPlan, typeof implementation | "needs">
     unbound?: boolean
   },
 ) {
@@ -909,6 +986,7 @@ export function timer(
 
 export type Services = {
   readonly initial?: unknown
+  readonly resources?: Readonly<Record<string, Supply<unknown, unknown> | undefined>> | undefined
   readonly tasks?: object | undefined
   readonly watch?: object | undefined
   readonly onOutput?: unknown
@@ -959,7 +1037,7 @@ const runId = {
     return idOf(this[activation])
   },
 }
-function bindTask(this: TaskPlan, host: Host): Launcher {
+export const bindTask = function (this: TaskPlan, host: Host): Launcher {
   const { control, report } = host
   const { name, input, done, fail, each } = this
   const service = control ? undefined : takeTask(host, this)

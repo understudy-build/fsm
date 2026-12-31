@@ -1,5 +1,5 @@
 import { createPicker } from "../examples/picker.js"
-import { batch, resource, watch } from "../src/activities.js"
+import { batch, acquire, watch } from "../src/activities.js"
 import { child, group, history, join, nest, parallel, position } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { persister, snapshot, tree } from "../src/persist.js"
@@ -555,7 +555,7 @@ export function work<T, P>(load: (id: string) => Promise<T>, progress: P) {
       }),
     }),
     holding: {
-      hold: resource<T>()({ done: f.to("ready", (_, value) => [value]), fail: "idle" }),
+      hold: acquire<T>()({ done: f.to("ready", (_, value) => [value]), fail: "idle" }),
     },
     ready: f.on(f.data<readonly T[]>, {
       send: f.task(

@@ -410,7 +410,9 @@ export function jobs(scope: Scope, prefix = ""): Job[] {
       found.push({ name, kind, live: true, due, says: `timer${of} due ${when}: ${next}` })
       continue
     }
-    const test = plan.when && guard(plan.when, data)
+    // The state does not ask for a call, so only what it borrows for holds its condition.
+    const when = plan.when ?? plan.needs?.when
+    const test = when && guard(when, data)
     const why = job
       ? `it ${kind === "timer" ? "fired" : "replied"} since ${state} was entered`
       : test && !test.passes

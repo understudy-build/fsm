@@ -5,8 +5,12 @@ import { plain, type Snapshot } from "./model.js"
 import { capture, hold, type Held, type Saved, type SnapshotTarget, type Working } from "./tree.js"
 import { now } from "./work.js"
 
-/** A receipt or connection belongs to its process, so a resource or watch starts again. */
-const resumes = (plan: Job) => plan.kind === "timer" || (plan.kind === "task" && !plan.release)
+/**
+ * A receipt or connection belongs to its process, so an acquired receipt or a watch starts again. A call
+ * belongs to the moment of its step, so it does not come back.
+ */
+const resumes = (plan: Job) =>
+  plan.kind === "timer" || (plan.kind === "task" && !plan.release && !plan.asked)
 
 function read({ clock, each, active, regions: below }: Working): Held {
   const work: { saved: Saved; turn: number }[] = []

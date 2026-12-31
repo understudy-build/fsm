@@ -170,8 +170,11 @@ export function compile(
         }) as const
       // Only a mapper can make a decision. A payload is always data.
       const act =
-        map && (value as { [decision]?: (accept: typeof enter) => Result } | null)?.[decision]
-      const step = act?.(enter) ?? enter(value)
+        map &&
+        (value as { [decision]?: (accept: typeof enter, work: typeof plans) => Result } | null)?.[
+          decision
+        ]
+      const step: Result = act?.(enter, plans) ?? enter(value)
       // History already contains parsed data.
       return !leaf && "state" in step ? (fields?.parse?.(step, state) ?? step) : step
     }
@@ -182,6 +185,8 @@ export function compile(
     return flow.start?.(state) ?? state
   }
   flow.wrap?.()
+  // Arm deadlines before services. Decisions and actors use the same list.
+  const plans = freeze([...timers, ...jobs])
   const first = settle(snapshot(entry))
   const finish = flow.finish ?? record
   function attempt(source: Snapshot | string, input: Event | string): Result {
@@ -224,8 +229,7 @@ export function compile(
       return next(first)
     },
     internal: freeze([...internal, ...replies.keys()]),
-    // Arm deadlines before calling a service, preserving registration order within each kind.
-    plans: freeze([...timers, ...jobs]),
+    plans,
     states: freeze([...rows.keys()]),
     edges: freeze(edges),
     attempt,
