@@ -731,9 +731,20 @@ test("a child starts where it did then, also after one of the same name was rest
   expect(sim.children.row!.get().data).toBe(0)
 })
 
-test("a stopped production recording leaves nothing in the actor", async () => {
+async function expectCollected(refs: WeakRef<object>[]) {
+  vi.useRealTimers()
   setFlagsFromString("--expose-gc")
-  const collect = runInNewContext("gc") as () => void
+  const collect = runInNewContext("gc") as NodeJS.GCFunction
+  // An event can survive one collection. Each deref keeps it alive until the end of that turn.
+  await expect
+    .poll(async () => {
+      await collect({ type: "major", execution: "async" })
+      return refs.filter((ref) => ref.deref() !== undefined)
+    })
+    .toHaveLength(0)
+}
+
+test("a stopped production recording leaves nothing in the actor", async () => {
   vi.stubEnv("NODE_ENV", "production")
   const note = f.machine("on", { on: { write: f.stay((_data, _note: { text: string }) => {}) } })
   const model = f.machine("on", {
@@ -749,17 +760,11 @@ test("a stopped production recording leaves nothing in the actor", async () => {
     tape.stop()
     return [new WeakRef(ping), new WeakRef(write)]
   })()
-  // The next turn of the event loop lets go of weak references that were just read.
-  vi.useRealTimers()
-  await new Promise((done) => setTimeout(done))
-  collect()
-  expect(refs.map((ref) => ref.deref())).toEqual([undefined, undefined])
+  await expectCollected(refs)
   expect(app.children.note!.get()).toEqual({ state: "on" })
 })
 
 test("a closed child does not keep a stopped production recording, nor show it", async () => {
-  setFlagsFromString("--expose-gc")
-  const collect = runInNewContext("gc") as () => void
   vi.stubEnv("NODE_ENV", "production")
   const model = f.machine("on", {
     on: { ping: f.stay((_data, _ping: { n: number }) => {}), lamp: child(lamp), leave: "off" },
@@ -776,9 +781,6 @@ test("a closed child does not keep a stopped production recording, nor show it",
     tape.stop()
     return new WeakRef(ping)
   })()
+  await expectCollected([ref])
   expect(record(closed).steps).toEqual([])
-  vi.useRealTimers()
-  await new Promise((done) => setTimeout(done))
-  collect()
-  expect(ref.deref()).toBeUndefined()
 })
