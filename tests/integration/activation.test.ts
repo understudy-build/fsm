@@ -1,6 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import * as compose from "@understudy-build/fsm/compose"
-import { waitFor, when } from "@understudy-build/fsm/workflow"
 import { expect, expectTypeOf, it } from "vitest"
 
 import { at } from "../record.js"
@@ -32,7 +30,7 @@ it("settles the workflow independently when its first state matches", async () =
   })
   const app = f.actor(model, { tasks: { read: () => read.promise } })
   const run = app.view.send.open!()
-  expect(await waitFor(run, "busy")).toEqual({ status: "done", state: "busy" })
+  expect(await f.waitFor(run, "busy")).toEqual({ status: "done", state: "busy" })
   read.resolve("Ada")
   expect(await run.tasks.read).toEqual({ status: "done", value: "Ada" })
   app.stop()
@@ -41,7 +39,7 @@ it("settles the workflow independently when its first state matches", async () =
 it("shares an activation before and after its reply, and starts fresh on re-entry", async () => {
   const model = f.machine("idle", {
     idle: { open: "one" },
-    pages: compose.group(
+    pages: f.group(
       { one: { next: "two" }, two: { back: "one", close: "idle" } },
       {
         read: f.task(f.data<number>, { done: f.stay(() => {}), fail: "idle" }),
@@ -66,11 +64,11 @@ it("preserves workflow and named task results when a chart contains nested state
     idle: { open: "busy" },
     busy: { read: f.task({ done: "ready", fail: "idle" }) },
     ready: { configure: "settings" },
-    settings: compose.nest("account", { account: {} })(),
+    settings: f.nest("account", { account: {} })(),
   })
   const app = f.actor(model, { tasks: { read: async () => {} } })
   const run = app.view.send.open!()
-  const finished = waitFor(run, ["ready", "idle"])
+  const finished = f.waitFor(run, ["ready", "idle"])
   expect(await run.tasks.read).toEqual({ status: "done", value: undefined })
   expect(await finished).toEqual({ status: "done", state: "ready" })
   app.stop()
@@ -78,8 +76,8 @@ it("preserves workflow and named task results when a chart contains nested state
 
 it("keeps history synchronous when its initial leaf owns a task", () => {
   const model = f.machine("idle", {
-    idle: { resume: compose.history("open") },
-    open: compose.nest("busy", { busy: { read: f.task({ done: "idle", fail: "idle" }) } })(),
+    idle: { resume: f.history("open") },
+    open: f.nest("busy", { busy: { read: f.task({ done: "idle", fail: "idle" }) } })(),
   })
   const app = f.actor(model, { tasks: { read: async () => {} } })
   const step = app.view.send.resume!()
@@ -125,7 +123,7 @@ it("resolves the target of a send in the declaring scope and follows it by its f
     initial: "account",
     starts: ["busy", "ready"],
     states: {
-      account: compose.nest("idle", {
+      account: f.nest("idle", {
         idle: { load: "busy" },
         busy: { read: f.task({ done: "ready", fail: "idle" }) },
         ready: {},
@@ -136,7 +134,7 @@ it("resolves the target of a send in the declaring scope and follows it by its f
   })
   const app = f.actor(model, { tasks: { read: async () => {} } })
   const run = app.view.send.load!()
-  const finished = waitFor(run, ["account.ready", "account.idle"])
+  const finished = f.waitFor(run, ["account.ready", "account.idle"])
   expect((await run.tasks.read).status).toBe("done")
   const result = await finished
   if (result.status !== "done") throw Error(result.status)
@@ -155,7 +153,7 @@ it("keeps the task result when the last subscriber leaves a finishing write", as
   const app = f.actor(model, { run: "observed", tasks: { write: () => write.promise } })
   const unsubscribe = app.subscribe(() => {})
   const run = app.view.send.save!()
-  const finished = waitFor(run, ["saved", "idle"])
+  const finished = f.waitFor(run, ["saved", "idle"])
   unsubscribe()
   expect(await finished).toEqual({ status: "cancelled" })
   write.resolve()
@@ -185,7 +183,7 @@ it("binds a sibling send to the retained task before subscribers can change its 
   const page = f.data<{ city: string }>
   const model = f.machine("idle", {
     idle: f.on(f.discard, { open: "one" }),
-    pages: compose.group(
+    pages: f.group(
       {
         one: f.on(page, { next: "two" }),
         two: f.on(page, { edit: f.stay((_, { city }: { city: string }) => ({ city })) }),
@@ -299,7 +297,7 @@ it("settles a discarded service reply at the feedback limit", async () => {
   app.subscribe((state) => {
     if (state.state !== "next") return
     const load = app.view.send.load!()
-    loads.push({ settled: load.settled, finished: waitFor(load, "idle") })
+    loads.push({ settled: load.settled, finished: f.waitFor(load, "idle") })
   })
   expect(() => app.view.send.open!()).toThrow(f.FeedbackLoop)
   expect(await loads[0]!.settled).toEqual({ read: { status: "cancelled" } })
@@ -315,7 +313,7 @@ it("keeps the states that a wait started with", async () => {
   })
   const app = f.actor(model, { tasks: { read: async () => {} } })
   const run = app.view.send.go!()
-  const finished = waitFor(run, until)
+  const finished = f.waitFor(run, until)
   until.pop()
   await run.tasks.read
   app.stop()
@@ -324,7 +322,7 @@ it("keeps the states that a wait started with", async () => {
 
 it("follows a send whose handler a nested state overrides", async () => {
   const model = f.machine("active", {
-    active: compose.nest("a", {
+    active: f.nest("a", {
       a: { go: "b" },
       b: { back: "a" },
     })({ go: "a", back: "b" }),
@@ -332,7 +330,7 @@ it("follows a send whose handler a nested state overrides", async () => {
   const app = f.actor(model)
   const { view } = app
   if (!view.is("active.a")) throw Error("expected a")
-  expect(await waitFor(view.send.go(), "active.b")).toEqual({ status: "done", state: "active.b" })
+  expect(await f.waitFor(view.send.go(), "active.b")).toEqual({ status: "done", state: "active.b" })
   expect(app.view.send.back!().status).toBe("accepted")
   app.stop()
 })
@@ -380,8 +378,8 @@ it("does not start a write when the guard lookup misses", async () => {
 it("follows a shared task through an automatic sibling transition", async () => {
   const model = f.machine("idle", {
     idle: { open: "one" },
-    pages: compose.group(
-      { one: { next: "two" }, two: { redirect: when(() => true, "three") }, three: {} },
+    pages: f.group(
+      { one: { next: "two" }, two: { redirect: f.when(() => true, "three") }, three: {} },
       { read: f.task(f.data<number>, { done: f.stay(() => {}), fail: "idle" }) },
     ),
   })
@@ -403,7 +401,7 @@ it("cancels work on a child exit before the task can start", async () => {
     done: { save: f.task({ done: "idle", fail: "idle" }) },
   })
   const parent = f.machine("editing", {
-    editing: { form: compose.child(child, { done: { done: "closed" } }) },
+    editing: { form: f.child(child, { done: { done: "closed" } }) },
     closed: {},
   })
   let writes = 0
@@ -430,8 +428,8 @@ it.each([true, false])(
   "preserves task alternatives alongside history (resume %s)",
   async (resume) => {
     const model = f.machine("idle", {
-      idle: { go: resume ? compose.history("pages") : "busy" },
-      pages: compose.nest("page", { page: {} })(),
+      idle: { go: resume ? f.history("pages") : "busy" },
+      pages: f.nest("page", { page: {} })(),
       busy: { read: f.task({ done: "idle", fail: "idle" }) },
     })
     const app = f.actor(model, { tasks: { read: async () => {} } })

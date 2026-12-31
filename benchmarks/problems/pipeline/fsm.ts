@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { watch } from "@understudy-build/fsm/activities"
 
 import type { Jobs, Pipeline, Services } from "./spec.js"
 
@@ -29,7 +28,7 @@ const pipeline = f.machine(
           ? { jobs: scan({ ...jobs, [job]: "waiting" }), excluded }
           : f.refuse("not failed"),
       ),
-      run: watch<readonly string[]>()(
+      run: f.watch<readonly string[]>()(
         ({ jobs }: Release) => Object.keys(jobs).filter((job) => jobs[job] === "running"),
         {
           each: f.stay(({ jobs, excluded }, { id, value: platforms }) => {

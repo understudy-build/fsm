@@ -339,7 +339,7 @@ console.log(app.view.send.approve?.().status) // accepted
 app.stop()
 ```
 
-`starts` is compile-time only; [`check.analyze`](testing.md#verify-reachability-and-invariants) still reports those states as `unreachable` from `initial`.
+`starts` is compile-time only; [`f.analyze`](testing.md#verify-reachability-and-invariants) still reports those states as `unreachable` from `initial`.
 
 ## Store any type of data
 
@@ -372,7 +372,7 @@ app.stop()
 
 ## Diagnose a missing update
 
-In development, [`explain(step)`](inspection.md#follow-one-send) from `@understudy-build/fsm/inspect` tells you in plain English why a click did nothing, and `explain(app)` explains what an actor is waiting for. In code, inspect `step.status`:
+In development, [`f.explain(step)`](inspection.md#follow-one-send) tells you in plain English why a click did nothing, and `f.explain(app)` explains what an actor is waiting for. In code, inspect `step.status`:
 
 | `step.status` | Cause                                                                                                          |
 | ------------- | -------------------------------------------------------------------------------------------------------------- |

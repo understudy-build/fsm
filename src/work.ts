@@ -3,17 +3,16 @@ import type {
   Names,
   ServiceKinds,
   Source,
-  Request,
   Provider,
   ProviderOf,
   Service,
   Services,
 } from "./activity.js"
 import type { Key } from "./actor.js"
-import type { Call, Loans } from "./borrow.js"
-import type { Bindings, ChildNames, Member, RawChildNames } from "./child.js"
+import type { Loans } from "./borrow.js"
+import type { Call } from "./call.js"
+import type { Bindings, ChildNames, Member, RawChildNames } from "./children.js"
 import type { CheckFields, Known, StartFault, Stores } from "./direct.js"
-import type { Start } from "./edge.js"
 import type { Job, Run } from "./lifetime.js"
 import type { Machine } from "./machine.js"
 import type {
@@ -28,9 +27,11 @@ import type {
   Transition,
   Variant,
 } from "./model.js"
-import type { Runs } from "./select.js"
+import type { Handles, Live } from "./nodes.js"
+import type { Runs } from "./schedule.js"
 import type { Supply } from "./slot.js"
-import type { Handles, Live } from "./tree.js"
+import type { Start } from "./start.js"
+import type { Request } from "./task.js"
 import type { WatchRunner } from "./watch.js"
 
 export type Notify = <A>(listener: (value: A) => void, value: A) => void

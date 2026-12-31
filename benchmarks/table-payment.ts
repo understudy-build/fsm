@@ -1,5 +1,4 @@
 import * as f from "../src/index.js"
-import { emit, match } from "../src/workflow.js"
 
 type Invoice = { invoice: string }
 type States = {
@@ -12,7 +11,7 @@ type Event = { pay: Invoice; cancel: void }
 type Charge = "paid" | "challenged"
 type Confirmation = { type: "paid" } | { type: "redirect"; url: string }
 
-const fail = f.to("idle", (_, error: unknown) => emit(undefined, { type: "payFailed", error }))
+const fail = f.to("idle", (_, error: unknown) => f.emit(undefined, { type: "payFailed", error }))
 
 export const paymentMachine = f.machine<{ state: States; event: Event }>()({
   initial: "idle",
@@ -32,7 +31,7 @@ export const paymentMachine = f.machine<{ state: States; event: Event }>()({
         by: "type",
         match: {
           paid: "idle",
-          redirect: f.to("redirecting", ({ invoice }, result) => emit({ invoice }, result)),
+          redirect: f.to("redirecting", ({ invoice }, result) => f.emit({ invoice }, result)),
         },
         input: "invoice",
         fail,
@@ -56,7 +55,7 @@ export function createPayment(tasks: PaymentDeps, { redirect, payFailed, ...opti
   return f.actor(paymentMachine, {
     ...options,
     onOutput: (item) =>
-      match(item, {
+      f.match(item, {
         by: "type",
         match: {
           redirect: ({ url }) => redirect(url),

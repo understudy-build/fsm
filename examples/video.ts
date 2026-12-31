@@ -1,6 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { watch, type WatchOf } from "@understudy-build/fsm/activities"
-import { child, group } from "@understudy-build/fsm/compose"
 
 export const controls = f.machine("visible", {
   visible: { wake: f.to("visible"), focus: "pinned", hide: f.after(2_500, "hidden") },
@@ -13,15 +11,15 @@ export type PlaybackEvent = "playing" | "waiting" | "pause" | "ended" | "denied"
 export const player = f.machine("paused", {
   paused: { play: "starting" },
   // One play request stays alive across stalls. Leaving the group cancels it.
-  active: group(
+  active: f.group(
     {
       starting: {},
-      playing: { controls: child(controls) },
+      playing: { controls: f.child(controls) },
       buffering: {},
     },
     {
       pause: "paused",
-      playback: watch<PlaybackEvent>()({
+      playback: f.watch<PlaybackEvent>()({
         match: {
           playing: "playing",
           waiting: "buffering",
@@ -40,7 +38,7 @@ export const player = f.machine("paused", {
 
 export function play(
   video: HTMLVideoElement,
-  { signal, push }: Parameters<WatchOf<typeof player, "playback">>[1],
+  { signal, push }: Parameters<f.WatchOf<typeof player, "playback">>[1],
 ) {
   if (video.error) video.load()
   if (video.ended) video.currentTime = 0

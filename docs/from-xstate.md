@@ -45,29 +45,29 @@ If you use the [XState v6 beta](https://stately.ai/docs/xstate/v6/xstate-v5-to-v
 
 In [XState v6](https://stately.ai/docs/xstate/v6/typescript), `snapshot.matches(...)` can narrow context and `actor.trigger` gets its event types from `schemas.events`. In fsm, [narrowing one view](api.md#narrow-a-live-view) narrows both `view.data` and `view.send`. TypeScript rejects `view.send.cancel()` in `idle` even though `loading` handles it.
 
-| XState v5                                            | `@understudy-build/fsm`                                                     | Notes                                                                          |
-| ---------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `setup({ ... }).createMachine({ ... })`              | `f.machine(initial, states)`                                                | No separate `setup()` call or `types: {} as ...` block                         |
-| Shared `context`                                     | [Inferred data per state](work.md#infer-state-data-from-a-service)          | Use `f.on(f.data<Data>, handlers)` to specify a type                           |
-| `on: { CANCEL: "idle" }`                             | `cancel: "idle"`                                                            | A bare target forwards the payload. Use `f.discard` to ignore it               |
-| Targetless `assign(...)`                             | `f.stay((data, payload) => nextData)`                                       | Keeps the visit. Work can restart when its key or condition changes            |
-| `{ target: "loading", reenter: true }`               | `f.to("loading", ...)`                                                      | Re-entering the same state must use `f.to(...)` so restarts are always visible |
-| Guarded array `[{ guard, target }, ...]`             | `[f.to("next", (d) => ok ? val : f.skip), ...]`                             | Return `f.skip` to try the next branch. Return `f.refuse(reason)` to stop      |
-| `invoke: { src: fromPromise(...), onDone, onError }` | `f.run(service, { input, done, fail })`                                     | Use `f.task({ input, done, fail })` to require a binding from the actor        |
-| `after: { 5000: "failed" }`                          | `f.after(5_000, "failed")`                                                  | Cancels automatically when leaving or re-entering the state                    |
-| `invoke: { src: fromCallback(...) }`                 | `watch` (`@understudy-build/fsm/activities`)                                | Open-ended streams, sockets, or per-key subscriptions                          |
-| `always: [{ guard, target }]`                        | `when(predicate, next)` (`@understudy-build/fsm/workflow`)                  | Runs automatically on entry. Skipped states never start tasks                  |
-| `emit(...)` + `actor.on(...)`                        | `emit(nextData, output)` + `onOutput` (`@understudy-build/fsm/workflow`)    | TypeScript requires `onOutput` whenever a machine emits                        |
-| `createActor(m).start()`                             | `f.actor(m, { tasks })`                                                     | Starts immediately by default                                                  |
-| `actor.send({ type: "SAVE", title })`                | `view.send.save({ title })` or `app.attempt("save", { title })`             | Capture a UI action from the view. Use `attempt` for sockets and queues        |
-| `snapshot.matches("loading")`                        | `view.state === "loading"` or `view.is("loading")`                          | Use `view.match({ ... })` for exhaustive rendering                             |
-| `snapshot.can({ type: "SUBMIT" })`                   | `view.accepts("submit")` / `app.can("submit")`                              | `accepts` checks the state only. `can` also runs guards and schemas            |
-| `const [state, send] = useMachine(m)`                | `const view = useMachine(m, { tasks })` (`@understudy-build/fsm/react`)     | One `view` holds `state`, `data`, and visit-bound `send`                       |
-| `useSelector(actorRef, fn)`                          | `useActor(actor, fn)` (`@understudy-build/fsm/react`)                       | Vue, Svelte, and Solid export the same `useMachine` and `useActor`             |
-| Nested `states` + `type: "history"`                  | `nest` + `history` (`@understudy-build/fsm/compose`)                        | Or use `group` to share events/work without changing state names               |
-| Invoked / spawned child machine                      | `child` / `join` (`@understudy-build/fsm/compose`)                          | Parent owns the child's lifetime. `join` waits for multiple children           |
-| `type: "parallel"`                                   | `parallel` (`@understudy-build/fsm/compose`)                                | Regions commit together in one atomic step                                     |
-| `actor.getPersistedSnapshot()`                       | `persist.snapshot(m)` / `persist.tree(m)` (`@understudy-build/fsm/persist`) | Versioned JSON with Standard Schema validation and migrations                  |
+| XState v5                                            | `@understudy-build/fsm`                                            | Notes                                                                          |
+| ---------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `setup({ ... }).createMachine({ ... })`              | `f.machine(initial, states)`                                       | No separate `setup()` call or `types: {} as ...` block                         |
+| Shared `context`                                     | [Inferred data per state](work.md#infer-state-data-from-a-service) | Use `f.on(f.data<Data>, handlers)` to specify a type                           |
+| `on: { CANCEL: "idle" }`                             | `cancel: "idle"`                                                   | A bare target forwards the payload. Use `f.discard` to ignore it               |
+| Targetless `assign(...)`                             | `f.stay((data, payload) => nextData)`                              | Keeps the visit. Work can restart when its key or condition changes            |
+| `{ target: "loading", reenter: true }`               | `f.to("loading", ...)`                                             | Re-entering the same state must use `f.to(...)` so restarts are always visible |
+| Guarded array `[{ guard, target }, ...]`             | `[f.to("next", (d) => ok ? val : f.skip), ...]`                    | Return `f.skip` to try the next branch. Return `f.refuse(reason)` to stop      |
+| `invoke: { src: fromPromise(...), onDone, onError }` | `f.run(service, { input, done, fail })`                            | Use `f.task({ input, done, fail })` to require a binding from the actor        |
+| `after: { 5000: "failed" }`                          | `f.after(5_000, "failed")`                                         | Cancels automatically when leaving or re-entering the state                    |
+| `invoke: { src: fromCallback(...) }`                 | `f.watch`                                                          | Open-ended streams, sockets, or per-key subscriptions                          |
+| `always: [{ guard, target }]`                        | `f.when(predicate, next)`                                          | Runs automatically on entry. Skipped states never start tasks                  |
+| `emit(...)` + `actor.on(...)`                        | `f.emit(nextData, output)` + `onOutput`                            | TypeScript requires `onOutput` whenever a machine emits                        |
+| `createActor(m).start()`                             | `f.actor(m, { tasks })`                                            | Starts immediately by default                                                  |
+| `actor.send({ type: "SAVE", title })`                | `view.send.save({ title })` or `app.attempt("save", { title })`    | Capture a UI action from the view. Use `attempt` for sockets and queues        |
+| `snapshot.matches("loading")`                        | `view.state === "loading"` or `view.is("loading")`                 | Use `view.match({ ... })` for exhaustive rendering                             |
+| `snapshot.can({ type: "SUBMIT" })`                   | `view.accepts("submit")` / `app.can("submit")`                     | `accepts` checks the state only. `can` also runs guards and schemas            |
+| `const [state, send] = useMachine(m)`                | `const view = useMachine(m, { tasks })`                            | One `view` holds `state`, `data`, and visit-bound `send`                       |
+| `useSelector(actorRef, fn)`                          | `useActor(actor, fn)`                                              | Vue, Svelte, and Solid export the same `useMachine` and `useActor`             |
+| Nested `states` + `type: "history"`                  | `f.nest` + `f.history`                                             | Or use `group` to share events/work without changing state names               |
+| Invoked / spawned child machine                      | `f.child` / `f.join`                                               | Parent owns the child's lifetime. `join` waits for multiple children           |
+| `type: "parallel"`                                   | `f.parallel`                                                       | Regions commit together in one atomic step                                     |
+| `actor.getPersistedSnapshot()`                       | `f.snapshot(m)` / `f.tree(m)`                                      | Versioned JSON with Standard Schema validation and migrations                  |
 
 ## Translate `assign` and guards
 

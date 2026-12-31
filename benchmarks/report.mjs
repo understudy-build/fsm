@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 
-import { bundle } from "./bundle.mjs"
+import { baseline, bundle } from "./bundle.mjs"
 import { compare } from "./dispatch.mjs"
 import { memory } from "./memory.mjs"
 import { problems } from "./problems/build.mjs"
@@ -11,10 +11,11 @@ import { compilers, instantiations } from "./types.mjs"
 
 // Print measurements of this checkout next to a reference checkout, as Markdown for a pull request.
 // Build both and run benchmarks/size.mjs here first: it lists the bundles to compare.
-const [reference, label = "reference"] = process.argv.slice(2)
-assert(reference, "Pass a checkout of the reference revision, after building it")
+const [checkout, label = "reference"] = process.argv.slice(2)
+assert(checkout, "Pass a checkout of the reference revision, after building it")
+const reference = baseline(checkout)
 const revision = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
-  cwd: reference,
+  cwd: checkout,
   encoding: "utf8",
 }).trim()
 
@@ -56,6 +57,7 @@ const headlines = new Set([
   "machine,actor,child",
   "machine,parallel",
   "core",
+  "root",
   "compose",
   "activities",
   "workflow",
@@ -226,5 +228,12 @@ const report = [await sizes(), await types(), await heap()]
 const solutions = await solve()
 report.push(await speed(), await hard(solutions))
 console.log(
-  ["## Library measurements", `Compared with ${label} at ${revision}.`, ...report].join("\n\n"),
+  [
+    "## Library measurements",
+    `Compared with ${label} at ${revision}.` +
+      (reference === checkout
+        ? ""
+        : " The reference re-exports its grouped helpers at the root for comparison."),
+    ...report,
+  ].join("\n\n"),
 )

@@ -1,5 +1,5 @@
-import type { Recorded, Recording } from "./inspect.js"
 import { placeOf, type Entry, type Log } from "./journal.js"
+import type { Recorded, Recording } from "./record.js"
 import { show } from "./show.js"
 
 const statuses = {

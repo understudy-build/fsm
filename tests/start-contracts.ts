@@ -1,12 +1,11 @@
 import * as f from "../src/index.js"
-import * as r from "../src/resources.js"
 
 // @ts-expect-error the call name comes first
 f.start(undefined, "focus")
 
 type Editor = { state: { idle: void; editing: void }; event: { edit: void } }
-const field = r.resource("field", f.data<{ focus(): void }>)
-const editing = { focus: r.call(field)((field) => field.focus()) }
+const field = f.resource("field", f.data<{ focus(): void }>)
+const editing = { focus: f.call(field)((field) => field.focus()) }
 const edit = f.machine<Editor>()({
   initial: "idle",
   states: {
@@ -14,7 +13,7 @@ const edit = f.machine<Editor>()({
     editing,
   },
 })
-f.actor(edit, { resources: { field: r.slot({ focus() {} }) } })
+f.actor(edit, { resources: { field: f.slot({ focus() {} }) } })
 // @ts-expect-error a contract cannot waive the required supply
 f.actor(edit)
 f.machine<Editor>()({
@@ -26,15 +25,15 @@ f.machine<Editor>()({
   },
 })
 
-const player = r.resource("player", f.data<{ play(): Promise<void> }>)
+const player = f.resource("player", f.data<{ play(): Promise<void> }>)
 const playback = f.machine("starting", {
   starting: {
-    begin: r.run(player)((player) => player.play(), { done: "playing", fail: "blocked" }),
+    begin: f.run(player)((player) => player.play(), { done: "playing", fail: "blocked" }),
   },
   playing: {},
   blocked: {},
 })
-const resources = { player: r.slot({ play: async () => {} }) }
+const resources = { player: f.slot({ play: async () => {} }) }
 f.actor(playback, { resources })
 // @ts-expect-error a borrowed service is supplied through resources alone
 f.actor(playback, { resources, tasks: { begin: async () => {} } })

@@ -2,16 +2,14 @@ import assert from "node:assert/strict"
 import { setImmediate } from "node:timers/promises"
 
 import * as f from "@understudy-build/fsm"
-import { batch } from "@understudy-build/fsm/activities"
-import { explore } from "@understudy-build/fsm/verify"
 
 const upload = f.machine("sending", {
-  sending: { files: batch(["a", "b"], { done: "sent", fail: "failed" }) },
+  sending: { files: f.batch(["a", "b"], { done: "sent", fail: "failed" }) },
   sent: {},
   failed: {},
 })
 const signals = []
-const result = explore(upload, {
+const result = f.explore(upload, {
   events: [],
   tasks: { files: [{ value: 1 }] },
   invariants: {

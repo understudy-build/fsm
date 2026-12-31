@@ -1,26 +1,25 @@
 # Workflows and observers
 
-To wait for a single task, await [`step.tasks.<name>`](work.md). Import from `@understudy-build/fsm/workflow` when a flow spans multiple states, skips states automatically, or notifies observers outside the caller:
+To wait for a single task, await [`step.tasks.<name>`](work.md). Use these helpers when a flow spans multiple states, skips states automatically, or notifies observers outside the caller:
 
-| What you need                                                     | Helper                                                            |
-| ----------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Decide once and route by the result                               | [`match(decide, cases)`](#route-a-decision)                       |
-| Follow one send through several states                            | [`waitFor(step, states)`](#follow-a-payment-through-confirmation) |
-| Wait until an actor reaches a state (regardless of who sent it)   | [`waitFor(actor, state)`](#observe-a-state-reached-elsewhere)     |
-| Leave a state immediately on entry when a condition already holds | [`when(predicate, next)`](#skip-a-state-that-has-nothing-to-do)   |
-| Emit a typed event from a transition (e.g. a timer expiry)        | [`emit(data, output)`](#report-a-transition-without-a-caller)     |
-| Exhaustively handle every member of a tagged union                | [`match(value, cases)`](#handle-each-kind-of-output)              |
+| What you need                                                     | Helper                                                              |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Decide once and route by the result                               | [`f.match(decide, cases)`](#route-a-decision)                       |
+| Follow one send through several states                            | [`f.waitFor(step, states)`](#follow-a-payment-through-confirmation) |
+| Wait until an actor reaches a state (regardless of who sent it)   | [`f.waitFor(actor, state)`](#observe-a-state-reached-elsewhere)     |
+| Leave a state immediately on entry when a condition already holds | [`f.when(predicate, next)`](#skip-a-state-that-has-nothing-to-do)   |
+| Emit a typed event from a transition (e.g. a timer expiry)        | [`f.emit(data, output)`](#report-a-transition-without-a-caller)     |
+| Exhaustively handle every member of a tagged union                | [`f.match(value, cases)`](#handle-each-kind-of-output)              |
 
 ## Route a decision
 
-Use `match` from `@understudy-build/fsm/workflow` when a single check determines several possible
+Use `f.match` when a single check determines several possible
 destinations. It calls your decision function once with the current data and event payload. Provide a
 route for each `kind` it returns. A mapper receives the current data and the matching result. A state
 name alone enters that state without storing the result.
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { match } from "@understudy-build/fsm/workflow"
 
 type Draft = { title: string; error?: string }
 function validate({ title }: Draft) {
@@ -33,7 +32,7 @@ const form = f.machine(
   { state: "editing", data: { title: "" } },
   {
     editing: f.on(f.data<Draft>, {
-      submit: match(validate, {
+      submit: f.match(validate, {
         valid: f.to("saving", (_, result) => result.value),
         invalid: f.stay((draft, result) => ({ ...draft, error: result.message })),
       }),
@@ -42,7 +41,7 @@ const form = f.machine(
   },
 )
 
-const hint = match(validate({ title: "" }), {
+const hint = f.match(validate({ title: "" }), {
   valid: ({ value }) => value,
   invalid: ({ message }) => message,
 })
@@ -60,7 +59,6 @@ A successful charge can still require confirmation. Awaiting `payment.tasks.char
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { waitFor } from "@understudy-build/fsm/workflow"
 
 const paymentMachine = f.machine("idle", {
   idle: { pay: "paying" },
@@ -100,7 +98,7 @@ const { view } = checkout
 if (view.state === "idle") {
   const payment = view.send.pay("inv-42")
   // Register before the first await. Include idle for cancellation.
-  const finished = waitFor(payment, ["paid", "declined", "expired", "idle"])
+  const finished = f.waitFor(payment, ["paid", "declined", "expired", "idle"])
 
   // TypeScript infers only charge on payment.tasks. Confirm starts on a later step.
   console.log(await payment.tasks.charge) // { status: "done", value: "challenged" }
@@ -123,7 +121,6 @@ Pass the actor itself when you did not trigger the send. Resolves immediately if
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { waitFor } from "@understudy-build/fsm/workflow"
 
 const connection = f.machine("opening", {
   opening: { connect: f.task({ done: "online", fail: "offline" }) },
@@ -134,7 +131,7 @@ const connection = f.machine("opening", {
 const app = f.actor(connection, { tasks: { connect: async () => {} } })
 try {
   // Without a timeout/signal, pass just the state name: waitFor(app, "online").
-  const online = await waitFor(app, { state: "online", signal: AbortSignal.timeout(1_000) })
+  const online = await f.waitFor(app, { state: "online", signal: AbortSignal.timeout(1_000) })
   console.log(online.state) // online
 } finally {
   app.stop()
@@ -151,13 +148,12 @@ On entry, `when` evaluates its predicate. If it returns `true`, the machine leav
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { when } from "@understudy-build/fsm/workflow"
 
 const signup = f.machine("form", {
   form: { submit: "terms" },
   terms: f.on(f.data<{ accepted: boolean }>, {
     // Runs immediately on entry: if already accepted, jumps straight to `ready`.
-    skip: when(({ accepted }) => accepted, "ready"),
+    skip: f.when(({ accepted }) => accepted, "ready"),
     accept: "ready",
   }),
   ready: {},
@@ -178,21 +174,19 @@ When a click triggers work, react right next to `await send.submit().tasks.save`
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { virtualClock } from "@understudy-build/fsm/verify"
-import { emit } from "@understudy-build/fsm/workflow"
 
 const reservation = f.machine("held", {
   held: {
     expire: f.after(
       60_000,
       // The first argument leaves released empty. The second types the output.
-      f.to("released", () => emit(undefined, "holdExpired")),
+      f.to("released", () => f.emit(undefined, "holdExpired")),
     ),
   },
   released: {},
 })
 
-const clock = virtualClock()
+const clock = f.virtualClock()
 // TypeScript requires onOutput and infers the literal "holdExpired" for output.
 const app = f.actor(reservation, {
   clock,
@@ -209,12 +203,12 @@ app.stop()
 Pass a value to `match` to run a handler immediately. TypeScript checks that you cover every case. The short form uses `kind`. For another field, such as `state` on a snapshot, name it with `by`.
 
 ```ts
-import { match } from "@understudy-build/fsm/workflow"
+import * as f from "@understudy-build/fsm"
 
 type Payment = { type: "paid"; receipt: string } | { type: "redirect"; url: string }
 
 function describe(payment: Payment) {
-  return match(payment, {
+  return f.match(payment, {
     by: "type",
     match: {
       paid: ({ receipt }) => `Receipt ${receipt}`,

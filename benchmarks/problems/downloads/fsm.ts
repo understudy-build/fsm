@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { child } from "@understudy-build/fsm/compose"
 
 import type { Services, Shelf } from "./spec.js"
 
@@ -35,7 +34,7 @@ const shelf = f.machine(
         files.includes(id) ? f.refuse("listed") : { files: [...files, id] },
       ),
       remove: f.stay(({ files }, id: string) => ({ files: files.filter((file) => file !== id) })),
-      transfers: child(transfer).each("files", {}),
+      transfers: f.child(transfer).each("files", {}),
     }),
   },
 )

@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { emit } from "@understudy-build/fsm/workflow"
 
 type Build = {
   compiled: boolean
@@ -54,7 +53,7 @@ export const pipeline = f.machine<{ state: { building: Build }; event: Event }>(
       })),
       pass: f.stay((build, { test }) => scan({ ...build, passed: [...build.passed, test] })),
       fail: f.stay((build, { test }) =>
-        emit({ ...build, failed: [...build.failed, test] }, { _tag: "failure", test }),
+        f.emit({ ...build, failed: [...build.failed, test] }, { _tag: "failure", test }),
       ),
     },
   },

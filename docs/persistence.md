@@ -1,6 +1,6 @@
 # Schemas and persistence
 
-TypeScript checks inferred state data at compile time. Use `f.schema` to parse untrusted values on entry and `@understudy-build/fsm/persist` to validate versioned JSON on restore.
+TypeScript checks inferred state data at compile time. Use `f.schema` to parse untrusted values on entry and `f.snapshot` or `f.tree` to validate versioned JSON on restore.
 
 | I want to                                     | Use                                                                    |
 | --------------------------------------------- | ---------------------------------------------------------------------- |
@@ -50,7 +50,7 @@ basket.stop()
 - When a validator returns issues, the step is `{ status: "refused", reason: { type: "invalid", state, issues } }`. The reason names the state that rejected the input. On a refused send, the actor keeps its current data, work and send handles. It emits no outputs and sends no subscriber update.
 - `can` returns `false` for invalid input. If the validator itself throws, the exception [follows the same rules as a mapper exception](api.md#diagnose-a-missing-update).
 - If a schema rejects an asynchronous reply, `onError` receives an `f.ValidationError` with the same issues. The [task outcome](work.md#choose-where-the-result-goes) still describes what the service returned.
-- Validators must be synchronous and pure (they also run in `actor.can`, `replay`, and `verify`; async validators throw `TypeError`). For async validation, run `await persist.decode(schema, raw)` before sending.
+- Validators must be synchronous and pure (they also run in `actor.can`, `replay`, and `verify`; async validators throw `TypeError`). For async validation, run `await f.decode(schema, raw)` before sending.
 - `initial` and restored snapshots already contain parsed output. Entering them skips the transform.
 
 ### Display a field error
@@ -90,14 +90,13 @@ On `f.stay`, unchanged plain objects keep their references so keyed tasks can ke
 
 ## Save and restore a snapshot
 
-`persist.snapshot(machine)` creates a serializer/validator (`codec`) that turns states into versioned JSON strings and back. It requires zero extra configuration when every state either has no data or uses a non-transforming `f.schema`:
+`f.snapshot(machine)` creates a serializer/validator (`codec`) that turns states into versioned JSON strings and back. It requires zero extra configuration when every state either has no data or uses a non-transforming `f.schema`:
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import * as persist from "@understudy-build/fsm/persist"
 
 const door = f.machine("locked", { locked: { unlock: "open" }, open: { lock: "locked" } })
-const codec = persist.snapshot(door)
+const codec = f.snapshot(door)
 
 // save() accepts a snapshot, step, or live view and serializes only the state.
 const saved = codec.save(door.next.unlock())
@@ -110,20 +109,20 @@ const app = f.actor(door, { initial: restored.value })
 console.log(app.get()) // { state: "open" }
 ```
 
-- States with inferred data or an explicit `f.data<T>` have no runtime validator, so supply one via `persist.snapshot(machine, { states: { open: schema } })`. States whose `f.schema` transforms input (e.g. `string -> number`) need [an output schema and `encode`](#migrate-versions-and-encode-non-json-values).
+- States with inferred data or an explicit `f.data<T>` have no runtime validator, so supply one via `f.snapshot(machine, { states: { open: schema } })`. States whose `f.schema` transforms input (e.g. `string -> number`) need [an output schema and `encode`](#migrate-versions-and-encode-non-json-values).
 - States with [parallel regions](composition.md#run-regions-that-share-events) reuse each region's own schemas; if any region holds inferred data or uses `f.data<T>`, pass one schema for the whole parallel state (`states: { on: schema }`).
 - Snapshot schemas must be synchronous (a promise produces `{ status: "schemaError" }`). `maxBytes` caps UTF-8 JSON size (default `1_048_576`, 1 MiB). You can also pass your own union schema in place of `machine`.
 
 Bad JSON, failed validation, and storage errors **never throw** — check `result.status`:
 
-| Call                                | Failure `status` values                                                                |
-| ----------------------------------- | -------------------------------------------------------------------------------------- |
-| `await persist.decode(schema, raw)` | `invalid` (with `issues`), `schemaError` (validator threw)                             |
-| `codec.save(state)`                 | `invalid`, `schemaError`, `tooLarge`, `encodeError`                                    |
-| `codec.restore(text)`               | `invalid`, `schemaError`, `tooLarge`, `invalidJSON`, `invalidSnapshot`, `wrongVersion` |
-| `store.load(key)`                   | Any failure of `restore`, `missing`, `storageError` (storage threw)                    |
-| `store.save(key, state)`            | Any failure of `save`, `storageError`                                                  |
-| `store.remove(key)`                 | `storageError`                                                                         |
+| Call                          | Failure `status` values                                                                |
+| ----------------------------- | -------------------------------------------------------------------------------------- |
+| `await f.decode(schema, raw)` | `invalid` (with `issues`), `schemaError` (validator threw)                             |
+| `codec.save(state)`           | `invalid`, `schemaError`, `tooLarge`, `encodeError`                                    |
+| `codec.restore(text)`         | `invalid`, `schemaError`, `tooLarge`, `invalidJSON`, `invalidSnapshot`, `wrongVersion` |
+| `store.load(key)`             | Any failure of `restore`, `missing`, `storageError` (storage threw)                    |
+| `store.save(key, state)`      | Any failure of `save`, `storageError`                                                  |
+| `store.remove(key)`           | `storageError`                                                                         |
 
 ## Persist to localStorage or IndexedDB
 
@@ -133,7 +132,6 @@ Bad JSON, failed validation, and storage errors **never throw** — check `resul
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import * as persist from "@understudy-build/fsm/persist"
 import { z } from "zod"
 
 const wizard = f.machine(
@@ -146,12 +144,12 @@ const wizard = f.machine(
 
 // In a browser, pass `localStorage` directly instead of this in-memory map.
 const entries = new Map<string, string>()
-const memory: persist.SyncStorage = {
+const memory: f.SyncStorage = {
   getItem: (key) => entries.get(key) ?? null,
   setItem: (key, value) => void entries.set(key, value),
 }
 
-const store = persist.persister(memory, persist.snapshot(wizard), {
+const store = f.persister(memory, f.snapshot(wizard), {
   onError: (failure) => console.error(failure.status),
 })
 
@@ -196,7 +194,6 @@ This React example runs in the browser. Mount it after hydration when rendering 
 
 ```tsx
 import * as f from "@understudy-build/fsm"
-import * as persist from "@understudy-build/fsm/persist"
 import { useMachine } from "@understudy-build/fsm/react"
 import { useMemo } from "react"
 import { z } from "zod"
@@ -213,12 +210,12 @@ const wizard = f.machine(
   },
 )
 
-const store = persist.persister(
+const store = f.persister(
   {
     getItem: (key) => window.localStorage.getItem(key),
     setItem: (key, value) => window.localStorage.setItem(key, value),
   },
-  persist.snapshot(wizard),
+  f.snapshot(wizard),
 )
 
 export function Wizard({ id }: { id: string }) {
@@ -264,7 +261,6 @@ function Editor({ storageKey, initial }: Props) {
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import * as persist from "@understudy-build/fsm/persist"
 import { z } from "zod"
 
 const notes = f.machine(
@@ -275,7 +271,7 @@ const notes = f.machine(
 )
 
 const entries = new Map<string, string>()
-const asyncStorage: persist.AsyncStorage = {
+const asyncStorage: f.AsyncStorage = {
   async getItem(key) {
     return entries.get(key) ?? null
   },
@@ -284,7 +280,7 @@ const asyncStorage: persist.AsyncStorage = {
   },
 }
 
-const store = persist.asyncPersister(asyncStorage, persist.snapshot(notes), { throttleMs: 250 })
+const store = f.asyncPersister(asyncStorage, f.snapshot(notes), { throttleMs: 250 })
 const loaded = await store.load("draft-1")
 if (loaded.status !== "ok" && loaded.status !== "missing") throw loaded
 const app = f.actor(notes, { initial: loaded.status === "ok" ? loaded.value : undefined })
@@ -310,8 +306,6 @@ In an HTTP route or queue worker, skip `f.actor`: restore the saved snapshot, co
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import * as persist from "@understudy-build/fsm/persist"
-import { emit, type OutputOf } from "@understudy-build/fsm/workflow"
 import { z } from "zod"
 
 const total = z.strictObject({ cents: z.number().int().nonnegative() })
@@ -321,14 +315,14 @@ const order = f.machine(
     draft: f.on(f.schema(total), {
       add: f.stay(({ cents }, item: { cents: number }) => ({ cents: cents + item.cents })),
       submit: f.to("submitted", ({ cents }) =>
-        cents ? emit({ cents }, { charge: cents }) : f.refuse("empty order"),
+        cents ? f.emit({ cents }, { charge: cents }) : f.refuse("empty order"),
       ),
     }),
     submitted: f.schema(total),
   },
 )
 
-const codec = persist.snapshot(order)
+const codec = f.snapshot(order)
 const Event = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("add"), data: total }),
   z.strictObject({ type: z.literal("submit") }),
@@ -341,13 +335,13 @@ type Orders = {
   // WHERE id = $3 AND revision = $4, and insert `outputs` into an outbox table.
   save(
     id: string,
-    next: Row & { state: string; outputs: readonly OutputOf<typeof order>[] },
+    next: Row & { state: string; outputs: readonly f.OutputOf<typeof order>[] },
   ): Promise<boolean>
 }
 
 export async function handle(orders: Orders, { id, body }: { id: string; body: unknown }) {
   // 1. Validate the incoming request body against the event schema.
-  const event = await persist.decode(Event, body)
+  const event = await f.decode(Event, body)
   if (event.status !== "ok") return { status: "badEvent" as const, error: event }
 
   // 2. Restore the saved snapshot (do NOT fall back to initial on corruption — that overwrites live data).
@@ -372,20 +366,18 @@ export async function handle(orders: Orders, { id, body }: { id: string; body: u
 ```
 
 - Store the serialized snapshot in a `TEXT` column and `state` in a separate column for indexing/queries. If using Postgres `JSONB`, pass `JSON.stringify(row.snapshot)` to `codec.restore`.
-- For machines with children, step a [`position`](composition.md#step-a-child-tree-without-an-actor) and save `step.position` with [`persist.tree`](#save-a-child-tree-and-resume-a-partial-join).
+- For machines with children, step a [`position`](composition.md#step-a-child-tree-without-an-actor) and save `step.position` with [`f.tree`](#save-a-child-tree-and-resume-a-partial-join).
 
 ### Restore a running actor
 
-Passing `{ initial: restored.value, tasks }` to `f.actor` enters the restored state again, with its tasks and full `f.after` delays. To carry on instead, save with `persist.tree` and pass `restore`: [running work continues](#continue-running-work-after-a-restart).
+Passing `{ initial: restored.value, tasks }` to `f.actor` enters the restored state again, with its tasks and full `f.after` delays. To carry on instead, save with `f.tree` and pass `restore`: [running work continues](#continue-running-work-after-a-restart).
 
 ## Continue running work after a restart
 
-`persist.snapshot` saves a state, and restoring it enters that state again: its tasks run anew and its timers get their full delay. `persist.tree` also saves the work of the current visit, so a reload or another process carries on from there. It takes any machine, with or without children:
+`f.snapshot` saves a state, and restoring it enters that state again: its tasks run anew and its timers get their full delay. `f.tree` also saves the work of the current visit, so a reload or another process carries on from there. It takes any machine, with or without children:
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import * as persist from "@understudy-build/fsm/persist"
-import { virtualClock } from "@understudy-build/fsm/verify"
 
 const checkout = f.machine("cart", {
   cart: { pay: "paying" },
@@ -397,15 +389,15 @@ const checkout = f.machine("cart", {
 })
 
 const entries = new Map<string, string>()
-const storage: persist.SyncStorage = {
+const storage: f.SyncStorage = {
   getItem: (key) => entries.get(key) ?? null,
   setItem: (key, value) => void entries.set(key, value),
 }
-const store = persist.persister(storage, persist.tree(checkout))
+const store = f.persister(storage, f.tree(checkout))
 const runs: string[] = []
 
 function open(now: number) {
-  const clock = virtualClock() // Omit the clock in real apps.
+  const clock = f.virtualClock() // Omit the clock in real apps.
   clock.advance(now)
   const loaded = store.load("order-1")
   if (loaded.status !== "ok" && loaded.status !== "missing") throw Error(loaded.status)
@@ -464,7 +456,6 @@ second.app.stop()
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import * as persist from "@understudy-build/fsm/persist"
 import { z } from "zod"
 
 const reminder = f.machine("idle", {
@@ -472,7 +463,7 @@ const reminder = f.machine("idle", {
   scheduled: f.on(f.data<Date>, { clear: "idle" }),
 })
 
-const codec = persist.snapshot(reminder, {
+const codec = f.snapshot(reminder, {
   version: 2,
   states: {
     scheduled: {
@@ -502,7 +493,7 @@ TypeScript requires `encode` whenever a schema's output type is not valid input 
 
 ## Save a child tree and resume a partial join
 
-`persist.tree(machine)` captures a parent, all active children, and any already-completed `join` members in one versioned JSON string. Each node follows the [same rules as `snapshot`](#save-and-restore-a-snapshot). Give it `states` for individual schemas and encoders, or `snapshot` for a single union schema.
+`f.tree(machine)` captures a parent, all active children, and any already-completed `join` members in one versioned JSON string. Each node follows the [same rules as `snapshot`](#save-and-restore-a-snapshot). Give it `states` for individual schemas and encoders, or `snapshot` for a single union schema.
 
 Copy [`socket.ts`](../examples/socket.ts) and [`socket-store.ts`](../examples/socket-store.ts) beside this snippet and install Valibot with `pnpm add valibot`.
 

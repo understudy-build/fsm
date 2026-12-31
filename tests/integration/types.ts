@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { type OutputOf, waitFor } from "@understudy-build/fsm/workflow"
 
 import { search } from "./cases.js"
 declare const view: f.ViewOf<typeof search>
@@ -24,7 +23,7 @@ import { account, loaded as ends } from "./account.js"
 import { drafts, flushed } from "./drafts.js"
 import { paymentMachine, settled as paymentEnds } from "./payment.js"
 declare const user: f.ViewOf<typeof account>
-const loaded = await waitFor(user.send.load({ user: "A", team: "B" }), ends)
+const loaded = await f.waitFor(user.send.load({ user: "A", team: "B" }), ends)
 if (loaded.status === "done" && loaded.state === "ready") {
   const _name: string = loaded.data.profile.name
   const _permissions: readonly ("read" | "write")[] = loaded.data.permissions
@@ -33,7 +32,7 @@ if (loaded.status === "done" && loaded.state === "failed") {
   const _reason: "timeout" | "profile" | "permissions" = loaded.data.reason
 }
 declare const bill: f.ViewOf<typeof paymentMachine, "idle">
-const paid = await waitFor(bill.send.pay({ invoice: "inv" }), paymentEnds)
+const paid = await f.waitFor(bill.send.pay({ invoice: "inv" }), paymentEnds)
 if (paid.status === "done" && paid.state === "redirecting") {
   const _url: string = paid.data.url
   // @ts-expect-error no unrelated payload
@@ -48,7 +47,7 @@ if (paid.status === "refused") {
   const _issues: readonly f.Issue[] = paid.reason.issues
 }
 declare const doc: f.ViewOf<typeof drafts>
-const saved = await waitFor(doc.send.flush(), flushed)
+const saved = await f.waitFor(doc.send.flush(), flushed)
 if (saved.status === "done" && saved.state === "failed") {
   const _draft: string = saved.data.draft
 }
@@ -56,7 +55,7 @@ const immediate = doc.send.edit({ draft: "A" })
 // @ts-expect-error editing does not await the debounce
 void immediate.then
 // @ts-expect-error wrong completion state
-void waitFor(immediate, ["unknown"])
+void f.waitFor(immediate, ["unknown"])
 import { parallel, guarded } from "./evolution.js"
 declare const two: f.ViewOf<typeof parallel, "idle">
 declare const guardedView: f.ViewOf<typeof guarded, "idle">
@@ -83,7 +82,7 @@ if (guardedResult.lookup.status === "refused") {
   const _why: "empty" = guardedResult.lookup.reason
 }
 // @ts-expect-error a wait must name at least one state
-void waitFor(immediate, [])
+void f.waitFor(immediate, [])
 // @ts-expect-error instrumentation belongs to simulation
 f.actor(parallel, { tasks: { lookup: async () => {}, audit: async () => {} }, onStep: () => {} })
 import { directory } from "./subset.js"
@@ -112,7 +111,7 @@ if (all.audit.status === "done") {
 }
 
 import { timed } from "./output.js"
-const log: OutputOf<typeof timed>[] = []
+const log: f.OutputOf<typeof timed>[] = []
 f.actor(timed, { onOutput: (item) => log.push(item) })
 // @ts-expect-error a machine declaring outputs needs a consumer
 f.actor(timed)

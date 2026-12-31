@@ -80,7 +80,6 @@ const options = {
   noUnusedParameters: false,
   paths: {
     "@understudy-build/fsm": [`${dist}/index.d.ts`],
-    "@understudy-build/fsm/*": [`${dist}/*.d.ts`],
   },
 }
 const service = ts.createLanguageService({

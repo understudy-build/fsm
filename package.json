@@ -36,21 +36,9 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./verify": {
-      "types": "./dist/verify.d.ts",
-      "default": "./dist/verify.js"
-    },
-    "./inspect": {
-      "types": "./dist/inspect.d.ts",
-      "default": "./dist/inspect.js"
-    },
     "./visual": {
       "types": "./dist/visual/index.d.ts",
       "default": "./dist/visual/index.js"
-    },
-    "./persist": {
-      "types": "./dist/persist.d.ts",
-      "default": "./dist/persist.js"
     },
     "./react": {
       "types": "./dist/react.d.ts",
@@ -67,22 +55,6 @@
     "./svelte": {
       "types": "./dist/svelte.d.ts",
       "default": "./dist/svelte.js"
-    },
-    "./compose": {
-      "types": "./dist/compose.d.ts",
-      "default": "./dist/compose.js"
-    },
-    "./activities": {
-      "types": "./dist/activities.d.ts",
-      "default": "./dist/activities.js"
-    },
-    "./workflow": {
-      "types": "./dist/workflow.d.ts",
-      "default": "./dist/workflow.js"
-    },
-    "./resources": {
-      "types": "./dist/resources.d.ts",
-      "default": "./dist/resources.js"
     }
   },
   "publishConfig": {

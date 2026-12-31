@@ -1,16 +1,9 @@
-import {
-  invoke,
-  request,
-  select,
-  takeTask,
-  type Choice,
-  type Provider,
-  type Request,
-  type Spec,
-  type TaskPlan,
-} from "./activity.js"
+import { select, type Choice, type Provider, type Spec, type TaskPlan } from "./activity.js"
 import { idOf } from "./id.js"
 import { message } from "./model.js"
+import { request } from "./request.js"
+import { invoke, takeTask } from "./service.js"
+import type { Request } from "./task.js"
 import type { Host, Launcher } from "./work.js"
 
 type Settings<S, R> = {

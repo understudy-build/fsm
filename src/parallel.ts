@@ -1,17 +1,17 @@
 import { reply, type Context, type Local, type ParallelPlan } from "./activity.js"
-import type { ReasonsFor, Shape, StateRow } from "./author.js"
+import type { ReasonsFor, Shape } from "./author.js"
 import type { Flow } from "./automatic.js"
-import type { Decision, Parallel } from "./child.js"
-import { decision, deliver, shape, type Batch, type Quiet, type Route } from "./edge.js"
+import type { Members } from "./children.js"
+import { decision, deliver, shape, type Quiet } from "./edge.js"
+import type { Emission } from "./emit.js"
 import { expand, type Result } from "./graph.js"
-import type { Machine, RuntimeModel } from "./machine.js"
+import type { Machine } from "./machine.js"
 import {
   invalid,
   message,
   snapshot,
   startup,
   type Entry,
-  type Event,
   type EventAt,
   type Input,
   type All,
@@ -19,36 +19,44 @@ import {
   type Holds,
   type IsNever,
   type Named,
-  type Path,
   type Problem,
   type Snapshot,
   type StateOf,
   type Vetoed,
 } from "./model.js"
+import { decided, landed } from "./nodes.js"
+import type { StateRow } from "./on.js"
+import type { Refusal } from "./refuse.js"
+import type { Member, Decide, Move, Decided, Accepted, Data, Site } from "./region.js"
 import { regions as mount } from "./regions.js"
+import { origins } from "./schedule.js"
 import type { Issue } from "./schema.js"
-import { origins } from "./select.js"
-import { decided, landed } from "./tree.js"
+import type { Route } from "./to.js"
+import type { RuntimeModel } from "./transition.js"
 
-export type Member = { readonly name: string; readonly model: RuntimeModel }
-export type Data = Readonly<Record<string, Snapshot>>
-type Accepted = Extract<Result, { status: "accepted" }> & Path & Batch<unknown>
-/** What one event did to one region. `state` is the snapshot that the machine stores. */
-export type Move = { readonly step: Accepted; readonly state: Snapshot; readonly event: Event }
-export type Moves = ReadonlyMap<string, Move>
-type Decide = (data: Data, payload: unknown) => Exclude<Result, Accepted> | Decided
-type Decided = {
-  readonly status: "accepted"
-  readonly moves: Moves
-  readonly outputs: readonly unknown[]
-  readonly send: Batch<unknown>[typeof deliver]
+/** What a decision of the regions can report, whichever of them made it. */
+export type Decision<Site, O, R> =
+  | Emission<void, O>
+  | (IsNever<Site, R> extends true ? never : Refusal<R>)
+/** The regions of a state, each with the handle, the view and the services of a child. */
+export interface Parallel<P = Members, D = unknown> {
+  readonly kind: "parallel"
+  readonly [expand]: (context: never) => void
+  readonly members: P
+  readonly map: (data: never) => D
 }
-/** A state that runs regions, and the decision behind each event that they handle. */
-export type Site = {
-  readonly members: readonly Member[]
-  readonly events: Record<string, Decide>
-  readonly fill: (seeds: unknown, previous?: Data) => Data
-}
+/** A region decides its own tasks and timers. Its replies carry its name, and stay private. */
+export type RegionReplies<P> = {
+  [N in keyof P & string]: P[N] extends readonly [
+    Machine<infer _S, infer E, infer _O, infer _R, infer _T, infer _I, infer X>,
+    unknown,
+  ]
+    ? Prefixed<N, Extract<E, { type: X }>>
+    : never
+}[keyof P & string]
+type Prefixed<N extends string, E> = E extends { readonly type: infer K extends string }
+  ? EventAt<`${N}.${K}`, E["data" & keyof E]>
+  : never
 
 const ignored = Object.freeze({ status: "ignored" } as const)
 

@@ -1,6 +1,6 @@
 import type { TimerPlan, Context, Branch, Outcome, Row } from "./activity.js"
 import type { Flow } from "./automatic.js"
-import { decision, shape, skip } from "./edge.js"
+import { decision, shape } from "./edge.js"
 import { born } from "./journal.js"
 import {
   bare,
@@ -18,6 +18,7 @@ import {
   type Snapshot,
   type Step,
 } from "./model.js"
+import { skip } from "./skip.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 

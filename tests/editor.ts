@@ -2,8 +2,8 @@ import { fireEvent, within } from "@testing-library/dom"
 import { expect, it } from "vitest"
 
 import { drafts } from "../examples/auto-save.js"
-import { virtualClock } from "../src/clock.js"
 import { actor, type ActorOf, type TasksOf } from "../src/index.js"
+import { virtualClock } from "../src/virtualClock.js"
 
 export function documentWork() {
   const clock = virtualClock()

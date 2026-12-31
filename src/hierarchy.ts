@@ -1,11 +1,8 @@
-import type { Bound, Declaration, Handler, Local, Scheduled, Request, Timer } from "./activity.js"
+import type { Bound, Declaration, Handler, Local, Scheduled } from "./activity.js"
+import type { Timer } from "./after.js"
 import type {
   CheckReach,
   Data,
-  DataType,
-  State,
-  StateRow,
-  Discard,
   ResolveResults,
   Definition,
   EventNames,
@@ -14,14 +11,20 @@ import type {
   Supplied,
   Valid,
 } from "./author.js"
-import type { Rule } from "./automatic.js"
-import type { Call } from "./borrow.js"
-import type { Child, Join, DeclarationOf } from "./child.js"
-import type { Direct, Route } from "./edge.js"
+import type { Call } from "./call.js"
+import type { Child } from "./child.js"
+import type { DeclarationOf } from "./children.js"
+import type { DataType } from "./data.js"
+import type { Discard } from "./discard.js"
 import type { compound } from "./graph.js"
+import type { History } from "./history.js"
+import type { Join } from "./join.js"
 import type { IsNever, Single, Snapshot, StateAt, Variant } from "./model.js"
-import type { History } from "./scope.js"
+import type { State, StateRow } from "./on.js"
+import type { Request } from "./task.js"
+import type { Direct, Route } from "./to.js"
 import type { Stream } from "./watch.js"
+import type { Rule } from "./when.js"
 
 /** A table entry whose states share events and work. */
 export type Group<T = Definition, C = object> = {

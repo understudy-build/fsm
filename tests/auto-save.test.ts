@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest"
 
 import { autoSave } from "../examples/auto-save.js"
-import { virtualClock } from "../src/clock.js"
+import { virtualClock } from "../src/virtualClock.js"
 import { waitFor } from "../src/workflow.js"
 
 function editor() {

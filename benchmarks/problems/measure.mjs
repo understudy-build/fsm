@@ -17,7 +17,6 @@ async function instantiations(file, library) {
     const dist = resolve(library, "dist")
     const paths = {
       "@understudy-build/fsm": [`${dist}/index.d.ts`],
-      "@understudy-build/fsm/*": [`${dist}/*.d.ts`],
     }
     const compilerOptions = { paths, types: [], noEmit: true }
     writeFileSync(

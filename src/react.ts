@@ -4,7 +4,6 @@ import { useInsertionEffect, useMemo, useSyncExternalStore } from "react"
 
 import type { Key } from "./actor.js"
 import {
-  observe,
   own,
   projection,
   type ActorArgs,
@@ -15,8 +14,10 @@ import {
   type OwnOptions,
 } from "./binding.js"
 import { callbacks } from "./follow.js"
-import type { Machine, RuntimeModel } from "./machine.js"
+import type { Machine } from "./machine.js"
 import type { Event, Readable, Snapshot } from "./model.js"
+import { observe } from "./observe.js"
+import type { RuntimeModel } from "./transition.js"
 
 /** Follow an existing actor. The caller retains ownership. */
 export function useActor<V>(app: Viewed<V>): V

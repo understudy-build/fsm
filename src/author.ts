@@ -10,74 +10,75 @@ import type {
   Bound,
   By,
   Failure,
-  Local,
   Matched,
   OptionFault,
   Provider,
-  Request,
   RowEventKeys,
-  Timer,
   Declaration,
   Names,
   ChildModel,
 } from "./activity.js"
-import type { Rule } from "./automatic.js"
-import type { Call, CheckStarts } from "./borrow.js"
+import type { Timer } from "./after.js"
+import type { CheckStarts } from "./borrow.js"
+import type { Call } from "./call.js"
+import type { Child } from "./child.js"
 import type {
-  Child,
   ChildNames,
   DeclarationOf,
   Exit,
-  Join,
-  Parallel,
   Results,
   RowChildNames,
   RowTreeNames,
-} from "./child.js"
-import {
+} from "./children.js"
+import type { DataType } from "./data.js"
+import type { Discard } from "./discard.js"
+import type {
   shape,
-  type skip,
-  type Refusal,
-  type Emission,
-  type Accepts,
-  type Entry,
-  type Expected,
-  type BranchOk,
-  type ChoiceOk,
-  type Direct as Unmapped,
-  type Target,
-  type One,
-  type Outputs,
-  type Reasons,
-  type Route,
+  Accepts,
+  Entry,
+  Expected,
+  BranchOk,
+  ChoiceOk,
+  Target,
+  One,
+  Outputs,
+  Reasons,
 } from "./edge.js"
+import type { Emission } from "./emit.js"
 import type { Result } from "./graph.js"
 import type { Scope, Shared } from "./hierarchy.js"
+import type { History } from "./history.js"
+import type { Join } from "./join.js"
 import type { Machine } from "./machine.js"
-import {
-  invalid,
-  type Accepted,
-  type All,
-  type Event,
-  type EventAt,
-  type Fits,
-  type IsNever,
-  type IsUnknown,
-  type IsVoid,
-  type IsAny,
-  type Named,
-  type Problem,
-  type Say,
-  type Snapshot,
-  type StateAt,
-  type Variant,
+import type {
+  Accepted,
+  All,
+  Event,
+  EventAt,
+  Fits,
+  IsNever,
+  IsUnknown,
+  IsVoid,
+  IsAny,
+  Named,
+  Problem,
+  Say,
+  Snapshot,
+  StateAt,
+  Variant,
 } from "./model.js"
+import type { State, StateRow } from "./on.js"
+import type { Parallel } from "./parallel.js"
+import type { Refusal } from "./refuse.js"
 import type { Invalid, Schema } from "./schema.js"
-import type { History } from "./scope.js"
+import type { skip } from "./skip.js"
+import type { Request } from "./task.js"
+import type { Direct as Unmapped, Route } from "./to.js"
 import type { Stream } from "./watch.js"
+import type { Rule } from "./when.js"
 
 // Only the fresh proposal is mutable. Its source snapshot belongs to the caller.
-type Proposal = Accepted<Snapshot, unknown> & { data?: unknown }
+export type Proposal = Accepted<Snapshot, unknown> & { data?: unknown }
 export type Shape = {
   discard?: true
   schema?: Schema<unknown>
@@ -89,58 +90,6 @@ export type Shape = {
 export type Codable = {
   readonly schema: Schema<unknown>
   readonly encode: (data: any) => unknown
-}
-export type StateRow<S, I = never> = {
-  readonly [shape]: { data: S; input: I }
-}
-/** The type argument of an instantiation expression survives on its return signature.
- * The private shape distinguishes a declaration from a user function. */
-export type Marker<I = never> = { readonly [shape]: { readonly accepts?: readonly [I] } }
-export type DataType<S, I = never> = ((value: never) => S) & Marker<I>
-export type State<S, I = never> = StateRow<S, I> | DataType<S, I>
-
-// The first signature diagnoses data<T>() and lets the surrounding row keep T.
-// The last signature carries T for inference from the valid data<T> expression.
-type DataDeclaration = {
-  <S>(...args: [] & { readonly "Use f.data<T> without parentheses": never }): DataType<S>
-  <S>(value: never): S
-} & Marker
-
-// Keep the computed symbol keys inside the pure calls so each declaration can tree-shake.
-/** Use data<T> alone for a terminal state or with on(data<T>, events). */
-export const data: DataDeclaration = /* @__PURE__ */ (() =>
-  Object.freeze(Object.assign(<S>(value?: S) => value, { [shape]: {} })))()
-
-// Only synchronous mappers make decisions. Services deliver their resolved value as data.
-type Produced<V> = V extends PromiseLike<unknown> ? Awaited<V> : StoredValue<V>
-
-/** Infer the stored data of a mapper or async service without calling it. */
-export function returns<V>(_producer: (...args: never[]) => V): DataType<Produced<V>> {
-  return data<Produced<V>>
-}
-
-/** Enter without keeping the incoming value. */
-export type Discard = { readonly [shape]: { readonly discard: true } }
-export const discard: Discard = /* @__PURE__ */ (() =>
-  Object.freeze({
-    [shape]: {
-      discard: true as const,
-      parse(step: Proposal) {
-        delete step.data
-        return step
-      },
-    },
-  }))()
-
-/** Attach transitions and work to a data declaration. No string names are reserved. */
-export function on<S, I, const R extends Local<S>, D>(
-  type: (DataType<S, I> | Discard) & D,
-  events: R,
-): R & (D extends Discard ? Discard : StateRow<S, I>)
-export function on(type: Marker<unknown> | Discard, events: object): unknown {
-  if (!type?.[shape] || !events || typeof events !== "object" || Array.isArray(events))
-    invalid("Expected on(data<T>, events), on(discard, events) or on(schema(validator), events)")
-  return { ...events, [shape]: type[shape] }
 }
 
 export type Definition = Record<string, object>
@@ -223,7 +172,7 @@ type PublicMap<T, R = T[keyof T]> = {
 type Public<T, M = PublicMap<T>> = M[keyof M]
 
 // Resolve state data before public events and unbound tasks, which depend on their destinations.
-type StoredValue<D> = D extends typeof skip | Refusal<unknown>
+export type StoredValue<D> = D extends typeof skip | Refusal<unknown>
   ? never
   : D extends Emission<infer V, unknown>
     ? V

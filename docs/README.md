@@ -12,15 +12,18 @@
 
 ## Build
 
-| I want to                                                                             | Start here                                                | Import from                        |
-| ------------------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------- |
-| Fetch data, cancel a request or [await several results](work.md#choose-what-to-await) | [Tasks](work.md)                                          | `@understudy-build/fsm`            |
-| Validate a form and show a field error                                                | [Schemas](persistence.md#validate-state-fields)           | `@understudy-build/fsm`            |
-| Queue edits behind a save                                                             | [Timers and auto-save](timing.md)                         | `@understudy-build/fsm`            |
-| Debounce, subscribe to a stream, run a batch or release a resource                    | [Activities](activities.md)                               | `@understudy-build/fsm/activities` |
-| Follow a payment across states, skip a state or emit an output                        | [Workflows](workflows.md)                                 | `@understudy-build/fsm/workflow`   |
-| Share work, restore history, wait for children or update regions together             | [Composition](composition.md)                             | `@understudy-build/fsm/compose`    |
-| Save, restore or migrate a snapshot or child tree                                     | [Persistence](persistence.md#save-and-restore-a-snapshot) | `@understudy-build/fsm/persist`    |
+Use `import * as f from "@understudy-build/fsm"` for [all core operations](design.md#what-the-core-exports).
+
+| I want to                                                                             | Start here                                                |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Fetch data, cancel a request or [await several results](work.md#choose-what-to-await) | [Tasks](work.md)                                          |
+| Validate a form and show a field error                                                | [Schemas](persistence.md#validate-state-fields)           |
+| Queue edits behind a save                                                             | [Timers and auto-save](timing.md)                         |
+| Debounce, subscribe to a stream, run a batch or release a resource                    | [Activities](activities.md)                               |
+| Borrow a socket or player                                                             | [Resources](activities.md#borrow-what-the-app-owns)       |
+| Follow a payment across states, skip a state or emit an output                        | [Workflows](workflows.md)                                 |
+| Share work, restore history, wait for children or update regions together             | [Composition](composition.md)                             |
+| Save, restore or migrate a snapshot or child tree                                     | [Persistence](persistence.md#save-and-restore-a-snapshot) |
 
 ## Integrate
 
@@ -30,12 +33,12 @@
 
 ## Test and debug
 
-| Question                                              | Tool                                                                    | Import from                                                        |
-| ----------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| What can this machine do? Why did a click do nothing? | [`explain`](inspection.md)                                              | `@understudy-build/fsm/inspect`                                    |
-| Can I try a change on a copy or edit the source?      | [Visual inspector](visual.md)                                           | `@understudy-build/fsm/visual`                                     |
-| Can I replay a bug report?                            | [`record` and `reproduce`](inspection.md#turn-a-bug-report-into-a-test) | `@understudy-build/fsm/inspect` and `@understudy-build/fsm/verify` |
-| Can a late reply win? Can the workflow get stuck?     | [Simulation and verification](testing.md)                               | `@understudy-build/fsm/verify`                                     |
+| Question                                              | Tool                                                                        |
+| ----------------------------------------------------- | --------------------------------------------------------------------------- |
+| What can this machine do? Why did a click do nothing? | [`f.explain`](inspection.md)                                                |
+| Can I try a change on a copy or edit the source?      | [Visual inspector](visual.md) (`@understudy-build/fsm/visual`)              |
+| Can I replay a bug report?                            | [`f.record` and `f.reproduce`](inspection.md#turn-a-bug-report-into-a-test) |
+| Can a late reply win? Can the workflow get stuck?     | [Simulation and verification](testing.md)                                   |
 
 ## Reference
 

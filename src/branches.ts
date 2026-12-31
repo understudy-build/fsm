@@ -1,8 +1,8 @@
 import type { ChildPlan, Plan } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { Path, Snapshot } from "./model.js"
-import { select, type Runs } from "./select.js"
-import { encodeKey, terminal, type Node } from "./tree.js"
+import { encodeKey, terminal, type Node } from "./nodes.js"
+import { select, type Runs } from "./schedule.js"
 
 export type Member = ChildPlan["members"][number]
 

@@ -1,4 +1,4 @@
-import { session, type Key, type Observable, type Options } from "./actor.js"
+import type { Key } from "./actor.js"
 import type {
   ChildKey,
   ChildKeyed,
@@ -6,11 +6,13 @@ import type {
   Member,
   RegionNames,
   RowChildNames,
-} from "./child.js"
+} from "./children.js"
 import type { PathOf, LeavesOf } from "./derive.js"
 import type { Machine } from "./machine.js"
 import type { Event, Readable, Snapshot } from "./model.js"
-import type { Position } from "./tree.js"
+import type { Position } from "./nodes.js"
+import type { Source } from "./observe.js"
+import { session, type Observable, type Options } from "./session.js"
 import { descendants, type View } from "./view.js"
 
 /** Component props for the state and public methods of a machine. */
@@ -19,7 +21,7 @@ export type ViewOf<M, K extends PathOf<M> = PathOf<M>> =
     ? Extract<MachineView<S, Exclude<E, { type: P }>, T>, { state: LeavesOf<M, K> }>
     : never
 
-export type { Checked, Omitted } from "./child.js"
+export type { Checked, Omitted } from "./children.js"
 type ChildView<T, N> =
   ChildKeyed<T, N> extends true
     ? ReadonlyMap<ChildKey<T, N>, ViewOf<Member<T, N>>>
@@ -44,11 +46,6 @@ export type ActorArgs<V, S extends Snapshot, A> =
   | [app: Viewed<V>]
   | [app: Readable<S>, select: (state: S) => A]
 
-export type Source<V> = {
-  readonly get: () => V
-  readonly subscribe: (notify: () => void) => () => void
-}
-
 /** Repeated reads of one immutable state must return the same selection, even if it allocates. */
 export function projection<S extends Snapshot, A>(select: (state: S) => A) {
   let previous: S | undefined
@@ -59,22 +56,6 @@ export function projection<S extends Snapshot, A>(select: (state: S) => A) {
       previous = state
     }
     return value
-  }
-}
-
-/** Follow an actor and its children: `get` returns actor.view. */
-export function observe<V>(app: Viewed<V>): Source<V> {
-  const children = descendants(app)
-  return {
-    get: () => app.view,
-    subscribe(notify: () => void) {
-      const leave = app.subscribe(notify)
-      const unlisten = children?.listen(notify)
-      return () => {
-        unlisten?.()
-        leave()
-      }
-    },
   }
 }
 

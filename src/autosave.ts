@@ -1,8 +1,9 @@
-import { observers, type Observable } from "./actor.js"
 import { listen, type Inbox } from "./inbox.js"
 import { stopped, type Snapshot } from "./model.js"
+import { hook, jobs, tree, type Live } from "./nodes.js"
+import { observers } from "./ref.js"
 import type { Waiter } from "./send.js"
-import { hook, jobs, tree, type Live } from "./tree.js"
+import type { Observable } from "./session.js"
 
 /** Whether a child will still start or hand over its result, so that a later save can hold it. */
 function unsettled(app: Child): boolean {

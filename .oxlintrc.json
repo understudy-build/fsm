@@ -81,7 +81,7 @@
       }
     },
     {
-      "files": ["src/inspect.ts"],
+      "files": ["src/record.ts"],
       "rules": {
         "typescript/no-misused-spread": "off"
       }

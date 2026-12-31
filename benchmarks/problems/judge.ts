@@ -1,4 +1,4 @@
-import { virtualClock } from "@understudy-build/fsm/verify"
+import * as f from "@understudy-build/fsm"
 
 /** One request that a solution made. The schedule decides when and how it ends. */
 export type Request = {
@@ -15,7 +15,7 @@ type Scope = { signal?: AbortSignal; push?: (value: never) => void }
 
 /** The outside world of one run. Requests stay open until the schedule answers them. */
 export class World {
-  readonly clock = virtualClock()
+  readonly clock = f.virtualClock()
   readonly requests: Request[] = []
   aborting: ((request: Request) => void) | undefined
 

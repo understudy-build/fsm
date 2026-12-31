@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { child, group } from "@understudy-build/fsm/compose"
 import { useMachine } from "@understudy-build/fsm/react"
 import { useState } from "react"
 
@@ -8,7 +7,7 @@ import { drafts } from "./auto-save.js"
 import { editor, pages } from "./editor.js"
 
 const recovery = f.machine("writing", {
-  open: group(pages, { draft: child(drafts, { done: { saved: "closed" } }), close: "closed" }),
+  open: f.group(pages, { draft: f.child(drafts, { done: { saved: "closed" } }), close: "closed" }),
   closed: {},
 })
 

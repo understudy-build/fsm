@@ -3,7 +3,6 @@ import { expect, it } from "vitest"
 import { room } from "../examples/room.js"
 import { child } from "../src/compose.js"
 import * as f from "../src/index.js"
-import * as r from "../src/resources.js"
 import { explore, simulate } from "../src/verify.js"
 
 const message = (id: string) => ({ id, text: id + "!" })
@@ -13,25 +12,25 @@ const never = (): void => {
 }
 
 type Bell = { readonly ring: (text: string) => void }
-const bell = r.resource("connection", f.data<Bell>)
+const bell = f.resource("connection", f.data<Bell>)
 /** A hall with a room in it. Both name a connection, and each has its own. */
 const hall = f.machine("open", {
   open: {
     inner: child(room),
     greet: f.stay((_, text: string) => f.start({ ring: text }, undefined)),
-    ring: r.call(bell)(never, { input: f.data<string>, fail: "silent" }),
+    ring: f.call(bell)(never, { input: f.data<string>, fail: "silent" }),
   },
   silent: {},
 })
 
 type Row = { readonly show: () => Promise<void> }
-const row = r.resource("row", { key: f.data<string>, value: f.data<Row> })
+const row = f.resource("row", { key: f.data<string>, value: f.data<Row> })
 const list = f.machine(
   { state: "on", data: [] },
   {
     on: f.on(f.data<readonly string[]>, {
       pick: f.stay((log, id: string) => f.start({ show: id }, log)),
-      show: r.call(row)(never, {
+      show: f.call(row)(never, {
         input: f.data<string>,
         at: (id) => id,
         key: (id) => id,

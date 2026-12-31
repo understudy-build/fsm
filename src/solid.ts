@@ -2,9 +2,7 @@ import { createMemo, createSignal, onSettled, type Accessor } from "solid-js"
 
 import {
   connect,
-  observe,
   own,
-  type Source,
   type ActorArgs,
   type Viewed,
   type Checked,
@@ -14,6 +12,7 @@ import {
 } from "./binding.js"
 import type { Machine } from "./machine.js"
 import type { Event, Readable, Snapshot } from "./model.js"
+import { observe, type Source } from "./observe.js"
 
 /** Follow an existing actor. The caller retains ownership. */
 export function useActor<V>(app: Viewed<V>): Accessor<V>

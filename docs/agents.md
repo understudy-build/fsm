@@ -1,6 +1,6 @@
 # Using fsm in an application
 
-Use the [examples](examples.md) shipped with the app’s installed version of `@understudy-build/fsm`. Import the core with `import * as f from "@understudy-build/fsm"` and optional helpers from their [public subpaths](README.md#build). Check the app’s [TypeScript settings](reference/types.md#compiler-settings) if valid sends fail to compile.
+Use the [examples](examples.md) shipped with the app’s installed version of `@understudy-build/fsm`. Import [all core operations](design.md#what-the-core-exports) with `import * as f from "@understudy-build/fsm"`. Only framework adapters and the visual editor have separate entry points. Check the app’s [TypeScript settings](reference/types.md#compiler-settings) if valid sends fail to compile.
 
 ## Change a machine
 

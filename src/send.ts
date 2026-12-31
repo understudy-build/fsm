@@ -2,9 +2,18 @@ import type { Context, Keys, Failure as TaskFailure } from "./activity.js"
 import type { Destinations, Keys as UnionKeys, Target } from "./edge.js"
 import type { Result } from "./graph.js"
 import type { Inbox } from "./inbox.js"
-import type { Reply } from "./lifetime.js"
+import type { Reply, Change, Job, Run } from "./lifetime.js"
 import type { Matched } from "./matching.js"
-import { deferred, type Event, type Path, type Snapshot, type Status } from "./model.js"
+import {
+  cancelled,
+  trail,
+  deferred,
+  type Event,
+  type Path,
+  type Snapshot,
+  type Status,
+} from "./model.js"
+import type { Runs } from "./schedule.js"
 
 /**
  * Steps can outlive actors. Clear the messages and the reference to the actor
@@ -120,14 +129,17 @@ export type Sent<S extends Snapshot, T, F extends string, C, Sync> = C extends r
 type Jobs = Record<string, ReturnType<typeof deferred>>
 export type Call = {
   tasks: Record<string, Promise<Status>>
-  jobs: Jobs
+  commit: (
+    plans: readonly Job[],
+    at: { step: Change; runs: Runs<Job, Run>; closing: boolean },
+  ) => void
   /** Whether a state owns one of these tasks. The other branches of a choice only offer theirs. */
   owns: (state: string) => boolean
   end: (reason: Status) => void
 }
 
-// The compiler records task names per state. The scheduler decides which activation
-// owns each promised outcome, including work shared across leaves.
+// Only task declarations install this hook. A send reserves promises for its possible
+// destinations, then binds them to the runs the scheduler selected at commit.
 export function install({ flow, state, name }: Context) {
   const byState = (flow.tasks ??= new Map<string, string[]>())
   const names = byState.get(state)
@@ -137,15 +149,30 @@ export function install({ flow, state, name }: Context) {
   // The actor supplies the receipt builder so a task declaration alone can omit match.
   flow.open ??= (routes, { from, receipt }) => {
     const jobs: Jobs = Object.create(null)
-    const tasks: Call["tasks"] = Object.create(null)
+    let tasks: Call["tasks"] | undefined
     for (const { to } of routes) {
       for (const name of byState.get(to ?? from) ?? [])
-        tasks[name] = (jobs[name] ??= deferred(receipt)).promise
+        (tasks ??= Object.create(null))[name] = (jobs[name] ??= deferred(receipt)).promise
     }
-    if (!Object.keys(jobs).length) return
+    if (!tasks) return
     return {
       tasks: Object.freeze(tasks),
-      jobs,
+      commit(plans, { step, runs, closing }) {
+        const { state } = step
+        const landed = step[trail]?.path[0]?.from ?? state
+        for (const plan of plans) {
+          const task = plan.kind === "task" && jobs[plan.name]
+          if (!task) continue
+          const [run] = runs.get(plan)?.values() ?? []
+          // An automatic rule can leave the owner of a task before the task starts.
+          const left = (closing || !plan.from.has(state)) && plan.from.has(landed)
+          if (!run) task.complete(left ? cancelled : { status: "skipped" })
+          else if (run.outcome) task.complete(run.outcome.promise)
+          // It replied before the save, which does not hold the result.
+          else if (run.done) task.complete(cancelled)
+          else run.outcome = task
+        }
+      },
       owns: (state) => byState.has(state),
       end(reason) {
         for (const name in jobs) jobs[name]!.complete(reason)

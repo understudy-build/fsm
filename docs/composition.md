@@ -1,6 +1,6 @@
 # Composition
 
-`@understudy-build/fsm/compose` scales a single flat machine to shared state groups, nested sub-states, child machines, and parallel regions. Reach for the simplest option that fits:
+Use groups, nested states, child machines or parallel regions when a flat machine repeats the same behavior across states.
 
 | What you need                                                               | Helper                                                 |
 | --------------------------------------------------------------------------- | ------------------------------------------------------ |
@@ -16,15 +16,14 @@
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { history, nest } from "@understudy-build/fsm/compose"
 
 const player = f.machine("paused", {
   paused: {
     play: "active", // enters `active`'s initial sub-state (`active.buffering`)
-    resume: history("active"), // returns to whichever `active.*` sub-state was last visited
+    resume: f.history("active"), // returns to whichever `active.*` sub-state was last visited
   },
   // 1st call: initial sub-state + sub-states. 2nd call: events/work shared by all sub-states.
-  active: nest("buffering", {
+  active: f.nest("buffering", {
     buffering: { ready: "playing", timeout: f.after(4000, "failed") },
     playing: { wait: "buffering", seek: "seeking" },
     seeking: { ready: "playing", wait: "buffering" },
@@ -55,7 +54,7 @@ export function describe(view: f.ViewOf<typeof player>) {
 
 - **Priority**: a sub-state handles an event before its parent group does; a `f.refuse(...)` stops there instead of bubbling up.
 - **Names**: sub-states always have full dotted paths (`"active.playing"`) in `view.match`, snapshots, traces, and `explain`. Inside a group, targets resolve from the declaring state outward, so write the full dotted path to jump into a different group.
-- **History**: `history("active")` restores the last sub-state and its `data` (and restarts its tasks). Before the first exit, it enters `active`'s initial sub-state. Snapshots store this in an optional `history` field (`persist.snapshot(player)` handles it automatically; custom union schemas must allow `history`, see [`tests/hierarchy.test.ts`](https://github.com/understudy-build/fsm/blob/main/tests/hierarchy.test.ts)).
+- **History**: `history("active")` restores the last sub-state and its `data` (and restarts its tasks). Before the first exit, it enters `active`'s initial sub-state. Snapshots store this in an optional `history` field (`f.snapshot(player)` handles it automatically; custom union schemas must allow `history`, see [`tests/hierarchy.test.ts`](https://github.com/understudy-build/fsm/blob/main/tests/hierarchy.test.ts)).
 - **Other notes**: activity names must be unique down any path from group to sub-state (conflicts throw on creation). Outside a view, test plain snapshots with `player.groups.active.matches(state)`. `nest` works with inferred machines only; for `f.machine<Contract>()`, use [`group`](#share-a-child-across-states).
 
 ## Share a child across states
@@ -66,15 +65,14 @@ The editor keeps its [auto-save machine](timing.md#auto-save-while-the-user-keep
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { child, group } from "@understudy-build/fsm/compose"
 
 import { drafts } from "./auto-save.js"
 
 export const editor = f.machine("writing", {
   // `open` is a group name, not a state name. States remain "writing" and "preview".
-  open: group(
+  open: f.group(
     { writing: { preview: "preview" }, preview: { resume: "writing" } },
-    { draft: child(drafts), close: "closed" }, // shared by both states
+    { draft: f.child(drafts), close: "closed" }, // shared by both states
   ),
   closed: { reopen: "writing" },
 })
@@ -113,8 +111,6 @@ Pass `done` to `child(machine, { done })` to map specific child states to parent
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { child } from "@understudy-build/fsm/compose"
-import { waitFor } from "@understudy-build/fsm/workflow"
 
 const approval = f.machine("asking", {
   asking: { approve: "approved", reject: "denied" },
@@ -124,7 +120,7 @@ const approval = f.machine("asking", {
 
 const checkout = f.machine("review", {
   review: {
-    approval: child(approval, { done: { approved: "paid", denied: "closed" } }),
+    approval: f.child(approval, { done: { approved: "paid", denied: "closed" } }),
     cancel: "closed",
   },
   paid: {}, // TypeScript infers number from the child’s approved state.
@@ -134,7 +130,7 @@ const checkout = f.machine("review", {
 const order = f.actor(checkout)
 const review = order.children.approval!
 // Register waitFor BEFORE the send that closes the child.
-const approved = waitFor(review, "approved")
+const approved = f.waitFor(review, "approved")
 review.view.send.approve?.(42)
 console.log((await approved).data) // 42
 console.log(order.get()) // { state: "paid", data: 42 }
@@ -152,7 +148,7 @@ order.stop()
 | Re-enters a single owning state              | Starts a fresh child (even on `f.to("same")`).                                                                                                                                                                 |
 | Moves between states inside a shared `group` | Keeps the same child alive. A child that already completed stays closed until the group is re-entered.                                                                                                         |
 | Loses last subscriber with `run: "observed"` | Pauses the work of every child, even one with its own subscribers. Handles, states and partial joins stay, and a task with `onUnsubscribe: "finish"` completes. The next subscriber resumes the same children. |
-| Calls `stop()`                               | Closes every child permanently. `initial: app.get()` restores only the parent — use [`persist.tree`](persistence.md#save-a-child-tree-and-resume-a-partial-join) for the full tree.                            |
+| Calls `stop()`                               | Closes every child permanently. `initial: app.get()` restores only the parent — use [`f.tree`](persistence.md#save-a-child-tree-and-resume-a-partial-join) for the full tree.                                  |
 
 ## Join several children
 
@@ -160,7 +156,6 @@ order.stop()
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { join } from "@understudy-build/fsm/compose"
 
 const side = f.machine("open", {
   open: { finish: "closed" },
@@ -169,7 +164,7 @@ const side = f.machine("open", {
 
 const socket = f.machine("connected", {
   connected: {
-    io: join({ reader: [side, "closed"], writer: [side, "closed"] }, "released"),
+    io: f.join({ reader: [side, "closed"], writer: [side, "closed"] }, "released"),
     cancel: "cancelled",
   },
   // TypeScript infers { readonly reader: number; readonly writer: number } from the join.
@@ -204,7 +199,6 @@ Here `playback` and `controls` both react to `play`, `pause`, and `seek` in one 
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { parallel } from "@understudy-build/fsm/compose"
 
 type Clip = { at: number }
 const clip = f.data<Clip>
@@ -227,7 +221,7 @@ const controls = f.machine("pinned", {
   hidden: { move: "visible", seek: "visible", pause: "pinned" },
 })
 
-const player = f.machine("on", { on: parallel({ playback, controls }) })
+const player = f.machine("on", { on: f.parallel({ playback, controls }) })
 
 const app = f.actor(player)
 app.subscribe(({ data }) => console.log(data.playback.state, data.controls.state))
@@ -246,16 +240,14 @@ To leave a `parallel` state once every region reaches a condition, add a [`when`
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { parallel } from "@understudy-build/fsm/compose"
-import { when } from "@understudy-build/fsm/workflow"
 
 const reader = f.machine("open", { open: { end: "closed", drop: "closed" }, closed: {} })
 const writer = f.machine("open", { open: { finish: "closed", drop: "closed" }, closed: {} })
 
 const socket = f.machine("connected", {
   // Call parallel({...})({...}) to attach state-level rules, events, or children alongside regions.
-  connected: parallel({ reader, writer })({
-    closed: when(
+  connected: f.parallel({ reader, writer })({
+    closed: f.when(
       ({ reader, writer }) => reader.state === "closed" && writer.state === "closed",
       "released",
     ),
@@ -281,7 +273,7 @@ app.stop()
 - **Reading and sending**: state `data` is `{ [region]: snapshot }` (`data.playback.state`). Region views and handles live at `view.children.<name>` and `app.children.<name>` (`useActor(app.children.playback)` re-renders for that region alone). `view.send.play()` stays valid across region moves; `view.children.playback.send.play()` goes stale when `playback` moves (not when a sibling moves). Both reach every region.
 - **Tasks and types**: await a region's task via its own send (`view.children.upload.send.start().tasks.save`). Bind services under `children: { playback: { tasks } }`. Type a region prop as `f.ViewOf<typeof player>["children"]["controls"]`.
 - **Isolation**: regions cannot read sibling data — pass shared values in the event payload, or hold them in a dedicated region. On `f.stay`, replacing a region's snapshot restarts that region while passing its snapshot through keeps it running.
-- **Combining helpers**: regions can use `group`, `nest`, `history`, `when`, and nested `parallel`. A region cannot own a `child` or `join` directly — declare the child on the parent `parallel(...)({...})` state with a `when` guard (`chat: child(chat, { when: ({ playback }) => playback.state === "playing" })`). Region and child names must be unique across the machine. `when` rules cannot `emit` while entering the state. [`persist.snapshot`](persistence.md#save-and-restore-a-snapshot) persists regions automatically, and [`simulate`/`explore`](testing.md#explore-a-child-tree) address them under `children`.
+- **Combining helpers**: regions can use `group`, `nest`, `history`, `when`, and nested `parallel`. A region cannot own a `child` or `join` directly — declare the child on the parent `parallel(...)({...})` state with a `when` guard (`chat: child(chat, { when: ({ playback }) => playback.state === "playing" })`). Region and child names must be unique across the machine. `when` rules cannot `emit` while entering the state. [`f.snapshot`](persistence.md#save-and-restore-a-snapshot) persists regions automatically, and [`simulate`/`explore`](testing.md#explore-a-child-tree) address them under `children`.
 
 ## Conditional and keyed children
 
@@ -289,7 +281,6 @@ Pass `when: (data) => boolean` to start a child only while a condition holds, or
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { child } from "@understudy-build/fsm/compose"
 
 const upload = f.machine("sending", {
   sending: { finish: "sent" },
@@ -302,7 +293,7 @@ const album = f.machine(
     open: f.on(f.data<{ files: readonly string[]; urls: readonly string[] }>, {
       // Maintains one `upload` child per item in `data.files`.
       // `done` receives `{ id, value }` when any keyed child finishes.
-      uploads: child(upload).each("files", {
+      uploads: f.child(upload).each("files", {
         done: {
           sent: f.stay(({ files, urls }, { id, value }) => ({
             files: files.filter((file) => file !== id),
@@ -336,19 +327,18 @@ app.stop()
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { child, position } from "@understudy-build/fsm/compose"
 
 const toggle = f.machine("off", { off: { on: "on" }, on: { off: "off" } })
 const panel = f.machine("open", {
   open: {
-    switch: child(toggle, { done: { on: "enabled" } }),
+    switch: f.child(toggle, { done: { on: "enabled" } }),
     close: "closed",
   },
   enabled: {},
   closed: {},
 })
 
-const start = position(panel)
+const start = f.position(panel)
 console.log(start.children.switch.state) // off
 
 // Advance a child immutably; when the child finishes, the parent transition runs automatically.
@@ -362,6 +352,6 @@ console.log(step.position.state) // enabled
 Every accepted step returns a new `position` and ordered `outputs` without mutating earlier positions, so you can branch from the same `start` state in tests.
 
 - If the child refuses the event, `advance` returns that refusal. If the child finishes and the parent refuses the completion, the step still commits with the child closed and lists the refusal reasons in `step.refusals`.
-- Restore a [`persist.tree`](persistence.md#save-a-child-tree-and-resume-a-partial-join) snapshot with `position(model, { restore })`. Advance a keyed child with `position.advance(name, { key, step: (child) => ... })`.
+- Restore a [`f.tree`](persistence.md#save-a-child-tree-and-resume-a-partial-join) snapshot with `position(model, { restore })`. Advance a keyed child with `position.advance(name, { key, step: (child) => ... })`.
 - Check `position.hasChild(name)` for conditional or optional children. When entering a state can immediately finish a child, TypeScript widens `step.position` to all parent states — narrow with `step.position.is(...)`.
 - Children that endlessly finish on startup throw after 10,000 replies.

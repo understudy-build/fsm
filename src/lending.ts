@@ -1,11 +1,10 @@
-import { request, select, bindTask, implementation } from "./activity.js"
-import { ask, bindCall, line, type Ask, type Asked } from "./call.js"
+import { select } from "./activity.js"
+import type { line, Ask } from "./ask.js"
 import { ended } from "./journal.js"
 import type { Job, Run } from "./lifetime.js"
 import { takeSupply } from "./loan.js"
-import { bind, invalid, message, rawBrowser } from "./model.js"
-import { jobs } from "./tree.js"
-import { bindWatch, stream } from "./watch.js"
+import { type bind, invalid, message, rawBrowser } from "./model.js"
+import { jobs } from "./nodes.js"
 import type { Binding, Commit, Host, Launch, Scheduler, Launcher } from "./work.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -53,7 +52,7 @@ const inputOf = ({ plan, key }: Run, data: unknown) =>
       : select(data, (plan as Borrowed).input!)
 
 /** Steps of one turn can correct what a call was about before it starts. */
-function stands(run: Run, { get }: Host) {
+export function stands(run: Run, { get }: Host) {
   const { when } = run.plan.needs!
   if (!when || when(get().data)) return true
   run.done = true
@@ -81,7 +80,7 @@ function tell(
   run.done = true
   host.report(new Error(why))
 }
-function miss(
+export function miss(
   run: Run,
   { why, ...rest }: Pick<Scheduler, "replies"> & { why: string; host: Host },
 ) {
@@ -225,7 +224,7 @@ function connect(name: string, { host, scheduler: { begin, replies } }: Binding)
  * Let an ordinary job run only on what its owner lends. The scheduler sees a run that starts when
  * something is there. Each loan gives it another controller, and the replies of an earlier one are stale.
  */
-function borrow<P extends Borrowed>(
+export function borrow<P extends Borrowed>(
   start: (this: P, host: Host, scheduler: Scheduler) => Launcher,
   { work, order }: { work: Work; order?: typeof line },
 ): Job[typeof bind] {
@@ -291,64 +290,17 @@ function borrow<P extends Borrowed>(
     })
   }
 }
-/** Give up on a call that nobody can start. */
-const giveUp: Asked = (run, { host, scheduler: { replies } }) => {
-  try {
-    if (stands(run, host)) miss(run, { host, replies, why: "Nobody runs the actor of" })
-  } catch (cause) {
-    run.done = true
-    host.report(cause)
-  }
-}
 
-type Spec = Omit<Need, "name"> & {
+export type Spec = Omit<Need, "name"> & {
   readonly key?: (data: unknown) => unknown
   readonly input?: string
 }
 /** Work whose declaration has no key starts over with another input, or on another loan. */
-const keyed = (spec: Spec) => ({
+export const keyed = (spec: Spec) => ({
   ...spec,
   key: spec.key ?? (spec.input === undefined ? spec.at : undefined),
 })
-function working(work: unknown) {
+export function working(work: unknown) {
   if (typeof work !== "function") invalid("Borrowed work needs a function")
   return work as Work
-}
-
-// Each operation stands alone, so a bundle takes only the runners of those that it names.
-export function watches(name: string) {
-  return (work: unknown, spec: Spec): unknown =>
-    stream(keyed(spec), {
-      needs: { name, at: spec.at },
-      [bind]: borrow(bindWatch, { work: working(work) }),
-    })
-}
-
-export function runs(name: string) {
-  return (work: unknown, spec: Spec): unknown => {
-    const { at, onLoss = "fail" } = spec
-    // A write that cannot be retried must finish, even when nobody looks.
-    const onUnsubscribe = onLoss === "fail" ? "finish" : "cancel"
-    return request(
-      { ...keyed(spec), onUnsubscribe },
-      {
-        bind: borrow(bindTask, { work: working(work) }),
-        service: { needs: { name, at, onLoss }, [implementation]: work },
-      },
-    )
-  }
-}
-
-export function calls(name: string) {
-  return (work: unknown, spec: Spec = {}): unknown => {
-    const { at, when, unavailable } = spec
-    return ask(work, {
-      spec,
-      binding: {
-        needs: { name, at, when, unavailable },
-        asked: giveUp,
-        [bind]: borrow(bindCall, { work: working(work), order: line }),
-      },
-    })
-  }
 }

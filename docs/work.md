@@ -158,7 +158,6 @@ When a previous step already supplies data, the next state keeps the entire valu
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { waitFor } from "@understudy-build/fsm/workflow"
 
 const find = async (email: string) => ({ id: 7, email })
 const read = async (id: number) => ({ name: id === 7 ? "Ada" : "Guest" })
@@ -183,7 +182,7 @@ const view = app.view
 if (view.is("idle")) {
   const step = view.send.open("ada@example.org")
   // Only find starts on this send. Follow both requests with waitFor.
-  const result = await waitFor(step, ["ready", "idle"])
+  const result = await f.waitFor(step, ["ready", "idle"])
   if (result.status === "done" && result.state === "ready") console.log(result.data) // Ada
 }
 app.stop()

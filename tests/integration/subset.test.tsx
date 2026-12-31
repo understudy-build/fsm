@@ -1,6 +1,5 @@
 import { act, fireEvent, render } from "@testing-library/react"
 import * as f from "@understudy-build/fsm"
-import { waitFor } from "@understudy-build/fsm/workflow"
 import { StrictMode } from "react"
 // @vitest-environment happy-dom
 import { it, expect } from "vitest"
@@ -115,7 +114,7 @@ it("preserves explicit workflow settlement when the team changes", async () => {
     permissions: (team) => (team === "B" ? next.promise : new Promise(() => {})),
   })
   const run = app.view.send.load!(input)
-  const finished = waitFor(run, loaded)
+  const finished = f.waitFor(run, loaded)
   app.view.send.switchTeam!({ team: "B" })
   expect(await run.tasks.permissions).toEqual(cancelled)
   profile.resolve(name)

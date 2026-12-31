@@ -1,14 +1,12 @@
 import assert from "node:assert/strict"
 
-import { bundle } from "./bundle.mjs"
+import { baseline, bundle } from "./bundle.mjs"
 
 const imports = `
   import * as f from "@understudy-build/fsm"
-  import * as c from "@understudy-build/fsm/compose"
-  import { snapshot } from "@understudy-build/fsm/persist"
 `
 const toggle = 'const m=f.machine("off",{off:{flip:"on"},on:{flip:"off"}});'
-const parent = toggle + 'const parent=f.machine("open",{open:{item:c.child(m)}});'
+const parent = toggle + 'const parent=f.machine("open",{open:{item:f.child(m)}});'
 const loader = `
   const m=f.machine("idle",{idle:{load:"busy"},busy:{read:f.task({done:"idle",fail:"idle"})}});
   const a=f.actor(m,{tasks:{read:async()=>{}}});
@@ -54,13 +52,13 @@ const operations = {
     end: "off",
     source:
       toggle +
-      'const a=f.actor(f.machine("on",{on:c.parallel(Object.fromEntries(Array.from({length:8},(_,i)=>["r"+i,m])))}));export function run(n){for(let i=0;i<n;i++)a.view.send.flip();return a.get().data.r7.state}',
+      'const a=f.actor(f.machine("on",{on:f.parallel(Object.fromEntries(Array.from({length:8},(_,i)=>["r"+i,m])))}));export function run(n){for(let i=0;i<n;i++)a.view.send.flip();return a.get().data.r7.state}',
   },
   "Advance a position": {
     end: "off",
     source:
       parent +
-      'let p=c.position(parent);export function run(n){for(let i=0;i<n;i++)p=p.advance("item",c=>c.next.flip()).position;return p.children.item.state}',
+      'let p=f.position(parent);export function run(n){for(let i=0;i<n;i++)p=p.advance("item",c=>c.next.flip()).position;return p.children.item.state}',
   },
   "Run a task": {
     end: "idle",
@@ -72,7 +70,7 @@ const operations = {
     end: "off",
     source:
       toggle +
-      "const codec=snapshot(m);export function run(n){let s=m.initial;for(let i=0;i<n;i++)s=codec.restore(codec.save(s).value).value;return s.state}",
+      "const codec=f.snapshot(m);export function run(n){let s=m.initial;for(let i=0;i<n;i++)s=codec.restore(codec.save(s).value).value;return s.state}",
   },
 }
 
@@ -144,7 +142,7 @@ if (import.meta.main) {
   const reference = process.argv[2]
   assert(reference, "Pass a checkout of the reference revision, after building it")
   const percent = (value) => (value * 100).toFixed(1) + "%"
-  for (const { name, before, after, change, low, high } of await compare(reference)) {
+  for (const { name, before, after, change, low, high } of await compare(baseline(reference))) {
     const range = `(${percent(low)} to ${percent(high)})`
     console.log(
       name.padEnd(26),

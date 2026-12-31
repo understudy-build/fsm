@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { watch } from "@understudy-build/fsm/activities"
 
 type Board = {
   games: readonly string[]
@@ -20,7 +19,7 @@ export const dashboard = f.machine(
           scores: new Map([...scores].filter(([game]) => keep.has(game))),
         }
       }),
-      scores: watch<number>()("games", {
+      scores: f.watch<number>()("games", {
         each: f.stay(({ games, scores }, { id, value }) => ({
           games,
           scores: new Map(scores).set(id, value),

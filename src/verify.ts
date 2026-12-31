@@ -1,45 +1,18 @@
 import { structuralKey } from "./key.js"
-import { snapshot, toEvent, trail, startup, type Entry, type Path } from "./model.js"
-import type { Bare, Edge, Event, Input, Model, Snapshot, Transition } from "./model.js"
-export { virtualClock, type VirtualClock } from "./clock.js"
-
-function boot(model: { [startup]?: () => Entry<Snapshot> }) {
-  return model[startup]?.()[trail]?.path ?? []
-}
-
-/** Structural paths ignore guards and require no samples or running actor. */
-export function analyze<S extends Snapshot, E extends Event, O, R>(model: Model<S, E, O, R>) {
-  const outgoing = new Map<string, Edge<S, E>[]>()
-  for (const edge of model.edges) {
-    const row = outgoing.get(edge.from) ?? []
-    row.push(edge)
-    outgoing.set(edge.from, row)
-  }
-  const incoming = new Map<string, Edge<S, E>>()
-  const reached = new Set([boot(model)[0]?.from ?? model.initial.state])
-  for (const from of reached) {
-    for (const edge of outgoing.get(from) ?? []) {
-      if (reached.has(edge.to)) continue
-      reached.add(edge.to)
-      incoming.set(edge.to, edge)
-    }
-  }
-  return {
-    unreachable: model.states.filter((state) => !reached.has(state)),
-    terminal: model.states.filter((state) => !outgoing.has(state)),
-    pathTo(state: S["state"]) {
-      if (!reached.has(state)) return undefined
-      const path: Edge<S, E>[] = []
-      for (let edge = incoming.get(state); edge; edge = incoming.get(edge.from)) path.push(edge)
-      return path.reverse()
-    },
-  }
-}
-
-type StateKey<S> = (state: S) => string | number | boolean | bigint
-function identity<S extends Snapshot>(state: S, key?: StateKey<S>) {
-  return key ? { state: state.state, key: key(state) } : state
-}
+import {
+  snapshot,
+  toEvent,
+  trail,
+  type Path,
+  type Bare,
+  type Edge,
+  type Event,
+  type Input,
+  type Model,
+  type Snapshot,
+  type Transition,
+} from "./model.js"
+import { type StateKey, identity, boot } from "./traversal.js"
 
 type Rules<A> = Readonly<Record<string, (value: A) => boolean>>
 type Samples<S, E extends Event> = readonly Input<E>[] | ((state: S) => readonly Input<E>[])
@@ -97,21 +70,6 @@ function edgeKey({ from, event, to, kind }: Edge<Snapshot, Event>): string {
 function violation<A>(rules?: Rules<A>) {
   const entries = Object.entries(rules ?? {})
   return (value: A) => entries.find(([, test]) => !test(value))?.[0]
-}
-
-/** Apply events from the initial state without starting activities or delivering outputs. */
-export function replay<S extends Snapshot, E extends Event, O, R>(
-  model: Model<S, E, O, R>,
-  events: readonly NoInfer<Input<E>>[],
-): readonly Transition<S, E, O, R>[] {
-  let prev = model.initial
-  return events.map((input) => {
-    const event = toEvent<E>(input)
-    const step = model.attempt(prev, event)
-    const record = { prev, event, step }
-    if (step.status === "accepted") prev = snapshot<S>(step)
-    return record
-  })
 }
 
 type Visit<S, E> = {
@@ -277,143 +235,11 @@ export function verify<S extends Snapshot, E extends Event, O, R>(
   return { ...counts(), status: "checked" }
 }
 
-function label(name: string) {
-  if (name.length === 0) return "∅"
-  return name.replace(/[^\p{L}\p{N}_ ]/gu, (char) => `#${char.codePointAt(0)};`)
-}
-
-/** Render the declared edges. Guards are not executed. */
-export function mermaid<S extends Snapshot, E extends Event, O, R>(
-  model: Model<S, E, O, R>,
-): string {
-  const ids = new Map(model.states.map((state, i) => [state, `s${i}`]))
-  return [
-    "stateDiagram-v2",
-    ...model.states.map((state) => `  state "${label(state)}" as ${ids.get(state)}`),
-    `  [*] --> ${ids.get(boot(model)[0]?.from ?? model.initial.state)}`,
-    ...model.edges.map(
-      ({ from, event, to, kind }) =>
-        `  ${ids.get(from)} --> ${ids.get(to)} : ${label(event)}${kind === "stay" ? " (stay)" : ""}`,
-    ),
-  ].join("\n")
-}
-
-// Lexicographic successor of a multiset permutation. Each run of equal indices
-// represents one ordered feed, so no permutations within a feed are generated.
-function advanceOrder(order: number[]) {
-  let i = order.length - 2
-  while (i >= 0 && order[i]! >= order[i + 1]!) i--
-  if (i < 0) return false
-  let j = order.length - 1
-  while (order[j]! <= order[i]!) j--
-  ;[order[i], order[j]] = [order[j]!, order[i]!]
-  for (let l = i + 1, r = order.length - 1; l < r; l++, r--) {
-    ;[order[l], order[r]] = [order[r]!, order[l]!]
-  }
-  return true
-}
-
-type Observation<S, O, R> = S & {
-  readonly outputs: readonly O[]
-  readonly refusals: readonly R[]
-}
-type Witness<S, E, O, R> = Observation<S, O, R> & { readonly trace: readonly E[] }
-export type Interleavings<S, E, O, R> = { readonly schedules: number; readonly steps: number } & (
-  | { readonly status: "same"; readonly first: Witness<S, E, O, R> }
-  | {
-      readonly status: "different"
-      readonly first: Witness<S, E, O, R>
-      readonly other: Witness<S, E, O, R>
-    }
-  | { readonly status: "limited"; readonly reason: "maxSchedules" | "maxSteps" }
-  | { readonly status: "crashed"; readonly trace: readonly E[]; readonly cause: unknown }
-)
-
-/** Compare every legal merge of ordered event sources. Stop at the first differing outcome.
- * Supply observe to compare only what the caller can see. Includes fixed setup and follow-up. */
-export function interleave<S extends Snapshot, E extends Event, O, R>(
-  model: Model<S, E, O, R>,
-  options: {
-    readonly before?: readonly NoInfer<Input<E>>[]
-    readonly lanes: readonly (readonly NoInfer<Input<E>>[])[]
-    readonly after?: readonly NoInfer<Input<E>>[]
-    /** Compare states by name and key while still comparing outputs and refusals. */
-    readonly key?: StateKey<S>
-    /** Replace the entire comparison, including the state key. */
-    readonly observe?: (result: Observation<S, O, R>) => unknown
-    readonly maxSchedules?: number
-    readonly maxSteps?: number
-  },
-): Interleavings<S, E, O, R> {
-  const {
-    before = [],
-    lanes,
-    after = [],
-    observe,
-    key,
-    maxSchedules = 10000,
-    maxSteps = 100000,
-  } = options
-  for (const [name, n] of Object.entries({ maxSchedules, maxSteps })) {
-    if (!Number.isSafeInteger(n) || n < 0) throw new RangeError(`Invalid ${name} bound: ${n}`)
-  }
-  let steps = 0,
-    schedules = 0
-  const length = lanes.reduce((n, lane) => n + lane.length, before.length + after.length)
-  if (length > maxSteps) return { status: "limited", reason: "maxSteps", schedules, steps }
-  const feeds = lanes.filter((lane) => lane.length)
-  const order = feeds.flatMap((lane, index) => lane.map(() => index))
-  function* schedule() {
-    yield* before
-    const next = feeds.map(() => 0)
-    for (const lane of order) {
-      const offset = next[lane]!
-      yield feeds[lane]![offset]!
-      next[lane] = offset + 1
-    }
-    yield* after
-  }
-  let first: Witness<S, E, O, R> | undefined, baseline: string | undefined
-  do {
-    if (schedules === maxSchedules)
-      return { status: "limited", reason: "maxSchedules", schedules, steps }
-    if (steps + length > maxSteps)
-      return { status: "limited", reason: "maxSteps", schedules, steps }
-    const trace: E[] = []
-    const outputs: O[] = []
-    const refusals: R[] = []
-    let state = model.initial
-    for (const input of schedule()) {
-      const event = toEvent<E>(input)
-      trace.push(event)
-      steps++
-      try {
-        const result = model.attempt(state, event)
-        if (result.status === "accepted") {
-          state = snapshot<S>(result)
-          for (const effect of result.outputs) outputs.push(effect)
-        } else if (result.status === "refused") refusals.push(result.reason)
-      } catch (cause) {
-        return { status: "crashed", cause, trace, schedules, steps }
-      }
-    }
-    schedules++
-    const result = { ...state, outputs, refusals }
-    let outcome: string
-    try {
-      outcome = structuralKey(
-        observe ? observe(result) : { state: identity(state, key), outputs, refusals },
-      )
-    } catch (cause) {
-      return { status: "crashed", cause, trace, schedules, steps }
-    }
-    if (!first) {
-      first = { ...result, trace }
-      baseline = outcome
-    } else if (outcome !== baseline)
-      return { status: "different", first, other: { ...result, trace }, schedules, steps }
-  } while (advanceOrder(order))
-  return { status: "same", first, schedules, steps }
-}
-export { simulate, explore, type Simulation } from "./simulate.js"
+export { analyze } from "./analyze.js"
+export { replay } from "./replay.js"
+export { mermaid } from "./mermaid.js"
+export { interleave, type Interleavings } from "./interleave.js"
+export { virtualClock, type VirtualClock } from "./virtualClock.js"
+export { simulate, type Simulation } from "./simulate.js"
+export { explore } from "./explore.js"
 export { reproduce, type Reproduction } from "./reproduce.js"

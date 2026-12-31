@@ -109,27 +109,22 @@ TypeScript checks the machine once while `T` is still generic (catching typos, m
 
 `M` is `typeof myMachine` (for example `f.TaskOf<typeof drafts, "save">`), and `K` is a state or group name:
 
-| Type                             | Resolves to                                                                                                                                |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `f.StateOf<M>`                   | Union of all `{ state, data }` snapshots.                                                                                                  |
-| `f.EventOf<M>`                   | Union of all `{ type, data }` events. `f.EventOf<typeof actor>` excludes `internal` events.                                                |
-| `f.DataOf<M, K>`                 | Stored `data` of state `K` (or union of member states for a group).                                                                        |
-| `f.InputOf<M, K>`                | Entry payload before any `f.schema` transform (`nest` uses its initial state; `group` uses any member).                                    |
-| `f.Invalid<K>`                   | Schema refusal reason with `type: "invalid"`, destination `state: K` and `issues: readonly f.Issue[]`.                                     |
-| `f.ReasonOf<M>`                  | Union of domain refusals and schema validation reasons.                                                                                    |
-| `f.ViewOf<M, K>`                 | Live view type (omit `K` for all states).                                                                                                  |
-| `f.ActorOf<M>`                   | Actor type returned by `f.actor(machine, ...)`.                                                                                            |
-| `f.TasksOf<M>`, `f.TaskOf<M, N>` | Object of all task functions, or one task by name. An [`acquire`](../activities.md#compensating-resource-cleanup) adds `"<name>.release"`. |
-
-Subpath helper types:
-
-| Type                                                                          | Import from                        | Resolves to                                                      |
-| ----------------------------------------------------------------------------- | ---------------------------------- | ---------------------------------------------------------------- |
-| [`OutputOf<M>`](../workflows.md#report-a-transition-without-a-caller)         | `@understudy-build/fsm/workflow`   | Union of `emit(...)` outputs.                                    |
-| [`WatchesOf<M>`, `WatchOf<M, N>`](../activities.md#streams-and-subscriptions) | `@understudy-build/fsm/activities` | All watch runners, or one by name.                               |
-| [`ChildOf<M>`](../composition.md#share-a-child-across-states)                 | `@understudy-build/fsm/compose`    | Child actor handle (same as an actor, without `stop`).           |
-| [`TreeOf<M>`](../composition.md#step-a-child-tree-without-an-actor)           | `@understudy-build/fsm/compose`    | Immutable parent + children tree returned by `position(model)`.  |
-| [`RegionData<P>`](../composition.md#run-regions-that-share-events)            | `@understudy-build/fsm/compose`    | Snapshot record of a `parallel` state (`{ door: typeof door }`). |
+| Type                                                                              | Resolves to                                                                                                                                |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `f.StateOf<M>`                                                                    | Union of all `{ state, data }` snapshots.                                                                                                  |
+| `f.EventOf<M>`                                                                    | Union of all `{ type, data }` events. `f.EventOf<typeof actor>` excludes `internal` events.                                                |
+| `f.DataOf<M, K>`                                                                  | Stored `data` of state `K` (or union of member states for a group).                                                                        |
+| `f.InputOf<M, K>`                                                                 | Entry payload before any `f.schema` transform (`nest` uses its initial state; `group` uses any member).                                    |
+| `f.Invalid<K>`                                                                    | Schema refusal reason with `type: "invalid"`, destination `state: K` and `issues: readonly f.Issue[]`.                                     |
+| `f.ReasonOf<M>`                                                                   | Union of domain refusals and schema validation reasons.                                                                                    |
+| `f.ViewOf<M, K>`                                                                  | Live view type (omit `K` for all states).                                                                                                  |
+| `f.ActorOf<M>`                                                                    | Actor type returned by `f.actor(machine, ...)`.                                                                                            |
+| `f.TasksOf<M>`, `f.TaskOf<M, N>`                                                  | Object of all task functions, or one task by name. An [`acquire`](../activities.md#compensating-resource-cleanup) adds `"<name>.release"`. |
+| [`f.OutputOf<M>`](../workflows.md#report-a-transition-without-a-caller)           | Union of `emit(...)` outputs.                                                                                                              |
+| [`f.WatchesOf<M>`, `f.WatchOf<M, N>`](../activities.md#streams-and-subscriptions) | All watch runners, or one by name.                                                                                                         |
+| [`f.ChildOf<M>`](../composition.md#share-a-child-across-states)                   | Child actor handle (same as an actor, without `stop`).                                                                                     |
+| [`f.TreeOf<M>`](../composition.md#step-a-child-tree-without-an-actor)             | Immutable parent + children tree returned by `position(model)`.                                                                            |
+| [`f.RegionData<P>`](../composition.md#run-regions-that-share-events)              | Snapshot record of a `parallel` state (`{ door: typeof door }`).                                                                           |
 
 ## Use existing state and event types
 

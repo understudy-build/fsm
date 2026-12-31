@@ -11,17 +11,17 @@ import { build as vite, rolldownVersion } from "vite"
 import { bundle, target } from "./bundle.mjs"
 import { checkTable } from "./docs.mjs"
 
-// Gzip bytes, about 3% above the measured sizes with an actor. Every actor carries its view and
-// the outcome promises of a send. Keep the flat paths independent.
+// Gzip bytes. Keep enough room for compression differences, but catch task reservation
+// code leaking into bundles that only use timers, calls or watches.
 const budgets = new Map(
   Object.entries({
     machine: 1522,
     actor: 2590,
     "machine,actor": 3640,
-    "machine,after": 3950,
+    "machine,after": 3860,
     "machine,task": 4060,
     "machine,task,after": 4850,
-    "machine,actor,after": 6030,
+    "machine,actor,after": 5960,
     "machine,actor,task": 6160,
     "machine,after,task,actor": 6910,
     "machine,actor,child": 7041,
@@ -32,6 +32,7 @@ const budgets = new Map(
     "machine,parallel": 6130,
     "live parallel": 9900,
     core: 7950,
+    root: 49000,
     compose: 11840,
     activities: 6200,
     workflow: 2200,
@@ -42,7 +43,8 @@ const budgets = new Map(
     "toggle consumer": 1576,
     "actor consumer": 3700,
     "request consumer": 6290,
-    "machine,actor,call": 6250,
+    "machine,actor,call": 6080,
+    "machine,actor,watch": 6500,
     "resource call": 8100,
     "resource run": 8150,
     "resource watch": 8500,
@@ -50,9 +52,10 @@ const budgets = new Map(
   }),
 )
 
-// Only a bundle that names parallel, or takes all of compose, may contain regions.
+const root = 'export * from "@understudy-build/fsm"'
+
 function checkRegions(modules, contents) {
-  const expected = /\bparallel\b|\* from "@understudy-build\/fsm\/compose"/.test(contents)
+  const expected = contents === root || /\bparallel\b/.test(contents)
   for (const id of ["parallel.js", "regions.js"])
     assert.equal(modules.includes(id), expected, id + " in " + contents)
 }
@@ -66,19 +69,19 @@ async function measure(name, contents, options) {
   const { minified, gzip, brotli } = result
   measured.set(name, { contents, options, minified, gzip, brotli })
   checkRegions(result.modules, contents)
-  if (!contents.includes("/resources"))
+  if (contents !== root && !options?.borrowed)
     for (const id of ["lending.js", "slot.js"])
       assert(!result.modules.includes(id), name + " / " + id)
   // Development builds remember events for `explain`. No other bundle pays for it.
-  const inspects = /@understudy-build\/fsm\/(inspect|visual)/.test(contents)
+  const visual = contents.includes("@understudy-build/fsm/visual")
+  const inspects = contents === root || name === "inspect" || visual
   for (const id of ["journal.js", "facts.js"])
     assert.equal(result.modules.includes(id), inspects, id + " in " + contents)
-  const visual = contents.includes("@understudy-build/fsm/visual")
   assert.equal(result.modules.includes("visual/index.js"), visual, "visual in " + contents)
   console.log(name.padEnd(27), result.minified, "minified bytes,", result.gzip, "gzipped bytes")
   const budget = budgets.get(name)
   if (gzip > budget) exceeded.push(`${name} takes ${gzip} gzipped bytes and may take ${budget}`)
-  if (!result.modules.includes("child.js"))
+  if (!result.modules.includes("child.js") && !result.modules.includes("join.js"))
     // `explain` asks the selection of children what a commit would start.
     for (const id of inspects ? ["mount.js"] : ["branches.js", "mount.js"])
       assert(!result.modules.includes(id), name + " / " + id)
@@ -162,12 +165,12 @@ for (const names of ["machine", "machine,after", "machine,task", "machine,task,a
   assert(
     !modules.includes("lending.js") &&
       !modules.includes("call.js") &&
-      !modules.includes("borrow.js") &&
+      !modules.includes("ask.js") &&
       !modules.includes("slot.js") &&
       !modules.includes("match.js") &&
       !modules.includes("group.js") &&
       !modules.includes("child.js") &&
-      !modules.includes("scope.js") &&
+      !modules.includes("nest.js") &&
       !modules.includes("position.js"),
     names,
   )
@@ -181,35 +184,25 @@ for (const names of ["machine", "machine,after", "machine,task", "machine,task,a
 console.log("Activity bundles passed in esbuild and Vite (Rolldown", rolldownVersion + ")")
 
 // A declaration imports only the compiler and runner that implement it.
-const subpaths = {
-  compose: ["group", "nest", "history", "child", "join", "parallel", "position", "observe"],
-  activities: ["call", "watch", "batch", "acquire", "deadline", "debounce"],
-  workflow: ["when", "waitFor", "emit", "match"],
-}
 function exportsFor(names) {
-  return names
-    .split(",")
-    .map((name) => {
-      const path = Object.keys(subpaths).find((path) => subpaths[path].includes(name))
-      return `export {${name}} from "@understudy-build/fsm${path ? "/" + path : ""}"`
-    })
-    .join("\n")
+  return `export {${names}} from "@understudy-build/fsm"`
 }
-const optional = {
-  when: "automatic.js",
-  deadline: "time.js",
-  debounce: "time.js",
-  acquire: "acquire.js",
-  batch: "batch.js",
-  watch: "watch.js",
-  call: "call.js",
-}
-for (const [feature, file] of Object.entries(optional)) {
+const optional = ["when", "deadline", "debounce", "acquire", "batch", "watch", "call"]
+for (const feature of optional) {
   const names = "machine,actor," + feature
   const { modules } = await measure(names, exportsFor(names))
-  for (const other of new Set(Object.values(optional)))
-    assert.equal(modules.includes(other), other === file, names + " / " + other)
+  for (const other of optional)
+    assert.equal(modules.includes(other + ".js"), other === feature, names + " / " + other)
   assert.equal(modules.includes("lifetime.js"), feature !== "when", names)
+}
+
+// Static namespace access must tree-shake as well as a named import.
+for (const name of Object.keys(await import("@understudy-build/fsm"))) {
+  const [namespace, named] = await Promise.all([
+    bundle(`import * as f from "@understudy-build/fsm"; export const value = f.${name}`),
+    bundle(`import { ${name} } from "@understudy-build/fsm"; export const value = ${name}`),
+  ])
+  assert.deepEqual(namespace.modules.toSorted(), named.modules.toSorted(), name)
 }
 
 // Exercise the compiled public package with direct and mapped trusted transitions.
@@ -283,12 +276,12 @@ for (const names of [
   assert(
     !modules.includes("group.js") &&
       !modules.includes("child.js") &&
-      !modules.includes("scope.js") &&
+      !modules.includes("nest.js") &&
       !modules.includes("position.js"),
     names,
   )
   const imports = new Set(names.split(","))
-  for (const file of Object.values(optional)) assert(!modules.includes(file), names + " / " + file)
+  for (const other of optional) assert(!modules.includes(other + ".js"), names + " / " + other)
   assert.equal(modules.includes("lifetime.js"), imports.has("task") || imports.has("after"), names)
   assert.equal(modules.includes("send.js"), imports.has("task"), names)
   assert(!modules.includes("follow.js"), names)
@@ -385,21 +378,20 @@ for (const names of ["machine,group", "machine,actor,child", "machine,actor,grou
   const { modules } = await measure(names, contents)
   await roll(contents)
   assert.equal(modules.includes("group.js"), names.includes("group"), names)
-  assert(!modules.includes("scope.js"), names)
+  assert(!modules.includes("nest.js"), names)
   assert.equal(modules.includes("child.js"), names.includes("child"), names)
   assert.equal(modules.includes("actor.js"), names.includes("actor"), names)
 }
 const parent = `
   import * as f from "@understudy-build/fsm"
-  import { child, position } from "@understudy-build/fsm/compose"
   const review = f.machine("open", { open: { finish: "done" }, done: {} })
   const m = f.machine("checking", {
-    checking: { review: child(review, { done: { done: "accepted" } }) },
+    checking: { review: f.child(review, { done: { done: "accepted" } }) },
     accepted: {},
   })
 `
 const pure = `
-  export const initial = position(m)
+  export const initial = f.position(m)
   export const advance = p => p.advance("review", c => c.next.finish()).position
 `
 const live = `
@@ -439,7 +431,6 @@ for (const [name, entry] of [
 await measure("machine,parallel", exportsFor("machine,parallel"))
 const overlay = `
   import * as f from "@understudy-build/fsm"
-  import { parallel } from "@understudy-build/fsm/compose"
   const playback = f.machine("paused", {
     paused: { play: "playing" },
     playing: { pause: "paused", stall: "buffering" },
@@ -450,11 +441,11 @@ const overlay = `
     visible: { pause: "pinned", hide: f.after(3000, "hidden") },
     hidden: { pause: "pinned" },
   })
-  export const a = f.actor(f.machine("on", { on: parallel({ playback, controls }) }))
+  export const a = f.actor(f.machine("on", { on: f.parallel({ playback, controls }) }))
   export const read = () => a.get().data
 `
 const regions = await measure("live parallel", overlay)
-for (const id of ["child.js", "branches.js", "mount.js", "position.js", "scope.js", "group.js"])
+for (const id of ["child.js", "branches.js", "mount.js", "position.js", "nest.js", "group.js"])
   assert(!regions.modules.includes(id), "parallel pulled in " + id)
 for (const source of [regions.code, await roll(overlay)]) {
   const { a, read } = await import(
@@ -472,10 +463,9 @@ const flat = await measure(
   "flat player",
   `
   import * as f from "@understudy-build/fsm"
-  import { group } from "@understudy-build/fsm/compose"
   export const player=f.machine("paused", {
     paused: {play:"active.buffering"},
-    active: group({
+    active: f.group({
       "active.buffering": {ready:"active.playing", timeout:f.after(4000,"failed")},
       "active.playing": {wait:"active.buffering", seek:"active.seeking"},
       "active.seeking": {ready:"active.playing", wait:"active.buffering"},
@@ -485,12 +475,12 @@ const flat = await measure(
   })
 `,
 )
-assert(!flat.modules.includes("scope.js"))
+assert(!flat.modules.includes("nest.js"))
 const { player: reference } = await import(
   "data:text/javascript;base64," + Buffer.from(flat.code).toString("base64")
 )
 const nested = await measure("nested player", 'export { player } from "./examples/player.ts"')
-assert(nested.modules.includes("scope.js"))
+assert(nested.modules.includes("nest.js"))
 assert(!nested.modules.includes("actor.js") && !nested.modules.includes("child.js"))
 for (const code of [nested.code, await roll('export { player } from "./examples/player.ts"')]) {
   const { player } = await import(
@@ -501,25 +491,33 @@ for (const code of [nested.code, await roll('export { player } from "./examples/
   assert.equal(current.state, "active.playing")
   assert.equal(current.next.pause().state, "paused")
 }
+// Only the resource carries the borrowing logic. Check ordinary overloads in both bundlers.
+for (const operation of ["call", "run", "watch"]) {
+  const contents = exportsFor("machine,actor," + operation)
+  const check = (modules) => assert(!modules.includes("lending.js"), operation)
+  check((await bundle(contents)).modules)
+  await roll(contents, check)
+}
+
 // A resource shared by several declarations must not force a one-operation consumer to ship all three.
 const borrowed = {
-  call: "say: f.stay((_, text) => f.start({write: text}, undefined)), write: r.call(link)((wire, {input}) => wire.send(input), {input: f.data})",
-  run: 'read: r.run(link)(wire => wire.read(), {done: "on", fail: "on"})',
-  watch: "feed: r.watch(link, f.data)((wire, {push}) => wire.listen(push), {each:f.stay()})",
+  call: "say: f.stay((_, text) => f.start({write: text}, undefined)), write: f.call(link)((wire, {input}) => wire.send(input), {input: f.data})",
+  run: 'read: f.run(link)(wire => wire.read(), {done: "on", fail: "on"})',
+  watch: "feed: f.watch(link, f.data)((wire, {push}) => wire.listen(push), {each:f.stay()})",
 }
 for (const [operation, declaration] of Object.entries(borrowed)) {
   const contents = `
     import * as f from "@understudy-build/fsm"
-    import * as r from "@understudy-build/fsm/resources"
-    const link = r.resource("link", f.data)
+    const link = f.resource("link", f.data)
     const model = f.machine("on", {on: {${declaration}}})
-    export const open = wire => f.actor(model, {resources:{link:r.slot(wire)}})
+    export const open = wire => f.actor(model, {resources:{link:f.slot(wire)}})
   `
-  const { code, modules } = await measure("resource " + operation, contents)
+  const { code, modules } = await measure("resource " + operation, contents, { borrowed: true })
   function check(included) {
     assert(included.includes("lending.js"))
-    assert.equal(included.includes("watch.js"), operation === "watch")
-    assert.equal(included.includes("call.js"), operation === "call")
+    assert.equal(included.includes("request.js"), operation === "run")
+    assert.equal(included.includes("stream.js"), operation === "watch")
+    assert.equal(included.includes("ask.js"), operation === "call")
   }
   check(modules)
   const rolled = await roll(contents, check)
@@ -546,18 +544,28 @@ for (const source of [(await bundle(missing)).code, await roll(missing)]) {
   )
   assert.throws(() => model.next.go(), /has no call "typo"/)
 }
-const core = await measure("core", 'export * from "@understudy-build/fsm"')
-for (const id of ["group.js", "scope.js", "child.js", "position.js", "wait.js"])
-  assert(!core.modules.includes(id), "core pulled in " + id)
-for (const file of Object.values(optional))
-  assert(!core.modules.includes(file), "core pulled in " + file)
-for (const name of [...Object.keys(subpaths), "resources", "verify", "persist", "inspect"])
-  await measure(name, 'export * from "@understudy-build/fsm/' + name + '"')
-await measure("snapshot", 'export { snapshot } from "@understudy-build/fsm/persist"')
-await measure(
-  "snapshot,persister",
-  'export { snapshot, persister } from "@understudy-build/fsm/persist"',
+// Keep the budget for the original authoring API separate from the cost of retaining every export.
+const core = await measure(
+  "core",
+  'export {schema,ValidationError,on,data,returns,discard,after,task,run,machine,refuse,skip,start,stay,to,actor,FeedbackLoop} from "@understudy-build/fsm"',
 )
+await measure("root", root)
+for (const id of ["group.js", "nest.js", "child.js", "position.js", "waitFor.js"])
+  assert(!core.modules.includes(id), "core pulled in " + id)
+for (const name of optional) assert(!core.modules.includes(name + ".js"), "core pulled in " + name)
+// Keep the size budgets for consumers using a whole family of operations.
+for (const [name, operations] of Object.entries({
+  compose: "group,nest,history,child,join,parallel,position,observe",
+  activities: "watch,batch,acquire,ReleaseFailed,deadline,debounce,call",
+  workflow: "when,waitFor,Stopped,emit,match",
+  verify: "verify,analyze,replay,mermaid,interleave,virtualClock,simulate,explore,reproduce",
+  persist: "decode,tree,snapshot,asyncPersister,persister",
+  inspect: "explain,record",
+}))
+  await measure(name, exportsFor(operations))
+await measure("resources", exportsFor("call,run,watch,resource,slot"), { borrowed: true })
+await measure("snapshot", exportsFor("snapshot"))
+await measure("snapshot,persister", exportsFor("snapshot,persister"))
 // The inspector counts everything that it needs, with the parts it shares with the app.
 await measure("visual", 'export * from "@understudy-build/fsm/visual"')
 for (const framework of ["react", "vue", "svelte", "solid"]) {
@@ -568,14 +576,14 @@ for (const framework of ["react", "vue", "svelte", "solid"]) {
   )
   assert.doesNotMatch(code, /\bwaitFor\b|Internal event/)
   assert.equal(included.includes("follow.js"), framework === "react", adapter)
-  for (const id of ["group.js", "scope.js", "child.js", "lifetime.js", "position.js"])
+  for (const id of ["group.js", "nest.js", "child.js", "lifetime.js", "position.js"])
     assert(!included.includes(id), adapter + " pulled in " + id)
   const { modules } = await measure(
     framework + " useActor",
     'export {useActor} from "' + adapter + '"',
   )
   assert(
-    !modules.includes("actor.js") && !modules.includes("work.js"),
+    !modules.includes("session.js") && !modules.includes("work.js"),
     adapter + " pulled in actor creation",
   )
 }
@@ -686,7 +694,7 @@ for (const [name, source, options] of consumers) {
   assert.deepEqual(validators, [], name)
   assert.equal(modules.includes("schema.js"), false, name)
   if (name === "request consumer") {
-    for (const id of ["workers", "wait", "work", "child", "binding", "simulate", "verify"])
+    for (const id of ["workers", "waitFor", "work", "child", "binding", "simulate", "verify"])
       assert(!modules.includes(id + ".js"), id + " included in request")
     assert.doesNotMatch(
       code,
@@ -749,16 +757,15 @@ const documented = {
   "Call on a borrowed connection": "resource call",
   "Run on a borrowed connection": "resource run",
   "Watch on a borrowed connection": "resource watch",
-  "All `@understudy-build/fsm/resources` exports": "resources",
-  "`machine`, `actor`, `call` from `@understudy-build/fsm/activities`": "machine,actor,call",
+  "Resource helpers together": "resources",
+  "`machine`, `actor`, `call`": "machine,actor,call",
   "`machine`, `actor`, `task`": "machine,actor,task",
   "`machine`, `actor`, `task`, `after`": "machine,after,task,actor",
-  "`machine`, `actor`, `waitFor` from `@understudy-build/fsm/workflow`": "machine,actor,waitFor",
-  "`machine`, `actor`, `emit` from `@understudy-build/fsm/workflow`": "machine,actor,emit",
-  "`machine`, `actor`, `task`, `waitFor` from `@understudy-build/fsm/workflow`":
-    "machine,actor,task,waitFor",
-  "`machine`, `actor`, `watch` from `@understudy-build/fsm/activities`": "machine,actor,watch",
-  "`machine`, `actor`, `batch` from `@understudy-build/fsm/activities`": "machine,actor,batch",
+  "`machine`, `actor`, `waitFor`": "machine,actor,waitFor",
+  "`machine`, `actor`, `emit`": "machine,actor,emit",
+  "`machine`, `actor`, `task`, `waitFor`": "machine,actor,task,waitFor",
+  "`machine`, `actor`, `watch`": "machine,actor,watch",
+  "`machine`, `actor`, `batch`": "machine,actor,batch",
   Toggle: "toggle consumer",
   "Toggle with actor": "actor consumer",
   "`benchmarks/request.ts`": "request consumer",
@@ -768,7 +775,7 @@ const documented = {
   "Review child via `position`": "pure child",
   "Review child via `actor`": "live child",
   "Review child via both APIs": "pure + live child",
-  "`machine` with `parallel` from `@understudy-build/fsm/compose`": "machine,parallel",
+  "`machine` with `parallel`": "machine,parallel",
   "Two regions with a timer via `actor`": "live parallel",
   "React `useActor`": "react useActor",
   "Solid `useActor`": "solid useActor",
@@ -782,16 +789,17 @@ const documented = {
   "`examples/payment.ts` (incl. Valibot)": "payment",
   "React autosave editor (incl. Valibot)": "React autosave editor",
   "React editor with child (incl. Valibot)": "React editor with child",
-  "All `@understudy-build/fsm` exports": "core",
-  "All `@understudy-build/fsm/compose` exports": "compose",
-  "All `@understudy-build/fsm/activities` exports": "activities",
-  "All `@understudy-build/fsm/workflow` exports": "workflow",
-  "All `@understudy-build/fsm/verify` exports": "verify",
-  "All `@understudy-build/fsm/inspect` exports": "inspect",
+  "Flat machine authoring and actor APIs": "core",
+  "All `@understudy-build/fsm` exports": "root",
+  "Composition helpers together": "compose",
+  "Activity helpers together": "activities",
+  "Workflow helpers together": "workflow",
+  "Verification helpers together": "verify",
+  "Inspection helpers together": "inspect",
   "All `@understudy-build/fsm/visual` exports (incl. `inspect` and `verify`)": "visual",
-  "`@understudy-build/fsm/persist` `snapshot`": "snapshot",
-  "`@understudy-build/fsm/persist` `snapshot` + `persister`": "snapshot,persister",
-  "All `@understudy-build/fsm/persist` exports": "persist",
+  "`snapshot`": "snapshot",
+  "`snapshot` + `persister`": "snapshot,persister",
+  "Persistence helpers together": "persist",
 }
 checkTable(
   "### Entry points and example workloads",

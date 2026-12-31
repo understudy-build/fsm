@@ -49,6 +49,12 @@ light.stop()
 
 An actor starts immediately by default. For a [pure transition](docs/api.md#test-transitions-without-an-actor), use `toggle.next.toggle().state`.
 
+## Imports
+
+Use `import * as f from "@understudy-build/fsm"` for [all core operations and types](docs/design.md#what-the-core-exports). Bundlers can drop unused exports when you access helpers directly, as in `f.machine` or `f.watch`.
+
+Import [framework hooks](docs/frameworks.md) from `@understudy-build/fsm/react`, `/vue`, `/solid` or `/svelte`. The [visual editor](docs/visual.md) lives at `@understudy-build/fsm/visual`.
+
 ## Async tasks and cancellation
 
 A user searches for Paris, then Lyon. A late reply from Paris must never replace the Lyon result. A cancel button captured during the Paris search must never cancel Lyon either.
