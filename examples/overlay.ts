@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { parallel } from "@understudy-build/fsm/compose"
 
 type Clip = { at: number }
 const clip = f.data<Clip>
@@ -23,4 +22,4 @@ export const controls = f.machine("pinned", {
 })
 
 /** The video and the controls over it. Both hear play, pause and seek, and move in one commit. */
-export const player = f.machine("on", { on: parallel({ playback, controls }) })
+export const player = f.machine("on", { on: f.parallel({ playback, controls }) })

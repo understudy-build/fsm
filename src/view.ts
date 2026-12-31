@@ -2,7 +2,7 @@ import type { Actions } from "./actor.js"
 import type { GroupCheck, Matches, Prefixes } from "./hierarchy.js"
 import { match, type StateMatch } from "./matching.js"
 import type { Event, Single, Snapshot } from "./model.js"
-import { tree, type Branch } from "./tree.js"
+import { tree, type Branch } from "./nodes.js"
 import type { Notify } from "./work.js"
 
 // A region is there for as long as its state. Any other child can be absent from its own.

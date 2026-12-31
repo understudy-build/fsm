@@ -1,23 +1,27 @@
 export type { PersistBinding } from "./binding.js"
-export { decode, type Codec, type Decoded, type Restored, type Saved } from "./codec.js"
-export { tree, type Tree } from "./nodes.js"
+export { decode, type Decoded } from "./decode.js"
+export { tree, type Tree } from "./tree.js"
 export type { Issue } from "./schema.js"
-export { snapshot } from "./states.js"
+export { snapshot, type Codec, type Restored, type Saved } from "./snapshot.js"
 export {
   asyncPersister,
-  persister,
   type AsyncBinding,
   type AsyncPersister,
   type AsyncPersisterOptions,
   type AsyncStorage,
-  type Loaded,
-  type Missing,
+} from "./asyncPersister.js"
+export {
+  persister,
   type PersisterOptions,
-  type PersistFailure,
-  type Removed,
-  type StorageError,
-  type Stored,
   type SyncPersister,
   type SyncStorage,
-  type Unreadable,
+} from "./persister.js"
+export type {
+  Loaded,
+  Missing,
+  PersistFailure,
+  Removed,
+  StorageError,
+  Stored,
+  Unreadable,
 } from "./storage.js"

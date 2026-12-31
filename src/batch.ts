@@ -1,17 +1,11 @@
-import {
-  invoke,
-  request,
-  select,
-  takeTask,
-  type Choice,
-  type Field,
-  type Provider,
-  type Request,
-  type TaskPlan,
-} from "./activity.js"
-import { stay, to } from "./edge.js"
+import { select, type Choice, type Field, type Provider, type TaskPlan } from "./activity.js"
 import { idOf } from "./id.js"
 import { invalid, message } from "./model.js"
+import { request } from "./request.js"
+import { invoke, takeTask } from "./service.js"
+import { stay } from "./stay.js"
+import type { Request } from "./task.js"
+import { to } from "./to.js"
 import type { Host, Launcher } from "./work.js"
 
 type Id = string | number

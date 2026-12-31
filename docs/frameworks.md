@@ -257,7 +257,7 @@ Selectors compare by `Object.is`, so avoid returning a fresh object literal on e
 
 ## Find out why a component is stuck
 
-In development, pass any un-selected `view` straight to [`explain(view)`](inspection.md) from `@understudy-build/fsm/inspect` to see the current state, recent events, running work, and why a task or timer did not start. Call `explain()` with no arguments to list every live actor and the file/line that created it. [Add one line](visual.md) to overlay interactive diagrams over your app, or [record a component](inspection.md#turn-a-bug-report-into-a-test) to turn a user bug report into a test.
+In development, pass any un-selected `view` straight to [`f.explain(view)`](inspection.md) to see the current state, recent events, running work, and why a task or timer did not start. Call `f.explain()` with no arguments to list every live actor and the file/line that created it. [Add one line](visual.md) to overlay interactive diagrams over your app, or [record a component](inspection.md#turn-a-bug-report-into-a-test) to turn a user bug report into a test.
 
 ## Choose what survives unmount
 

@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { group } from "@understudy-build/fsm/compose"
 
 import { minute, type Exam, type Services } from "./spec.js"
 
@@ -15,10 +14,10 @@ const answer = f.stay(({ answers, help }: Sheet) =>
 const exam = f.machine(
   { state: "reading", data: { answers: 0, help: false } },
   {
-    open: group(
+    open: f.group(
       {
         reading: f.on(sheet, { answer, listen: f.to("audio", uncovered) }),
-        listening: group(
+        listening: f.group(
           {
             audio: f.on(sheet, {
               play: f.task(f.data<void>, {

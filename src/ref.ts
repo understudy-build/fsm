@@ -1,9 +1,9 @@
-import type { session } from "./actor.js"
 import type { ChildRef } from "./child.js"
 import type { Machine } from "./machine.js"
 import { match } from "./matching.js"
 import { invalid, toEvent, type Event, type Snapshot } from "./model.js"
 import type { Moment, Cursor } from "./send.js"
+import type { session } from "./session.js"
 
 export const observers = Symbol()
 const current = Symbol()

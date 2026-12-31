@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { watch } from "@understudy-build/fsm/activities"
 
 import type { Device, Meeting, Services } from "./spec.js"
 
@@ -40,8 +39,8 @@ const meeting = f.machine(
         room.screen === null ? { ...room, picking: true } : f.refuse("sharing"),
       ),
       stopShare: f.stay((room) => ({ ...room, picking: false, screen: null })),
-      publish: watch()((room: Room) => (room.online ? tracks(room) : []), {}),
-      capture: watch({ when: ({ recording }: Room) => recording, key: () => 0 }),
+      publish: f.watch()((room: Room) => (room.online ? tracks(room) : []), {}),
+      capture: f.watch({ when: ({ recording }: Room) => recording, key: () => 0 }),
       pick: f.task(f.data<string>, {
         when: ({ picking }) => picking,
         key: () => 0,

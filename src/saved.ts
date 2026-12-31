@@ -2,7 +2,7 @@ import type { ChildModel } from "./activity.js"
 import { idOf } from "./id.js"
 import type { Job } from "./lifetime.js"
 import { plain, type Snapshot } from "./model.js"
-import { capture, hold, type Held, type Saved, type SnapshotTarget, type Working } from "./tree.js"
+import { capture, hold, type Held, type Saved, type SnapshotTarget, type Working } from "./nodes.js"
 import { now } from "./work.js"
 
 /**

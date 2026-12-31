@@ -14,11 +14,11 @@ import {
   type Event,
   type Snapshot,
 } from "./model.js"
-import type { Data, Member, Move, Site } from "./parallel.js"
+import { decided, jobs, landed, tree, type Branch, type Handles, type Working } from "./nodes.js"
 import { expose, observers, sent } from "./ref.js"
-import { origins } from "./select.js"
+import type { Data, Member, Move, Site } from "./region.js"
+import { origins } from "./schedule.js"
 import type { Mail, Moment } from "./send.js"
-import { decided, jobs, landed, tree, type Branch, type Handles, type Working } from "./tree.js"
 import { render, views } from "./view.js"
 
 declare const process: { env: { NODE_ENV?: string } }

@@ -33,8 +33,8 @@ export async function bundle(contents, { minify = false, replace, library = chec
       {
         name: "library",
         setup(build) {
-          build.onResolve({ filter: /^@understudy-build\/fsm/ }, ({ path }) => ({
-            path: resolve(library, "dist", `${path.split("/")[2] ?? "index"}.js`),
+          build.onResolve({ filter: /^@understudy-build\/fsm$/ }, () => ({
+            path: resolve(library, "dist", "index.js"),
           }))
           if (replace)
             build.onLoad({ filter: /\.ts$/ }, ({ path }) =>

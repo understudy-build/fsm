@@ -1,11 +1,10 @@
 import * as f from "@understudy-build/fsm"
-import { emit, match } from "@understudy-build/fsm/workflow"
 import * as v from "valibot"
 
 const charge = f.data<"paid" | "challenged">
 const confirm = f.data<{ type: "paid" } | { type: "redirect"; url: string }>
 const invoice = f.schema(v.object({ invoice: v.string() }))
-const fail = f.to("idle", (_, error: unknown) => emit(undefined, { type: "payFailed", error }))
+const fail = f.to("idle", (_, error: unknown) => f.emit(undefined, { type: "payFailed", error }))
 
 export const paymentMachine = f.machine("idle", {
   idle: f.on(f.discard, { pay: "paying" }),
@@ -24,7 +23,7 @@ export const paymentMachine = f.machine("idle", {
       by: "type",
       match: {
         paid: "idle",
-        redirect: f.to("redirecting", ({ invoice }, result) => emit({ invoice }, result)),
+        redirect: f.to("redirecting", ({ invoice }, result) => f.emit({ invoice }, result)),
       },
       fail,
     }),
@@ -46,7 +45,7 @@ export function createPayment(tasks: PaymentDeps, { redirect, payFailed, ...opti
   return f.actor(paymentMachine, {
     ...options,
     onOutput: (item) =>
-      match(item, {
+      f.match(item, {
         by: "type",
         match: {
           redirect: ({ url }) => redirect(url),

@@ -86,7 +86,7 @@ describe.each(["typescript", "ts6", "ts5"])("with %s", (typescript) => {
     ])
     const lines = before.split("\n").filter((line) => !line.includes("  closed: {"))
     expect(draft.faults.map(({ line }) => lines[line - 1]!.trim())).toEqual([
-      "approval: child(approval, {",
+      "approval: f.child(approval, {",
       'cancel: "closed",',
     ])
     expect(shop.read("checkout.ts")).toBe(before)

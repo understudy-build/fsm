@@ -1,4 +1,4 @@
-import type { Start } from "./edge.js"
+import type { Start } from "./start.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 

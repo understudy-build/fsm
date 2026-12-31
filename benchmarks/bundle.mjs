@@ -1,3 +1,5 @@
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { basename, resolve } from "node:path"
 import { brotliCompressSync, gzipSync } from "node:zlib"
 
@@ -6,6 +8,26 @@ import { build } from "esbuild"
 const peers = ["react", "vue", "solid-js", "svelte", "@solidjs/web"]
 export const target = "es2022"
 
+// Older releases published core helpers in groups. Give the same benchmark consumers
+// access to those implementations without changing the reference checkout.
+export function baseline(root) {
+  const { exports } = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"))
+  if (!exports["./compose"] || exports["./machine"]) return root
+  const dir = mkdtempSync(resolve(tmpdir(), "fsm-baseline-"))
+  process.once("exit", () => rmSync(dir, { recursive: true, force: true }))
+  for (const part of ["package.json", "dist"])
+    cpSync(resolve(root, part), resolve(dir, part), { recursive: true })
+  const groups = ["activities", "compose", "workflow", "persist", "verify", "inspect"]
+  const imports = groups.map((name) => `export * from "./${name}.js"`)
+  if (exports["./resources"])
+    imports.push(
+      'export { resource, slot, call as resourceCall, run as resourceRun, watch as resourceWatch } from "./resources.js"',
+    )
+  for (const ext of ["js", "d.ts"])
+    appendFileSync(resolve(dir, "dist/index." + ext), "\n" + imports.join("\n") + "\n")
+  return dir
+}
+
 /** Bundle a consumer of the package that is built in `root`, here or in another checkout. */
 export async function bundle(contents, { loader = "js", mode = "production", root = "." } = {}) {
   const result = await build({
@@ -13,6 +35,9 @@ export async function bundle(contents, { loader = "js", mode = "production", roo
     // Ignore the path aliases of the repository, which lead to the sources.
     tsconfigRaw: {},
     bundle: true,
+    // An older release can lack a namespace member. Counting a call to undefined
+    // would make an incompatible consumer appear smaller in the comparison.
+    logOverride: { "import-is-undefined": "error" },
     format: "esm",
     minify: true,
     target,

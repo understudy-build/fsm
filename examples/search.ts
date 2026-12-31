@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { emit } from "@understudy-build/fsm/workflow"
 
 type Query = { query: string }
 type Hits = readonly string[]
@@ -28,7 +27,9 @@ export const search = f.machine("idle", {
       {
         input: "query",
         each: f.stay(({ query }, received) => ({ query, received })),
-        done: f.to("ready", ({ query }, hits) => emit({ query, hits }, { type: "record", query })),
+        done: f.to("ready", ({ query }, hits) =>
+          f.emit({ query, hits }, { type: "record", query }),
+        ),
         fail: f.to("failed", ({ query }) => ({ query, error: "offline" })),
       },
     ),

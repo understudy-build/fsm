@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { watch } from "@understudy-build/fsm/activities"
 
 import type { Preview, Services } from "./spec.js"
 
@@ -21,7 +20,7 @@ const preview = f.machine(
         crashed: null,
       })),
       // A process runs for as long as its revision is on screen or building.
-      serve: watch<void>()(
+      serve: f.watch<void>()(
         ({ current, building }: Site) => (current === null ? building : [current, ...building]),
         {
           each: f.stay((site, { id }) =>

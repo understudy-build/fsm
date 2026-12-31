@@ -1,7 +1,5 @@
-import type { Plan } from "./activity.js"
-import { invalid } from "./model.js"
+import type { Emission } from "./emit.js"
 import type {
-  Accepted,
   All,
   Fits,
   IsAny,
@@ -11,19 +9,19 @@ import type {
   IsVoid,
   Problem,
   Proved,
-  Snapshot,
   Surely,
 } from "./model.js"
+import type { Refusal } from "./refuse.js"
+import type { skip } from "./skip.js"
+import type { Route, Direct } from "./to.js"
 
-/** Try the next edge of an ordered choice. Its final edge must decide. */
-export const skip = Symbol()
 export const decision = Symbol()
 export const shape = Symbol()
 
 export type Delivery<O> = (output: O) => void
 
 export const deliver = Symbol()
-type Context<O> = {
+export type Context<O> = {
   output: Delivery<O> | undefined
   current: () => boolean
   notify: (handle: Delivery<O>, value: O) => void
@@ -33,94 +31,11 @@ export type Batch<O> = {
   readonly [deliver]?: (context: Context<O>) => void
 }
 
-export type Refusal<R> = {
-  readonly [decision]: () => { status: "refused"; reason: R }
-  readonly reason: R
-}
-export type Emission<D, O> = {
-  readonly [decision]: (
-    enter: <T>(data: unknown, outputs: readonly T[]) => Accepted<Snapshot, T>,
-  ) => Accepted<Snapshot, O>
-  readonly data: D
-  readonly outputs: readonly O[]
-}
-
-/** Refuse a handled event, retaining the domain reason for UI, logs and tests. */
-export function refuse<const R>(reason: R): Refusal<R> {
-  return { [decision]: () => ({ status: "refused", reason }), reason }
-}
-
-function send<O>(this: Accepted<Snapshot, O>, { output, current, notify }: Context<O>) {
-  for (const item of this.outputs) {
-    if (!current()) break
-    if (!output) throw new TypeError("Missing output handler")
-    notify(output, item)
-  }
-}
-
-/** Attach outputs, in order, to an accepted transition. */
-export function emit<const D, const O extends readonly [unknown, ...unknown[]]>(
-  data: D,
-  ...outputs: O
-): Emission<D, O[number]> {
-  return {
-    data,
-    outputs,
-    [decision](enter) {
-      // Only emit imports the delivery loop.
-      return Object.defineProperty(enter(data, outputs), deliver, { value: send })
-    },
-  }
-}
-
-/** A call that a step starts in the state it leads to. It is a description, so a pure step shows it. */
-export type Start = { readonly name: string; readonly input?: unknown }
-export type Started<D, C> = Emission<D, never> & { readonly calls: C }
-
-/**
- * Start a call by name or pass inputs as `{ name: input }`. The second argument is the new state data.
- * The actor runs the calls once the step commits.
- */
-export function start<const N extends string, const D>(
-  call: N,
-  data: D,
-): Started<D, { readonly [K in N]: undefined }>
-export function start<const C extends Readonly<Record<string, unknown>>, const D>(
-  calls: C,
-  data: D,
-): Started<D, C>
-export function start(calls: string | Readonly<Record<string, unknown>>, data: unknown): unknown {
-  const starts: Start[] =
-    typeof calls === "string"
-      ? [{ name: calls }]
-      : Object.entries(calls).map(([name, input]) => ({ name, input }))
-  return {
-    data,
-    calls,
-    outputs: [],
-    [decision](enter: (data: unknown) => Snapshot, plans: readonly Plan[]) {
-      const step = enter(data)
-      for (const { name } of starts)
-        if (!plans.some((job) => "asked" in job && job.name === name && job.from.has(step.state)))
-          invalid(`"${step.state}" has no call "${name}"`)
-      return { ...step, starts }
-    },
-  }
-}
-
-export type Route<S, E, K extends string | null, D> = {
-  readonly to: K
-  readonly map: (data: S, payload: E) => D
-}
-
-/** A route without a mapper stores the event's payload, so the event takes its type from the state. */
-export type Direct<K extends string | null> = { readonly to: K; readonly map?: undefined }
-
 // TypeScript prints this union's name on both property reads and destructuring.
 // Extract keeps the hint inside State, so a mapper that forwards or narrows
 // unknown data never adds a diagnostic type to its result.
 type Undeclared<State, Hint extends string> = State | Extract<State, Problem<Hint>>
-type Mapper<S, E, D> = <State>(
+export type Mapper<S, E, D> = <State>(
   data: S &
     (unknown extends S
       ? Undeclared<State, "Declare the state with f.on(f.data<T>, { ... })">
@@ -129,7 +44,7 @@ type Mapper<S, E, D> = <State>(
 ) => D
 
 /** A mapper without parameters runs on any data, so its route says nothing about the state it is in. */
-type Mapped<F, S, E, K extends string | null, D> = F extends (...args: infer A) => unknown
+export type Mapped<F, S, E, K extends string | null, D> = F extends (...args: infer A) => unknown
   ? A extends []
     ? Fixed<K, D>
     : Route<S, E, K, D>
@@ -143,25 +58,6 @@ type Fixed<K extends string | null, D> = { readonly to: K; readonly map: () => D
  * `run(async (city) => ..., { done: to("ready", (_, result) => ...) })` then knows its result.
  */
 export type Late = [never, never, never]
-
-/** Enter a state, which starts a new visit even from the same state. A mapper computes its data. */
-export function to<const K extends string>(target: K): Direct<K>
-export function to<const K extends string, S, E, const D, F>(
-  target: K,
-  map: Mapper<S, E, D> & F,
-): Mapped<F, S, E, K, D>
-export function to<T>(...late: Late): () => T
-export function to(target: string, map?: unknown): unknown {
-  return { to: target, map }
-}
-
-/** Replace the current state's data without leaving its visit. */
-export function stay(): Direct<null>
-export function stay<S, E, const D, F>(map: Mapper<S, E, D> & F): Mapped<F, S, E, null, D>
-export function stay<T>(...late: Late): () => T
-export function stay(map?: unknown): unknown {
-  return { to: null, map }
-}
 
 declare const quiet: unique symbol
 /** Marks a route that can leave its event unhandled, as when no region takes it. */

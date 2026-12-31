@@ -3,7 +3,6 @@ import { expect, it } from "vitest"
 import { call } from "../src/activities.js"
 import { parallel } from "../src/compose.js"
 import * as f from "../src/index.js"
-import * as r from "../src/resources.js"
 import { when } from "../src/workflow.js"
 
 it("keeps the call name separate from string data", () => {
@@ -19,7 +18,7 @@ it("keeps the call name separate from string data", () => {
 })
 
 it("runs a call on an initial automatic transition once per actor, never during pure evaluation", () => {
-  const sink = r.resource("sink", f.data<{ write(): void }>)
+  const sink = f.resource("sink", f.data<{ write(): void }>)
   const startup = f.machine("idle", {
     idle: {
       enter: when(
@@ -27,10 +26,10 @@ it("runs a call on an initial automatic transition once per actor, never during 
         f.to("active", () => f.start("write", undefined)),
       ),
     },
-    active: { write: r.call(sink)((sink) => sink.write()) },
+    active: { write: f.resourceCall(sink)((sink) => sink.write()) },
   })
   let writes = 0
-  const destination = r.slot({
+  const destination = f.slot({
     write() {
       writes++
     },
@@ -46,17 +45,17 @@ it("runs a call on an initial automatic transition once per actor, never during 
 })
 
 it("keeps a resource named signal distinct from the cancellation signal", () => {
-  const signal = r.resource("signal", f.data<{ send(value: AbortSignal): void }>)
+  const signal = f.resource("signal", f.data<{ send(value: AbortSignal): void }>)
   const client = f.machine("ready", {
     ready: {
       submit: f.stay(() => f.start("write", undefined)),
-      write: r.call(signal)((wire, { signal }) => wire.send(signal)),
+      write: f.resourceCall(signal)((wire, { signal }) => wire.send(signal)),
     },
   })
   const signals: AbortSignal[] = []
   const actor = f.actor(client, {
     resources: {
-      signal: r.slot({
+      signal: f.slot({
         send(value: AbortSignal) {
           signals.push(value)
         },
@@ -70,7 +69,7 @@ it("keeps a resource named signal distinct from the cancellation signal", () => 
 })
 
 it("reports an unavailable initial call before the first observer, without replay", () => {
-  const sink = r.resource("sink", f.data<{ write(): void }>)
+  const sink = f.resource("sink", f.data<{ write(): void }>)
   const startup = f.machine("idle", {
     idle: {
       enter: when(
@@ -78,11 +77,14 @@ it("reports an unavailable initial call before the first observer, without repla
         f.to("active", () => f.start("write", undefined)),
       ),
     },
-    active: { tick: f.stay(), write: r.call(sink)((sink) => sink.write(), { fail: "missed" }) },
+    active: {
+      tick: f.stay(),
+      write: f.resourceCall(sink)((sink) => sink.write(), { fail: "missed" }),
+    },
     missed: {},
   })
   let writes = 0
-  const destination = r.slot({
+  const destination = f.slot({
     write() {
       writes++
     },

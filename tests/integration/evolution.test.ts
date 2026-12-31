@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { waitFor } from "@understudy-build/fsm/workflow"
 import { it, expect } from "vitest"
 
 import { parallel, guarded } from "./evolution.js"
@@ -54,7 +53,7 @@ it("a passive waiter can see a later visit after the original request is cancell
   const app = f.actor(guarded, {
     tasks: { lookup: (city) => (city === "Paris" ? new Promise(() => {}) : later.promise) },
   })
-  const ready = waitFor(app, "ready")
+  const ready = f.waitFor(app, "ready")
   const original = app.view.send.search!({ city: "Paris" })
   app.view.send.change!({ city: "London" })
   expect(await original.settled).toEqual({ lookup: { status: "cancelled" } })

@@ -9,32 +9,24 @@ import {
   type Member as Owner,
   type Slot,
 } from "./branches.js"
+import type { Child } from "./child.js"
 import type {
-  Child,
   ChildConditional,
   Completions,
   ChildKey,
   ChildKeyed,
   DeclarationOf,
   TreeNames as ChildNames,
-  Join,
   Member,
   RowsOf,
   RowTreeNames as DirectRowChildNames,
-} from "./child.js"
+} from "./children.js"
 import type { Send } from "./direct.js"
 import type { Destinations } from "./edge.js"
 import type { GroupCheck, Matches, Prefixes } from "./hierarchy.js"
+import type { Join } from "./join.js"
 import type { Job } from "./lifetime.js"
-import type {
-  AutoTable,
-  Machine,
-  Reach,
-  RequiredEvents,
-  RuntimeModel,
-  Strict,
-  StateName,
-} from "./machine.js"
+import type { Machine } from "./machine.js"
 import {
   bind,
   invalid,
@@ -50,8 +42,16 @@ import {
   type Snapshot,
   type Variant,
 } from "./model.js"
-import { origins, select, type Runs } from "./select.js"
-import { hold, jobs, terminal, tree, type Held, type Node, type Position } from "./tree.js"
+import { hold, jobs, terminal, tree, type Held, type Node, type Position } from "./nodes.js"
+import { origins, select, type Runs } from "./schedule.js"
+import type {
+  AutoTable,
+  Reach,
+  RequiredEvents,
+  RuntimeModel,
+  Strict,
+  StateName,
+} from "./transition.js"
 
 type PublicOf<E extends Event, P extends string> = [P] extends [never] ? E : Exclude<E, { type: P }>
 

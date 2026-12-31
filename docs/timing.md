@@ -4,7 +4,6 @@
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { virtualClock } from "@understudy-build/fsm/verify"
 
 const toast = f.machine("hidden", {
   hidden: { show: "visible" },
@@ -16,7 +15,7 @@ const toast = f.machine("hidden", {
 })
 
 // virtualClock lets tests advance time synchronously; omit `clock` in real apps.
-const clock = virtualClock()
+const clock = f.virtualClock()
 const app = f.actor(toast, { clock })
 
 app.view.send.show("Draft saved")
@@ -122,7 +121,7 @@ export function draftWork(id: string): f.TasksOf<typeof drafts> {
 
 ## Absolute deadlines and debounce
 
-`@understudy-build/fsm/activities` adds `deadline` (fixed timestamp) and `debounce` (resets on every accepted public event while staying in the same state):
+Use `f.deadline` for a fixed timestamp. Use `f.debounce` to restart the timer on every accepted public event that stays in the same state.
 
 | Timer                | Fires                                     | Resets on `f.stay` when                                                                                    |
 | -------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -134,22 +133,20 @@ Here a quote expires at a fixed deadline (`400 ms`) even though typing keeps pos
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { deadline, debounce } from "@understudy-build/fsm/activities"
-import * as check from "@understudy-build/fsm/verify"
 
 const quote = f.machine("idle", {
   idle: { open: "editing" },
   editing: f.on(f.data<{ expires: number; text: string }>, {
     // f.stay resets `submit` (debounce) but leaves `expire` (deadline) untouched.
     edit: f.stay(({ expires }, { text }: { text: string }) => ({ expires, text })),
-    expire: deadline(({ expires }) => expires, "closed"),
-    submit: debounce(300, "sent"),
+    expire: f.deadline(({ expires }) => expires, "closed"),
+    submit: f.debounce(300, "sent"),
   }),
   closed: {},
   sent: {},
 })
 
-const page = check.simulate(quote) // starts virtual clock at 0 ms
+const page = f.simulate(quote) // starts virtual clock at 0 ms
 page.send("open", { expires: 400, text: "A" })
 page.advance(250)
 page.send("edit", { text: "A" }) // postpones submit to 550 ms, but deadline stays at 400 ms
@@ -160,5 +157,5 @@ console.log(page.get().state) // closed
 - Delays and timestamps must be finite, nonnegative milliseconds. Actors read `Date.now()` unless you pass a custom `clock`; `simulate` starts at `0`.
 - An invalid deadline throws `RangeError` before the transition commits, leaving current timers untouched.
 - An already-past deadline fires on the next clock turn (with `virtualClock`, call `advance(0)`).
-- A timer saved with [`persist.tree`](persistence.md#continue-running-work-after-a-restart) fires at its original time after a reload, or at once if that has passed.
+- A timer saved with [`f.tree`](persistence.md#continue-running-work-after-a-restart) fires at its original time after a reload, or at once if that has passed.
 - When a `run: "observed"` actor resumes after pausing, `after` and `debounce` restart with their full delay, while `deadline` keeps its absolute timestamp.

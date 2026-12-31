@@ -90,18 +90,17 @@ Events shared by a `group` or `nest` appear in one card labeled `any of <group>`
 
 ## Open a recording
 
-Load any JSON session created with [`record`](inspection.md#turn-a-bug-report-into-a-test) via **Recording -> Open recording**, or programmatically:
+Load any JSON session created with [`f.record`](inspection.md#turn-a-bug-report-into-a-test) via **Recording -> Open recording**, or programmatically:
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { record } from "@understudy-build/fsm/inspect"
 import { inspect } from "@understudy-build/fsm/visual"
 
 const door = f.machine("shut", { shut: { open: "open" }, open: { shut: "shut" } })
 const app = f.actor(door)
 app.attempt("shut")
 app.attempt("open")
-const report = JSON.stringify(record(app))
+const report = JSON.stringify(f.record(app))
 
 // Replays the recording on a virtual clock without running real services.
 inspect(door, { recording: JSON.parse(report) })

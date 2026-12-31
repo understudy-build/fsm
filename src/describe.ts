@@ -3,10 +3,10 @@ import type { Shape } from "./author.js"
 import { shape } from "./edge.js"
 import { capital, code, jobOf, names } from "./facts.js"
 import type { Target } from "./graph.js"
-import type { RuntimeModel } from "./machine.js"
 import { bind, runtime, type Snapshot } from "./model.js"
-import { keeps } from "./select.js"
+import { keeps } from "./schedule.js"
 import { near, span, table } from "./show.js"
+import type { RuntimeModel } from "./transition.js"
 
 type Row = readonly string[]
 type Job = Exclude<Plan, { members: unknown }>

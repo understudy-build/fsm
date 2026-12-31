@@ -1,7 +1,7 @@
 import { actorOf } from "../facts.js"
 import { record, type Recording } from "../inspect.js"
-import type { RuntimeModel } from "../machine.js"
 import { invalid, runtime } from "../model.js"
+import type { RuntimeModel } from "../transition.js"
 import { panel } from "./panel.js"
 
 export type InspectOptions = {

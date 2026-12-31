@@ -351,8 +351,10 @@ test("the editor opens on the current state, and says where the changes will go"
 
 test("an edit in the diagram changes the source, once it is saved", async () => {
   const shop = await edit("checkout.ts")
+  const line =
+    shop.before.split("\n").findIndex((line) => line.startsWith("export const checkout")) + 1
   expect(changes().getByRole("link").getAttribute("href")).toBe(
-    `vscode://file${shop.root}/examples/checkout.ts:10`,
+    `vscode://file${shop.root}/examples/checkout.ts:${line}`,
   )
   fireEvent.click(button(/^cancel, leads to closed/))
   fireEvent.change(form().getByRole("combobox", { name: "Leads to" }), {

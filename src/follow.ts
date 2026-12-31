@@ -1,5 +1,6 @@
-import { implementation, type Plan } from "./activity.js"
-import type { RuntimeModel } from "./machine.js"
+import type { Plan } from "./activity.js"
+import { implementation } from "./service.js"
+import type { RuntimeModel } from "./transition.js"
 
 type Callback = (...args: never[]) => unknown
 type Table = Readonly<Partial<Record<string, Callback>>>

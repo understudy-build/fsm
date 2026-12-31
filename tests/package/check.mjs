@@ -1,3 +1,4 @@
+import assert from "node:assert/strict"
 import { execFile, execFileSync } from "node:child_process"
 import {
   mkdirSync,
@@ -357,6 +358,15 @@ try {
   write("package.json", JSON.stringify({ name: "consumer", private: true, type: "module" }))
   run("npm", ["install", "--offline", "--no-audit", "--no-fund", "--ignore-scripts", "./" + file])
   const installed = join(dir, "node_modules/@understudy-build/fsm")
+  const manifest = JSON.parse(read(join(installed, "package.json")))
+  assert.deepEqual(Object.keys(manifest.exports).sort(), [
+    ".",
+    "./react",
+    "./solid",
+    "./svelte",
+    "./visual",
+    "./vue",
+  ])
   const help = execFileSync(join(dir, "node_modules/.bin/fsm-visual"), ["--help"], {
     encoding: "utf8",
   })
@@ -380,14 +390,11 @@ try {
   }
   const consumerSource = (file) =>
     read(file)
-      .replaceAll("../src/index.js", "@understudy-build/fsm")
       .replace(
-        /\.\.\/src\/(react|solid|vue|svelte|compose|activities|resources|workflow)\.js/g,
-        "@understudy-build/fsm/$1",
+        /\.\.\/src\/(index|compose|activities|workflow|verify|persist|inspect)\.js/g,
+        "@understudy-build/fsm",
       )
-      .replaceAll("../src/verify.js", "@understudy-build/fsm/verify")
-      .replaceAll("../src/persist.js", "@understudy-build/fsm/persist")
-      .replaceAll("../src/inspect.js", "@understudy-build/fsm/inspect")
+      .replace(/\.\.\/src\/(react|solid|vue|svelte)\.js/g, "@understudy-build/fsm/$1")
       .replaceAll("../examples/", "./")
   write(
     "tsconfig.json",
@@ -433,11 +440,13 @@ try {
   write(
     "consumer.ts",
     `
+    import * as f from "@understudy-build/fsm"
+    // @ts-expect-error the runtime owns sessions
+    type Session = typeof f.session
+    // @ts-expect-error private modules have no package subpath
+    type Plan = import("@understudy-build/fsm/activity").Plan
     import {searchBox} from "./search.js"
     import {drafts} from "./auto-save.js"
-    import {waitFor} from "@understudy-build/fsm/workflow"
-    import {verify, replay} from "@understudy-build/fsm/verify"
-    import {snapshot} from "@understudy-build/fsm/persist"
 
     const plan=drafts.plans.find(p=>p.kind==="task")
     if (!plan || plan.name!=="save" || plan.done!=="save.done") throw Error("task plan metadata")
@@ -448,17 +457,16 @@ try {
     if ("bind" in plan || "manage" in plan) throw Error("public scheduler method")
     const box=searchBox(async query=>[query],()=>{})
     box.view.send.search?.({query:"lake"})
-    const {data:{hits}}=await waitFor(box,{state:"ready",signal:AbortSignal.timeout(1000)})
+    const {data:{hits}}=await f.waitFor(box,{state:"ready",signal:AbortSignal.timeout(1000)})
     if(hits[0]!=="lake") throw Error("wrong response")
     box.stop()
-    if(typeof snapshot !== "function") throw Error("missing subpath")
-    const report=verify(drafts,{
+    const report=f.verify(drafts,{
       events:[{type:"edit",data:{draft:"A"}},{type:"edit",data:{draft:""}},"debounce.after","save.done",{type:"save.fail",data:"offline"},"retry"],
       goal: s=>s.state==="saved"
     })
     if(report.status!=="checked" || report.uncovered.length) throw Error("coverage")
     for (const edge of report.covered) {
-      const step=replay(drafts,edge.trace).at(-1)?.step
+      const step=f.replay(drafts,edge.trace).at(-1)?.step
       if(step?.status!=="accepted"||step.state!==edge.to||step.kind!==edge.kind) throw Error("replay")
     }
     console.log("Autosave",report.states,"states,",report.steps,"attempts,",report.covered.length,"edges")
@@ -518,7 +526,7 @@ try {
     selected.next.run({ids:["docs"]})
     // @ts-expect-error automatic refusals stay inside the rule chain
     const refused:f.ReasonOf<typeof pipeline>="skip"
-    const finished:import("@understudy-build/fsm/workflow").OutputOf<typeof pipeline>={type:"finished"}
+    const finished:import("@understudy-build/fsm").OutputOf<typeof pipeline>={type:"finished"}
     void feedRunner
     run.send("run",{ids:["lint"]})
     run.job("check","lint").resolve(1)
@@ -573,14 +581,12 @@ try {
     // @ts-expect-error the raw form field never enters the state
     entry.data.raw
     import { paymentMachine } from "../lib/payment.js"
-    import { simulate } from "@understudy-build/fsm/verify"
     const visit = simulate(paymentMachine)
     visit.job("pay").resolve("challenged")
     // @ts-expect-error a simulated task requires the declared result
     visit.job("pay").resolve("typo")
     import { drafts } from "../lib/auto-save.js"
-    import { actor,machine,on,data,type TasksOf } from "@understudy-build/fsm"
-    import { child,group,position } from "@understudy-build/fsm/compose"
+    import { actor,machine,on,data,simulate,child,group,position,waitFor,type TasksOf } from "@understudy-build/fsm"
     import { useEditors, useDocument } from "../lib/adapter-contracts.js"
     import { editor as editorModel, openEditor, pages } from "../lib/editor.js"
     import { openCheckout } from "../lib/checkout.js"
@@ -598,7 +604,6 @@ try {
     // @ts-expect-error a codec only captures its own model
     store.save(openCheckout())
     const order = openCheckout()
-    import {waitFor} from "@understudy-build/fsm/workflow"
     const approved: Promise<{data:{amount:number}}> = waitFor(order.children.approval!, "approved")
     // @ts-expect-error a child cannot wait for a parent state
     waitFor(order.children.approval!, "paid")
@@ -736,6 +741,30 @@ try {
     export const save = f.to("saving", ({ text }: { text: string }) => text || f.refuse("empty"))
   `,
   )
+  write(
+    "core/borrow.ts",
+    `
+    import * as f from "@understudy-build/fsm"
+    const link = f.resource("link", f.data<{ send(text: string): void }>)
+    export const chat = f.machine("online", {
+      online: {
+        post: f.stay((_, text: string) => f.start({ write: text }, undefined)),
+        write: f.resourceCall(link)((socket, {input}) => socket.send(input), {input: f.data<string>}),
+        presence: f.watch({}),
+      },
+    })
+    const sent: string[] = []
+    export const app = f.actor(chat, {
+      resources: { link: f.slot({send(text: string) { sent.push(text) }}) },
+      watch: { presence: () => {} },
+    })
+    app.view.send.post("hello")
+    if (sent.join() !== "hello") throw Error("Call did not reach the borrowed resource")
+    app.stop()
+    // @ts-expect-error post requires a string
+    const invalidPost = () => chat.next.post(1)
+    `,
+  )
   mkdirSync(join(dir, "loose"))
   write(
     "loose/tsconfig.json",
@@ -753,7 +782,7 @@ try {
   write(
     "loose/check.ts",
     `
-    import type { ChildRef } from "@understudy-build/fsm/compose"
+    import type { ChildRef } from "@understudy-build/fsm"
     type A = { readonly state: "a" }
     type B = { readonly state: "b" }
     type Go = { readonly type: "go" }
@@ -793,8 +822,7 @@ try {
   write(
     "diagnostics/wrong.ts",
     `
-    import { machine, on, data, stay, task, to } from "@understudy-build/fsm"
-    import { child, parallel } from "@understudy-build/fsm/compose"
+    import { machine, on, data, stay, task, to, child, parallel } from "@understudy-build/fsm"
     machine("idle",{idle:{pay:"pyaing"},paying:{}})
     machine<{state:{idle:void;paid:{amount:number}};event:{charge:void}}>()({
       initial:"idle", states:{idle:{charge:"paid"},paid:{}}
@@ -824,9 +852,7 @@ try {
   )
   const setup = `
     import * as f from "@understudy-build/fsm"
-    import { child, group, history, parallel } from "@understudy-build/fsm/compose"
-    import { acquire, watch } from "@understudy-build/fsm/activities"
-    import { emit, when } from "@understudy-build/fsm/workflow"
+    import { child, group, history, parallel, acquire, watch, emit, when } from "@understudy-build/fsm"
     import * as react from "@understudy-build/fsm/react"
     import * as vue from "@understudy-build/fsm/vue"
     import * as solid from "@understudy-build/fsm/solid"
@@ -864,7 +890,7 @@ try {
     })
     declare const view: f.ViewOf<typeof search>
     declare const app: f.ActorOf<typeof search>
-    declare const store: import("@understudy-build/fsm/persist").Tree<typeof bound>
+    declare const store: import("@understudy-build/fsm").Tree<typeof bound>
     const restored = store.restore("{}")
     const outcome = await view.send.search!("Paris").tasks.lookup
     // A mistyped event prints the type of send, so only its suggestion is checked.
@@ -974,10 +1000,11 @@ try {
     if (!wrong.stdout.includes("Did you mean 'search'?")) {
       throw Error("Missing event suggestion on " + compiler)
     }
-    const [, , , ...printedOutputs] = await Promise.all([
+    const [, , , , ...printedOutputs] = await Promise.all([
       runAsync(process.execPath, [tsc, "--project", "downstream"]),
       runAsync(process.execPath, [tsc, "--project", "downstream", ...plain]),
       runAsync(process.execPath, ["lib/consumer.js"]),
+      runAsync(process.execPath, ["core/lib/borrow.js"]),
       ...snippets.map(({ name }) => runAsync(process.execPath, ["lib/" + name + ".js"])),
     ])
     console.log("Downstream declarations, 320-state workflow and targeted diagnostics passed")

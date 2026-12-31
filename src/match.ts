@@ -1,6 +1,7 @@
 import type { Label } from "./activity.js"
-import { skip, type Route } from "./edge.js"
 import type { Case, Discriminant } from "./model.js"
+import { skip } from "./skip.js"
+import type { Route } from "./to.js"
 
 type Handler = (value: never) => unknown
 type Tagged = { readonly kind: string }
@@ -81,3 +82,5 @@ export function match(subject: object, cases: Record<string, unknown>): unknown 
     }
   })
 }
+
+export type { Matched } from "./matching.js"

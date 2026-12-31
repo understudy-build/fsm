@@ -2,8 +2,8 @@
 // docs/development.md explains how to read the result.
 export default {
   mutate: [
-    "src/{work,scope,time,clock,child,inbox,send,actor,lifetime,mount,regions}.ts",
-    "src/{tree,states,storage}.ts",
+    "src/{work,nest,history,deadline,debounce,virtualClock,child,children,join,inbox,send,actor,session,lifetime,mount,regions}.ts",
+    "src/{nodes,states,snapshot,storage,persister,asyncPersister}.ts",
   ],
   plugins: [
     "@stryker-mutator/vitest-runner",

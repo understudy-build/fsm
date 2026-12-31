@@ -1,5 +1,5 @@
 import type { Entries } from "./author.js"
-import type { RowsOf } from "./child.js"
+import type { RowsOf } from "./children.js"
 import type { Entry } from "./hierarchy.js"
 import type { StateOf, Variant } from "./model.js"
 import type { TasksOf, WatchesOf } from "./work.js"

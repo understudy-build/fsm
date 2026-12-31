@@ -1,4 +1,3 @@
-import { observers, type Observable } from "./actor.js"
 import { listen } from "./inbox.js"
 import {
   cancelled,
@@ -9,8 +8,10 @@ import {
   type Snapshot,
   type Variant,
 } from "./model.js"
+import { observers } from "./ref.js"
 import { cursorOf } from "./ref.js"
 import type { Cursor, Followed, Waiter } from "./send.js"
+import type { Observable } from "./session.js"
 
 export class Stopped extends Error {
   override readonly name = "Stopped"

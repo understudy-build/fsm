@@ -14,7 +14,7 @@ import { dirname, join, resolve } from "node:path"
 import { onTestFinished } from "vitest"
 
 import { outline } from "../src/facts.js"
-import type { RuntimeModel } from "../src/machine.js"
+import type { RuntimeModel } from "../src/transition.js"
 import type { Request, Response } from "../src/visual/graph.js"
 import { compiler } from "../src/visual/source/compiler.js"
 import { project } from "../src/visual/source/project.js"
@@ -31,7 +31,6 @@ const config = {
     types: [],
     paths: {
       "@understudy-build/fsm": ["./src/index.ts"],
-      "@understudy-build/fsm/*": ["./src/*.ts"],
     },
   },
 }

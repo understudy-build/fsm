@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { join } from "@understudy-build/fsm/compose"
 
 const side = f.machine("open", {
   open: { finish: "closed" },
@@ -8,7 +7,7 @@ const side = f.machine("open", {
 
 export const socket = f.machine("connected", {
   connected: {
-    io: join({ reader: [side, "closed"], writer: [side, "closed"] }, "released"),
+    io: f.join({ reader: [side, "closed"], writer: [side, "closed"] }, "released"),
     cancel: "cancelled",
   },
   released: {},

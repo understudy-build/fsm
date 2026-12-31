@@ -1,5 +1,5 @@
 import { choose, start, type Branches, type Slot } from "./branches.js"
-import { decision, skip } from "./edge.js"
+import { decision } from "./edge.js"
 import type { Targets } from "./graph.js"
 import {
   finished,
@@ -13,7 +13,6 @@ import {
   type Visit,
   type Work,
 } from "./journal.js"
-import type { RuntimeModel } from "./machine.js"
 import {
   bind,
   plain,
@@ -26,9 +25,11 @@ import {
   type Path,
   type Snapshot,
 } from "./model.js"
-import { select } from "./select.js"
+import { decided, terminal, type Node } from "./nodes.js"
+import { select } from "./schedule.js"
 import { near, show, showAs, span } from "./show.js"
-import { decided, terminal, type Node } from "./tree.js"
+import { skip } from "./skip.js"
+import type { RuntimeModel } from "./transition.js"
 import type { Graph, WorkKind } from "./visual/graph.js"
 
 // What an actor can tell about itself. `explain` prints it, and the inspector draws it.

@@ -1,11 +1,10 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 
-import { bundle } from "./bundle.mjs"
+import { baseline, bundle } from "./bundle.mjs"
 
 const imports = `
   import * as f from "@understudy-build/fsm"
-  import * as c from "@understudy-build/fsm/compose"
 `
 const toggle = 'const m=f.machine("off",{off:{flip:"on"},on:{flip:"off"}});'
 const many = (make) => `const keep=(n)=>Array.from({length:n},()=>{${make}});`
@@ -29,11 +28,11 @@ const subjects = {
     many("const a=f.actor(m);a.subscribe(()=>{});return a"),
   "An actor with 8 regions":
     toggle +
-    'const p=f.machine("on",{on:c.parallel(Object.fromEntries(Array.from({length:8},(_,i)=>["r"+i,m])))});' +
+    'const p=f.machine("on",{on:f.parallel(Object.fromEntries(Array.from({length:8},(_,i)=>["r"+i,m])))});' +
     many("return f.actor(p)"),
   "One of many children":
     toggle +
-    'const keep=(n)=>f.actor(f.machine({state:"open",data:{ids:Array.from({length:n},(_,i)=>i)}},{open:f.on(f.data,{items:c.child(m).each("ids",{})})}));',
+    'const keep=(n)=>f.actor(f.machine({state:"open",data:{ids:Array.from({length:n},(_,i)=>i)}},{open:f.on(f.data,{items:f.child(m).each("ids",{})})}));',
 }
 
 const weigh = `
@@ -64,4 +63,4 @@ export async function memory(root = ".") {
   return results
 }
 
-if (import.meta.main) console.log(await memory(process.argv[2]))
+if (import.meta.main) console.log(await memory(baseline(process.argv[2] ?? ".")))

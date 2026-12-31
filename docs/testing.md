@@ -14,7 +14,6 @@ See the [room machine](../examples/room.ts) for the corresponding calls and subs
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import * as check from "@understudy-build/fsm/verify"
 
 const lookup = async (city: string) => ({ place: city === "Lyon" ? "Fourvière" : "Eiffel Tower" })
 const search = f.machine("idle", {
@@ -26,7 +25,7 @@ const search = f.machine("idle", {
   ready: {},
 })
 
-const page = check.simulate(search)
+const page = f.simulate(search)
 page.send("search", { city: "Paris" }) // TypeScript infers { city: string } for search.
 const paris = page.job("lookup") // The selected input is a string.
 console.log(paris.input) // Paris
@@ -96,12 +95,12 @@ Searches cover only the samples you supply, within the configured bounds. A `lim
 Copy [`quote.ts`](../examples/quote.ts) beside this snippet. A two-second deadline supplies a fallback price if the carrier request fails.
 
 ```ts
-import * as check from "@understudy-build/fsm/verify"
+import * as f from "@understudy-build/fsm"
 
 import { checkout } from "./quote.js"
 
 // 1. Manual simulation: carrier fails at 1,999 ms; 1 ms later the 2,000 ms deadline supplies fallback price 12.
-const order = check.simulate(checkout)
+const order = f.simulate(checkout)
 const quote = order.job("quote")
 order.advance(1999)
 quote.reject("offline")
@@ -111,7 +110,7 @@ order.advance(1)
 console.log(order.get()) // { state: "priced", data: { price: 12 } }
 
 // 2. Automated search: check whether `price` can ever be <= 0 across sampled outcomes and timers.
-const result = check.explore(checkout, {
+const result = f.explore(checkout, {
   events: ["checkout"],
   tasks: { quote: [{ value: 0 }, { error: "offline" }] }, // try a $0 quote and a failure
   invariants: {
@@ -122,10 +121,10 @@ const result = check.explore(checkout, {
   },
 })
 // When a rule fails, `result.trace` replays the exact counterexample in `simulate`.
-if (result.status === "broken") console.log(check.simulate(checkout, result.trace).steps)
+if (result.status === "broken") console.log(f.simulate(checkout, result.trace).steps)
 ```
 
-- A `"broken"` or `"crashed"` result includes `result.trace`, replayable directly with `check.simulate(model, result.trace)`.
+- A `"broken"` or `"crashed"` result includes `result.trace`, replayable directly with `f.simulate(model, result.trace)`.
 - `"limited"` means the search hit `depth` (default `8`) or `maxSchedules` (default `10_000`).
 - `explore` goes on from each situation once, so many machines finish as `"checked"` whatever the `depth`. A rule that reads `steps`, `outputs` or an operation `id` turns this off, because it needs every way to get there. Read `get()`, `pending` and `children` where you can. `now` and `next` also make a search longer.
 - `explore` automatically jumps between due timers. Pass `advances: [ms]` to test intermediate times, `lifecycle: ["pause", "resume"]` to test losing/regaining the last subscriber, `progress` to sample task progress pushes, and `watch` for streams (in manual `simulate`, call `job.push(value)` and `sim.watch(name, key?)`).
@@ -136,12 +135,12 @@ if (result.status === "broken") console.log(check.simulate(checkout, result.trac
 Pass sampled events and task outcomes for each child (or [parallel region](composition.md#run-regions-that-share-events)) under `children`. Copy [`socket.ts`](../examples/socket.ts) beside this snippet.
 
 ```ts
-import * as check from "@understudy-build/fsm/verify"
+import * as f from "@understudy-build/fsm"
 
 import { socket } from "./socket.js"
 
 const side = { events: [{ type: "finish", data: { bytes: 3 } }], tasks: {} } as const
-const result = check.explore(socket, {
+const result = f.explore(socket, {
   events: [],
   tasks: {},
   children: { reader: side, writer: side },
@@ -151,7 +150,7 @@ const result = check.explore(socket, {
   },
 })
 if (result.status === "broken") {
-  const replay = check.simulate(socket, result.trace)
+  const replay = f.simulate(socket, result.trace)
   console.log(replay.children.reader?.get(), replay.children.writer?.get())
 }
 ```
@@ -164,7 +163,6 @@ In a simulation, each child has the same methods as the root (only the root cont
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import * as check from "@understudy-build/fsm/verify"
 
 const review = f.machine("draft", {
   draft: { submit: "pending" },
@@ -173,10 +171,10 @@ const review = f.machine("draft", {
   published: {},
 })
 
-const result = check.verify(review, { goal: ({ state }) => state === "published" })
+const result = f.verify(review, { goal: ({ state }) => state === "published" })
 if (result.status === "stranded") {
   // Replay the shortest trace that leads into the dead end.
-  const steps = check.replay(review, result.trace)
+  const steps = f.replay(review, result.trace)
   console.log(steps.map(({ event }) => event.type)) // ["submit", "archive"]
 }
 ```
@@ -189,7 +187,7 @@ Because `verify` tests pure transitions without an actor, it treats task/timer r
 - `"limited"` means a sample was missing or a bound was reached (defaults: `depth: 32`, `maxStates: 10_000`, `maxSteps: 100_000`).
 - States deduplicate by deep value; pass `key(state)` for class instances or when `Map`/`Set` insertion order matters (equal keys must behave identically afterward).
 - For `parallel` states, `invariants` see every sampled region combination, while `uncovered`, `analyze`, and `mermaid` treat the parallel state as one node — verify each region machine separately too.
-- `check.analyze(machine)` reports statically `unreachable` and `terminal` states without running any transition functions, and `check.mermaid(machine)` prints a Mermaid state diagram.
+- `f.analyze(machine)` reports statically `unreachable` and `terminal` states without running any transition functions, and `f.mermaid(machine)` prints a Mermaid state diagram.
 
 ## Check a payment across schedules
 
@@ -197,7 +195,6 @@ Use the same checkout to ask two questions. Can each sampled state reach an exit
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import * as check from "@understudy-build/fsm/verify"
 
 const checkout = f.machine(
   { state: "cart", data: { total: 40 } },
@@ -220,7 +217,7 @@ const checkout = f.machine(
 )
 
 // 1. Check each sampled state for a path to an exit and inspect edge coverage.
-const graph = check.verify(checkout, {
+const graph = f.verify(checkout, {
   events: [
     "pay",
     "cancel",
@@ -233,7 +230,7 @@ const graph = check.verify(checkout, {
 console.log(graph.status, graph.uncovered.length) // checked 0
 
 // 2. Search across events, task outcomes, and the 5s timer for an invariant violation.
-const search = check.explore(checkout, {
+const search = f.explore(checkout, {
   events: ["pay", "cancel"],
   tasks: { charge: [{ value: { charged: 40 } }, { value: { charged: 0 } }, { error: "declined" }] },
   invariants: {
@@ -245,7 +242,7 @@ const search = check.explore(checkout, {
 })
 if (search.status === "broken") {
   // Replay the exact failing schedule deterministically on a virtual clock.
-  const sim = check.simulate(checkout, search.trace)
+  const sim = f.simulate(checkout, search.trace)
   console.log(search.invariant, sim.get()) // positiveCharge { state: "paid", data: { charged: 0 } }
 }
 ```
@@ -254,6 +251,6 @@ if (search.status === "broken") {
 
 ## Compare callback orders
 
-`check.interleave` tries merges of ordered event streams (`lanes`) up to the configured limits. It preserves the order within each stream. If two orderings produce different states or outputs, it stops with `status: "different"` and returns both witness traces (optional `before` and `after` events bracket every run; defaults: `maxSchedules: 10_000`, `maxSteps: 100_000`).
+`f.interleave` tries merges of ordered event streams (`lanes`) up to the configured limits. It preserves the order within each stream. If two orderings produce different states or outputs, it stops with `status: "different"` and returns both witness traces (optional `before` and `after` events bracket every run; defaults: `maxSchedules: 10_000`, `maxSteps: 100_000`).
 
 See [`examples/release.ts`](../examples/release.ts) and [`tests/interleave.test.ts`](https://github.com/understudy-build/fsm/blob/main/tests/interleave.test.ts) for a release pipeline bug caught with `interleave`.

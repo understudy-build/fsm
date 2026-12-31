@@ -70,10 +70,10 @@ app.stop()
 
 A state named `otherwise` shares the fallback handler with every omitted state. Check `rest.state` in the fallback to distinguish them.
 
-| Matcher                                                          | Discriminant               | Details                                                                                                                                               |
-| ---------------------------------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `view.match(arms)`                                               | `view.state`               | Exhaustive over states of a live view ([narrow a live view](../api.md#narrow-a-live-view)).                                                           |
-| `step.match(arms)`                                               | `step.status`              | Exhaustive over statuses reachable from that `view.send` call ([diagnose a missing update](../api.md#diagnose-a-missing-update)).                     |
-| `result.match(arms)`                                             | `result.status`            | Exhaustive over outcomes of `await step.tasks.<name>` or one entry in `await step.settled` ([handle interruptions](../work.md#handle-interruptions)). |
-| `f.task` / `f.run` `match` (with optional `by`)                  | String union or `by` field | Declaratively routes every task result variant to a state or mapper ([choose where the result goes](../work.md#choose-where-the-result-goes)).        |
-| `match(value, { by, match })` (`@understudy-build/fsm/workflow`) | `by` field                 | Standalone exhaustive switch for emitted outputs or plain snapshots ([handle each kind of output](../workflows.md#handle-each-kind-of-output)).       |
+| Matcher                                         | Discriminant               | Details                                                                                                                                               |
+| ----------------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `view.match(arms)`                              | `view.state`               | Exhaustive over states of a live view ([narrow a live view](../api.md#narrow-a-live-view)).                                                           |
+| `step.match(arms)`                              | `step.status`              | Exhaustive over statuses reachable from that `view.send` call ([diagnose a missing update](../api.md#diagnose-a-missing-update)).                     |
+| `result.match(arms)`                            | `result.status`            | Exhaustive over outcomes of `await step.tasks.<name>` or one entry in `await step.settled` ([handle interruptions](../work.md#handle-interruptions)). |
+| `f.task` / `f.run` `match` (with optional `by`) | String union or `by` field | Declaratively routes every task result variant to a state or mapper ([choose where the result goes](../work.md#choose-where-the-result-goes)).        |
+| `f.match(value, { by, match })`                 | `by` field                 | Standalone exhaustive switch for emitted outputs or plain snapshots ([handle each kind of output](../workflows.md#handle-each-kind-of-output)).       |

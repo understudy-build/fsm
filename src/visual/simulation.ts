@@ -1,8 +1,9 @@
 import { begin, entriesOf, goals, inside, stepsOf, takes } from "../facts.js"
 import { label, scopeOf, teller, title, type Entry, type Running, type Scope } from "../journal.js"
-import type { RuntimeModel } from "../machine.js"
-import { reply, reproduce, type Branch } from "../reproduce.js"
+import { reply, type Branch } from "../reply.js"
+import { reproduce } from "../reproduce.js"
 import { tape } from "../tape.js"
+import type { RuntimeModel } from "../transition.js"
 
 type Clock = {
   readonly now: number

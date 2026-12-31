@@ -1,4 +1,5 @@
-import type { DataType, Shape } from "./author.js"
+import type { Shape } from "./author.js"
+import type { DataType } from "./data.js"
 import { shape } from "./edge.js"
 import type { Report } from "./lifetime.js"
 import { fault, invalid, plain } from "./model.js"

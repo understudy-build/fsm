@@ -14,7 +14,10 @@
     "paths": {
       "@understudy-build/fsm": ["./src/index.ts"],
       "@understudy-build/fsm/visual": ["./src/visual/index.ts"],
-      "@understudy-build/fsm/*": ["./src/*.ts"]
+      "@understudy-build/fsm/react": ["./src/react.ts"],
+      "@understudy-build/fsm/solid": ["./src/solid.ts"],
+      "@understudy-build/fsm/svelte": ["./src/svelte.ts"],
+      "@understudy-build/fsm/vue": ["./src/vue.ts"]
     },
     "skipLibCheck": true,
     "jsx": "react-jsx",

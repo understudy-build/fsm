@@ -1,4 +1,4 @@
-import { virtualClock } from "@understudy-build/fsm/verify"
+import * as f from "@understudy-build/fsm"
 
 import type { Services as Downloads, Shelf } from "./downloads/spec.js"
 import type { Exam, Services as Exams } from "./exam/spec.js"
@@ -68,7 +68,7 @@ const preview: Load<Previews, Preview> = (create, size) => {
   }
 }
 const exam: Load<Exams, Exam> = (create) => {
-  const app = create({ clock: virtualClock(), play: () => pending() })
+  const app = create({ clock: f.virtualClock(), play: () => pending() })
   return {
     ops: updates,
     run: () => repeat(() => app.answer()),
@@ -79,7 +79,7 @@ const exam: Load<Exams, Exam> = (create) => {
 const workspace: Load<Workspaces, Workspace> = (create, size) => {
   const agree: (() => void)[] = []
   const app = create({
-    clock: virtualClock(),
+    clock: f.virtualClock(),
     close: () => new Promise((resolve) => agree.push(() => resolve(true))),
     kill() {},
   })

@@ -2,16 +2,16 @@
 
 Start with one task per request. Choose the declaration by how the work ends and who provides it.
 
-| Work                                                        | Declare                                                               | Import from                        |
-| ----------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------- |
-| One promise with a default service                          | [`f.run`](work.md#infer-state-data-from-a-service)                    | `@understudy-build/fsm`            |
-| One promise with a required implementation                  | [`f.task`](work.md#read-a-task-outcome)                               | `@understudy-build/fsm`            |
-| The same request for a changing list of IDs                 | [`batch`](#batches)                                                   | `@understudy-build/fsm/activities` |
-| An acquisition that needs cleanup even after a late success | [`acquire`](#compensating-resource-cleanup)                           | `@understudy-build/fsm/activities` |
-| Work on a socket, a node or a player that the app owns      | [`r.resource`](#borrow-what-the-app-owns)                             | `@understudy-build/fsm/resources`  |
-| A one-off effect that a step starts                         | [`call`](#borrow-what-the-app-owns)                                   | `@understudy-build/fsm/activities` |
-| A stream or subscription with repeated updates              | [`watch`](#streams-and-subscriptions)                                 | `@understudy-build/fsm/activities` |
-| A fixed expiry or a quiet period                            | [`deadline` or `debounce`](timing.md#absolute-deadlines-and-debounce) | `@understudy-build/fsm/activities` |
+| Work                                                        | Declare                                                                   |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------- |
+| One promise with a default service                          | [`f.run`](work.md#infer-state-data-from-a-service)                        |
+| One promise with a required implementation                  | [`f.task`](work.md#read-a-task-outcome)                                   |
+| The same request for a changing list of IDs                 | [`f.batch`](#batches)                                                     |
+| An acquisition that needs cleanup even after a late success | [`f.acquire`](#compensating-resource-cleanup)                             |
+| Work on a socket, a node or a player that the app owns      | [`f.resource`](#borrow-what-the-app-owns)                                 |
+| A one-off effect that a step starts                         | [`f.call`](#borrow-what-the-app-owns)                                     |
+| A stream or subscription with repeated updates              | [`f.watch`](#streams-and-subscriptions)                                   |
+| A fixed expiry or a quiet period                            | [`f.deadline` or `f.debounce`](timing.md#absolute-deadlines-and-debounce) |
 
 For several known requests, [declare each task on the same state](work.md#await-a-subset-of-tasks). A batch collects one ordered result for the whole list.
 
@@ -21,13 +21,11 @@ Run one async function for a list of IDs. A send that enters the state gets a si
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { batch } from "@understudy-build/fsm/activities"
-import * as check from "@understudy-build/fsm/verify"
 
 const build = f.machine("testing", {
   testing: {
     // The IDs give each job the inferred input type "unit" | "api".
-    check: batch<number>()(["unit", "api"], {
+    check: f.batch<number>()(["unit", "api"], {
       done: [
         // Each item is `{ id, value }`. Skip to `review` if any check reported failures (!== 0).
         f.to("passed", (_, counts) =>
@@ -45,7 +43,7 @@ const build = f.machine("testing", {
   passed: {},
 })
 
-const run = check.simulate(build)
+const run = f.simulate(build)
 // Even if "api" finishes first, the item for "unit" comes first in the result.
 run.job("check", "api").resolve(2)
 run.job("check", "unit").resolve(0)
@@ -63,14 +61,13 @@ Pass a function to derive the IDs. TypeScript infers their union before it check
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { batch } from "@understudy-build/fsm/activities"
 
 type Job = { id: "unit" | "api"; enabled: boolean }
 
 export const checks = f.machine("idle", {
   idle: { run: "testing" },
   testing: f.on(f.data<{ jobs: readonly Job[] }>, {
-    check: batch<number>()(({ jobs }) => jobs.filter((job) => job.enabled).map((job) => job.id), {
+    check: f.batch<number>()(({ jobs }) => jobs.filter((job) => job.enabled).map((job) => job.id), {
       done: f.to("done", (_, items) => ({ total: items.reduce((n, item) => n + item.value, 0) })),
       // `id` is inferred as `"unit" | "api"` here.
       fail: f.to("failed", (_, { id }) => ({ id })),
@@ -87,15 +84,13 @@ With a plain `f.task`, leaving a state aborts the `AbortSignal`, but if the remo
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { acquire } from "@understudy-build/fsm/activities"
-import * as check from "@understudy-build/fsm/verify"
 
 const booking = f.machine("idle", {
   idle: { book: "open" },
   open: f.on(f.data<{ room: string; receipt?: string }>, {
     close: "idle",
     // Acquires via `tasks.reserve`, releases via `tasks["reserve.release"]` on exit, key change, pause, or stop.
-    reserve: acquire<string>()({
+    reserve: f.acquire<string>()({
       input: "room",
       done: f.stay(({ room }, receipt) => ({ room, receipt })),
       fail: "idle",
@@ -103,7 +98,7 @@ const booking = f.machine("idle", {
   }),
 })
 
-const visit = check.simulate(booking)
+const visit = f.simulate(booking)
 visit.send("book", { room: "A" })
 const pending = visit.job("reserve")
 
@@ -124,35 +119,36 @@ release.resolve()
 ## Borrow what the app owns
 
 A room can stay joined while its socket disconnects and reconnects. Declare the connection with
-`r.resource` and give the actor a slot. The room decides what to do. The connection manager decides
+`f.resource` and give the actor a slot. The room decides what to do. The connection manager decides
 when a socket is available and remains responsible for closing it.
 
-Share the resource declaration across states. Each state picks the operations it needs from
-`@understudy-build/fsm/resources`. An app that only calls `r.call` can leave the watch runner out of its bundle.
+Share the resource declaration across states. Choose `f.resourceCall`, `f.resourceRun` or `f.resourceWatch` for each operation. A bundle that only uses `f.resourceCall` can omit the watch runner.
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import * as r from "@understudy-build/fsm/resources"
 
 type Link = {
   join: (room: string, hear: (text: string) => void) => () => void
   post: (text: string) => Promise<number>
 }
 type Room = { room: string; heard: readonly string[]; problem?: string }
-const link = r.resource("link", f.data<Link>)
+const link = f.resource("link", f.data<Link>)
 
 const chat = f.machine(
   { state: "joined", data: { room: "lobby", heard: [] } },
   {
     joined: f.on(f.data<Room>, {
       // Lasts as long as the state. Each new connection gets a subscription of its own.
-      feed: r.watch(link, f.data<string>)((wire, { input, push }) => wire.join(input, push), {
-        input: "room",
-        each: f.stay((room, text) => ({ ...room, heard: [...room.heard, text] })),
-      }),
+      feed: f.resourceWatch(link, f.data<string>)(
+        (wire, { input, push }) => wire.join(input, push),
+        {
+          input: "room",
+          each: f.stay((room, text) => ({ ...room, heard: [...room.heard, text] })),
+        },
+      ),
       // Happens once, when a step starts it.
       say: f.stay((room, text: string) => f.start({ write: text }, room)),
-      write: r.call(link)((wire, { input }) => wire.post(input), {
+      write: f.resourceCall(link)((wire, { input }) => wire.post(input), {
         input: f.data<string>,
         fail: f.stay((room, { kind, input }) => ({ ...room, problem: `${kind}: ${input}` })),
       }),
@@ -160,7 +156,7 @@ const chat = f.machine(
   },
 )
 
-const connection = r.slot<Link>()
+const connection = f.slot<Link>()
 const app = f.actor(chat, { resources: { link: connection } })
 app.attempt("say", "Hello")
 console.log(app.get().data.problem) // unavailable: Hello
@@ -179,11 +175,11 @@ console.log(app.get().data.problem) // lost: Hi
 app.stop()
 ```
 
-| Declare                                       | Starts                     | With nothing to borrow | When the resource goes                                  |
-| --------------------------------------------- | -------------------------- | ---------------------- | ------------------------------------------------------- |
-| `r.watch(link, f.data<Value>)(run, { each })` | with the state             | waits                  | ends, and starts again on the next one                  |
-| `r.run(link)(run, { done, fail })`            | with the state             | waits                  | fails as `lost`, or runs again with `onLoss: "restart"` |
-| `r.call(link)(run, { done, fail })`           | when a step says `f.start` | fails as `unavailable` | fails as `lost`                                         |
+| Declare                                               | Starts                     | With nothing to borrow | When the resource goes                                  |
+| ----------------------------------------------------- | -------------------------- | ---------------------- | ------------------------------------------------------- |
+| `f.resourceWatch(link, f.data<Value>)(run, { each })` | with the state             | waits                  | ends, and starts again on the next one                  |
+| `f.resourceRun(link)(run, { done, fail })`            | with the state             | waits                  | fails as `lost`, or runs again with `onLoss: "restart"` |
+| `f.resourceCall(link)(run, { done, fail })`           | when a step says `f.start` | fails as `unavailable` | fails as `lost`                                         |
 
 - Each `attach` returns a function that withdraws only that publication. An old detach cannot remove a newer connection, even if the manager offers the same socket again.
 - Use `f.start("focus", data)` for a call without input or `f.start({ write: text }, data)` to pass input. The second argument is the new state data.
@@ -193,8 +189,8 @@ app.stop()
 - Calls belong to the visit of the state that the step leads to. Leaving it aborts them. Calls with the same `key` are one intent, so the latest replaces the others. By default all calls of a declaration share one.
 - A call without `fail` reports its failure to `onError`. If a borrowed call has no observer to start it, it expires as `unavailable`. A call already in flight can finish while paused. Stopping the actor aborts it.
 - An observed actor stops its watches on pause. A borrowed run with the default loss policy finishes its outstanding request, since repeating it might duplicate a write.
-- Declare many things under one name with `r.resource("row", { key: f.data<Key>, value: f.data<Value> })`. Each piece of work then says which one with `at`.
-- For a call that borrows nothing, import `call` from `@understudy-build/fsm/activities` and use `call(run, options)`.
+- Declare many things under one name with `f.resource("row", { key: f.data<Key>, value: f.data<Value> })`. Each piece of work then says which one with `at`.
+- For a call that borrows nothing, use `f.call(run, options)`.
 - A pure step lists its calls in `step.starts` and runs none of them. `simulate(machine)` lends a stand-in, which `sim.withdraw("link")` and `sim.lend("link")` take and give back.
 - The borrower never closes a resource. Honour `signal`, because a reference that outlives its loan still works.
 
@@ -204,7 +200,6 @@ Use `watch<Value>()` for sources that push multiple values over time, such as We
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { watch } from "@understudy-build/fsm/activities"
 
 const scores = f.machine(
   { state: "live", data: { games: ["A", "B"], points: {} } },
@@ -212,7 +207,7 @@ const scores = f.machine(
     live: f.on(f.data<{ games: readonly string[]; points: Record<string, number> }>, {
       show: f.stay(({ points }, { games }: { games: readonly string[] }) => ({ games, points })),
       // TypeScript infers a string id from games and a number value from watch<number>().
-      feed: watch<number>()("games", {
+      feed: f.watch<number>()("games", {
         each: f.stay(({ games, points }, { id, value }) => ({
           games,
           points: { ...points, [id]: value },
@@ -257,14 +252,13 @@ Keep the subscription in the watch runner and the values it reports in state. By
 
 ```ts
 import * as f from "@understudy-build/fsm"
-import { watch } from "@understudy-build/fsm/activities"
 
 const ticks = new EventTarget()
 const counter = f.machine(
   { state: "active", data: 0 },
   {
     active: f.on(f.data<number>, {
-      clock: watch({
+      clock: f.watch({
         key: () => 0, // Keep the subscription when the count changes.
         each: f.stay((count) => count + 1),
       }),

@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import * as r from "@understudy-build/fsm/resources"
 
 /** The client makes the ID, and no two messages share one. */
 export type Message = { readonly id: string; readonly text: string }
@@ -23,7 +22,7 @@ type Room = {
   readonly posts: readonly Post[]
 }
 
-const connection = r.resource("connection", f.data<Wire>)
+const connection = f.resource("connection", f.data<Wire>)
 const repeatable: ReadonlySet<Status> = new Set(["unsent", "refused"])
 
 function mark(room: Room, { id, status }: Pick<Post, "id" | "status">): Room {
@@ -36,7 +35,7 @@ export const room = f.machine("away", {
   joined: f.on(f.data<Room>, {
     leave: "away",
     // As long as the user is here: listen on each connection in turn.
-    feed: r.watch(connection, f.data<Message>)(
+    feed: f.resourceWatch(connection, f.data<Message>)(
       (wire, { input, push }) => wire.listen(input, push),
       {
         input: "room",
@@ -45,7 +44,7 @@ export const room = f.machine("away", {
     ),
     // One moment: worthless later, so nobody misses it while offline.
     type: f.stay((room) => f.start({ hint: room.room }, room)),
-    hint: r.call(connection)((wire, { input }) => wire.typing(input), {
+    hint: f.resourceCall(connection)((wire, { input }) => wire.typing(input), {
       input: f.data<string>,
       unavailable: "ignore",
     }),
@@ -58,7 +57,7 @@ export const room = f.machine("away", {
         { ...room, posts: [...others, { id, text, status: "sending" }] },
       )
     }),
-    write: r.call(connection)((wire, { input, signal }) => wire.post(input, { signal }), {
+    write: f.resourceCall(connection)((wire, { input, signal }) => wire.post(input, { signal }), {
       input: f.data<Outgoing>,
       key: ({ id }) => id,
       done: f.stay(mark),

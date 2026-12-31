@@ -1,21 +1,10 @@
 import type { ChildModel } from "./activity.js"
-import type { Codable, Shape, State, InferredRow } from "./author.js"
-import type { None, Parallel, RowsOf } from "./child.js"
-import {
-  at,
-  codec,
-  isSchema,
-  record,
-  reject,
-  validateSync,
-  type Codec,
-  type Decoded,
-  type Encoder,
-  type Options,
-  type Path,
-} from "./codec.js"
+import type { Codable, Shape, InferredRow } from "./author.js"
+import type { None, RowsOf } from "./children.js"
+import { at, isSchema, record, reject, validateSync, type Path } from "./codec.js"
+import type { Decoded } from "./decode.js"
 import { shape } from "./edge.js"
-import { historyModels } from "./history.js"
+import { historyModels } from "./memory.js"
 import {
   invalid,
   snapshot as snapshotOf,
@@ -25,13 +14,9 @@ import {
   type StateOf,
   type Variant,
 } from "./model.js"
+import type { State } from "./on.js"
+import type { Parallel } from "./parallel.js"
 import type { Schema } from "./schema.js"
-
-type CanSaveDirectly<S, I> = [S] extends [I] ? true : false
-type SnapshotArgs<S, I> =
-  CanSaveDirectly<S, I> extends true
-    ? [options?: Options<I> & Partial<Encoder<S, I>>]
-    : [options: Options<I> & Encoder<S, I>]
 
 /** A machine with the schemas that its rows declare. */
 export type Described = ChildModel & {
@@ -43,7 +28,7 @@ type StateRule = Partial<Codable>
 type RawStateEntry = Schema<unknown> | Codable
 export type RawStates = Readonly<Record<string, RawStateEntry | undefined>>
 
-type DataAt<M, K extends string> = Variant<StateOf<M>, K>["data"]
+export type DataAt<M, K extends string> = Variant<StateOf<M>, K>["data"]
 type AutoValidated<M, K extends string, T = RowsOf<M>> = K extends keyof T
   ? T[K] extends { readonly "(regions)": Parallel<infer P> }
     ? None<RegionStateKeys<P>>
@@ -59,71 +44,18 @@ export type NeedsStates<M> = None<RequiredStateKeys<M>> extends true ? false : t
 type RegionStateKeys<P> = {
   [N in keyof P]: P[N] extends readonly [infer M, unknown] ? RequiredStateKeys<M> : never
 }[keyof P]
-type RequiredStateKeys<M> = {
+export type RequiredStateKeys<M> = {
   [K in StateOf<M>["state"]]: AutoValidated<M, K> extends true ? never : K
 }[StateOf<M>["state"]]
-type OptionalStateKeys<M> = Exclude<StateOf<M>["state"], RequiredStateKeys<M>>
-
-type StateEntryCheck<D, E> = E extends {
-  readonly schema: Schema<D, infer I>
-  readonly encode: unknown
-}
-  ? { readonly schema: Schema<D, I>; readonly encode: (data: D) => I }
-  : Schema<D, D>
-type AnyStateEntry<D> =
+export type OptionalStateKeys<M> = Exclude<StateOf<M>["state"], RequiredStateKeys<M>>
+export type AnyStateEntry<D> =
   | Schema<D, D>
   | { readonly schema: Schema<D, any>; readonly encode: (data: D) => any }
-
-type StatesConfig<M, C> = {
-  readonly [K in RequiredStateKeys<M>]: K extends keyof C
-    ? StateEntryCheck<DataAt<M, K>, C[K]>
-    : AnyStateEntry<DataAt<M, K>>
-} & {
-  readonly [K in OptionalStateKeys<M>]?: K extends keyof C
-    ? StateEntryCheck<DataAt<M, K>, C[K]>
-    : AnyStateEntry<DataAt<M, K>>
-} & {
-  readonly [K in Exclude<keyof C, StateOf<M>["state"]>]: never
-}
 
 export type SimpleStatesConfig<M> = {
   readonly [K in RequiredStateKeys<M>]: AnyStateEntry<DataAt<M, K>>
 } & {
   readonly [K in OptionalStateKeys<M>]?: AnyStateEntry<DataAt<M, K>>
-}
-
-type ModelSnapshotOptions<M, C> = Options &
-  (NeedsStates<M> extends false
-    ? { readonly states?: StatesConfig<M, C> }
-    : { readonly states: StatesConfig<M, C> })
-
-/** Construct a storage-independent, versioned JSON codec from a machine or Standard Schema. */
-export function snapshot<S extends Snapshot, I>(
-  schema: Schema<S, I>,
-  ...args: SnapshotArgs<NoInfer<S>, NoInfer<I>>
-): Codec<S>
-export function snapshot<const M extends ChildModel, const C extends Record<string, unknown> = {}>(
-  model: M,
-  ...args: NeedsStates<NoInfer<M>> extends false
-    ? [options?: ModelSnapshotOptions<NoInfer<M>, C>]
-    : [options: ModelSnapshotOptions<NoInfer<M>, C>]
-): Codec<StateOf<M>>
-export function snapshot(
-  target: Schema<any, any> | ChildModel,
-  options?:
-    | (Options & Partial<Encoder<any, any>> & { readonly states?: Record<string, any> })
-    | null,
-): Codec<any> {
-  const opts = options ?? {}
-  if (isSchema(target)) {
-    const { encode = (state: Snapshot) => state } = opts
-    return codec(target as Schema<Snapshot>, {
-      ...opts,
-      encode: (state) => encode(snapshotOf(state)),
-    })
-  }
-  const compiled = compileModelValidator(target as unknown as Described, opts)
-  return codec(compiled.schema, { ...opts, encode: compiled.encode })
 }
 
 /** Check and encode the snapshots of one machine. */

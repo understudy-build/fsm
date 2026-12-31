@@ -1,5 +1,4 @@
-import type { State } from "./author.js"
-import type { Behaves, DataOk, Direct, Keys, One, Target } from "./edge.js"
+import type { Behaves, DataOk, Keys, One, Target } from "./edge.js"
 import type {
   Args,
   Event,
@@ -13,6 +12,8 @@ import type {
   Snapshot,
   Variant,
 } from "./model.js"
+import type { State } from "./on.js"
+import type { Direct } from "./to.js"
 
 // A direct transition stores the data it receives, so that data follows the rule for a mapper's result.
 

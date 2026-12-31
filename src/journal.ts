@@ -3,10 +3,7 @@ import type { Key } from "./actor.js"
 import type { Branches } from "./branches.js"
 import { listen, type Inbox } from "./inbox.js"
 import type { Owner } from "./lifetime.js"
-import type { RuntimeModel } from "./machine.js"
 import { stopped, trail, type Edge, type Event, type Path, type Snapshot } from "./model.js"
-import { save } from "./saved.js"
-import type { Cursor, Moment, Throw, Waiter } from "./send.js"
 import {
   encodeKey,
   hook,
@@ -16,7 +13,10 @@ import {
   type Handles,
   type Live,
   type Node,
-} from "./tree.js"
+} from "./nodes.js"
+import { save } from "./saved.js"
+import type { Cursor, Moment, Throw, Waiter } from "./send.js"
+import type { RuntimeModel } from "./transition.js"
 
 // The runtime calls this module in development only, so a production bundle holds none of it.
 // `record` calls it too, which gives a production actor the same memory from that moment on.

@@ -1,8 +1,8 @@
 import type { Home, Plan } from "./activity.js"
 import type { Key } from "./actor.js"
-import type { Start } from "./edge.js"
 import { invalid, trail, type Path, type Snapshot } from "./model.js"
 import { notes } from "./note.js"
+import type { Start } from "./start.js"
 
 export function validKey(key: unknown): key is Key {
   return (

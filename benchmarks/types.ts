@@ -1,5 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { observe } from "@understudy-build/fsm/compose"
 
 export const search = f.machine("idle", {
   idle: { search: "loading" },
@@ -22,7 +21,7 @@ export const search = f.machine("idle", {
 export function start(lookup: (query: string, signal: AbortSignal) => Promise<string[]>) {
   const app = f.actor(search, { tasks: { lookup: (query, { signal }) => lookup(query, signal) } })
   app.view.send.search?.({ query: "lake" })
-  const view = observe(app)
+  const view = f.observe(app)
   const label = () =>
     view.get().match({
       idle: () => "Search",

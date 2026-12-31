@@ -51,7 +51,7 @@ Each property runs for a second or two on a pull request. `pnpm exec vitest run 
 
 ### Find what the tests miss
 
-`pnpm run test:mutate --mutate src/storage.ts` copies the repository and changes the module in one place at a time: it removes a statement, flips a condition or empties a string. [Stryker](https://stryker-mutator.io) then runs the tests that reach the change, from the fastest file on, and stops at the first failure. `src/` itself never changes. Without `--mutate`, it checks the 14 modules of the runtime that `stryker.config.mjs` lists. The unchanged code runs first and takes a minute.
+`pnpm run test:mutate --mutate src/storage.ts` copies the repository and changes the module in one place at a time: it removes a statement, flips a condition or empties a string. [Stryker](https://stryker-mutator.io) then runs the tests that reach the change, from the fastest file on, and stops at the first failure. `src/` itself never changes. Without `--mutate`, it checks the runtime modules that `stryker.config.mjs` lists. The unchanged code runs first and takes a minute.
 
 The log prints each change that survived, then a table. `artifacts/mutation/report.html` shows the same changes inside the source.
 

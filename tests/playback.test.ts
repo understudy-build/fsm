@@ -2,7 +2,6 @@ import { expect, it } from "vitest"
 
 import { playback, type Video } from "../examples/playback.js"
 import * as f from "../src/index.js"
-import * as r from "../src/resources.js"
 import { simulate } from "../src/verify.js"
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -22,7 +21,7 @@ function element() {
 }
 
 it("starts a video that comes later where the user already went", async () => {
-  const slot = r.slot<Video>()
+  const slot = f.slot<Video>()
   const app = f.actor(playback, { resources: { video: slot } })
   app.attempt("seek", 30)
   app.attempt("play")
@@ -36,7 +35,7 @@ it("starts a video that comes later where the user already went", async () => {
 
 it("lets the user try again after the browser refused to play", async () => {
   const { video, plays } = element()
-  const app = f.actor(playback, { resources: { video: r.slot(video) } })
+  const app = f.actor(playback, { resources: { video: f.slot(video) } })
   app.attempt("play")
   plays[0]!.reject(new Error("NotAllowedError"))
   await tick()
@@ -48,7 +47,7 @@ it("lets the user try again after the browser refused to play", async () => {
 })
 
 it("does not play a video that comes after the user paused", () => {
-  const slot = r.slot<Video>()
+  const slot = f.slot<Video>()
   const app = f.actor(playback, { resources: { video: slot } })
   app.attempt("play")
   app.attempt("pause")

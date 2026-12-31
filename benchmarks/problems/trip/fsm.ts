@@ -1,7 +1,4 @@
 import * as f from "@understudy-build/fsm"
-import { watch, type BatchFailure, type Item } from "@understudy-build/fsm/activities"
-import { group } from "@understudy-build/fsm/compose"
-import { when } from "@understudy-build/fsm/workflow"
 
 import { kinds, type Kind, type Services, type Trip } from "./spec.js"
 
@@ -19,18 +16,18 @@ const cancel = f.to("cancelling", keep)
 
 const trip = f.machine("idle", {
   idle: { book },
-  active: group(
+  active: f.group(
     {
       booking: f.on(plan, {
         cancel,
-        lost: when(({ lost }) => lost, cancel),
-        complete: when(({ pending }) => pending.length === 0, f.to("booked", keep)),
+        lost: f.when(({ lost }) => lost, cancel),
+        complete: f.when(({ pending }) => pending.length === 0, f.to("booked", keep)),
       }),
       booked: f.on(plan, { cancel }),
       cancelling: f.on(plan, {
         retry: f.stay((current) => ({ ...current, stuck: [] })),
-        gone: when(({ pending, held }) => pending.length + held.length === 0, "cancelled"),
-        release: watch<void>()(
+        gone: f.when(({ pending, held }) => pending.length + held.length === 0, "cancelled"),
+        release: f.watch<void>()(
           ({ held, stuck }: Plan) => held.filter((reference) => !stuck.includes(reference)),
           {
             each: f.stay((current, { id }) => ({
@@ -44,13 +41,13 @@ const trip = f.machine("idle", {
     },
     {
       // Shared, because a provider can accept after the trip was cancelled.
-      reserve: watch<string>()("pending", {
-        each: f.stay((current: Plan, { id, value }: Item<Kind, string>) => ({
+      reserve: f.watch<string>()("pending", {
+        each: f.stay((current: Plan, { id, value }: f.Item<Kind, string>) => ({
           ...current,
           pending: current.pending.filter((kind) => kind !== id),
           held: [...current.held, value],
         })),
-        fail: f.stay((current: Plan, { id }: BatchFailure<Kind>) => ({
+        fail: f.stay((current: Plan, { id }: f.BatchFailure<Kind>) => ({
           ...current,
           pending: current.pending.filter((kind) => kind !== id),
           lost: true,

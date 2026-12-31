@@ -1,5 +1,4 @@
 import type { Plan, Services } from "./activity.js"
-import type { Start } from "./edge.js"
 import { began, ended, late, settled, spent } from "./journal.js"
 import {
   bind,
@@ -17,9 +16,10 @@ import {
   type Snapshot,
 } from "./model.js"
 import { checkNames } from "./names.js"
-import { select, type Runs } from "./select.js"
+import { jobs, type Handles, type Node, type Working } from "./nodes.js"
+import { select, type Runs } from "./schedule.js"
 import type { Throw } from "./send.js"
-import { jobs, type Handles, type Node, type Working } from "./tree.js"
+import type { Start } from "./start.js"
 import type { Clock, Control, Launch, Notify } from "./work.js"
 
 declare const process: { env: { NODE_ENV?: string } }
@@ -71,7 +71,7 @@ export type Host = {
   entry: Entry<Snapshot> | undefined
   opts: Settings | undefined
   handles: Handles
-  session: typeof import("./actor.js").session
+  session: typeof import("./session.js").session
   Inbox: typeof import("./inbox.js").Inbox
   cursor: (inbox: import("./inbox.js").Inbox) => import("./send.js").Cursor
   receipt: Receipt
@@ -197,7 +197,7 @@ export function manage(plans: readonly Job[], host: Host): Work {
   }
 
   function prepare(...[change, mail = {}]: Parameters<Work["prepare"]>): Commit {
-    const { kind, state } = change
+    const { kind } = change
     const { event, request, idle, fresh } = mail
     const live = kind === "enter" || kind === "stay"
     const closing = !!host.owner?.terminal(change)
@@ -240,22 +240,8 @@ export function manage(plans: readonly Job[], host: Host): Work {
       launchers.forEach(({ committed }) => committed?.({ after, runs, starts: change.starts }))
       selected = live
       cold ||= !live
-      // Reserve the selected run before a subscriber can enqueue another edit. Without a
-      // subscriber the promise waits here for one, since the work will start then.
-      if (!request) return
-      const landed = change[trail]?.path[0]?.from ?? state
-      for (const plan of plans) {
-        const task = plan.kind === "task" && request.jobs[plan.name]
-        if (!task) continue
-        const [run] = runs.get(plan)?.values() ?? []
-        // An automatic rule can leave the owner of a task before the task starts.
-        const left = (idle || closing || !plan.from.has(state)) && plan.from.has(landed)
-        if (!run) task.complete(left ? cancelled : { status: "skipped" })
-        else if (run.outcome) task.complete(run.outcome.promise)
-        // It replied before the save, which does not hold the result.
-        else if (run.done) task.complete(cancelled)
-        else run.outcome = task
-      }
+      // Reserve the selected run before a subscriber can enqueue another edit.
+      request?.commit(plans, { step: change, runs, closing: idle || closing })
     }
   }
 
