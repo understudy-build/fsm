@@ -1,5 +1,42 @@
 # @understudy-build/fsm
 
+## 0.3.0
+
+### Minor Changes
+
+- [#33](https://github.com/understudy-build/fsm/pull/33) [`d92af61`](https://github.com/understudy-build/fsm/commit/d92af61a8f589ad4c54cbe5f70560176b51cff48) Thanks [@nicolastoulemont](https://github.com/nicolastoulemont)! - Import `* as f` from `@understudy-build/fsm` to declare work on an externally owned socket or player.
+  Name it with `f.resource`, then use `f.watch(link)`, `f.run(link)` or `f.call(link)` in the machine. Supply `f.slot()` through the
+  actor's `resources` option and use `slot.attach(value)` to replace the current resource. A watch
+  follows replacements, a run waits for availability, and a call starts once when a transition
+  returns `f.start("play", data)` or `f.start({ write: text }, data)`.
+
+  For a call that needs no resource, use `f.call(work, options)`.
+
+  Use `f.match` to decide once and route by the result's `kind`.
+  You can also use `f.match(value, cases)` to handle a tagged value immediately.
+
+  **Breaking change**. Replace the former activity helper `resource` with `f.acquire` for work that must release a receipt.
+
+- [#34](https://github.com/understudy-build/fsm/pull/34) [`932ff47`](https://github.com/understudy-build/fsm/commit/932ff472577415cfa313c5be09ca1fcd7c41fdae) Thanks [@nicolastoulemont](https://github.com/nicolastoulemont)! - **Breaking change**. Import core operations and types from `@understudy-build/fsm`. The
+  `/activities`, `/compose`, `/workflow`, `/resources`, `/persist`, `/verify` and `/inspect`
+  entry points are gone. Use `import * as f from "@understudy-build/fsm"` and access
+  operations such as `f.watch` and `f.verify` directly. Framework and visual editor imports stay the same.
+
+  Pass a resource to `f.call`, `f.run` or `f.watch` to borrow it. For example,
+  `f.run(video)(play, options)` waits for the video before calling `play`.
+  Ordinary operations such as `f.run(fetchPost, options)` omit the borrowing runtime.
+
+  Bundles that use timers, calls or watches without tasks now omit the code that reserves
+  task promises for a send.
+
+- [#35](https://github.com/understudy-build/fsm/pull/35) [`3d1226a`](https://github.com/understudy-build/fsm/commit/3d1226a177d7e62f897919ff3cdffc5f07d55388) Thanks [@nicolastoulemont](https://github.com/nicolastoulemont)! - Use `f.select(view, target)` to read a view only when it matches a state, nested prefix
+  or group. A missing child or a different state returns `undefined`. For example,
+  `f.select(view.children.draft, "saving")?.data.queued` reads a queued edit during a save.
+
+### Patch Changes
+
+- [#30](https://github.com/understudy-build/fsm/pull/30) [`4485b80`](https://github.com/understudy-build/fsm/commit/4485b809e9a2170e6a6aba8c081d2174f295ded6) Thanks [@nicolastoulemont](https://github.com/nicolastoulemont)! - Explain how tasks route resolved values and exceptions, how observed actors restart watches, and how to choose an owner by lifetime.
+
 ## 0.2.0
 
 ### Minor Changes
