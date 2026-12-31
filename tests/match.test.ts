@@ -1,5 +1,6 @@
 import { expect, it } from "vitest"
 
+import { call } from "../src/activities.js"
 import { nest } from "../src/compose.js"
 import * as f from "../src/index.js"
 import { match } from "../src/workflow.js"
@@ -28,7 +29,7 @@ it("reads the draft once, including for the last branch, and keeps both destinat
             invalid: f.stay((form, result) => f.start({ report: result.message }, form)),
           },
         ),
-        report: f.call((message: string) => message.length),
+        report: call((message: string) => message.length),
       }),
       saving: f.data<string>,
     },
@@ -45,6 +46,20 @@ it("reads the draft once, including for the last branch, and keeps both destinat
     "saving",
     "editing",
   ])
+})
+
+it("decides again for each step, even from the same data", () => {
+  const answers = ["low", "high", "low"] as const
+  let turn = 0
+  const dice = f.machine("ready", {
+    ready: {
+      roll: match(() => ({ kind: answers[turn++]! }), { high: "won", low: "lost" }),
+    },
+    won: {},
+    lost: {},
+  })
+  const { roll } = dice.next
+  expect([roll().state, roll().state, roll().state]).toEqual(["lost", "won", "lost"])
 })
 
 it("resolves local names and preserves the payload of a nested decision", () => {

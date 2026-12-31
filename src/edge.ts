@@ -1,3 +1,5 @@
+import type { Plan } from "./activity.js"
+import { invalid } from "./model.js"
 import type {
   Accepted,
   All,
@@ -96,7 +98,13 @@ export function start(calls: string | Readonly<Record<string, unknown>>, data: u
     data,
     calls,
     outputs: [],
-    [decision]: (enter: (data: unknown) => object) => ({ ...enter(data), starts }),
+    [decision](enter: (data: unknown) => Snapshot, plans: readonly Plan[]) {
+      const step = enter(data)
+      for (const { name } of starts)
+        if (!plans.some((job) => "asked" in job && job.name === name && job.from.has(step.state)))
+          invalid(`"${step.state}" has no call "${name}"`)
+      return { ...step, starts }
+    },
   }
 }
 

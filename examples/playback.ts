@@ -1,5 +1,6 @@
 import * as f from "@understudy-build/fsm"
 import { group } from "@understudy-build/fsm/compose"
+import * as r from "@understudy-build/fsm/resources"
 
 /** The part of a video element that this machine uses. */
 export type Video = {
@@ -10,7 +11,7 @@ export type Video = {
 
 type Position = { readonly at: number }
 
-const video = f.resource("video", f.data<Video>)
+const video = r.resource("video", f.data<Video>)
 const same = (position: Position) => position
 const halt = f.to("paused", (position: Position) => f.start("halt", position))
 
@@ -23,10 +24,10 @@ export const playback = f.machine(
         paused: f.on(f.data<Position>, {
           play: f.to("starting", same),
           // A video that is not there does not play either.
-          halt: video.call((video) => video.pause(), { unavailable: "ignore" }),
+          halt: r.call(video)((video) => video.pause(), { unavailable: "ignore" }),
         }),
         starting: f.on(f.data<Position>, {
-          begin: video.run(
+          begin: r.run(video)(
             (video, { input }) => {
               // The user can seek before there is a video.
               video.currentTime = input.at
@@ -46,7 +47,7 @@ export const playback = f.machine(
       },
       {
         seek: f.stay((_: Position, at: number) => f.start({ jump: at }, { at })),
-        jump: video.call((video, { input }) => void (video.currentTime = input), {
+        jump: r.call(video)((video, { input }) => void (video.currentTime = input), {
           input: f.data<number>,
           unavailable: "ignore",
         }),

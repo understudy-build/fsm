@@ -1,8 +1,9 @@
 import { expect, it, vi } from "vitest"
 
+import { call } from "../src/activities.js"
 import { child } from "../src/compose.js"
 import * as f from "../src/index.js"
-import type { Supply } from "../src/slot.js"
+import * as r from "../src/resources.js"
 
 type Feed = { readonly room: string; readonly push: (text: string) => void; stops: number }
 type Wire = {
@@ -51,7 +52,7 @@ function wire(hooks: Hooks = {}) {
   }
 }
 
-const line = f.resource("line", f.data<Wire>)
+const line = r.resource("line", f.data<Wire>)
 type Room = { readonly log: readonly string[]; readonly muted?: boolean }
 const note = (room: Room, text: string): Room => ({ ...room, log: [...room.log, text] })
 const room = f.machine(
@@ -61,19 +62,19 @@ const room = f.machine(
       leave: "out",
       mute: f.stay((room) => ({ ...room, muted: true })),
       refresh: f.stay((room) => note(room, "refresh")),
-      feed: line.watch<string>()((line, { push }) => line.listen("room", push), {
+      feed: r.watch(line, f.data<string>)((line, { push }) => line.listen("room", push), {
         key: () => "room",
         each: f.stay(note),
       }),
       hint: f.stay((room, text: string) => f.start({ typing: text }, room)),
-      typing: line.call((line, { input }) => line.hint(input), {
+      typing: r.call(line)((line, { input }) => line.hint(input), {
         input: f.data<string>,
         when: ({ muted }) => !muted,
         done: f.stay(note),
         unavailable: "ignore",
       }),
       post: f.stay((room, text: string) => f.start({ write: text }, room)),
-      write: line.call((line, { input, signal }) => line.post(input, signal), {
+      write: r.call(line)((line, { input, signal }) => line.post(input, signal), {
         input: f.data<string>,
         key: (text) => text,
         done: f.stay(note),
@@ -85,7 +86,7 @@ const room = f.machine(
 )
 const upload = f.machine("sending", {
   sending: {
-    send: line.run((line, { signal }) => line.post("file", signal), {
+    send: r.run(line)((line, { signal }) => line.post("file", signal), {
       done: f.to("sent", (_, receipt) => receipt),
       fail: f.to("failed", (_, { kind }) => kind),
     }),
@@ -94,13 +95,13 @@ const upload = f.machine("sending", {
   failed: f.data<string>,
 })
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
-const enter = (line: Supply<Wire>, run?: "observed") =>
+const enter = (line: r.Supply<Wire>, run?: "observed") =>
   f.actor(room, { resources: { line }, ...(run && { run }) })
 const log = (app: ReturnType<typeof enter>) => app.get().data?.log
 
 /** A supply that counts who follows it, and lets a test decide when its commit has landed. */
 function screen(value: Wire) {
-  const source = f.slot(value)
+  const source = r.slot(value)
   const waiting: ((ok: boolean) => void)[] = []
   let followers = 0
   return {
@@ -120,7 +121,7 @@ function screen(value: Wire) {
 }
 
 it("tells one loan from the next, even when the same object is lent again", () => {
-  const lines = f.slot<Wire>()
+  const lines = r.slot<Wire>()
   const app = enter(lines)
   const [one, two] = [wire(), wire()]
   const first = lines.attach(one.lent)
@@ -148,7 +149,7 @@ it("silences every borrower before the first of them cleans up", () => {
       for (const app of apps) app.attempt("post", "late")
     },
   })
-  const lines = f.slot<Wire>()
+  const lines = r.slot<Wire>()
   const detach = lines.attach(one.lent)
   apps.push(enter(lines), enter(lines))
   detach()
@@ -162,7 +163,7 @@ it("silences every borrower before the first of them cleans up", () => {
 
 it("finishes a setup that lends something else, and cleans it up once before the next", () => {
   const order: string[] = []
-  const lines = f.slot<Wire>()
+  const lines = r.slot<Wire>()
   const next = wire({ start: () => order.push("next starts") })
   const one = wire({
     start(feed) {
@@ -182,7 +183,7 @@ it("finishes a setup that lends something else, and cleans it up once before the
 })
 
 it("starts only on the last loan when a cleanup lends one too", () => {
-  const lines = f.slot<Wire>()
+  const lines = r.slot<Wire>()
   const [middle, last] = [wire(), wire()]
   const one = wire({
     stop(feed) {
@@ -200,7 +201,7 @@ it("starts only on the last loan when a cleanup lends one too", () => {
 })
 
 it("checks a waiting message against the loan again when its turn comes", () => {
-  const lines = f.slot<Wire>()
+  const lines = r.slot<Wire>()
   const [one, two] = [wire(), wire()]
   lines.attach(one.lent)
   const app = enter(lines)
@@ -218,7 +219,7 @@ it("checks a waiting message against the loan again when its turn comes", () => 
 })
 
 it("loses a request whose reply had not arrived, and never sends it to the next loan", async () => {
-  const lines = f.slot<Wire>()
+  const lines = r.slot<Wire>()
   const [one, two] = [wire(), wire()]
   lines.attach(one.lent)
   const app = enter(lines)
@@ -232,7 +233,7 @@ it("loses a request whose reply had not arrived, and never sends it to the next 
 })
 
 it("still hears of a loss when another step comes first", () => {
-  const lines = f.slot<Wire>()
+  const lines = r.slot<Wire>()
   const detach = lines.attach(wire().lent)
   const app = enter(lines)
   app.attempt("post", "a")
@@ -252,7 +253,7 @@ it("does not repeat a lost request when the last subscriber leaves before the ma
     {
       sending: f.on(f.data<number>, {
         poke: f.stay((count) => count + 1),
-        send: line.run((line, { signal }) => line.post("file", signal), {
+        send: r.run(line)((line, { signal }) => line.post("file", signal), {
           key: () => 0,
           done: "sent",
           fail: "failed",
@@ -262,7 +263,7 @@ it("does not repeat a lost request when the last subscriber leaves before the ma
       failed: {},
     },
   )
-  const lines = f.slot<Wire>()
+  const lines = r.slot<Wire>()
   const detach = lines.attach(one.lent)
   const app = f.actor(waiting, { run: "observed", resources: { line: lines } })
   const leave = app.subscribe(() => {
@@ -277,7 +278,7 @@ it("does not repeat a lost request when the last subscriber leaves before the ma
 })
 
 it("keeps the answer of a call that ends its own loan", () => {
-  const lines = f.slot<Wire>()
+  const lines = r.slot<Wire>()
   const one = wire({ hint: () => detach() })
   const detach = lines.attach(one.lent)
   const app = enter(lines)
@@ -308,10 +309,10 @@ it("tells nobody about a corrected call that had nothing to act on", () => {
   const machine = f.machine("bad", {
     bad: {
       check: f.stay(() => f.start("show", undefined)),
-      show: line.call((line) => line.hint("bad"), { when: () => false }),
+      show: r.call(line)((line) => line.hint("bad"), { when: () => false }),
     },
   })
-  const app = f.actor(machine, { onError, resources: { line: f.slot<Wire>() } })
+  const app = f.actor(machine, { onError, resources: { line: r.slot<Wire>() } })
   app.attempt("check")
   expect(onError).not.toHaveBeenCalled()
 })
@@ -330,7 +331,7 @@ it("forgets a call when what it was to show never appears, while other work wait
 
 it("lets a moment pass while nothing is lent, and says what was not sent", () => {
   const onError = vi.fn()
-  const lines = f.slot<Wire>()
+  const lines = r.slot<Wire>()
   const app = f.actor(room, { onError, resources: { line: lines } })
   app.attempt("hint", "typing")
   expect(onError).not.toHaveBeenCalled()
@@ -344,7 +345,7 @@ it("lets a moment pass while nothing is lent, and says what was not sent", () =>
 
 it("does not save up calls for the next subscriber", () => {
   const one = wire()
-  const app = enter(f.slot(one.lent), "observed")
+  const app = enter(r.slot(one.lent), "observed")
   app.attempt("hint", "before")
   app.attempt("post", "before")
   const leave = app.subscribe(() => {})
@@ -359,7 +360,7 @@ it("does not save up calls for the next subscriber", () => {
 
 it("finishes each started call while nobody observes, and posts none of them twice", async () => {
   const one = wire()
-  const app = enter(f.slot(one.lent), "observed")
+  const app = enter(r.slot(one.lent), "observed")
   const leave = app.subscribe(() => {})
   app.attempt("post", "a")
   app.attempt("post", "b")
@@ -403,7 +404,7 @@ it("finishes a request while nobody observes, and then lets go of the supply", a
 })
 
 it("hears of a loss while nobody observes", () => {
-  const lines = f.slot<Wire>()
+  const lines = r.slot<Wire>()
   const detach = lines.attach(wire().lent)
   const app = f.actor(upload, { run: "observed", resources: { line: lines } })
   app.subscribe(() => {})()
@@ -416,7 +417,7 @@ it("ends work in a child with its parent, and expires the calls of a paused one"
   const parent = f.machine("open", { open: { close: "shut", room: child(room) }, shut: {} })
   const app = f.actor(parent, {
     run: "observed",
-    children: { room: { resources: { line: f.slot(one.lent) } } },
+    children: { room: { resources: { line: r.slot(one.lent) } } },
   })
   const leave = app.subscribe(() => {})
   const inner = app.children.room!
@@ -432,7 +433,7 @@ it("ends work in a child with its parent, and expires the calls of a paused one"
 
 it("does not start later what an endless turn asked for", () => {
   const one = wire()
-  const app = f.actor(room, { maxSteps: 5, resources: { line: f.slot(one.lent) } })
+  const app = f.actor(room, { maxSteps: 5, resources: { line: r.slot(one.lent) } })
   const leave = app.subscribe(() => void app.attempt("refresh"))
   expect(() => app.attempt("post", "a")).toThrow(f.FeedbackLoop)
   leave()
@@ -453,7 +454,7 @@ it("stops from inside a cleanup, and releases everything once", () => {
 })
 
 it("lets go of a supply that ends the actor while it subscribes", () => {
-  const lines = f.slot(wire().lent)
+  const lines = r.slot(wire().lent)
   let left = 0
   let stop = () => {}
   const app = f.actor(room, {
@@ -493,13 +494,192 @@ it("stops following a supply when a pending call expires at delivery", () => {
   const model = f.machine("editing", {
     editing: {
       hint: f.stay(() => f.start("send", undefined)),
-      send: line.call((wire) => wire.hint("typing"), { when: () => false }),
+      send: r.call(line)((wire) => wire.hint("typing"), { when: () => false }),
     },
   })
   const app = f.actor(model, { resources: { line: lines } })
   app.attempt("hint")
   expect(lines.followers()).toBe(1)
   lines.land()
+  expect(lines.followers()).toBe(0)
+  app.stop()
+})
+
+it("lets a subscription fail without a route, until its loan ends", () => {
+  const onError = vi.fn()
+  const fails: ((cause: unknown) => void)[] = []
+  const model = f.machine("on", {
+    on: { feed: r.watch(line)((_, { fail }) => void fails.push(fail), {}) },
+  })
+  const lines = r.slot(wire().lent)
+  f.actor(model, { onError, resources: { line: lines } })
+  fails[0]!("cut")
+  lines.attach(wire().lent)
+  fails[0]!("late")
+  fails[1]!("cut again")
+  expect(onError.mock.calls).toEqual([["cut"], ["cut again"]])
+})
+
+it("starts the work of the state first, then the calls in the order of the step", () => {
+  const order: string[] = []
+  const tool = r.resource("tool", f.data<(name: string) => void>)
+  const model = f.machine("idle", {
+    idle: { go: f.to("on", () => f.start({ last: 1, first: 2 }, undefined)) },
+    on: {
+      first: call((n: number) => void order.push("first " + n)),
+      last: r.call(tool)((use) => use("last"), { input: f.data<number> }),
+      feed: r.watch(tool)((use) => use("feed"), {}),
+    },
+  })
+  const app = f.actor(model, {
+    resources: { tool: r.slot((name: string) => void order.push(name)) },
+  })
+  app.view.send.go?.()
+  expect(order).toEqual(["feed", "last", "first 2"])
+})
+
+it("asks the supply again for work that another start brings along", () => {
+  const one = wire()
+  const lines = screen(one.lent)
+  const model = f.machine(
+    { state: "asking", data: 0 },
+    {
+      asking: f.on(f.data<number>, {
+        ask: f.stay((count) => f.start("send", count)),
+        send: r.call(line)((wire) => wire.hint("sent"), { done: f.to("open", () => undefined) }),
+      }),
+      open: { feed: r.watch(line)((wire) => wire.listen("room", () => {}), {}) },
+    },
+  )
+  const app = f.actor(model, { resources: { line: lines } })
+  app.attempt("ask")
+  lines.land()
+  expect(app.get().state).toBe("open")
+  // The screen has not shown the new state yet.
+  expect(one.open()).toEqual([])
+  lines.land()
+  expect(one.open()).toEqual(["room"])
+})
+
+it("waits for the cleanup of a lost subscription, even when its reader leaves and returns meanwhile", () => {
+  const order: string[] = []
+  const lines = r.slot<Wire>()
+  const next = wire({ start: () => order.push("next starts") })
+  const one = wire({
+    stop() {
+      leave()
+      app.subscribe(() => {})
+      order.push("one stopped")
+    },
+  })
+  lines.attach(one.lent)
+  const app = enter(lines, "observed")
+  const leave = app.subscribe(() => {})
+  lines.attach(next.lent)
+  expect(order).toEqual(["one stopped", "next starts"])
+  expect(next.open()).toEqual(["room"])
+})
+
+it("ends a call that replied as soon as nobody looks, not after the next step", async () => {
+  const one = wire()
+  const app = f.actor(room, {
+    resources: { line: r.slot(one.lent) },
+    run: "observed",
+    onError: () => leave(),
+  })
+  const leave = app.subscribe(() => {})
+  app.attempt("post", "a")
+  one.posts[0]!.signal.addEventListener("abort", () => aborted.push(app.get().data))
+  const aborted: unknown[] = []
+  one.posts[0]!.reject("offline")
+  await tick()
+  // Its failure leaves while the reply is on its way, so the abort comes before the step.
+  expect(aborted).toEqual([{ log: [] }])
+  expect(log(app)).toEqual(["a failed"])
+})
+
+it("releases a call whose synchronous reply the step limit discarded", () => {
+  const lines = screen(wire().lent)
+  // The call finishes in the same turn as its event.
+  const { settle: _settle, ...supply } = lines
+  const model = f.machine("on", {
+    on: {
+      go: f.stay(() => f.start("send", undefined)),
+      send: r.call(line)((wire) => wire.hint("a"), { done: "off" }),
+    },
+    off: {},
+  })
+  const app = f.actor(model, { resources: { line: supply }, maxSteps: 1 })
+  expect(() => app.attempt("go")).toThrow(f.FeedbackLoop)
+  expect(app.get().state).toBe("on")
+  expect(lines.followers()).toBe(0)
+  app.stop()
+})
+
+it("drops a call still waiting for a commit when a later turn hits its step limit", () => {
+  const one = wire()
+  const lines = screen(one.lent)
+  const model = f.machine("on", {
+    on: {
+      go: f.stay(() => f.start("send", undefined)),
+      send: r.call(line)((wire) => wire.hint("a")),
+      loop: f.stay(),
+    },
+  })
+  const app = f.actor(model, { resources: { line: lines }, maxSteps: 3 })
+  app.attempt("go")
+  const leave = app.subscribe(() => void app.attempt("loop"))
+  expect(() => app.attempt("loop")).toThrow(f.FeedbackLoop)
+  leave()
+  lines.land()
+  expect(one.hints).toEqual([])
+  expect(lines.followers()).toBe(0)
+  app.stop()
+})
+
+it("reports a loss at acceptance even before the replacement notification arrives", async () => {
+  const one = wire()
+  const lines = r.slot(one.lent)
+  let withdraw = false
+  let connected = true
+  const app = f.actor(upload, {
+    resources: {
+      line: {
+        ...lines,
+        get() {
+          return connected ? one.lent : undefined
+        },
+        publication() {
+          const value = connected ? one.lent : undefined
+          // The owner withdraws after the first read, before the queued reply gets its turn.
+          if (withdraw) connected = false
+          return value
+        },
+      },
+    },
+  })
+  withdraw = true
+  one.posts[0]!.resolve("too late")
+  await tick()
+  expect(app.get()).toEqual({ state: "failed", data: "lost" })
+  expect(one.posts[0]!.signal.aborted).toBe(true)
+  app.stop()
+})
+
+it("stops following a lost call even when only the actor handles its error", () => {
+  const lines = screen(wire().lent)
+  const model = f.machine("on", {
+    on: {
+      go: f.stay(() => f.start("send", undefined)),
+      send: r.call(line)((wire, { signal }) => wire.post("file", signal)),
+    },
+  })
+  const errors: unknown[] = []
+  const app = f.actor(model, { resources: { line: lines }, onError: (cause) => errors.push(cause) })
+  app.attempt("go")
+  lines.land()
+  lines.attach(wire().lent)
+  expect(errors).toHaveLength(1)
   expect(lines.followers()).toBe(0)
   app.stop()
 })

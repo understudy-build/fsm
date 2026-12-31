@@ -382,7 +382,7 @@ try {
     read(file)
       .replaceAll("../src/index.js", "@understudy-build/fsm")
       .replace(
-        /\.\.\/src\/(react|solid|vue|svelte|compose|activities|workflow)\.js/g,
+        /\.\.\/src\/(react|solid|vue|svelte|compose|activities|resources|workflow)\.js/g,
         "@understudy-build/fsm/$1",
       )
       .replaceAll("../src/verify.js", "@understudy-build/fsm/verify")

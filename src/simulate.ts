@@ -1,6 +1,7 @@
 import type { Plan, Services } from "./activity.js"
 import { observers, session as createSession, type Key, type Options } from "./actor.js"
 import type { Loans } from "./borrow.js"
+import type { Ask } from "./call.js"
 import type { ChildKey, ChildKeyed, ChildNames, Member } from "./child.js"
 import { virtualClock } from "./clock.js"
 import type { Deliver, Ways } from "./direct.js"
@@ -809,13 +810,16 @@ export function play<S extends Snapshot, E extends Event, O, R, T, I, P extends 
       runs: root
         .live()
         .sort((a, b) => a.run.turn! - b.run.turn!)
-        .map(({ run: { plan, key, done, due }, path }) => ({
-          path,
-          name: plan.name,
-          // The data decides any other key.
-          key: Object(key) === key ? key : undefined,
-          left: done || due === undefined ? undefined : due - clock.now,
-        })),
+        .map(({ run: { plan, key, done, due }, path }) => {
+          const own = plan.asked ? (key as Ask).key : key
+          return {
+            path,
+            name: plan.name,
+            // The data decides any other key.
+            key: Object(own) === own ? own : undefined,
+            left: done || due === undefined ? undefined : due - clock.now,
+          }
+        }),
       subscribed: !!leave,
       stopped: !session[observers].lifetime,
     }),

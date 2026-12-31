@@ -1,25 +1,21 @@
 import {
-  activation,
   home,
-  keyOf,
   reply,
+  select,
   takeWatch,
   type Choice,
   type Context,
   type Field,
   type Match,
-  type Need,
   type Outcome,
   type Provider,
   type Spec,
   type WatchPlan,
-  implementation,
 } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { BatchFailure, Item } from "./batch.js"
 import { expand } from "./graph.js"
 import { manage } from "./lifetime.js"
-import { select, take } from "./loan.js"
 import { bind, runtime, invalid, message, type IsVoid } from "./model.js"
 import { perKey } from "./select.js"
 import { schedule, type Host, type Launch, type Launcher } from "./work.js"
@@ -128,12 +124,14 @@ function attachCleanup(
     signal,
     report,
     notify,
-    fail,
+    current,
+    onError,
   }: {
     signal: AbortSignal
     report: (cause: unknown) => void
     notify: <A>(handle: (value: A) => void, value: A) => void
-    fail: (cause: unknown) => void
+    current: () => boolean
+    onError: (cause: unknown) => void
   },
 ) {
   function settle(value: unknown) {
@@ -148,7 +146,11 @@ function attachCleanup(
     "then" in result &&
     typeof result.then === "function"
   ) {
-    void Promise.resolve(result).then(settle, fail).catch(report)
+    void Promise.resolve(result)
+      .then(settle, (cause: unknown) => {
+        if (current()) onError(cause)
+      })
+      .catch(report)
   } else settle(result)
 }
 
@@ -174,15 +176,11 @@ function startWatch(
   const { host, launch, id, push, reject } = options
   const { signal, run } = launch
   const { opts, get, report, notify } = host
+  // A run that borrows outlasts its loans, and each of them has a signal of its own.
   const current = () => !run.over && !signal.aborted
-  // Without a route for it, a failure goes to `onError`.
-  const fail = (cause: unknown) => {
-    if (current()) (reject ?? report)(cause)
-  }
   const channel: Record<string, unknown> = {
     ...(id !== undefined && { id }),
     signal,
-    fail,
     get: readVisit(signal, current, () => get().data),
   }
   if (push) {
@@ -190,29 +188,30 @@ function startWatch(
     channel.after = (ms: number, value?: unknown) =>
       schedule(ms, { signal, clock: opts?.clock, fire: () => push(value) })
   }
-  // Borrowed work finds what it holds here.
-  Object.defineProperty(channel, activation, { value: run })
+  if (reject) channel.fail = reject
+  const onError = reject ?? report
   try {
     attachCleanup(fn(input, channel), {
       signal,
       report,
       notify,
-      fail,
+      current,
+      onError,
     })
   } catch (cause) {
-    fail(cause)
+    if (current()) onError(cause)
   }
 }
 
-function bindWatch(this: WatchPlan, host: Host): Launcher {
+export const bindWatch = function (this: WatchPlan, host: Host): Launcher {
   const { control } = host
-  const { name, keys, each, fail } = this
-  const fn = control ? undefined : takeWatch(host, this)
+  const { name, input, keys, each, fail } = this
+  const fn = control ? undefined : takeWatch(host, name)
   return (data, launch) => {
     const { signal, send, run } = launch
     // A keyed watch runs once per key, and tags its replies with it.
     const id = keys && (run.key as Key)
-    const arg = keys ? id : take(this, data)
+    const arg = keys ? id : input === undefined ? data : select(data, input)
     const push = each
       ? (value?: unknown) => {
           if (!run.over) send(message(each, keys ? { id, value } : value), true)
@@ -271,15 +270,6 @@ export function watch<S, const I extends KeysArg<S>, const R>(
 >
 export function watch(first?: unknown, second?: unknown): unknown {
   if (first === undefined) return watch
-  return stream(first, second)
-}
-
-/** A watch that brings its own runner takes what it borrows with it. */
-export function stream(
-  first: unknown,
-  second?: unknown,
-  own?: { readonly runner: unknown; readonly needs: Need },
-) {
   const keyed = typeof first === "string" || typeof first === "function"
   const keys =
     typeof first === "string"
@@ -287,7 +277,11 @@ export function stream(
       : typeof first === "function"
         ? (first as (data: unknown) => Iterable<Key>)
         : undefined
-  const spec = keyed ? second : first
+  return stream(keyed ? second : first, { keys, [bind]: bindWatch })
+}
+
+export function stream(spec: unknown, binding: Pick<WatchPlan, "keys" | "needs" | typeof bind>) {
+  const { keys } = binding
   const job = spec as {
     when?: (data: unknown) => boolean
     key?: (data: unknown) => unknown
@@ -298,7 +292,7 @@ export function stream(
     fail?: Outcome
   }
   if (!job || typeof job !== "object") invalid("Watch needs a configuration object")
-  if (keyed && ("input" in job || "key" in job || "match" in job))
+  if (keys && ("input" in job || "key" in job || "match" in job))
     invalid("Keyed watches accept only when, each and fail")
   if (job.each !== undefined && job.match !== undefined)
     invalid("Watch accepts either each or match, not both")
@@ -318,7 +312,11 @@ export function stream(
       }
       if (fail) reply(context, { event: fail, carries: false, choice: job.fail! })
       if (scope?.size) return
-      const { input, when } = job
+      const {
+        input,
+        when,
+        key = input === undefined ? undefined : (data: unknown) => select(data, input),
+      } = job
       jobs.push(
         Object.freeze({
           ...home(context),
@@ -326,12 +324,10 @@ export function stream(
           name,
           kind: "watch",
           [runtime]: manage,
-          [bind]: bindWatch,
-          ...(own && { needs: own.needs, [implementation]: own.runner }),
+          ...binding,
           input,
-          key: keyOf(job, own?.needs.at),
+          key,
           when,
-          keys,
           each,
           fail,
         }),

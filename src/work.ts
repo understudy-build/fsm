@@ -13,7 +13,8 @@ import type { Key } from "./actor.js"
 import type { Call, Loans } from "./borrow.js"
 import type { Bindings, ChildNames, Member, RawChildNames } from "./child.js"
 import type { CheckFields, Known, StartFault, Stores } from "./direct.js"
-import type { Run } from "./lifetime.js"
+import type { Start } from "./edge.js"
+import type { Job, Run } from "./lifetime.js"
 import type { Machine } from "./machine.js"
 import type {
   CheckNames,
@@ -27,8 +28,9 @@ import type {
   Transition,
   Variant,
 } from "./model.js"
+import type { Runs } from "./select.js"
 import type { Supply } from "./slot.js"
-import type { Live } from "./tree.js"
+import type { Handles, Live } from "./tree.js"
 import type { WatchRunner } from "./watch.js"
 
 export type Notify = <A>(listener: (value: A) => void, value: A) => void
@@ -284,6 +286,16 @@ export interface Host {
   readonly control: Control | undefined
   readonly report: (cause: unknown) => void
   readonly notify: Notify
+  readonly handles: Handles
+  readonly running: () => boolean
+}
+
+/** What work may ask of the scheduler that runs it. */
+export interface Scheduler {
+  /** Start a run, unless it started, ended or has to wait for its turn. */
+  readonly begin: (run: Run) => void
+  /** Deliver for a run. Once `stale`, even a reply that waits for its turn counts for nothing. */
+  readonly replies: (run: Run, stale?: (stream?: true) => boolean) => Launch["send"]
 }
 
 export interface Launch {
@@ -291,11 +303,22 @@ export interface Launch {
   readonly signal: AbortSignal
   /** A stream can reply many times. Any other reply spends the run. */
   readonly send: (event: Event, stream?: true) => void
-  /** Spend the run without a reply. */
-  readonly end: () => void
+  /** Hears that the run is spent without a reply. */
+  readonly end?: () => void
 }
+/** Hears of each commit once it replaced the runs. They start in the order of the map. */
+export type Commit = {
+  readonly after: (() => void)[]
+  readonly runs: Runs<Job, Run>
+  readonly starts: readonly Start[] | undefined
+}
+export type Binding = { readonly host: Host; readonly scheduler: Scheduler }
 /** Start one run of a job. */
-export type Launcher = (data: unknown, launch: Launch) => void
+export type Launcher = ((data: unknown, launch: Launch) => void) & {
+  /** Whether the run cannot start yet. Whoever holds it back begins it again. */
+  readonly hold?: (run: Run) => boolean
+  readonly committed?: (commit: Commit) => void
+}
 
 export interface Control {
   /** Keep the actor from beginning any work of its own. */

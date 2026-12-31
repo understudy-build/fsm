@@ -1,9 +1,11 @@
 import { expect, it, vi } from "vitest"
 
 import { playback, type Video } from "../examples/playback.js"
+import { call } from "../src/activities.js"
 import { child, group, parallel } from "../src/compose.js"
 import * as f from "../src/index.js"
 import * as persist from "../src/persist.js"
+import * as r from "../src/resources.js"
 import { when } from "../src/workflow.js"
 
 /** A thing that records each use and settles only when the test says so. */
@@ -24,18 +26,18 @@ function device(name = "one") {
   }
 }
 type Device = ReturnType<typeof device>
-const tool = f.resource("tool", f.data<Device>)
+const tool = r.resource("tool", f.data<Device>)
 const scoped = ({ signal }: { signal: AbortSignal }) => ({ signal, runId: "" })
-const act = tool.call((tool, scope) => tool.use(scope.input, scope), { input: f.data<string> })
+const act = r.call(tool)((tool, scope) => tool.use(scope.input, scope), { input: f.data<string> })
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
 
-const faults = f.data<{ readonly fault: f.Fault }>
+const faults = f.data<{ readonly fault: r.Fault }>
 const upload = (onLoss?: "fail" | "restart") =>
   f.machine("idle", {
     idle: { save: f.to("saving", (_, file: string) => file) },
     saving: f.on(f.data<string>, {
       cancel: "idle",
-      send: tool.run((tool, scope) => tool.use(scope.input, scope), {
+      send: r.run(tool)((tool, scope) => tool.use(scope.input, scope), {
         ...(onLoss && { onLoss }),
         done: f.to("saved", (_, receipt) => receipt),
         fail: f.to("failed", (_, fault) => ({ fault })),
@@ -46,7 +48,7 @@ const upload = (onLoss?: "fail" | "restart") =>
   })
 
 it("runs a request once the resource arrives, and tells a refusal from a loss", async () => {
-  const tools = f.slot<Device>()
+  const tools = r.slot<Device>()
   const app = f.actor(upload(), { resources: { tool: tools } })
   app.attempt("save", "a")
   const one = device()
@@ -67,7 +69,7 @@ it("runs a request once the resource arrives, and tells a refusal from a loss", 
 
 it("repeats a request that asks for it, under the same run ID", async () => {
   const [one, two] = [device("one"), device("two")]
-  const tools = f.slot(one)
+  const tools = r.slot(one)
   const app = f.actor(upload("restart"), { resources: { tool: tools } })
   app.attempt("save", "a")
   tools.attach(two)
@@ -81,7 +83,7 @@ it("repeats a request that asks for it, under the same run ID", async () => {
 })
 
 it("starts nothing for a state that ended before the resource came", () => {
-  const tools = f.slot<Device>()
+  const tools = r.slot<Device>()
   const app = f.actor(upload(), { resources: { tool: tools } })
   app.attempt("save", "a")
   app.attempt("cancel")
@@ -95,7 +97,7 @@ it("keeps work that a group shares while its pages change, and ends it with the 
     pages: group(
       { list: { open: "detail" }, detail: { back: "list", close: "done" } },
       {
-        follow: tool.watch()((tool, scope) => void tool.use("follow", scoped(scope)), {}),
+        follow: r.watch(tool)((tool, scope) => void tool.use("follow", scoped(scope)), {}),
         ping: f.stay((_, text: string) => f.start({ beat: text }, undefined)),
         beat: act,
       },
@@ -103,7 +105,7 @@ it("keeps work that a group shares while its pages change, and ends it with the 
     done: {},
   })
   const one = device()
-  const app = f.actor(pages, { resources: { tool: f.slot(one) } })
+  const app = f.actor(pages, { resources: { tool: r.slot(one) } })
   app.attempt("ping", "hi")
   app.attempt("open")
   expect(one.uses.map(({ input, signal }) => [input, signal.aborted])).toEqual([
@@ -120,7 +122,7 @@ it("lets the latest call win, and keeps calls with different keys apart", async 
     {
       on: f.on(f.data<readonly string[]>, {
         go: f.stay((log, text: string) => f.start({ act: text }, log)),
-        act: tool.call((tool, scope) => tool.use(scope.input, scope), {
+        act: r.call(tool)((tool, scope) => tool.use(scope.input, scope), {
           input: f.data<string>,
           key: (text) => text[0],
           done: f.stay((log, value) => [...log, value]),
@@ -129,7 +131,7 @@ it("lets the latest call win, and keeps calls with different keys apart", async 
     },
   )
   const one = device()
-  const app = f.actor(machine, { resources: { tool: f.slot(one) } })
+  const app = f.actor(machine, { resources: { tool: r.slot(one) } })
   for (const text of ["a1", "b1", "a2"]) app.attempt("go", text)
   expect(one.uses.map(({ signal }) => signal.aborted)).toEqual([true, false, false])
   for (const use of one.uses) use.resolve(String(use.input))
@@ -142,7 +144,7 @@ it("runs a call without a resource through the same rules", async () => {
   const machine = f.machine("on", {
     on: {
       copy: f.stay(() => f.start({ write: "text" }, undefined)),
-      write: f.call(async (text: string) => {
+      write: call(async (text: string) => {
         throw new Error("No " + text)
       }),
     },
@@ -159,10 +161,10 @@ it("reports a call that nothing can take when the machine has no answer to it", 
   const machine = f.machine("on", {
     on: {
       go: f.stay(() => f.start("act", undefined)),
-      act: tool.call((tool) => tool.name),
+      act: r.call(tool)((tool) => tool.name),
     },
   })
-  const app = f.actor(machine, { onError, resources: { tool: f.slot<Device>() } })
+  const app = f.actor(machine, { onError, resources: { tool: r.slot<Device>() } })
   app.attempt("go")
   expect((onError.mock.calls[0]![0] as Error).message).toBe('Nothing lends "tool" to "act"')
 })
@@ -174,11 +176,11 @@ it("does not lose a call that finished before the resource went", () => {
     {
       on: f.on(f.data<string>, {
         go: f.stay((name) => f.start("read", name)),
-        read: tool.call((tool) => tool.name, { done: f.stay((_, name) => name) }),
+        read: r.call(tool)((tool) => tool.name, { done: f.stay((_, name) => name) }),
       }),
     },
   )
-  const tools = f.slot<Device>()
+  const tools = r.slot<Device>()
   const detach = tools.attach(device("one"))
   const app = f.actor(machine, { onError, resources: { tool: tools } })
   app.attempt("go")
@@ -202,7 +204,7 @@ it("starts a call from an automatic rule after the state changed", () => {
     },
   )
   const one = device()
-  const app = f.actor(machine, { resources: { tool: f.slot(one) } })
+  const app = f.actor(machine, { resources: { tool: r.slot(one) } })
   app.attempt("add")
   app.attempt("add")
   expect(one.uses.map(({ input }) => input)).toEqual(["full"])
@@ -213,7 +215,7 @@ it("resumes the work of a state and never repeats a call", () => {
     on: {
       go: f.stay(() => f.start({ act: "call" }, undefined)),
       act,
-      hold: tool.run((tool, scope) => tool.use("hold", scope), {
+      hold: r.run(tool)((tool, scope) => tool.use("hold", scope), {
         done: f.to("off", () => undefined),
         fail: f.to("off", () => undefined),
       }),
@@ -222,7 +224,7 @@ it("resumes the work of a state and never repeats a call", () => {
   })
   const codec = persist.tree(machine)
   const one = device()
-  const app = f.actor(machine, { resources: { tool: f.slot(one) } })
+  const app = f.actor(machine, { resources: { tool: r.slot(one) } })
   app.attempt("go")
   const saved = codec.save(app)
   if (saved.status !== "ok") throw new Error("Not saved")
@@ -230,14 +232,14 @@ it("resumes the work of a state and never repeats a call", () => {
   const restored = codec.restore(saved.value)
   if (restored.status !== "ok") throw new Error("Not restored")
   const two = device()
-  const next = f.actor(machine, { restore: restored.value, resources: { tool: f.slot(two) } })
+  const next = f.actor(machine, { restore: restored.value, resources: { tool: r.slot(two) } })
   expect(two.uses.map(({ input, runId }) => [input, runId])).toEqual([["hold", one.uses[0]!.runId]])
   next.stop()
 })
 
 it("lends one supply to a parent, its child and each of its regions", () => {
   const listen = (name: string) =>
-    tool.watch()((tool, scope) => void tool.use(name, scoped(scope)), {})
+    r.watch(tool)((tool, scope) => void tool.use(name, scoped(scope)), {})
   const leaf = f.machine("on", { on: { hear: listen("child") } })
   const left = f.machine("on", { on: { left: listen("left") } })
   const right = f.machine("on", { on: { right: listen("right") } })
@@ -246,7 +248,7 @@ it("lends one supply to a parent, its child and each of its regions", () => {
     over: {},
   })
   const one = device()
-  const tools = f.slot(one)
+  const tools = r.slot(one)
   const app = f.actor(machine, {
     resources: { tool: tools },
     children: {
@@ -284,7 +286,7 @@ function video() {
 
 it("plays, seeks and pauses, and drops a play that the user paused first", async () => {
   const { element, log, plays } = video()
-  const app = f.actor(playback, { resources: { video: f.slot(element) } })
+  const app = f.actor(playback, { resources: { video: r.slot(element) } })
   app.attempt("play")
   app.attempt("seek", 30)
   expect(element.currentTime).toBe(30)

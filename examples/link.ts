@@ -1,4 +1,5 @@
-import * as f from "@understudy-build/fsm"
+import type * as f from "@understudy-build/fsm"
+import * as r from "@understudy-build/fsm/resources"
 import * as v from "valibot"
 
 import type { Message, Receipt, Wire } from "./room.js"
@@ -69,7 +70,7 @@ function open(send: (frame: object) => void) {
 
 /** Keep one connection open and lend it to any number of rooms. Only `stop` closes it for good. */
 export function connect({ dial, clock }: { dial: Dial; clock: f.Clock }) {
-  const connection = f.slot<Wire>()
+  const connection = r.slot<Wire>()
   let end: () => void
   function start() {
     let state: "dialing" | "open" | "closed" = "dialing"
@@ -110,7 +111,7 @@ export function connect({ dial, clock }: { dial: Dial; clock: f.Clock }) {
   }
   start()
   return {
-    connection: connection satisfies f.Supply<Wire>,
+    connection: connection satisfies r.Supply<Wire>,
     stop: () => end(),
   }
 }

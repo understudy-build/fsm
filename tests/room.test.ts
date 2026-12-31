@@ -3,6 +3,7 @@ import { expect, it } from "vitest"
 import { connect, type Dial } from "../examples/link.js"
 import { room, type Message, type Receipt, type Wire } from "../examples/room.js"
 import * as f from "../src/index.js"
+import * as r from "../src/resources.js"
 import { explore, simulate, virtualClock } from "../src/verify.js"
 
 type Frame = { readonly type: string; readonly room?: string; readonly id?: string }
@@ -200,7 +201,7 @@ it.each(["{", "null", '{"type":"sent"}', '{"type":"moved","id":"m1"}'])(
 )
 
 it("cannot tell what became of a message when the wire itself fails", async () => {
-  const connection = f.slot<Wire>({
+  const connection = r.slot<Wire>({
     listen: () => () => {},
     typing: () => {},
     post: () => Promise.reject(new Error("Socket is closing")),
@@ -229,7 +230,7 @@ function careless() {
 
 it("ignores callbacks that a borrowed connection keeps after it was replaced", () => {
   const { wire, receivers } = careless()
-  const connection = f.slot(wire)
+  const connection = r.slot(wire)
   const app = f.actor(room, { resources: { connection } })
   app.attempt("enter", "a")
   connection.attach(careless().wire)
@@ -239,7 +240,7 @@ it("ignores callbacks that a borrowed connection keeps after it was replaced", (
 
 it("treats the same wire attached again as another connection", async () => {
   const { wire, receivers, answers } = careless()
-  const connection = f.slot(wire)
+  const connection = r.slot(wire)
   const app = f.actor(room, { resources: { connection } })
   app.attempt("enter", "a")
   app.attempt("post", message("m1"))
@@ -256,7 +257,7 @@ it("treats the same wire attached again as another connection", async () => {
 })
 
 it("takes back only its own connection", () => {
-  const connection = f.slot<Wire>()
+  const connection = r.slot<Wire>()
   const app = f.actor(room, { resources: { connection } })
   app.attempt("enter", "a")
   const [one, two] = [careless(), careless()]

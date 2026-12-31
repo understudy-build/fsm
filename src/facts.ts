@@ -1,6 +1,6 @@
 import { choose, start, type Branches, type Slot } from "./branches.js"
 import { decision, skip } from "./edge.js"
-import { read, type Targets } from "./graph.js"
+import type { Targets } from "./graph.js"
 import {
   finished,
   label,
@@ -410,7 +410,9 @@ export function jobs(scope: Scope, prefix = ""): Job[] {
       found.push({ name, kind, live: true, due, says: `timer${of} due ${when}: ${next}` })
       continue
     }
-    const test = plan.when && guard(plan.when, data)
+    // The state does not ask for a call, so only what it borrows for holds its condition.
+    const when = plan.when ?? plan.needs?.when
+    const test = when && guard(when, data)
     const why = job
       ? `it ${kind === "timer" ? "fired" : "replied"} since ${state} was entered`
       : test && !test.passes
@@ -558,8 +560,6 @@ function branches(scope: Scope, event: Event): Choice[] {
   const rows: Choice["rows"][number][] = []
   let decided = false
   let selected: readonly Targets[number][] | undefined
-  let input = event.data
-  let previous
   for (const target of targets) {
     const { to, map, resume } = target
     const name = to === null ? "stay" : `to ${to}`
@@ -576,11 +576,7 @@ function branches(scope: Scope, event: Event): Choice[] {
           rows.push({ name, result: "skipped: the result belongs to another branch" })
           continue
         }
-        if (map?.[read] !== previous) {
-          previous = map?.[read]
-          input = previous ? previous(data, event.data) : event.data
-        }
-        const value = map?.(data, input)
+        const value = map?.(data, event.data)
         const verdict = (value as { [decision]?: unknown } | null | undefined)?.[decision]
         decided = value !== skip
         result = !decided

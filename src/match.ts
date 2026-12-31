@@ -1,6 +1,5 @@
 import type { Label } from "./activity.js"
 import { skip, type Route } from "./edge.js"
-import { read } from "./graph.js"
 import type { Case, Discriminant } from "./model.js"
 
 type Handler = (value: never) => unknown
@@ -54,19 +53,31 @@ export function match(subject: object, cases: Record<string, unknown>): unknown 
     if (!Object.hasOwn(handlers, label)) throw new TypeError(`Missing handler for "${label}"`)
     return handlers[label]!(subject)
   }
-  // Mappers survive nesting and private task replies. The graph shares the result only for this step.
-  return Object.entries(cases).map(([label, arm]) => {
+  // Mappers survive nesting and private task replies, so they share the decision among themselves. It
+  // lasts until an arm takes it or the last one passes, and answers only for the same step.
+  const decide = subject as unknown as (data: unknown, payload: unknown) => Tagged
+  let decided:
+    | { readonly data: unknown; readonly payload: unknown; readonly result: Tagged }
+    | undefined
+  return Object.entries(cases).map(([label, arm], index, { length }) => {
     const route =
       typeof arm === "string"
         ? { to: arm, map: undefined }
         : (arm as Route<unknown, unknown, string | null, unknown>)
     return {
       to: route.to,
-      map: Object.assign(
-        (data: unknown, result: Tagged) =>
-          result.kind === label ? route.map?.(data, result) : skip,
-        { [read]: subject },
-      ),
+      map(data: unknown, payload: unknown) {
+        const known =
+          index && decided && Object.is(decided.data, data) && Object.is(decided.payload, payload)
+            ? decided
+            : { data, payload, result: decide(data, payload) }
+        const last = index === length - 1
+        decided = undefined
+        const value = known.result.kind === label ? route.map?.(data, known.result) : skip
+        // The mapper can take another step of this machine, which leaves its own decision behind.
+        decided = value === skip && !last ? known : undefined
+        return value
+      },
     }
   })
 }

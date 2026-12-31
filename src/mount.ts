@@ -30,11 +30,11 @@ function validate(plans: readonly Plan[], host: Pick<Host, "opts" | "control">) 
   )
   for (const plan of plans) {
     if ("needs" in plan && plan.needs) takeSupply(host, plan.needs.name)
-    if (plan.kind === "task") {
+    else if (plan.kind === "task") {
       takeTask(host, plan)
       if (plan.release) takeTask(host, { name: plan.release })
     } else if (plan.kind === "watch") {
-      takeWatch(host, plan)
+      takeWatch(host, plan.name)
     } else if ("members" in plan) {
       for (const { model, name } of plan.members) {
         validate(model.plans, { opts: children[name], control: undefined })

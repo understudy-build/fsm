@@ -1,12 +1,14 @@
+import { call } from "../src/activities.js"
 import { child, group, nest } from "../src/compose.js"
 import * as f from "../src/index.js"
+import * as r from "../src/resources.js"
 import { simulate } from "../src/verify.js"
 
 type Link = { readonly send: (text: string) => Promise<number> }
-const link = f.resource("link", f.data<Link>)
-const row = f.resource("row", { key: f.data<number>, value: f.data<{ focus: () => void }> })
-const links = f.slot<Link>()
-const rows: f.Supply<{ focus: () => void }, number> = {
+const link = r.resource("link", f.data<Link>)
+const row = r.resource("row", { key: f.data<number>, value: f.data<{ focus: () => void }> })
+const links = r.slot<Link>()
+const rows: r.Supply<{ focus: () => void }, number> = {
   get: () => undefined,
   subscribe: () => () => {},
 }
@@ -16,7 +18,7 @@ const chat = f.machine(
   {
     on: f.on(f.data<{ sent: number }>, {
       say: f.stay((data, text: string) => f.start({ write: text }, data)),
-      write: link.call((link, { input }) => link.send(input), {
+      write: r.call(link)((link, { input }) => link.send(input), {
         input: f.data<string>,
         done: f.stay((_, sent) => ({ sent: sent satisfies number })),
         fail: f.stay((data, fault) => {
@@ -41,7 +43,7 @@ export function bindings() {
   // @ts-expect-error the machine names no such resource
   f.actor(chat, { resources: { link: links, wire: links } })
   // @ts-expect-error a slot of something else
-  f.actor(chat, { resources: { link: f.slot<number>() } })
+  f.actor(chat, { resources: { link: r.slot<number>() } })
   // @ts-expect-error the value itself has no lifetime
   f.actor(chat, { resources: { link: { send: async () => 1 } } })
   // @ts-expect-error calls bring their function, so the owner binds none
@@ -63,11 +65,11 @@ export function starts() {
   })
   f.machine("on", {
     // @ts-expect-error the call takes text
-    on: { go: f.stay(() => f.start({ ring: 1 }, undefined)), ring: f.call((text: string) => text) },
+    on: { go: f.stay(() => f.start({ ring: 1 }, undefined)), ring: call((text: string) => text) },
   })
   f.machine("on", {
     // @ts-expect-error the call needs its text
-    on: { go: f.stay(() => f.start("ring", undefined)), ring: f.call((text: string) => text) },
+    on: { go: f.stay(() => f.start("ring", undefined)), ring: call((text: string) => text) },
   })
   f.machine("on", {
     // @ts-expect-error a task runs with its state, so no step starts it
@@ -79,12 +81,12 @@ export function starts() {
   })
   f.machine("off", {
     // @ts-expect-error the destination has no such call, though another state does
-    off: { go: f.to("on", () => f.start("ring", undefined)), ring: f.call(() => {}) },
+    off: { go: f.to("on", () => f.start("ring", undefined)), ring: call(() => {}) },
     on: {},
   })
   f.machine("off", {
     off: { go: f.to("on", () => f.start("ring", undefined)) },
-    pages: group({ on: {} }, { ring: f.call(() => {}) }),
+    pages: group({ on: {} }, { ring: call(() => {}) }),
   })
   return names
 }
@@ -93,59 +95,59 @@ export function keyed() {
   const list = f.machine("on", {
     on: {
       go: f.stay((_, id: number) => f.start({ focus: id }, undefined)),
-      focus: row.call((row) => row.focus(), { input: f.data<number>, at: (id) => id }),
+      focus: r.call(row)((row) => row.focus(), { input: f.data<number>, at: (id) => id }),
     },
   })
   f.actor(list, { resources: { row: rows } })
   // @ts-expect-error one slot cannot tell rows apart
-  f.actor(list, { resources: { row: f.slot<{ focus: () => void }>() } })
+  f.actor(list, { resources: { row: r.slot<{ focus: () => void }>() } })
   // @ts-expect-error the call must say which row
-  row.call((row) => row.focus())
+  r.call(row)((row) => row.focus())
   // @ts-expect-error an option does not replace the key
-  row.call((row) => row.focus(), { input: f.data<number> })
+  r.call(row)((row) => row.focus(), { input: f.data<number> })
   // @ts-expect-error the key of a row is a number
-  row.call((row) => row.focus(), { input: f.data<string>, at: (id) => id })
+  r.call(row)((row) => row.focus(), { input: f.data<string>, at: (id) => id })
   // @ts-expect-error there is only one link
-  link.call((link, { input }) => link.send(input), { input: f.data<string>, at: (id) => id })
+  r.call(link)((link, { input }) => link.send(input), { input: f.data<string>, at: (id) => id })
   f.on(f.data<{ target: number; name: string }>, {
-    focus: row.run(async (row) => row.focus(), {
+    focus: r.run(row)(async (row) => row.focus(), {
       input: "target",
       at: (id) => id satisfies number,
       done: "off",
       fail: "off",
     }),
-    see: row.watch()((row) => row.focus(), { input: "target", at: (id) => id }),
+    see: r.watch(row)((row) => row.focus(), { input: "target", at: (id) => id }),
     // @ts-expect-error a name is no key of a row
-    miss: row.watch()((row) => row.focus(), { input: "name", at: (id) => id }),
+    miss: r.watch(row)((row) => row.focus(), { input: "name", at: (id) => id }),
   })
 }
 
 export function durations() {
   f.machine("on", {
     on: {
-      ask: link.run((link) => link.send("a"), {
+      ask: r.run(link)((link) => link.send("a"), {
         done: f.to("off", (_, sent) => sent satisfies number),
-        fail: f.to("lost", (_, fault) => fault satisfies f.Fault),
+        fail: f.to("lost", (_, fault) => fault satisfies r.Fault),
       }),
     },
     off: f.data<number>,
-    lost: f.data<f.Fault>,
+    lost: f.data<r.Fault>,
   })
   // @ts-expect-error a request that a state waits for can fail
-  link.run((link) => link.send("a"), { done: "off" })
+  r.run(link)((link) => link.send("a"), { done: "off" })
   // @ts-expect-error only fail or restart
-  link.run((link) => link.send("a"), { done: "off", fail: "off", onLoss: "wait" })
+  r.run(link)((link) => link.send("a"), { done: "off", fail: "off", onLoss: "wait" })
   // @ts-expect-error pushed values need somewhere to go
-  link.watch<number>()((_, { push }) => push(1), {})
+  r.watch(link, f.data<number>)((_, { push }) => push(1), {})
   // @ts-expect-error without a route there is nothing to push to
-  link.watch()((_, { push }) => push(), {})
+  r.watch(link)((_, { push }) => push(), {})
   // A subscription can always fail. Without a route the failure goes to onError.
-  link.watch()((_, { fail }) => fail("gone"), {})
+  r.watch(link)((_, { fail }) => fail("gone"), {})
   f.machine(
     { state: "on", data: { room: "" } },
     {
       on: f.on(f.data<{ room: string }>, {
-        hear: link.watch<number>()(
+        hear: r.watch(link, f.data<number>)(
           (link, { input, push, get, signal, after }) => {
             void link.send((input satisfies string) + get().room + signal.aborted)
             after(5, 1)
@@ -160,12 +162,12 @@ export function durations() {
   )
   f.on(f.data<{ room: string }>, {
     // @ts-expect-error the state has no such field
-    miss: link.watch<number>()((_, { push }) => push(1), { input: "rom", each: "off" }),
+    miss: r.watch(link, f.data<number>)((_, { push }) => push(1), { input: "rom", each: "off" }),
   })
 }
 
 type Editing = { readonly notice?: { readonly kind: "invalid" | "problem" } }
-const field = f.resource("field", f.data<{ focus: () => void }>)
+const field = r.resource("field", f.data<{ focus: () => void }>)
 
 /** What a call says about its moment: whether it still matters, and whether missing it is a failure. */
 export function moments() {
@@ -175,10 +177,10 @@ export function moments() {
       on: f.on(f.data<Editing>, {
         submit: f.stay(() => f.start("focus", { notice: { kind: "invalid" as const } })),
         type: f.stay((data, text: string) => f.start({ hint: text }, data)),
-        focus: field.call((field) => field.focus(), {
+        focus: r.call(field)((field) => field.focus(), {
           when: ({ notice }) => notice?.kind === "invalid",
         }),
-        hint: link.call((link, { input }) => link.send(input), {
+        hint: r.call(link)((link, { input }) => link.send(input), {
           input: f.data<string>,
           unavailable: "ignore",
           fail: f.stay((data, fault) => {
@@ -191,58 +193,58 @@ export function moments() {
     },
   )
   // Both kinds of work ask the actor for what they borrow.
-  f.actor(form, { resources: { field: f.slot<{ focus: () => void }>(), link: links } })
+  f.actor(form, { resources: { field: r.slot<{ focus: () => void }>(), link: links } })
   // @ts-expect-error the hint still needs a link, even when it may be empty
-  f.actor(form, { resources: { field: f.slot<{ focus: () => void }>() } })
+  f.actor(form, { resources: { field: r.slot<{ focus: () => void }>() } })
   f.on(f.data<Editing>, {
-    focus: field.call((field) => field.focus(), {
+    focus: r.call(field)((field) => field.focus(), {
       // @ts-expect-error the state stores no error
       when: ({ error }) => error,
     }),
   })
   // @ts-expect-error absence is a failure or ignored
-  field.call((field) => field.focus(), { unavailable: "wait" })
+  r.call(field)((field) => field.focus(), { unavailable: "wait" })
   // @ts-expect-error a request waits, so nothing can be unavailable to it
-  link.run((link) => link.send(""), { done: "off", fail: "off", unavailable: "ignore" })
+  r.run(link)((link) => link.send(""), { done: "off", fail: "off", unavailable: "ignore" })
   // @ts-expect-error a field cannot blur
-  field.call((field) => field.blur())
+  r.call(field)((field) => field.blur())
   // @ts-expect-error a call without an input receives none
-  link.call((link, { input }) => link.send(input))
+  r.call(link)((link, { input }) => link.send(input))
   // @ts-expect-error the call takes a number
-  link.call((link, { input }) => link.send(input), { input: f.data<number> })
+  r.call(link)((link, { input }) => link.send(input), { input: f.data<number> })
   f.machine("on", {
     // @ts-expect-error a call without an input takes none
-    on: { go: f.stay(() => f.start({ focus: 1 }, undefined)), focus: field.call(() => {}) },
+    on: { go: f.stay(() => f.start({ focus: 1 }, undefined)), focus: r.call(field)(() => {}) },
   })
   f.machine("on", {
     // @ts-expect-error a misspelled option
-    on: { focus: field.call((field) => field.focus(), { unavailabel: "ignore" }) },
+    on: { focus: r.call(field)((field) => field.focus(), { unavailabel: "ignore" }) },
   })
   f.machine("on", {
     // @ts-expect-error a call without a resource has nothing to miss
-    on: { ring: f.call(() => {}, { unavailable: "ignore" }) },
+    on: { ring: call(() => {}, { unavailable: "ignore" }) },
   })
 }
 
 /** A resource keeps its own name, even one that the machine uses for something else. */
 export function names() {
   type Lamp = { readonly blink: (times: number) => Promise<string> }
-  const signal = f.resource("signal", f.data<Lamp>)
-  const input = f.resource("input", f.data<Lamp>)
+  const signal = r.resource("signal", f.data<Lamp>)
+  const input = r.resource("input", f.data<Lamp>)
   const lamps = f.machine("on", {
     on: {
       go: f.stay(() => f.start({ flash: 2 }, undefined)),
-      flash: signal.call(
+      flash: r.call(signal)(
         (lamp, { signal, input }) => {
           signal satisfies AbortSignal
           return lamp.blink(input)
         },
         { input: f.data<number> },
       ),
-      glow: input.watch()((lamp, { signal }) => void lamp.blink(Number(signal.aborted)), {}),
+      glow: r.watch(input)((lamp, { signal }) => void lamp.blink(Number(signal.aborted)), {}),
     },
   })
-  const lamp = f.slot<Lamp>()
+  const lamp = r.slot<Lamp>()
   f.actor(lamps, { resources: { signal: lamp, input: lamp } })
   // @ts-expect-error the machine needs both
   f.actor(lamps, { resources: { signal: lamp } })
@@ -252,18 +254,21 @@ export function names() {
 export function parts() {
   type Reader = { readonly read: () => string }
   type Writer = { readonly write: (text: string) => void }
-  const reader = f.resource("file", f.data<Reader>)
-  const writer = f.resource("file", f.data<Writer>)
+  const reader = r.resource("file", f.data<Reader>)
+  const writer = r.resource("file", f.data<Writer>)
   const editor = f.machine("on", {
-    on: { load: reader.call((file) => file.read()), save: writer.call((file) => file.write("")) },
+    on: {
+      load: r.call(reader)((file) => file.read()),
+      save: r.call(writer)((file) => file.write("")),
+    },
   })
-  f.actor(editor, { resources: { file: f.slot<Reader & Writer>() } })
+  f.actor(editor, { resources: { file: r.slot<Reader & Writer>() } })
   // @ts-expect-error saving needs a file that it can write
-  f.actor(editor, { resources: { file: f.slot<Reader>() } })
+  f.actor(editor, { resources: { file: r.slot<Reader>() } })
 }
 
 export function nested() {
-  const say = link.call((link, { input }) => link.send(input), { input: f.data<string> })
+  const say = r.call(link)((link, { input }) => link.send(input), { input: f.data<string> })
   const tabs = f.machine("tabs", {
     tabs: nest("one", {
       one: { go: f.stay(() => f.start({ say: "hi" }, undefined)), say },
@@ -289,4 +294,57 @@ export function simulation() {
   sim.withdraw("wire")
   // @ts-expect-error the write returns a count
   sim.job("write").resolve("1")
+}
+
+/** The operator comes from the library. A resource is a name, so it offers no work of its own. */
+export function operators() {
+  link.name satisfies "link"
+  // @ts-expect-error a resource has no operations
+  link.call((link: Link) => link.send("a"))
+  // @ts-expect-error only a resource can be borrowed
+  r.call({ name: "link" })
+  // @ts-expect-error a slot is what the owner lends, not what the machine names
+  r.watch(links)
+  // @ts-expect-error a request needs both outcomes
+  r.run(link)((link) => link.send("a"))
+  // @ts-expect-error a resource comes on its own, and its work in a second call
+  r.run(link, { done: "off", fail: "off" })
+  // @ts-expect-error a borrowed request answers later
+  r.run(link)(() => 1, { done: "off", fail: "off" })
+  // @ts-expect-error a subscription returns its cleanup
+  r.watch(link)(() => 1, {})
+}
+
+/** Each operator reads the resource, the input and the result without an annotation. */
+export function inference() {
+  const every = f.machine("idle", {
+    idle: { open: f.to("on", (_, room: string) => ({ room, count: 0 })) },
+    on: f.on(f.data<{ room: string; count: number }>, {
+      greet: r.run(link)((link, { input, runId }) => link.send(input + (runId satisfies string)), {
+        input: "room",
+        done: f.to("off", (_, sent) => sent satisfies number),
+        fail: f.to("failed", (_, fault) => fault),
+      }),
+      feed: r.watch(link, f.data<{ text: string }>)(
+        (link, { input, push }) => void link.send(input).then(() => push({ text: input })),
+        {
+          input: "room",
+          each: f.stay((data, { text }) => ({ ...data, count: text.length })),
+        },
+      ),
+      say: f.stay((data, text: string) => f.start({ write: text }, data)),
+      write: r.call(link)((link, { input }) => link.send(input), {
+        input: f.data<string>,
+        done: f.stay((data, count) => ({ ...data, count })),
+      }),
+    }),
+    off: {},
+    failed: {},
+  })
+  f.actor(every, { resources: { link: links } })
+  const off: f.DataOf<typeof every, "off"> = 1
+  const failed: f.DataOf<typeof every, "failed"> = { kind: "lost" }
+  // @ts-expect-error the request returned a number
+  const wrong: f.DataOf<typeof every, "off"> = "1"
+  return [off, failed, wrong]
 }

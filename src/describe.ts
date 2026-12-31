@@ -178,7 +178,8 @@ function move(
 }
 
 function jobText(model: RuntimeModel, plan: Job): string {
-  const { kind, group, when, key } = plan
+  const { kind, group, key } = plan
+  const when = plan.when ?? plan.needs?.when
   const begins = group ? `on entry to ${groupOf(model, plan.from) ?? "its group"}` : "on entry"
   const unless = when ? `, only while ${code(when) || "its when passes"}` : ""
   if (kind === "timer") {

@@ -1,32 +1,21 @@
-import {
-  activation,
-  home,
-  implementation,
-  reply,
-  request,
-  single,
-  type Branches,
-  type CellValues,
-  type Choice,
-  type Context,
-  type Field,
-  type Kinds,
-  type Need,
-  type Outcome,
-  type Provider,
-  type Request,
-  type Spec,
-  type TaskPlan,
+import type {
+  Branches,
+  CellValues,
+  Choice,
+  Field,
+  Kinds,
+  Provider,
+  Request,
+  Spec,
 } from "./activity.js"
 import type { DataType } from "./author.js"
+import { ask } from "./call.js"
 import type { Route } from "./edge.js"
-import { expand } from "./graph.js"
-import { call as startCalls, lend } from "./lending.js"
-import { manage, type Run } from "./lifetime.js"
-import { blame } from "./loan.js"
-import { bind, invalid, message, runtime, type Fits, type Say } from "./model.js"
+import type { expand } from "./graph.js"
+import { calls, runs, watches } from "./lending.js"
+import type { Fits, Say } from "./model.js"
 import type { Supply } from "./slot.js"
-import { stream, type Stream, type WatchChannel } from "./watch.js"
+import type { Stream, WatchChannel } from "./watch.js"
 import type { TaskScope } from "./work.js"
 
 /**
@@ -72,6 +61,11 @@ type Mapped<S, V, D> = { readonly done: Route<NoInfer<S>, V, string | null, D> }
 
 type Doing<I, V> = (input: I, scope: TaskScope) => V | PromiseLike<V>
 /** Declare a one-off effect of a state. It starts when a step asks, instead of when the state is entered. */
+export function borrow<N extends string, V, K>(source: Resource<N, V, K>): Calling<N, V, K>
+export function borrow({ name }: Resource<string, unknown, unknown>): unknown {
+  return calls(name)
+}
+
 export function call<S, I, V>(run: Doing<I, V>): Call<S, I, V, {}>
 export function call<S, I, V, const D, const R>(
   run: Doing<I, V>,
@@ -82,65 +76,7 @@ export function call<S, I, V, const R>(
   spec: Spec<CallSpec<S, NoInfer<I>, NoInfer<V>, Failed<NoInfer<I>>>, R>,
 ): Call<S, I, V, R & Provider<{ failure: Failed<I> }>>
 export function call(run: unknown, spec?: unknown): unknown {
-  return declare(run, spec)
-}
-
-/** Run a job whose failures are typed. A call works on what its step gave it. */
-const bindFault: TaskPlan[typeof bind] = function (this: TaskPlan, host) {
-  const start = single.call(this, host)
-  const { asked, fail } = this
-  return (data, launch) => {
-    const { run, send } = launch
-    start(asked ? run.input : data, {
-      ...launch,
-      send(event, stream) {
-        const cause = event.data
-        send(
-          event.type === fail ? message(fail, blame(run, { kind: "failed", cause })) : event,
-          stream,
-        )
-      },
-    })
-  }
-}
-
-type Asked = {
-  when?: (data: unknown) => boolean
-  key?: (input: unknown) => unknown
-  done?: Outcome
-  fail?: Outcome
-}
-function declare(run: unknown, spec: unknown = {}, needs?: Need) {
-  if (typeof run !== "function") invalid("A call needs a function")
-  return {
-    kind: "call",
-    spec,
-    [expand](context: Context) {
-      const { name, scope, jobs } = context
-      const { when, key, done, fail } = spec as Asked
-      if (done !== undefined) reply(context, { event: name + ".done", carries: true, choice: done })
-      if (fail !== undefined)
-        reply(context, { event: name + ".fail", carries: false, choice: fail })
-      if (scope?.size) return
-      jobs.push(
-        Object.freeze({
-          ...home(context),
-          name,
-          kind: "task",
-          asked: startCalls,
-          ...(needs && { needs, when }),
-          [runtime]: manage,
-          [bind]: bindFault,
-          [implementation]: run,
-          input: undefined,
-          key,
-          done: done === undefined ? undefined : name + ".done",
-          fail: fail === undefined ? undefined : name + ".fail",
-          onUnsubscribe: "cancel",
-        }),
-      )
-    },
-  }
+  return ask(run, { spec })
 }
 
 type RunSpec<S, V> = {
@@ -165,20 +101,15 @@ type Input<S, F> = { readonly input?: F & Field<S> }
 type With<I> = { /** What the declaration selects with `input`. */ readonly input: I }
 type Cleanup = void | (() => void)
 
+declare const token: unique symbol
+
 /**
  * Something that a machine works with and never owns, such as a connection or a node on the page. Work
  * receives it first. All that the machine brings follows in a second argument.
  */
 export interface Resource<N extends string, V, K = never> {
   readonly name: N
-  /** Keep a subscription while the state lasts. Each replacement gets a subscription of its own. */
-  readonly watch: <Value = void>() => Hearing<N, V, K, Value> &
-    // Without `each` there is no push. Only a subscription that promises no values can leave it out.
-    ([Value] extends [void] ? Holding<N, V, K> : unknown)
-  /** Run one request while the state lasts. It waits until there is something to run it on. */
-  readonly run: Running<N, V, K>
-  /** Do one thing now, when a step starts it. It never waits: with nothing there it fails. */
-  readonly call: Calling<N, V, K>
+  readonly [token]: { readonly value: V; readonly key: K }
 }
 type Watched<S, Value, R, HasEach extends boolean, Needs> = Stream<
   S,
@@ -254,14 +185,6 @@ type Calling<N extends string, V, K> = {
   ): Call<S, I, V2, R & Provider<{ failure: Missed<I, U>; needs: Needed<N, V, K> }>>
 }
 
-type Scope = { readonly [activation]: Run }
-/** Give work what it borrows apart from its scope, so a resource can have any name. */
-function pass(work: unknown) {
-  if (typeof work !== "function") invalid("Borrowed work needs a function")
-  return (input: unknown, scope: Scope) =>
-    work(scope[activation].held!.value, Object.assign(scope, { input }))
-}
-
 /**
  * Name something that the owner of the actor lends under `resources`. Declare several under one name with
  * `{ key: f.data<Key>, value: f.data<Value> }`, and let each piece of work say which with `at`.
@@ -272,25 +195,20 @@ export function resource<const N extends string, V, K>(
   type: { readonly key: DataType<K>; readonly value: DataType<V> },
 ): Resource<N, V, K>
 export function resource(name: string): unknown {
-  const need = ({ at, onLoss = "fail", unavailable }: Partial<Need> = {}): Need => ({
-    name,
-    at,
-    onLoss,
-    unavailable,
-    lend,
-  })
-  return Object.freeze({
-    name,
-    watch: () => (work: unknown, spec: Partial<Need>) =>
-      stream(spec, undefined, { runner: pass(work), needs: need(spec) }),
-    run: (work: unknown, spec: Partial<Need>) =>
-      request(spec, {
-        bind: bindFault,
-        needs: need(spec),
-        service: { [implementation]: pass(work) },
-      }),
-    call: (work: unknown, spec?: Partial<Need>) => declare(pass(work), spec, need(spec)),
-  })
+  return Object.freeze({ name })
+}
+/** Keep a subscription while this state and the resource are both present. */
+export function watch<N extends string, V, K, Value = void>(
+  source: Resource<N, V, K>,
+  event?: DataType<Value>,
+): Hearing<N, V, K, Value> & ([Value] extends [void] ? Holding<N, V, K> : unknown)
+export function watch({ name }: Resource<string, unknown, unknown>): unknown {
+  return watches(name)
+}
+/** Wait for the resource and run a request for this visit. */
+export function run<N extends string, V, K>(source: Resource<N, V, K>): Running<N, V, K>
+export function run({ name }: Resource<string, unknown, unknown>): unknown {
+  return runs(name)
 }
 
 type NeedIn<C> = C extends { readonly spec: Provider<{ readonly needs: infer N }> } ? N : never

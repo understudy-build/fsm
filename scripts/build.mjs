@@ -66,6 +66,8 @@ const internal = [
   "listener",
   "Inbox",
   "waiting",
+  "hold",
+  "committed",
 ]
 
 rmSync("dist", { recursive: true, force: true })

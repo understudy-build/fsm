@@ -2,11 +2,13 @@ import type { Key } from "./actor.js"
 import type { Shape, State, DataType } from "./author.js"
 import type { Rule, Flow } from "./automatic.js"
 import type { Call } from "./borrow.js"
+import type { Asked } from "./call.js"
 import type { Child, Exit, Join, Completions, Parallel, RegionReplies, Results } from "./child.js"
 import type { Capture } from "./direct.js"
 import type {
   shape,
   Direct,
+  Start,
   ChoiceOk,
   Keys as UnionKeys,
   Late,
@@ -17,15 +19,15 @@ import type {
 } from "./edge.js"
 import { expand, choices, type Target } from "./graph.js"
 import { idOf } from "./id.js"
-import type { call, lend } from "./lending.js"
+import type { Need } from "./lending.js"
 import { manage, type Run } from "./lifetime.js"
-import { select, take } from "./loan.js"
 import {
   bind,
   runtime,
   rawBrowser,
   invalid,
   message,
+  plain,
   type All,
   type Case,
   type Discriminant,
@@ -45,7 +47,15 @@ import { install } from "./send.js"
 import type { Supply } from "./slot.js"
 import type { Node } from "./tree.js"
 import type { Stream, KeyedWatchKeys } from "./watch.js"
-import { catchUp, now, schedule, type Launcher, type Host, type Task } from "./work.js"
+import {
+  catchUp,
+  now,
+  schedule,
+  type Launcher,
+  type Host,
+  type Scheduler,
+  type Task,
+} from "./work.js"
 
 declare const process: { env: { NODE_ENV?: string } }
 
@@ -525,37 +535,30 @@ export type Select<Row, E, Fallback> = E extends {
     ? Selected<Row, N, "watch", V, Fallback>
     : Fallback
 
+/** What a selection knows apart from the data: the calls of its step, and the runs that can go on. */
+export type Asking = {
+  readonly starts: readonly Start[] | undefined
+  readonly prior: ReadonlyMap<unknown, unknown> | undefined
+}
 /** Where work runs, and how often. A group keeps it for as long as the machine stays inside. */
 export type Home = {
   readonly from: ReadonlySet<string>
   /** All of these states share it. Otherwise it belongs to one visit of one state. */
   readonly group: boolean
   /** One run for each of these. Without it a single run has the key of the plan. */
-  readonly items?: ((data: unknown) => readonly unknown[]) | undefined
+  readonly items?: ((data: unknown, at: Asking) => readonly unknown[]) | undefined
   /** An event from a caller starts it again. */
   readonly debounce?: true
 }
-/** What a job borrows, and which one when several share the name. */
-export type Need = {
-  readonly name: string
-  readonly at?: ((input: unknown) => unknown) | undefined
-  /** What losing it does to a job in flight. A watch always starts again. */
-  readonly onLoss: "fail" | "restart"
-  /** Whether a call that finds nothing is dropped without a failure. */
-  readonly unavailable?: "ignore" | undefined
-  readonly lend: typeof lend
-}
 type Job = Home & {
   readonly [runtime]: typeof manage
-  readonly [bind]: (host: Host) => Launcher
+  readonly [bind]: (host: Host, scheduler: Scheduler) => Launcher
   readonly name: string
   readonly key: ((data: unknown) => unknown) | undefined
   readonly when?: ((data: unknown) => boolean) | undefined
   readonly keys?: ((data: unknown) => Iterable<Key>) | undefined
-  /** What it borrows from the owner of the actor. Without it nothing holds back a start. */
+  /** What it borrows from the owner of the actor. */
   readonly needs?: Need | undefined
-  /** A step starts it. Without this the state does, for as long as the state lasts. */
-  readonly asked?: typeof call | undefined
   /** What the last subscriber leaving does. A run without it also survives its own reply. */
   readonly onUnsubscribe?: Lifetime | undefined
 }
@@ -565,24 +568,34 @@ export type TaskPlan = Job & {
   readonly kind: "task"
   readonly release?: string
   readonly input: string | undefined
-  /** A call can leave out either reply. */
+  readonly done: string
+  readonly fail: string
+  readonly each?: string | undefined
+  readonly asked?: never
+}
+/** A step starts it, and not the state. It can leave out either reply. */
+export type CallPlan = Job & {
+  readonly [implementation]: unknown
+  readonly kind: "task"
+  readonly asked: Asked
   readonly done: string | undefined
   readonly fail: string | undefined
-  readonly each?: string | undefined
+  readonly release?: never
+  readonly input?: never
+  readonly each?: never
 }
-/** A state keeps these running, so they always reply. */
-export type Replying = { readonly done: string; readonly fail: string }
 export type WatchPlan = Job & {
-  readonly [implementation]?: unknown
   readonly kind: "watch"
   readonly input: string | undefined
   readonly each: string | undefined
   readonly fail: string | undefined
+  readonly asked?: never
 }
 export type TimerPlan = Job & {
   readonly kind: "timer"
   readonly ms?: number
   readonly event: string
+  readonly asked?: never
 }
 export type ChildModel = { readonly plans: readonly Plan[]; readonly states: readonly string[] }
 export type ChildPlan = Home & {
@@ -608,7 +621,7 @@ export type ParallelPlan = {
   readonly members: readonly { readonly name: string; readonly model: ChildModel }[]
   readonly [runtime]?: never
 }
-export type Plan = TaskPlan | WatchPlan | TimerPlan | ChildPlan | ParallelPlan
+export type Plan = TaskPlan | CallPlan | WatchPlan | TimerPlan | ChildPlan | ParallelPlan
 
 export type Outcome = Choice<unknown, unknown>
 export type Row = Record<
@@ -639,7 +652,7 @@ export type Context = {
   state: string
   name: string
   timers: TimerPlan[]
-  jobs: (TaskPlan | WatchPlan | ChildPlan | ParallelPlan)[]
+  jobs: (TaskPlan | CallPlan | WatchPlan | ChildPlan | ParallelPlan)[]
   replies: Map<string, object>
   resolve?: (name: string) => string
 }
@@ -692,6 +705,14 @@ export function reply(context: Context, entry: Entry) {
       },
     }),
   )
+}
+
+// A missing field of a plain record selects undefined, never a property on Object.prototype.
+// A class instance or a Map keeps its getters on its own prototype.
+export function select(data: unknown, input: string): unknown {
+  return plain(data) && !Object.hasOwn(data, input)
+    ? undefined
+    : (data as Record<string, unknown>)[input]
 }
 
 // Keep literals on valid specs. An invalid input or key must not intersect
@@ -819,23 +840,12 @@ export function run(source: unknown, spec: unknown): unknown {
   return request(spec, { bind: bindTask, service: { [implementation]: source } })
 }
 
-/** The key of a job whose declaration has none. Another input or another loan is other work. */
-export function keyOf(
-  { key, input }: { key?: TaskPlan["key"]; input?: string | undefined },
-  at?: Need["at"],
-) {
-  if (key) return key
-  if (input !== undefined) return (data: unknown) => select(data, input)
-  return at
-}
-
 export function request(
   spec: unknown,
   options: {
-    needs?: Need
     bind: TaskPlan[typeof bind]
     release?: true
-    service?: Pick<TaskPlan, typeof implementation>
+    service?: Pick<TaskPlan, typeof implementation | "needs">
     unbound?: boolean
   },
 ) {
@@ -857,8 +867,11 @@ export function request(
       install(context)
       // A direct event can supply the input even when nothing else produces state data.
       if (options.service) context.flow.inferred.add(state)
-      const { input, when } = job
-      const { needs } = options
+      const {
+        input,
+        when,
+        key = input === undefined ? undefined : (data: unknown) => select(data, input),
+      } = job
       const done = name + ".done",
         fail = name + ".fail",
         each = job.each !== undefined ? name + ".each" : undefined
@@ -879,19 +892,14 @@ export function request(
           [bind]: options.bind,
           ...options.service,
           ...(options.release && { release: name + ".release" }),
-          ...(needs && { needs }),
           input,
           when,
-          key: keyOf(job, needs?.at),
+          key,
           done,
           fail,
           each,
-          // A pause releases a receipt. A write that cannot be retried must finish.
-          onUnsubscribe: options.release
-            ? undefined
-            : needs?.onLoss === "fail"
-              ? "finish"
-              : (job.onUnsubscribe ?? "cancel"),
+          // A resource stays held after its reply, and a pause releases it.
+          onUnsubscribe: options.release ? undefined : (job.onUnsubscribe ?? "cancel"),
         }),
       )
     },
@@ -998,11 +1006,7 @@ export function takeTask(
   return service
 }
 
-export function takeWatch(
-  { opts }: Pick<Host, "opts">,
-  { name, [implementation]: own }: Pick<WatchPlan, "name" | typeof implementation>,
-) {
-  if (own) return own as (input: unknown, channel: object) => unknown
+export function takeWatch({ opts }: Pick<Host, "opts">, name: string) {
   const watches = opts?.watch as Record<string, unknown> | undefined
   const fn = watches && Object.hasOwn(watches, name) ? watches[name] : undefined
   if (typeof fn !== "function") invalid(`Missing watch for "${name}"`)
@@ -1011,26 +1015,19 @@ export function takeWatch(
 
 export async function invoke(
   call: () => unknown,
-  reply: {
-    readonly resolve: (value: unknown) => void
-    readonly reject: (error: unknown) => void
-    /** Settle at once when there is no promise, so nothing can interrupt what already happened. */
-    readonly direct?: boolean
-  },
+  resolve: (value: unknown) => void,
+  reject: (error: unknown) => void,
 ) {
   let value: unknown
   try {
-    value = call()
-    if (!reply.direct || typeof (value as PromiseLike<unknown> | null)?.then === "function")
-      value = await value
+    value = await call()
   } catch (error) {
-    return reply.reject(error)
+    return reject(error)
   }
-  reply.resolve(value)
+  resolve(value)
 }
 
-/** The run behind the scope of a service. It is not enumerable. */
-export const activation = Symbol()
+const activation = Symbol()
 const define = Object.defineProperty
 // Every scope shares one getter, which keeps the object small.
 const runId = {
@@ -1040,33 +1037,23 @@ const runId = {
     return idOf(this[activation])
   },
 }
-function bindTask(this: TaskPlan, host: Host): Launcher {
+export const bindTask = function (this: TaskPlan, host: Host): Launcher {
   const { control, report } = host
-  const { name, asked, done, fail, each } = this
+  const { name, input, done, fail, each } = this
   const service = control ? undefined : takeTask(host, this)
-  return (data, { signal, send, run, end }) => {
-    const read = () => take(this, data)
-    const resolve = (value: unknown) => (done ? send(message(done, value)) : end())
-    function reject(cause: unknown) {
-      if (fail) return send(message(fail, cause))
-      if (signal.aborted) return
-      end()
-      report(cause)
-    }
+  return (data, { signal, send, run }) => {
+    const read = () => (input === undefined ? data : select(data, input))
+    const resolve = (value: unknown) => send(message(done, value))
+    const reject = (error: unknown) => send(message(fail, error))
     const push = each ? (value?: unknown) => send(message(each, value), true) : undefined
     if (control) return control.task({ name, input: read(), signal, push, resolve, reject })
-    const scope = define({ signal, ...(push && { push }) }, activation, {
-      value: run,
-    })
+    const scope = define({ signal, ...(push && { push }) }, activation, { value: run })
     define(scope, "runId", runId)
     // A getter can throw. The transition has already committed, so it fails like the service would.
-    void invoke(() => (service as Task<unknown, unknown, unknown>)(read(), scope as never), {
+    void invoke(
+      () => (service as Task<unknown, unknown, unknown>)(read(), scope as never),
       resolve,
       reject,
-      direct: !!asked,
-    }).catch(report)
+    ).catch(report)
   }
 }
-
-/** How a job with a function of its own runs. */
-export const single: TaskPlan[typeof bind] = bindTask

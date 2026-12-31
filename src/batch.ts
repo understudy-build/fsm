@@ -1,17 +1,16 @@
 import {
   invoke,
   request,
+  select,
   takeTask,
   type Choice,
   type Field,
   type Provider,
-  type Replying,
   type Request,
   type TaskPlan,
 } from "./activity.js"
 import { stay, to } from "./edge.js"
 import { idOf } from "./id.js"
-import { select } from "./loan.js"
 import { invalid, message } from "./model.js"
 import type { Host, Launcher } from "./work.js"
 
@@ -70,7 +69,7 @@ export function batch(
   // Equal lists of strings and integers have equal text, so they name the same run.
   const key =
     typeof read === "function" ? (data: unknown) => JSON.stringify(distinct(read(data))) : undefined
-  function bind(this: TaskPlan & Replying, host: Host): Launcher {
+  function bind(this: TaskPlan, host: Host): Launcher {
     const { control, report } = host
     const { name, done, fail } = this
     const service = control ? undefined : takeTask(host, this)
@@ -100,10 +99,9 @@ export function batch(
         }
         if (control) control.task({ name, item: id, input: id, signal: current, resolve, reject })
         else
-          void invoke(() => service!(id, { id, signal: current, runId }), {
-            resolve,
-            reject,
-          }).catch(report)
+          void invoke(() => service!(id, { id, signal: current, runId }), resolve, reject).catch(
+            report,
+          )
       }
     }
   }

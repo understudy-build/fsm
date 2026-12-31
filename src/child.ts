@@ -1,6 +1,7 @@
 import {
   home,
   reply,
+  select,
   type ChildPlan,
   type Choice,
   type Context,
@@ -17,7 +18,6 @@ import type { Item } from "./batch.js"
 import type { LoanOptions, Loans } from "./borrow.js"
 import type { Delivery, Emission, Refusal } from "./edge.js"
 import { choices, expand } from "./graph.js"
-import { select } from "./loan.js"
 import type { Machine, RuntimeModel } from "./machine.js"
 import {
   invalid,
