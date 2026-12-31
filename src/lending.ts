@@ -98,7 +98,7 @@ function connect(name: string, { host, scheduler: { begin, replies } }: Binding)
   const production = (rawBrowser ? "production" : process.env.NODE_ENV) === "production"
   const { report, get, handles, running } = host
   const supply = takeSupply(host, name)
-  const loans = new WeakMap<Run, Loan>()
+  const loans = new Map<Run, Loan>()
   let leave: (() => void) | undefined
   // What `settle` said, for the run that it lets begin.
   let landed: boolean | undefined
@@ -121,6 +121,8 @@ function connect(name: string, { host, scheduler: { begin, replies } }: Binding)
     leave = early
     try {
       const unsubscribe = supply.subscribe(() => {
+        // A commit dropped these and has yet to end them. The lender closes next, so they go first.
+        for (const [run, loan] of loans) if (run.over && !loan.holds()) run.controller?.abort()
         for (const run of borrowers())
           if (loans.has(run)) check(run)
           else begin(run)
@@ -190,6 +192,10 @@ function connect(name: string, { host, scheduler: { begin, replies } }: Binding)
     loans,
     check,
     release,
+    /** Forget what the runs of an earlier commit held, once they ended. */
+    forget() {
+      for (const run of loans.keys()) if (run.over) loans.delete(run)
+    },
     hold(run: Run) {
       if (run.plan.asked) run.interrupt = release
       // What this run does can start another, which has to ask `settle` for itself.
@@ -232,7 +238,7 @@ export function borrow<P extends Borrowed>(
     const { name, asked, kind, needs, fail } = this
     const { report, opts } = host
     const link = linkOf(needs!.name, { host, scheduler })
-    const { loans, check, release } = link
+    const { loans, check, release, forget } = link
 
     const launch = (data: unknown, given: Launch) => {
       const { run, signal } = given
@@ -285,6 +291,7 @@ export function borrow<P extends Borrowed>(
       hold: link.hold,
       committed: (commit: Commit) => {
         release(commit.after)
+        if (loans.size) commit.after.push(forget)
         order?.({ plan: this, host, scheduler }, commit)
       },
     })
