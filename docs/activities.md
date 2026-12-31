@@ -198,6 +198,7 @@ only matters at the moment the user asks.
 - An observed actor stops its watches on pause. A borrowed run with the default loss policy finishes its outstanding request, since repeating it might duplicate a write.
 - Declare many things under one name with `f.resource("row", { key: f.data<Key>, value: f.data<Value> })`. Each piece of work then says which one with `at`.
 - A pure step lists its calls in `step.starts` and runs none of them. `simulate(machine)` lends a stand-in, which `sim.withdraw("link")` and `sim.lend("link")` take and give back.
+- When one step ends both the lender and its borrowers, detach before you close the resource. The borrowers then clean up while it still works, whichever was declared first.
 - The borrower never closes a resource. Honour `signal`, because a reference that outlives its loan still works.
 
 ## Streams and subscriptions

@@ -684,3 +684,38 @@ it("stops following a lost call even when only the actor handles its error", () 
   expect(lines.followers()).toBe(0)
   app.stop()
 })
+
+const dialler = f.machine("on", { on: { dial: f.watch({}) } })
+const talk = f.resource("talk", f.data<(text: string) => void>)
+const editor = f.machine("open", {
+  open: {
+    lock: f.watch(talk)((say) => {
+      say("lock")
+      return () => say("unlock")
+    }, {}),
+  },
+})
+const link = child(dialler)
+const draft = child(editor)
+it.each([
+  ["before", f.machine("open", { open: { close: "closed", link, draft }, closed: {} })],
+  ["after", f.machine("open", { open: { close: "closed", draft, link }, closed: {} })],
+])("lets a borrower say goodbye when its lender is declared %s it", (_, page) => {
+  const heard: string[] = []
+  const line = f.slot<(text: string) => void>()
+  function dial() {
+    let live = true
+    const detach = line.attach((text) => void heard.push(live ? text : `lost ${text}`))
+    return () => {
+      detach()
+      live = false
+      heard.push("hang up")
+    }
+  }
+  const app = f.actor(page, {
+    children: { link: { watch: { dial } }, draft: { resources: { talk: line } } },
+  })
+  app.attempt("close")
+  expect(heard).toEqual(["lock", "unlock", "hang up"])
+  app.stop()
+})
