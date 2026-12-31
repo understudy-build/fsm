@@ -1,7 +1,9 @@
 import type { Spec, Provider } from "./activity.js"
-import { ask } from "./ask.js"
-import type { CallFault, Mapped, CallSpec } from "./borrow.js"
+import { ask, bindCall, line } from "./ask.js"
+import { isResource, loan, type CallFault, type Mapped, type CallSpec } from "./borrow.js"
 import type { expand } from "./graph.js"
+import type { Resource } from "./resource.js"
+import type { Calling } from "./resourceCall.js"
 import type { TaskScope } from "./work.js"
 
 type Failed<I> = Extract<CallFault<I>, { readonly kind: "failed" }>
@@ -18,6 +20,8 @@ export interface Call<in S, in I, out V, out R = unknown> {
 
 type Doing<I, V> = (input: I, scope: TaskScope) => V | PromiseLike<V>
 
+/** Start one call on the current resource when a step requests it with f.start. */
+export function call<N extends string, V, K>(source: Resource<N, V, K>): Calling<N, V, K>
 export function call<S, I, V>(run: Doing<I, V>): Call<S, I, V, {}>
 export function call<S, I, V, const D, const R>(
   run: Doing<I, V>,
@@ -28,5 +32,6 @@ export function call<S, I, V, const R>(
   spec: Spec<CallSpec<S, NoInfer<I>, NoInfer<V>, Failed<NoInfer<I>>>, R>,
 ): Call<S, I, V, R & Provider<{ failure: Failed<I> }>>
 export function call(run: unknown, spec?: unknown): unknown {
+  if (isResource(run)) return run[loan].call(run.name, { ask, bindCall, line })
   return ask(run, { spec })
 }

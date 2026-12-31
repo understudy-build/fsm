@@ -1,11 +1,11 @@
 import type { Provider, Spec } from "./activity.js"
-import { type Asked, ask, bindCall, line } from "./ask.js"
+import type { Asked } from "./ask.js"
 import type { With, CallFault, CallSpec, Key, Mapped } from "./borrow.js"
 import type { Call } from "./call.js"
 import type { DataType } from "./data.js"
 import { stands, miss, type Spec as LoanSpec, borrow, working } from "./lending.js"
 import { bind } from "./model.js"
-import type { Resource, Needed } from "./resource.js"
+import type { Needed } from "./resource.js"
 import type { TaskScope } from "./work.js"
 
 type Acting<V, I, V2> = (value: V, scope: TaskScope & With<NoInfer<I>>) => V2 | PromiseLike<V2>
@@ -23,7 +23,7 @@ type Asks<I, U> = {
   /** Drop the call when nothing is there, instead of failing. */
   readonly unavailable?: U
 }
-type Calling<N extends string, V, K> = {
+export type Calling<N extends string, V, K> = {
   <S, V2>(
     run: [K] extends [never] ? Acting<V, undefined, V2> : never,
   ): Call<S, undefined, V2, Provider<{ failure: CallFault<undefined>; needs: Needed<N, V, K> }>>
@@ -46,9 +46,10 @@ const giveUp: Asked = (run, { host, scheduler: { replies } }) => {
   }
 }
 
+type Runner = Pick<typeof import("./ask.js"), "ask" | "bindCall" | "line">
+
 /** Declare a one-off effect of a state. It starts when a step asks, instead of when the state is entered. */
-export function resourceCall<N extends string, V, K>(source: Resource<N, V, K>): Calling<N, V, K>
-export function resourceCall({ name }: Resource<string, unknown, unknown>): unknown {
+export function resourceCall(name: string, { ask, bindCall, line }: Runner) {
   return (work: unknown, spec: LoanSpec = {}): unknown => {
     const { at, when, unavailable } = spec
     return ask(work, {

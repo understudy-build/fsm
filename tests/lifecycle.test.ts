@@ -61,19 +61,19 @@ const room = f.machine(
       leave: "out",
       mute: f.stay((room) => ({ ...room, muted: true })),
       refresh: f.stay((room) => note(room, "refresh")),
-      feed: f.resourceWatch(line, f.data<string>)((line, { push }) => line.listen("room", push), {
+      feed: f.watch(line, f.data<string>)((line, { push }) => line.listen("room", push), {
         key: () => "room",
         each: f.stay(note),
       }),
       hint: f.stay((room, text: string) => f.start({ typing: text }, room)),
-      typing: f.resourceCall(line)((line, { input }) => line.hint(input), {
+      typing: f.call(line)((line, { input }) => line.hint(input), {
         input: f.data<string>,
         when: ({ muted }) => !muted,
         done: f.stay(note),
         unavailable: "ignore",
       }),
       post: f.stay((room, text: string) => f.start({ write: text }, room)),
-      write: f.resourceCall(line)((line, { input, signal }) => line.post(input, signal), {
+      write: f.call(line)((line, { input, signal }) => line.post(input, signal), {
         input: f.data<string>,
         key: (text) => text,
         done: f.stay(note),
@@ -85,7 +85,7 @@ const room = f.machine(
 )
 const upload = f.machine("sending", {
   sending: {
-    send: f.resourceRun(line)((line, { signal }) => line.post("file", signal), {
+    send: f.run(line)((line, { signal }) => line.post("file", signal), {
       done: f.to("sent", (_, receipt) => receipt),
       fail: f.to("failed", (_, { kind }) => kind),
     }),
@@ -252,7 +252,7 @@ it("does not repeat a lost request when the last subscriber leaves before the ma
     {
       sending: f.on(f.data<number>, {
         poke: f.stay((count) => count + 1),
-        send: f.resourceRun(line)((line, { signal }) => line.post("file", signal), {
+        send: f.run(line)((line, { signal }) => line.post("file", signal), {
           key: () => 0,
           done: "sent",
           fail: "failed",
@@ -308,7 +308,7 @@ it("tells nobody about a corrected call that had nothing to act on", () => {
   const machine = f.machine("bad", {
     bad: {
       check: f.stay(() => f.start("show", undefined)),
-      show: f.resourceCall(line)((line) => line.hint("bad"), { when: () => false }),
+      show: f.call(line)((line) => line.hint("bad"), { when: () => false }),
     },
   })
   const app = f.actor(machine, { onError, resources: { line: f.slot<Wire>() } })
@@ -493,7 +493,7 @@ it("stops following a supply when a pending call expires at delivery", () => {
   const model = f.machine("editing", {
     editing: {
       hint: f.stay(() => f.start("send", undefined)),
-      send: f.resourceCall(line)((wire) => wire.hint("typing"), { when: () => false }),
+      send: f.call(line)((wire) => wire.hint("typing"), { when: () => false }),
     },
   })
   const app = f.actor(model, { resources: { line: lines } })
@@ -508,7 +508,7 @@ it("lets a subscription fail without a route, until its loan ends", () => {
   const onError = vi.fn()
   const fails: ((cause: unknown) => void)[] = []
   const model = f.machine("on", {
-    on: { feed: f.resourceWatch(line)((_, { fail }) => void fails.push(fail), {}) },
+    on: { feed: f.watch(line)((_, { fail }) => void fails.push(fail), {}) },
   })
   const lines = f.slot(wire().lent)
   f.actor(model, { onError, resources: { line: lines } })
@@ -526,8 +526,8 @@ it("starts the work of the state first, then the calls in the order of the step"
     idle: { go: f.to("on", () => f.start({ last: 1, first: 2 }, undefined)) },
     on: {
       first: call((n: number) => void order.push("first " + n)),
-      last: f.resourceCall(tool)((use) => use("last"), { input: f.data<number> }),
-      feed: f.resourceWatch(tool)((use) => use("feed"), {}),
+      last: f.call(tool)((use) => use("last"), { input: f.data<number> }),
+      feed: f.watch(tool)((use) => use("feed"), {}),
     },
   })
   const app = f.actor(model, {
@@ -545,11 +545,11 @@ it("asks the supply again for work that another start brings along", () => {
     {
       asking: f.on(f.data<number>, {
         ask: f.stay((count) => f.start("send", count)),
-        send: f.resourceCall(line)((wire) => wire.hint("sent"), {
+        send: f.call(line)((wire) => wire.hint("sent"), {
           done: f.to("open", () => undefined),
         }),
       }),
-      open: { feed: f.resourceWatch(line)((wire) => wire.listen("room", () => {}), {}) },
+      open: { feed: f.watch(line)((wire) => wire.listen("room", () => {}), {}) },
     },
   )
   const app = f.actor(model, { resources: { line: lines } })
@@ -606,7 +606,7 @@ it("releases a call whose synchronous reply the step limit discarded", () => {
   const model = f.machine("on", {
     on: {
       go: f.stay(() => f.start("send", undefined)),
-      send: f.resourceCall(line)((wire) => wire.hint("a"), { done: "off" }),
+      send: f.call(line)((wire) => wire.hint("a"), { done: "off" }),
     },
     off: {},
   })
@@ -623,7 +623,7 @@ it("drops a call still waiting for a commit when a later turn hits its step limi
   const model = f.machine("on", {
     on: {
       go: f.stay(() => f.start("send", undefined)),
-      send: f.resourceCall(line)((wire) => wire.hint("a")),
+      send: f.call(line)((wire) => wire.hint("a")),
       loop: f.stay(),
     },
   })
@@ -672,7 +672,7 @@ it("stops following a lost call even when only the actor handles its error", () 
   const model = f.machine("on", {
     on: {
       go: f.stay(() => f.start("send", undefined)),
-      send: f.resourceCall(line)((wire, { signal }) => wire.post("file", signal)),
+      send: f.call(line)((wire, { signal }) => wire.post("file", signal)),
     },
   })
   const errors: unknown[] = []

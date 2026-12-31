@@ -18,7 +18,7 @@ const hall = f.machine("open", {
   open: {
     inner: child(room),
     greet: f.stay((_, text: string) => f.start({ ring: text }, undefined)),
-    ring: f.resourceCall(bell)(never, { input: f.data<string>, fail: "silent" }),
+    ring: f.call(bell)(never, { input: f.data<string>, fail: "silent" }),
   },
   silent: {},
 })
@@ -30,7 +30,7 @@ const list = f.machine(
   {
     on: f.on(f.data<readonly string[]>, {
       pick: f.stay((log, id: string) => f.start({ show: id }, log)),
-      show: f.resourceCall(row)(never, {
+      show: f.call(row)(never, {
         input: f.data<string>,
         at: (id) => id,
         key: (id) => id,

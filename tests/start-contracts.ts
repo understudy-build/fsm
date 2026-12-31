@@ -5,7 +5,7 @@ f.start(undefined, "focus")
 
 type Editor = { state: { idle: void; editing: void }; event: { edit: void } }
 const field = f.resource("field", f.data<{ focus(): void }>)
-const editing = { focus: f.resourceCall(field)((field) => field.focus()) }
+const editing = { focus: f.call(field)((field) => field.focus()) }
 const edit = f.machine<Editor>()({
   initial: "idle",
   states: {
@@ -28,7 +28,7 @@ f.machine<Editor>()({
 const player = f.resource("player", f.data<{ play(): Promise<void> }>)
 const playback = f.machine("starting", {
   starting: {
-    begin: f.resourceRun(player)((player) => player.play(), { done: "playing", fail: "blocked" }),
+    begin: f.run(player)((player) => player.play(), { done: "playing", fail: "blocked" }),
   },
   playing: {},
   blocked: {},

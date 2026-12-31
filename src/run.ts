@@ -1,6 +1,9 @@
 import type { Provider } from "./activity.js"
+import { loan } from "./borrow.js"
 import { type IsAny, invalid } from "./model.js"
 import { type Settings, type Options, type Operation, request, bindTask } from "./request.js"
+import type { Resource } from "./resource.js"
+import type { Running } from "./resourceRun.js"
 import { implementation } from "./service.js"
 import type { Request } from "./task.js"
 import type { Route } from "./to.js"
@@ -45,6 +48,10 @@ type RunSpec<R> = (unknown extends R
     : R & { readonly fail: never }) &
   Provider<{ bound: true }>
 
+// Infer the resource from the argument alone. Otherwise this overload also changes
+// how ordinary runs infer the data of an undeclared destination state.
+/** Wait for the resource and run a request for this visit. */
+export function run<N extends string, V, K>(source: Resource<N, V, K>): NoInfer<Running<N, V, K>>
 // Keep S visible in the return type so on(data<T>, ...) can supply it before
 // TypeScript checks an inline service. Otherwise I comes from the function.
 /** Bind an async service. A mapper in `done` or `match` knows its result, even of an inline service. */
@@ -86,7 +93,13 @@ export function run<I, V, const K extends string, const R, const M, const B exte
   spec: Operation<NoInfer<string extends K ? Parameter<K, I> : SelectedInput<K, I>>, V, R, M, B> &
     Selection<K, I, R>,
 ): Request<SelectedInput<K, I>, V, RunSpec<R>>
-export function run(source: unknown, spec: unknown): unknown {
-  if (typeof source !== "function") invalid("A task implementation must be a function")
+export function run(
+  source: Task<never, unknown> | Resource<string, unknown, unknown>,
+  spec?: unknown,
+): unknown {
+  if (typeof source !== "function") {
+    if (source?.[loan]) return source[loan].run(source.name, { request, bindTask })
+    invalid("Expected a function or resource")
+  }
   return request(spec, { bind: bindTask, service: { [implementation]: source } })
 }

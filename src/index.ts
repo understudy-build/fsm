@@ -24,6 +24,3 @@ export * from "./inspect.js"
 
 export * from "./resource.js"
 export * from "./slot.js"
-export { resourceCall } from "./resourceCall.js"
-export { resourceRun } from "./resourceRun.js"
-export { resourceWatch } from "./resourceWatch.js"

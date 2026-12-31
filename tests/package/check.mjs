@@ -749,7 +749,7 @@ try {
     export const chat = f.machine("online", {
       online: {
         post: f.stay((_, text: string) => f.start({ write: text }, undefined)),
-        write: f.resourceCall(link)((socket, {input}) => socket.send(input), {input: f.data<string>}),
+        write: f.call(link)((socket, {input}) => socket.send(input), {input: f.data<string>}),
         presence: f.watch({}),
       },
     })

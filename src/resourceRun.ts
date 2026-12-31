@@ -1,8 +1,7 @@
 import type { Choice, Field, Spec, Provider } from "./activity.js"
 import type { Fault, With, InputOf, Mapped, Key, Input } from "./borrow.js"
 import { type Spec as LoanSpec, keyed, borrow, working } from "./lending.js"
-import { request, bindTask } from "./request.js"
-import type { Needed, Resource } from "./resource.js"
+import type { Needed } from "./resource.js"
 import { implementation } from "./service.js"
 import type { Request } from "./task.js"
 import type { TaskScope } from "./work.js"
@@ -20,7 +19,7 @@ type RunSpec<S, V> = {
 }
 
 type Asking<V, I, V2> = (value: V, scope: TaskScope & With<I>) => PromiseLike<V2>
-type Running<N extends string, V, K> = {
+export type Running<N extends string, V, K> = {
   <S, V2, const D, const R, const F extends Field<S> = never>(
     run: Asking<V, InputOf<S, F>, V2>,
     spec: Mapped<S, V2, D> &
@@ -33,9 +32,10 @@ type Running<N extends string, V, K> = {
   ): Request<S, V2, R & Provider<{ bound: true; failure: Fault; needs: Needed<N, V, K> }>>
 }
 
+type Runner = Pick<typeof import("./request.js"), "request" | "bindTask">
+
 /** Wait for the resource and run a request for this visit. */
-export function resourceRun<N extends string, V, K>(source: Resource<N, V, K>): Running<N, V, K>
-export function resourceRun({ name }: Resource<string, unknown, unknown>): unknown {
+export function resourceRun(name: string, { request, bindTask }: Runner) {
   return (work: unknown, spec: LoanSpec): unknown => {
     const { at, onLoss = "fail" } = spec
     // A write that cannot be retried must finish, even when nobody looks.

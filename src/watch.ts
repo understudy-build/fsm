@@ -8,8 +8,12 @@ import {
 } from "./activity.js"
 import type { Key } from "./actor.js"
 import type { BatchFailure, Item } from "./batch.js"
+import { isResource, loan } from "./borrow.js"
+import type { DataType } from "./data.js"
 import type { expand } from "./graph.js"
 import { bind, type IsVoid } from "./model.js"
+import type { Resource } from "./resource.js"
+import type { Watching } from "./resourceWatch.js"
 import { type KeyedWatchKeys, type KeyedWatchSpec, stream, bindWatch } from "./stream.js"
 
 type KeyField<S> = {
@@ -102,6 +106,11 @@ export type WatchRunner<S, I, V, HasEach extends boolean, HasFail extends boolea
   channel: WatchChannel<S, V, HasEach, HasFail, K>,
 ) => WatchCleanup | PromiseLike<WatchCleanup>
 
+/** Subscribe while this state is active and resubscribe when the resource is replaced. */
+export function watch<N extends string, V, K, Value = void>(
+  source: Resource<N, V, K>,
+  event?: DataType<Value>,
+): Watching<N, V, K, Value>
 /** Declare a long-lived stream, subscription, or lifecycle effect in the machine table. */
 export function watch<V = void>(): Declare<V>
 export function watch<S, const R>(
@@ -136,6 +145,7 @@ export function watch<S, const I extends KeysArg<S>, const R>(
     }>
 >
 export function watch(first?: unknown, second?: unknown): unknown {
+  if (isResource(first)) return first[loan].watch(first.name, { stream, bindWatch })
   if (first === undefined) return watch
   const keyed = typeof first === "string" || typeof first === "function"
   const keys =

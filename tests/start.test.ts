@@ -26,7 +26,7 @@ it("runs a call on an initial automatic transition once per actor, never during 
         f.to("active", () => f.start("write", undefined)),
       ),
     },
-    active: { write: f.resourceCall(sink)((sink) => sink.write()) },
+    active: { write: f.call(sink)((sink) => sink.write()) },
   })
   let writes = 0
   const destination = f.slot({
@@ -49,7 +49,7 @@ it("keeps a resource named signal distinct from the cancellation signal", () => 
   const client = f.machine("ready", {
     ready: {
       submit: f.stay(() => f.start("write", undefined)),
-      write: f.resourceCall(signal)((wire, { signal }) => wire.send(signal)),
+      write: f.call(signal)((wire, { signal }) => wire.send(signal)),
     },
   })
   const signals: AbortSignal[] = []
@@ -79,7 +79,7 @@ it("reports an unavailable initial call before the first observer, without repla
     },
     active: {
       tick: f.stay(),
-      write: f.resourceCall(sink)((sink) => sink.write(), { fail: "missed" }),
+      write: f.call(sink)((sink) => sink.write(), { fail: "missed" }),
     },
     missed: {},
   })
