@@ -27,7 +27,7 @@ Use `import * as f from "@understudy-build/fsm"` for [all core operations](desig
 
 ## Integrate
 
-- [React](frameworks.md#build-a-form-in-react), [Vue](frameworks.md#vue), [Svelte](frameworks.md#svelte) and [Solid](frameworks.md#solid). [Choose who owns the work](frameworks.md#choose-what-survives-unmount) when a screen unmounts.
+- [React](frameworks.md#react), [Vue](frameworks.md#vue), [Svelte](frameworks.md#svelte) and [Solid](frameworks.md#solid). [Choose who owns the work](frameworks.md#choose-what-survives-unmount) when a screen unmounts.
 - [Backend handlers](persistence.md#persist-to-a-database-on-the-backend). Decode an event and commit the next snapshot with its outputs in one transaction.
 - [Coming from XState](from-xstate.md#quick-translation-map). Translate context, guards, invoked services and nested states.
 

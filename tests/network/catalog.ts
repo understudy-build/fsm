@@ -56,13 +56,14 @@ export type CatalogProps = { app: f.ActorOf<typeof catalog> } | { clock: f.Clock
 
 /** What each framework renders: a text box, the hits, a status and an alert with its button. */
 export function screen(view: f.ViewOf<typeof catalog>) {
+  const failed = f.select(view, "failed")
   return {
     query: view.state === "idle" ? "" : view.data.query,
-    hits: view.state === "ready" ? view.data.hits : [],
+    hits: f.select(view, "ready")?.data.hits ?? [],
     status: view.state === "loading" ? "Searching…" : "",
-    alert: view.state === "failed" ? view.data.message : "",
+    alert: failed?.data.message ?? "",
     type: (query: string) => void view.send.type(query),
-    retry: () => void (view.state === "failed" && view.send.retry()),
+    retry: () => void failed?.send.retry(),
   }
 }
 

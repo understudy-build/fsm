@@ -33,13 +33,13 @@ export function Editor({ id, initialText }: Document) {
     key: id,
     children: { draft: { tasks: draftWork(id) } },
   })
-  const { draft } = view.children
+  const active = f.select(view, open)
   const { preview, resume, close, reopen } = view.send
 
   return (
     <>
-      {draft && view.is(open) && (
-        <Draft key={id} initialText={initialText} mode={view.state} {...draft} />
+      {active?.children.draft && (
+        <Draft key={id} initialText={initialText} mode={active.state} {...active.children.draft} />
       )}
       {preview && <button onClick={() => preview()}>Preview</button>}
       {resume && <button onClick={() => resume()}>Resume writing</button>}

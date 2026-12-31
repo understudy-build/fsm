@@ -430,3 +430,43 @@ f.machine("a", {
   b: nest("y", { y: {} })({ pair: join({ first: [light, "on"], second: [light, "on"] }, "done") }),
   done: {},
 })
+
+export function selectViews(which: "idle" | "saving") {
+  const view = solid.useMachine(editor, { children: { draft: { tasks } } })()
+  const open = f.select(view, editor.groups.open)
+  if (open) {
+    open.state satisfies "writing" | "preview"
+    open.send.close()
+    // @ts-expect-error only closed can reopen
+    open.send.reopen()
+  }
+  const saving = f.select(open?.children.draft, "saving")
+  saving satisfies f.ViewOf<typeof drafts, "saving"> | undefined
+  saving?.data.queued?.trim()
+  saving?.send.edit({ draft: "new" })
+  // @ts-expect-error saves can only retry after a failure
+  saving?.send.retry()
+  // @ts-expect-error the child is optional and may be in a different state
+  void saving.data.current
+  const draft = f.select(view.children.draft, which)
+  if (draft) {
+    draft.state satisfies "idle" | "saving"
+    // @ts-expect-error the selected state might be idle
+    void draft.data.current
+  }
+  const active = f.select(react.useMachine(player), "active")
+  active?.send.pause()
+  active?.match({ "active.buffering": () => 1, otherwise: () => 2 })
+  // @ts-expect-error the prefix includes buffering and seeking too
+  active?.send.wait()
+  // @ts-expect-error the full name is active.playing
+  f.select(active, "playing")
+  // @ts-expect-error a flat group uses its membership object
+  f.select(view, "open")
+  // @ts-expect-error this group belongs to another machine
+  f.select(view, player.groups.active)
+  // @ts-expect-error snapshots have no view methods
+  f.select(editor.initial, "writing")
+  const games = react.useMachine(keyedDoor, { children: { draft: { tasks } } })
+  f.select(games.children.draft?.get("a"), "failed")?.send.retry()
+}

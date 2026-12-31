@@ -366,7 +366,7 @@ if (view.is("draft")) {
 app.stop()
 ```
 
-You can also await a task directly, as in the [React form](frameworks.md#build-a-form-in-react). The result then includes every possible outcome of the send.
+You can also await a task directly, as in the [post form](frameworks.md#build-a-form). The result then includes every possible outcome of the send.
 
 A send from an old view resolves its tasks as `"stale"`. So does a send whose own guard stops the actor, because no work was reserved yet.
 

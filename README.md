@@ -124,13 +124,13 @@ The **machine** defines which events each state accepts. The **actor** holds the
 
 Each entry starts a **visit**. Both searches enter `loading`, but `f.to("loading")` starts a fresh visit for Lyon. The actor aborts the previous lookup’s `AbortSignal` and drops late replies even if the service ignores the signal.
 
-A **view** captures data and actions for one visit. [Checking the state](docs/api.md#narrow-a-live-view) narrows both. A callback captured during the Paris visit returns `stale`. Read `app.view` again for Lyon’s actions. Use [`f.stay`](docs/api.md#re-enter-or-stay) to update data within a visit.
+A **view** captures data and actions for one visit. [Checking the state](docs/api.md#narrow-a-live-view) narrows both. To read the place only when the lookup succeeds, use [`f.select(app.view, "ready")?.data.place`](docs/api.md#select-a-view). A callback captured during the Paris visit returns `stale`. Read `app.view` again for Lyon’s actions. Use [`f.stay`](docs/api.md#re-enter-or-stay) to update data within a visit.
 
 A send returns a **step** immediately. `paris.status` tells you the actor accepted the search. `paris.tasks.lookup` tells you how its task ended. [Choose what to await](docs/work.md#choose-what-to-await) when a send starts several tasks or a workflow spans states.
 
 ## Where to go next
 
-- [Build a form](docs/frameworks.md#build-a-form-in-react), [queue edits during auto-save](docs/timing.md#auto-save-while-the-user-keeps-typing) or [restore a saved draft](docs/persistence.md#persist-to-localstorage-or-indexeddb).
+- [Build a form](docs/frameworks.md#build-a-form), [queue edits during auto-save](docs/timing.md#auto-save-while-the-user-keeps-typing) or [restore a saved draft](docs/persistence.md#persist-to-localstorage-or-indexeddb).
 - [Reproduce the search race](docs/testing.md#reproduce-a-race), [explain a stale click](docs/inspection.md#follow-one-send) or [open the visual inspector](docs/visual.md).
 - [Translate an XState machine](docs/from-xstate.md) or [browse all guides and imports](docs/README.md).
 

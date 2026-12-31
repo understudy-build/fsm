@@ -88,10 +88,13 @@ draft.view.send.edit?.({ draft: "Field notes" })
 // Switching between `writing` and `preview` stays inside `open` -> same child stays alive.
 screen.view.send.preview?.()
 console.log(screen.children.draft === draft) // true
+const open = f.select(screen.view, editor.groups.open)
+console.log(f.select(open?.children.draft, "editing")?.data.draft) // Field notes
 
 // Leaving `open` closes the child and revokes its handle.
 screen.view.send.close?.()
 console.log(screen.children.draft) // undefined
+console.log(f.select(screen.view, editor.groups.open)) // undefined
 
 screen.view.send.reopen?.()
 // Old child handle still reads its last state, but every send returns "stale".
@@ -307,7 +310,8 @@ const album = f.machine(
 
 const app = f.actor(album)
 // Keyed child handles and views are ReadonlyMaps keyed by ID.
-app.children.uploads?.get("beach.jpg")?.view.send.finish?.("/img/2")
+const beach = f.select(app.view.children.uploads?.get("beach.jpg"), "sending")
+beach?.send.finish("/img/2")
 console.log(app.get().data) // { files: ["pier.jpg"], urls: ["/img/2"] }
 console.log(app.children.uploads?.size) // 1
 app.stop()
