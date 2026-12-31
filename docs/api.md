@@ -81,6 +81,30 @@ Use [`view.match`](reference/matching.md) when every state needs its own handler
 - `view.is` and `view.accepts` narrow only for a literal name; passing a union variable returns a plain boolean.
 - `view.is` also accepts a [group](composition.md#share-a-child-across-states) (`view.is(editor.groups.open)`). Use `view.hasChild("approval")` before reading a [conditional child](composition.md#conditional-and-keyed-children).
 
+### Select a view
+
+Use `f.select(view, target)` when you need the narrowed view as a value. It returns the original view if `view.is(target)` succeeds and `undefined` if the view is missing or in another state. The result keeps its data, sends, children and methods.
+
+The [auto-save editor](../examples/editor.ts) has a draft child while the writer edits or previews a document. Read the queued text only during a save, or offer a retry only after a failure.
+
+```ts
+import * as f from "@understudy-build/fsm"
+
+import { editor } from "./editor.js"
+
+export function saveStatus(view: f.ViewOf<typeof editor>) {
+  const draft = view.children.draft
+  return {
+    queued: f.select(draft, "saving")?.data.queued,
+    failed: f.select(draft, "failed"),
+  }
+}
+```
+
+A [nested state](composition.md) accepts a leaf name such as `"active.playing"` or a prefix such as `"active"`. For a flat group, pass the group itself, as in `f.select(view, editor.groups.open)`. A union of targets gives the union of their possible views.
+
+Selection reads one snapshot. It creates no subscription. Read the current view inside a [reactive expression](frameworks.md#solid) to follow changes. A captured send still belongs to its [original visit](#reject-stale-clicks).
+
 ## Edit data and refuse events
 
 Use `f.stay()` to replace the current data with the event payload. Use a mapper when the next value depends on the current state or the event might be refused.

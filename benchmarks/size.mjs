@@ -31,7 +31,7 @@ const budgets = new Map(
     "pure + live child": 8730,
     "machine,parallel": 6130,
     "live parallel": 9900,
-    core: 7950,
+    core: 8000,
     root: 49000,
     compose: 11840,
     activities: 6200,
@@ -203,6 +203,12 @@ for (const name of Object.keys(await import("@understudy-build/fsm"))) {
     bundle(`import { ${name} } from "@understudy-build/fsm"; export const value = ${name}`),
   ])
   assert.deepEqual(namespace.modules.toSorted(), named.modules.toSorted(), name)
+  if (name === "select")
+    assert.deepEqual(
+      namespace.modules.filter((id) => id !== "<stdin>"),
+      ["select.js"],
+    )
+  else assert(!namespace.modules.includes("select.js"), name + " pulled in select")
 }
 
 // Exercise the compiled public package with direct and mapped trusted transitions.
@@ -547,7 +553,7 @@ for (const source of [(await bundle(missing)).code, await roll(missing)]) {
 // Keep the budget for the original authoring API separate from the cost of retaining every export.
 const core = await measure(
   "core",
-  'export {schema,ValidationError,on,data,returns,discard,after,task,run,machine,refuse,skip,start,stay,to,actor,FeedbackLoop} from "@understudy-build/fsm"',
+  'export {schema,ValidationError,on,data,returns,discard,after,task,run,machine,refuse,skip,start,stay,to,actor,FeedbackLoop,select} from "@understudy-build/fsm"',
 )
 await measure("root", root)
 for (const id of ["group.js", "nest.js", "child.js", "position.js", "waitFor.js"])

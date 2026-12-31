@@ -1,5 +1,6 @@
 export * from "./machine.js"
 export * from "./actor.js"
+export { select } from "./select.js"
 export * from "./data.js"
 export * from "./on.js"
 export * from "./returns.js"

@@ -17,16 +17,16 @@ Use `import * as f from "@understudy-build/fsm"` for all core operations. Each o
 
 Only the [framework adapters](frameworks.md) and [visual editor](visual.md) have separate entry points.
 
-| Area                                                | Root exports                                                                                                                      |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Machine and actor                                   | `machine`, `actor`, `data`, `returns`, `discard`, `on`, `schema`, `to`, `stay`, `refuse`, `skip`, `run`, `task`, `after`, `start` |
-| [Activities](activities.md)                         | `call`, `watch`, `batch`, `acquire`, `deadline`, `debounce`                                                                       |
-| [Resources](activities.md#borrow-what-the-app-owns) | `resource`, `slot`, `call`, `run`, `watch`                                                                                        |
-| [Workflow](workflows.md)                            | `when`, `waitFor`, `emit`, `match`                                                                                                |
-| [Composition](composition.md)                       | `group`, `nest`, `history`, `child`, `join`, `parallel`, `position`, `observe`                                                    |
-| [Persistence](persistence.md)                       | `decode`, `snapshot`, `tree`, `persister`, `asyncPersister`                                                                       |
-| [Verification](testing.md)                          | `analyze`, `replay`, `verify`, `mermaid`, `interleave`, `virtualClock`, `simulate`, `explore`, `reproduce`                        |
-| [Inspection](inspection.md)                         | `explain`, `record`                                                                                                               |
+| Area                                                | Root exports                                                                                                                                |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Machine and actor                                   | `machine`, `actor`, `data`, `returns`, `discard`, `on`, `schema`, `to`, `stay`, `refuse`, `skip`, `run`, `task`, `after`, `start`, `select` |
+| [Activities](activities.md)                         | `call`, `watch`, `batch`, `acquire`, `deadline`, `debounce`                                                                                 |
+| [Resources](activities.md#borrow-what-the-app-owns) | `resource`, `slot`, `call`, `run`, `watch`                                                                                                  |
+| [Workflow](workflows.md)                            | `when`, `waitFor`, `emit`, `match`                                                                                                          |
+| [Composition](composition.md)                       | `group`, `nest`, `history`, `child`, `join`, `parallel`, `position`, `observe`                                                              |
+| [Persistence](persistence.md)                       | `decode`, `snapshot`, `tree`, `persister`, `asyncPersister`                                                                                 |
+| [Verification](testing.md)                          | `analyze`, `replay`, `verify`, `mermaid`, `interleave`, `virtualClock`, `simulate`, `explore`, `reproduce`                                  |
+| [Inspection](inspection.md)                         | `explain`, `record`                                                                                                                         |
 
 The root also exports four errors as `f.ValidationError`, `f.FeedbackLoop`, `f.ReleaseFailed` and `f.Stopped`.
 
@@ -225,9 +225,9 @@ Each row measures a separate production bundle. The flat authoring row retains t
 | `examples/auto-save.ts` (incl. Valibot)                                   |  20,315 B |  8,793 B |  8,026 B |
 | `examples/payment.ts` (incl. Valibot)                                     |  21,116 B |  9,134 B |  8,323 B |
 | React autosave editor (incl. Valibot)                                     |  22,488 B |  9,704 B |  8,808 B |
-| React editor with child (incl. Valibot)                                   |  31,036 B | 12,957 B | 11,785 B |
-| Flat machine authoring and actor APIs                                     |  17,858 B |  7,944 B |  7,247 B |
-| All `@understudy-build/fsm` exports                                       | 124,719 B | 48,081 B | 43,019 B |
+| React editor with child (incl. Valibot)                                   |  31,089 B | 12,969 B | 11,810 B |
+| Flat machine authoring and actor APIs                                     |  17,913 B |  7,968 B |  7,264 B |
+| All `@understudy-build/fsm` exports                                       | 124,774 B | 48,101 B | 43,044 B |
 | Composition helpers together                                              |  28,461 B | 11,627 B | 10,580 B |
 | Activity helpers together                                                 |  14,022 B |  6,186 B |  5,610 B |
 | Workflow helpers together                                                 |   4,563 B |  2,134 B |  1,928 B |

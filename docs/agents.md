@@ -13,7 +13,7 @@ Use the [examples](examples.md) shipped with the app’s installed version of `@
 
 ## Send an event
 
-- **UI control.** Capture one view. Narrow it with `view.is("loading")` to read its data and actions, or `view.accepts("cancel")` to check for a handler. If a send is optional, handle the states where it is unavailable. Avoid forcing it with `!`.
+- **UI control.** Capture one view. Narrow it with `view.is("loading")` to read its data and actions, or `view.accepts("cancel")` to check for a handler. Use [`f.select(view, "loading")`](api.md#select-a-view) to keep the narrowed view or get `undefined`. If a send is optional, handle the states where it is unavailable. Avoid forcing it with `!`.
 - **Delayed callback.** Capture the action when rendering the control. Calling it after re-entry returns `stale`. Re-reading `actor.view` inside the callback could target a newer request.
 - **External message.** Decode the message, then use `actor.attempt` to reach whichever state is active at delivery. Its result has no task promises.
 - **Async result.** Keep the original step. `step.status` reports the immediate decision. [Choose what to await](work.md#choose-what-to-await) for task outcomes. Register [`waitFor(step, states)`](workflows.md#follow-a-payment-through-confirmation) before the first `await` and include failure, cancellation and timeout states.

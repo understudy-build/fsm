@@ -16,7 +16,7 @@ import {
 import { afterEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 
-import { post } from "../examples/post-form.js"
+import { post } from "../examples/post.js"
 import * as f from "../src/index.js"
 import { asyncPersister, snapshot } from "../src/persist.js"
 import { useMachine } from "../src/react.js"

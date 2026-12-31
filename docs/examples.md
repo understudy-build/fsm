@@ -31,11 +31,11 @@ app.stop()
 
 ## Forms and editors
 
-Install `valibot` for the auto-save machine or `zod@4` for the React form.
+Install `valibot` for the auto-save machine or `zod@4` for the post form.
 
 | Goal                                                                     | Files                                                                                                                                                                                                    |
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Keep a draft after validation or a save fails                            | [post-form.tsx](../examples/post-form.tsx)                                                                                                                                                               |
+| Keep a draft after validation or a save fails                            | [post.ts](../examples/post.ts) with [React](../examples/post-form.tsx), [Vue](frameworks.md#vue), [Svelte](frameworks.md#svelte) or [Solid](../examples/post-form-solid.tsx)                             |
 | Debounce edits and save the newest draft after an in-flight write        | [auto-save.ts](../examples/auto-save.ts)                                                                                                                                                                 |
 | Connect auto-save to an HTTP endpoint in React                           | [auto-save-react.tsx](../examples/auto-save-react.tsx), [auto-save-http.ts](../examples/auto-save-http.ts) and [auto-save.ts](../examples/auto-save.ts)                                                  |
 | Preserve a draft across preview and editing                              | [editor.ts](../examples/editor.ts) and [auto-save.ts](../examples/auto-save.ts). For React, add [editor-react.tsx](../examples/editor-react.tsx) and [auto-save-http.ts](../examples/auto-save-http.ts). |

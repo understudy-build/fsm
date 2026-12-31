@@ -1,71 +1,79 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs"
 
-import { fireEvent, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { HttpResponse } from "msw/http"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { PostForm } from "../examples/post-form.js"
+import { endpoint, network } from "./network/server.js"
 
-function open(save: (title: string) => Promise<void>) {
+network()
+
+function open() {
+  const posts = endpoint("post", "/api/posts")
   const onSaved = vi.fn()
-  render(<PostForm save={save} onSaved={onSaved} />)
-  return { onSaved }
+  const { unmount } = render(<PostForm onSaved={onSaved} />)
+  return { onSaved, posts, unmount }
 }
 const title = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Title" })
 const status = () => screen.getByRole("status").textContent
 const press = () => fireEvent.click(screen.getByRole("button", { name: "Save" }))
 const type = (value: string) => fireEvent.change(title(), { target: { value } })
 
-afterEach(() => document.body.replaceChildren())
+afterEach(cleanup)
 
 it("keeps a blank draft, clears the schema error on edit and saves the trimmed title", async () => {
-  const titles: string[] = []
-  const { onSaved } = open(async (title) => void titles.push(title))
+  const { onSaved, posts } = open()
   type("   ")
   press()
   await vi.waitFor(() => expect(status()).toBe("Add a title"))
   expect(title().value).toBe("   ")
-  expect(titles).toEqual([])
+  expect(posts.calls).toHaveLength(0)
   expect(onSaved).not.toHaveBeenCalled()
   type("  Field notes  ")
   expect(status()).toBe("")
   press()
+  const request = await posts.call(0)
   expect(status()).toBe("saving")
+  expect(JSON.parse(request.text)).toEqual({ title: "Field notes" })
+  request.reply(new HttpResponse(null, { status: 201 }))
   await vi.waitFor(() => expect(status()).toBe("saved"))
-  expect(titles).toEqual(["Field notes"])
   expect(onSaved).toHaveBeenCalledOnce()
 })
 
 it("keeps the title after a failed save, so that the user can edit it and retry", async () => {
-  const save = vi.fn(async (_title: string) => {}).mockRejectedValueOnce(Error("offline"))
-  const { onSaved } = open(save)
-  type("Field notes")
+  const { onSaved, posts } = open()
+  type("  Field notes  ")
   press()
+  const failed = await posts.call(0)
+  failed.reply(new HttpResponse(null, { status: 503 }))
   await vi.waitFor(() => expect(status()).toBe("The post was not saved"))
   expect(title().value).toBe("Field notes")
   expect(onSaved).not.toHaveBeenCalled()
   type("Field notes 2")
   expect(status()).toBe("")
   press()
+  const retry = await posts.call(1)
+  expect(JSON.parse(retry.text)).toEqual({ title: "Field notes 2" })
+  retry.reply(new HttpResponse(null, { status: 201 }))
   await vi.waitFor(() => expect(status()).toBe("saved"))
-  expect(save).toHaveBeenLastCalledWith("Field notes 2", expect.anything())
   expect(onSaved).toHaveBeenCalledOnce()
 })
 
-it("is the form that the frameworks guide shows", () => {
-  const [, shown] = /```tsx\n\/\/ post-form\.tsx\n([\s\S]*?)```/.exec(
-    readFileSync("docs/frameworks.md", "utf8"),
-  )!
-  const source = readFileSync("examples/post-form.tsx", "utf8")
-  const split = (text: string) => {
-    const [imports, ...rest] = text.split("\n\nconst ")
-    return {
-      imports: imports!
-        .split("\n")
-        .filter(Boolean)
-        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-      body: rest.join("\n\nconst "),
-    }
+it("aborts the save when the form unmounts", async () => {
+  const { posts, unmount } = open()
+  type("Field notes")
+  press()
+  const request = await posts.call(0)
+  unmount()
+  await vi.waitFor(() => expect(request.signal.aborted).toBe(true))
+})
+
+it("shows the shared machine and the React and Solid forms in the frameworks guide", () => {
+  const guide = readFileSync("docs/frameworks.md", "utf8")
+  for (const file of ["post.ts", "post-form.tsx", "post-form-solid.tsx"]) {
+    const source = readFileSync("examples/" + file, "utf8")
+    expect(guide).toContain(source + "```")
   }
-  expect(split(shown!)).toEqual(split(source))
 })
